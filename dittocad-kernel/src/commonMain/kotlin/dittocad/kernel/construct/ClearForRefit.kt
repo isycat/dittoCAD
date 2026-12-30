@@ -16,18 +16,36 @@ import dittocad.kernel.topology.isWhole
 import dittocad.kernel.topology.turnsAlong
 
 // A wall can pass all the way through a hollow without crossing an edge in the result.
-internal fun clearForRefit(full: Body, result: Body, names: Set<FaceName>, tolerance: Tolerance): Boolean = names.all { name ->
-    val was = full.facesCalled(name).single()
+internal fun clearForRefit(full: Body, result: Body, names: Set<FaceName>, tolerance: Tolerance): Boolean =
+    clearForRefit(full, result, names, tolerance, null)
+
+internal fun clearForRefit(full: Body, result: Body, names: Set<FaceName>, tolerance: Tolerance, rolling: RollingContacts?): Boolean =
+    full.clearForRefit(result, names, tolerance, rolling, null)
+
+internal fun Body.clearForRefit(
+    result: Body,
+    names: Set<FaceName>,
+    tolerance: Tolerance,
+    rolling: RollingContacts?,
+    misses: ((Face, Edge) -> Boolean)?,
+): Boolean = names.all { name ->
+    val was = facesCalled(name).single()
     val now = result.facesCalled(name).single()
-    val sweep = FaceSweep(was, now, tolerance)
-    val beside = full.facesBeside(was)
-    !full.anyFaceMeeting(sweep.box, tolerance.linear) { other ->
+    val sweep = FaceSweep(was, now, tolerance, rolling, misses)
+    val beside = facesBeside(was)
+    !anyFaceMeeting(sweep.box, tolerance.linear) { other ->
         MoveWork.surfacesRead++
         other !== was && other !in beside && sweep.crosses(other)
     }
 }
 
-private class FaceSweep(was: Face, now: Face, private val tolerance: Tolerance) {
+private class FaceSweep(
+    private val was: Face,
+    private val now: Face,
+    private val tolerance: Tolerance,
+    private val rolling: RollingContacts?,
+    private val misses: ((Face, Edge) -> Boolean)?,
+) {
     val box = was.box.union(now.box)
     private val fit = tolerance.linear
     private val before = was.surface
@@ -36,7 +54,10 @@ private class FaceSweep(was: Face, now: Face, private val tolerance: Tolerance) 
     private val axes = listOfNotNull((before as? Plane)?.frame?.z, (after as? Plane)?.frame?.z).distinct()
 
     fun crosses(face: Face): Boolean = face.isWhole ||
-        face.edgeTree.overlapping(box, fit).any { crosses(face.edges[it]) } ||
+        face.edgeTree.overlapping(box, fit).any {
+            val edge = face.edges[it]
+            crosses(edge) && rolling?.holds(was, now, edge) != true && misses?.invoke(face, edge) != true
+        } ||
         (face.closelyBoxed && axes.any { face.turnsAlong(it, fit, tolerance).any(::crossed) })
 
     private fun crosses(edge: Edge): Boolean {

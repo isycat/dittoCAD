@@ -18,16 +18,24 @@ internal class QuadraticRound(
 ) {
     private val reach = sqrt(height * (2 * radius - height))
 
-    private fun choose(n: Int, k: Int): Double = (1..k).fold(1.0) { b, i -> b * (n + 1 - i) / i }
+    private fun choose(n: Int, k: Int): Double {
+        var result = 1.0
+        for (i in 1..k) result = result * (n + 1 - i) / i
+        return result
+    }
 
-    private fun product(a: List<Double>, b: List<Double>): List<Double> {
+    private fun product(a: DoubleArray, b: DoubleArray): DoubleArray {
         val n = a.lastIndex
         val m = b.lastIndex
-        return (0..n + m).map { k ->
-            (maxOf(0, k - m)..minOf(k, n)).sumOf { i ->
-                a[i] * b[k - i] * choose(n, i) * choose(m, k - i) / choose(n + m, k)
+        val out = DoubleArray(n + m + 1)
+        for (k in 0..n + m) {
+            var sum = 0.0
+            for (i in maxOf(0, k - m)..minOf(k, n)) {
+                sum += a[i] * b[k - i] * choose(n, i) * choose(m, k - i) / choose(n + m, k)
             }
+            out[k] = sum
         }
+        return out
     }
 
     private class Row(val point: Vec3, val normal: Vec3, val weight: Double)
@@ -57,12 +65,14 @@ internal class QuadraticRound(
         val w = sqrt((1.0 + (left dot right)) / 2.0)
         if (w <= 0.0 || !w.isFinite()) return null
         // The circular arc of unit tangents has coordinates u, v in the two end tangents, divided by weight.
-        val u = listOf(1.0, 0.5 / w, 0.0)
-        val v = u.asReversed()
-        val weight = listOf(1.0, w, 1.0)
-        val first = u.map { it * b.length }
-        val last = v.map { it * a.length }
-        val sum = first.zip(last, Double::plus)
+        val u = doubleArrayOf(1.0, 0.5 / w, 0.0)
+        val v = doubleArrayOf(0.0, 0.5 / w, 1.0)
+        val weight = doubleArrayOf(1.0, w, 1.0)
+        val bl = b.length
+        val al = a.length
+        val first = doubleArrayOf(u[0] * bl, u[1] * bl, 0.0)
+        val last = doubleArrayOf(0.0, v[1] * al, v[2] * al)
+        val sum = doubleArrayOf(first[0], first[1] + last[1], last[2])
         val square = product(sum, sum)
         val denominator = product(weight, square)
         val x = product(weight, product(first, first))
@@ -70,7 +80,8 @@ internal class QuadraticRound(
         val z = product(weight, product(last, last))
         val m = product(u, square)
         val n = product(v, square)
-        return denominator.mapIndexed { i, d ->
+        return List(denominator.size) { i ->
+            val d = denominator[i]
             val at = (p.first() * x[i] + p[1] * (2 * y[i]) + p.last() * z[i]) / d
             val normal = (up cross (left * m[i] + right * n[i])) * (orientation / d)
             Row(at, normal, d)

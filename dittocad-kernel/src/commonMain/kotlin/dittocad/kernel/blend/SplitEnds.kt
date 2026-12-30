@@ -148,8 +148,10 @@ internal class SplitEnds(private val body: Body, private val edge: Edge, private
             val u = edge.curve.parameter(at.position)
             val across = SectionAcross(band.surface, last.surface, u, from, to)
             val off = OfNumber { first.surface.signedDistance(across.point(it)) }
-            if (off(0.0) * off(1.0) >= 0.0) return null
-            val cut = from + (to - from) * monotoneRoot(off, 0.0, 1.0)
+            val a = off(0.0)
+            val b = off(1.0)
+            if (a * b >= 0.0) return null
+            val cut = from + (to - from) * monotoneRoot(off, 0.0, 1.0, a, b)
             val left = SectionAcross(band.surface, first.surface, u, from, cut)
             val right = SectionAcross(band.surface, last.surface, u, cut, to)
             val middle = Vertex(right.point(0.0))

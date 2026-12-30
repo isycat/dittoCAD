@@ -32,8 +32,6 @@ import kotlin.math.sqrt
  * moved in round them all and out through the opened face ([curved]).
  */
 internal class LeaningWalls(private val body: Body, private val thickness: Double, private val tolerance: Tolerance) {
-    private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
-
     /**
      * A leaning [face] beside an opened one, the [block] that cuts the hollow back to its offset, and the block's face
      * [inner] that lies on that offset: what the hollow is left with there. A block that [bounds] the way out is what
@@ -41,28 +39,45 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
      */
     class Wall(val face: Face, val block: Body, val inner: FaceName, val bounds: Boolean = false)
 
-    /** The cosine between [face]'s normal and each neighbour's, at the ends and the middle of each edge they share. */
-    private fun leans(face: Face): List<Pair<Face, Double>> = face.edges.flatMap { edge ->
-        val others = facesOf.getValue(edge).filter { it !== face }
-        listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).flatMap { at ->
-            others.map { it to (it.normalAt(at) dot face.normalAt(at)) }
-        }
+    private fun smoothAt(a: Face, b: Face, at: Vec3): Boolean = (b.normalAt(at) dot a.normalAt(at)) >= 1.0 - SMOOTH_NORMALS
+
+    private fun leaningAt(a: Face, b: Face, at: Vec3): Boolean {
+        val cosine = b.normalAt(at) dot a.normalAt(at)
+        return abs(cosine) > SMOOTH_NORMALS && cosine < 1.0 - SMOOTH_NORMALS
     }
 
+    private fun isSmoothAlong(face: Face, other: Face, edge: Edge): Boolean = smoothAt(face, other, edge.startVertex.position) ||
+        smoothAt(face, other, edge.midpoint) ||
+        smoothAt(face, other, edge.endVertex.position)
+
+    private fun isLeaningAlong(face: Face, other: Face, edge: Edge): Boolean = leaningAt(face, other, edge.startVertex.position) ||
+        leaningAt(face, other, edge.midpoint) ||
+        leaningAt(face, other, edge.endVertex.position)
+
     /** Whether a face beside [face] runs smoothly into it somewhere, as a fillet round it does. */
-    fun smooth(face: Face): Boolean = leans(face).any { it.second >= 1.0 - SMOOTH_NORMALS }
+    fun smooth(face: Face): Boolean = face.edges.any { edge ->
+        body.facesOn(edge).any { other -> other !== face && isSmoothAlong(face, other, edge) }
+    }
 
     /** The faces beside [face] that lean towards it or away from it: neither square to it nor smooth into it. */
-    fun leaning(face: Face): List<Face> =
-        leans(face).filter { abs(it.second) > SMOOTH_NORMALS && it.second < 1.0 - SMOOTH_NORMALS }.map { it.first }.distinct()
+    fun leaning(face: Face): List<Face> {
+        val found = LinkedHashSet<Face>()
+        for (edge in face.edges) {
+            for (other in body.facesOn(edge)) {
+                if (other !== face && other !in found && isLeaningAlong(face, other, edge)) found.add(other)
+            }
+        }
+        return found.toList()
+    }
 
     /**
      * The walls to keep beside [opened], named after [name]: one for each face that leans beside it, where each is flat
      * along a straight edge, else one for them all ([curved]), its faces named as the hollow's behind them are, by [behind].
      */
     fun beside(opened: Face, name: (FaceName) -> String, behind: (FaceName) -> FaceName): List<Wall> {
+        val openedEdges = opened.edges
         val (flat, others) = leaning(opened).partition { wall ->
-            val shared = opened.edges.filter { wall in facesOf.getValue(it) }
+            val shared = openedEdges.filter { wall in body.facesOn(it) }
             wall.surface is Plane && shared.singleOrNull()?.curve is Line
         }
         // A flat one running smoothly on into one that is not, as an eased chamfer's middle into its ends, keeps its wall
@@ -71,17 +86,16 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
     }
 
     private fun flatWall(opened: Face, wall: Face, name: (FaceName) -> String): Wall {
-        val edge = opened.edges.single { wall in facesOf.getValue(it) }
+        val edge = opened.edges.single { wall in body.facesOn(it) }
         val out = wall.normalAtMiddleOf(edge)
         val along = (edge.endVertex.position - edge.startVertex.position).normalized()
         val across = out cross along
-        val middle = wall.loops.flatMap { loop -> loop.coedges.map { it.startVertex.position } }.let { corners ->
-            corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.toDouble()
-        }
+        val cornerPositions = wall.loops.flatMap { loop -> loop.coedges.map { it.startVertex.position } }
+        val middle = cornerPositions.fold(Vec3.ZERO) { sum, corner -> sum + corner } / cornerPositions.size.toDouble()
         // Past the edge shared with the opened face the block reaches to where the moved plane meets that face; past the
         // others to where it meets their offsets.
         val others = wall.edges.filter { it !== edge }.flatMap { other ->
-            facesOf.getValue(other).filter { it !== wall }.map { other to it }
+            body.facesOn(other).filter { it !== wall }.map { other to it }
         }
         // A face that runs smoothly on from the leaning one, as a chamfer's cone round a corner, ends the wall where it
         // begins; one that turns back into the body would have the block cut what is not under the leaning face.
@@ -89,24 +103,42 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
             val normal = beyond.normalAtMiddleOf(other)
             (out dot normal) < 1.0 - SMOOTH_NORMALS && ((middle - other.midpoint) dot normal) >= 0.0
         }?.let { refuse(opened, wall, "meets ${it.second.name} in an edge that does not stand out of the body") }
-        val cosine = out dot opened.normalAtMiddleOf(edge)
-        val sine = (out cross opened.normalAtMiddleOf(edge)).length
+        val openedNormal = opened.normalAtMiddleOf(edge)
+        val cosine = out dot openedNormal
+        val sine = (out cross openedNormal).length
         val towards = thickness * (1.0 + maxOf(0.0, cosine / sine))
         val spread = others.maxOfOrNull { (other, beyond) -> halfTangent(out dot beyond.normalAtMiddleOf(other)) } ?: 0.0
         val away = thickness * (1.0 + spread)
-        val corners = wall.loops.flatMap { loop -> loop.coedges.map { it.startVertex.position - edge.midpoint } }
         val up = if (((edge.midpoint - middle) dot across) > 0.0) 1.0 else -1.0
-        val lengths = corners.map { it dot along }
-        val widths = corners.map { it dot across } + listOf(up * towards)
-        val low = widths.min() - if (up > 0.0) away else 0.0
-        val high = widths.max() + if (up > 0.0) 0.0 else away
-        val origin = edge.midpoint - out * thickness + along * lengths.min() + across * low
-        val size = Vec3(lengths.max() - lengths.min(), high - low, 2 * thickness)
+        val bounds = projectCorners(cornerPositions, Frame(edge.midpoint, along, across), up * towards)
+        val low = bounds.minWid - if (up > 0.0) away else 0.0
+        val high = bounds.maxWid + if (up > 0.0) 0.0 else away
+        val origin = edge.midpoint - out * thickness + along * bounds.minLen + across * low
+        val size = Vec3(bounds.maxLen - bounds.minLen, high - low, 2 * thickness)
         val named = name(wall.name)
         return when (val block = Solids.box(size, named, Frame(origin, along, across), tolerance)) {
             is Outcome.Done -> Wall(wall, block.value, FaceName("$named.$INNER"))
             is Outcome.Failed -> refuse(opened, wall, "is too small to keep a wall under")
         }
+    }
+
+    private class ProjectedBounds(val minLen: Double, val maxLen: Double, val minWid: Double, val maxWid: Double)
+
+    private fun projectCorners(corners: List<Vec3>, frame: Frame, initialWidth: Double): ProjectedBounds {
+        var minLen = Double.POSITIVE_INFINITY
+        var maxLen = Double.NEGATIVE_INFINITY
+        var minWid = initialWidth
+        var maxWid = initialWidth
+        for (pos in corners) {
+            val rel = pos - frame.origin
+            val len = rel dot frame.x
+            val wid = rel dot frame.y
+            if (len < minLen) minLen = len
+            if (len > maxLen) maxLen = len
+            if (wid < minWid) minWid = wid
+            if (wid > maxWid) maxWid = wid
+        }
+        return ProjectedBounds(minLen, maxLen, minWid, maxWid)
     }
 
     /**
@@ -117,16 +149,29 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
      * opened face; the hollow lies within it already.
      */
     private fun curved(opened: Face, wall: Face, behind: (FaceName) -> FaceName): Wall {
-        val out = generateSequence(setOf(opened)) { reached ->
-            reached.flatMap { face -> leans(face).filter { it.second >= 1.0 - SMOOTH_NORMALS }.map { it.first } }
-                .toSet().plus(reached).takeIf { it.size > reached.size }
-        }.last().map { it.name }.toSet()
+        val visited = LinkedHashSet<Face>()
+        val queue = ArrayDeque<Face>()
+        visited.add(opened)
+        queue.addLast(opened)
+        while (queue.isNotEmpty()) enqueueSmoothNeighbours(queue.removeFirst(), visited, queue)
+        val out = visited.mapTo(LinkedHashSet(visited.size)) { it.name }
         // By name: the faces a move passes through are made anew at each change in how they meet, as a corner splits.
         val move = OffsetMove({ if (it.name in out) thickness else -thickness }, tolerance, true)
         val within = outcomeOf { Resurfacing(body, move, tolerance, behind).result() }
         return when (within) {
             is Outcome.Done -> Wall(wall, within.value, behind(wall.name), bounds = true)
             is Outcome.Failed -> refuse(opened, wall, "the body moved in round it and out through the opened face is not built")
+        }
+    }
+
+    private fun enqueueSmoothNeighbours(face: Face, visited: MutableSet<Face>, queue: ArrayDeque<Face>) {
+        for (edge in face.edges) {
+            for (other in body.facesOn(edge)) {
+                if (other !== face && other !in visited && isSmoothAlong(face, other, edge)) {
+                    visited.add(other)
+                    queue.addLast(other)
+                }
+            }
         }
     }
 

@@ -69,10 +69,12 @@ internal class SupportOutlines private constructor(
             val rim = boundaries.getValue(sheet).map { it.first.edge }
             (cuts.crossings(sheet) + rim).map { it to face }
         }.groupBy({ it.first }, { it.second })
-        private val landings = cuts.crossings(patch).filter { it in owners }
+        private val patchCrossings = cuts.crossings(patch)
+        private val patchCrossingSet = patchCrossings.toSet()
+        private val landings = patchCrossings.filter { it in owners }
         private val curves = (landings + boundaries.getValue(patch).map { it.first.edge }.filter { it in owners }).distinct()
         private val old = grown.keys.flatMap { face -> boundaries.getValue(face).map { it.first.edge } }.distinct()
-        private val onPatch = old.filter { it in cuts.crossings(patch) }.groupBy { setOf(it.startVertex, it.endVertex) }
+        private val onPatch = old.filter { it in patchCrossingSet }.groupBy { setOf(it.startVertex, it.endVertex) }
 
         private fun wallsOn(edge: Edge): List<Face> = owners[edge] ?: open(edge.midpoint)
 

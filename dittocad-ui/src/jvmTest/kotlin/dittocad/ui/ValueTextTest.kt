@@ -108,7 +108,7 @@ class ValueTextTest {
         val DIVIDER = Regex("""\b(Horizontal|Vertical)Divider\(""")
 
         // Text drawn on the model or a picture that is never a value: the view cube's words and axis letters, planes'
-        // names, a drawing sheet's own text as it is printed, and a bug report's markup as the user wrote it.
-        val OWN_WORDS = setOf("ViewCube.kt", "ReachView.kt", "SheetCanvas.kt", "MarkupPainter.kt")
+        // names, and a drawing sheet's own text as it is printed.
+        val OWN_WORDS = setOf("ViewCube.kt", "ReachView.kt", "SheetCanvas.kt")
     }
 }

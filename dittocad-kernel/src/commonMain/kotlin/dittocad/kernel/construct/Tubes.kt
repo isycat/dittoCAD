@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Face
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
@@ -58,9 +59,7 @@ object Tubes {
         if (round.any { abs(((it.surface as? Cylinder)?.radius ?: (it.surface as Torus).minor) - radius) > linear }) {
             notABar("its cylinders and rings are not all of one thickness")
         }
-        val pieces = round.map { pieceOf(it, linear) }.fold(emptyList<Piece>()) { kept, piece ->
-            if (kept.any { it.sameAs(piece, linear) }) kept else kept + piece
-        }
+        val pieces = uniquePieces(round.map { pieceOf(it, linear) }, linear)
         val normal = normalOf(pieces, linear, sizeOf(body))
         val chain = chained(pieces, linear)
         pathOf(chain, normal, radius, linear)
@@ -126,23 +125,78 @@ object Tubes {
         return normal
     }
 
+    private fun uniquePieces(raw: List<Piece>, linear: Double): List<Piece> {
+        val kept = ArrayList<Piece>(raw.size)
+        val grid = PointGrid(linear)
+        for (piece in raw) {
+            val duplicate = grid.near(piece.from).any { kept[it].sameAs(piece, linear) }
+            if (!duplicate) {
+                val index = kept.size
+                kept += piece
+                grid.add(piece.from, index)
+                grid.add(piece.to, index)
+            }
+        }
+        return kept
+    }
+
     /** The pieces one after another, end to end, from a loose end; refused where they do not run as one path. */
     private fun chained(pieces: List<Piece>, linear: Double): List<Piece> {
         val ends = pieces.flatMap { listOf(it.from, it.to) }
-        val loose = ends.filter { end -> ends.count { it.distanceTo(end) <= linear } == 1 }
+        val endGrid = PointGrid(linear).also { grid -> ends.forEachIndexed { i, p -> grid.add(p, i) } }
+        val loose = ends.filter { end -> endGrid.near(end).count { ends[it].distanceTo(end) <= linear } == 1 }
         if (loose.size != 2) notABar("its runs and bends do not meet end to end from one end to the other")
-        val walked = mutableListOf<Piece>()
+        val pieceGrid = PointGrid(linear).also { grid ->
+            pieces.forEachIndexed { i, p ->
+                grid.add(p.from, i)
+                grid.add(p.to, i)
+            }
+        }
+        val used = BooleanArray(pieces.size)
+        val walked = ArrayList<Piece>(pieces.size)
         var at = loose.first()
-        val left = pieces.toMutableList()
-        while (left.isNotEmpty()) {
-            val next = left.firstOrNull { it.from.distanceTo(at) <= linear || it.to.distanceTo(at) <= linear }
+        repeat(pieces.size) {
+            val nextIndex = pieceGrid.near(at)
+                .filter { !used[it] && (pieces[it].from.distanceTo(at) <= linear || pieces[it].to.distanceTo(at) <= linear) }
+                .minOrNull()
                 ?: notABar("its runs and bends do not meet end to end from one end to the other")
-            left.remove(next)
+            used[nextIndex] = true
+            val next = pieces[nextIndex]
             walked += if (next.from.distanceTo(at) <= linear) next else next.reversed()
             at = walked.last().to
         }
         return walked
     }
+
+    // 3D grid of cell width 2 * linear so any point within linear lies in the same or an adjacent cell.
+    private class PointGrid(private val linear: Double) {
+        private val cell = if (linear > 0.0) 2.0 * linear else 0.0
+        private val exact = LinkedHashMap<Vec3, MutableList<Int>>()
+        private val buckets = LinkedHashMap<Triple<Long, Long, Long>, MutableList<Int>>()
+
+        fun add(point: Vec3, index: Int) {
+            if (cell == 0.0) {
+                exact.getOrPut(point) { ArrayList(2) } += index
+            } else {
+                buckets.getOrPut(cellOf(point)) { ArrayList(2) } += index
+            }
+        }
+
+        fun near(point: Vec3): List<Int> {
+            if (cell == 0.0) return exact[point].orEmpty()
+            val (cx, cy, cz) = cellOf(point)
+            val hits = ArrayList<Int>()
+            for ((dx, dy, dz) in AROUND) {
+                buckets[Triple(cx + dx, cy + dy, cz + dz)]?.let(hits::addAll)
+            }
+            return hits
+        }
+
+        private fun cellOf(p: Vec3): Triple<Long, Long, Long> =
+            Triple(floor(p.x / cell).toLong(), floor(p.y / cell).toLong(), floor(p.z / cell).toLong())
+    }
+
+    private val AROUND = (-1..1).flatMap { dx -> (-1..1).flatMap { dy -> (-1..1).map { dz -> Triple(dx, dy, dz) } } }
 
     /** [chain] in the plane square to [normal]: from the model's origin as it lies on the plane, along its plainest axis. */
     private fun pathOf(chain: List<Piece>, normal: Vec3, radius: Double, linear: Double): TubePath {

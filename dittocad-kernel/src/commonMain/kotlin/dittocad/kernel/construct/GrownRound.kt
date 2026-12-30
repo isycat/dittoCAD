@@ -27,6 +27,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.meeting
 import kotlin.math.abs
@@ -224,8 +225,25 @@ internal class GrownRound private constructor(
         val round = chained(a.first + wide[1] + b.first + wide[0]) ?: return null
         val alike = round.first { it.edge === wide[0] }.runsWith(uses[0])
         val made = Face(now, old.forward, listOf(Loop(if (alike) round else round.turnedBack())), old.name, old.origins)
-        val faces = body.faces.mapNotNull { face -> if (face === old) made else drawn(face) }
-        return if (faces.size < body.faces.size) null else Body(faces).takeIf { BodyCheck.soundSince(it, listOf(body), met) }
+        return rebuiltWith(made)?.takeIf { BodyCheck.soundSince(it, listOf(body), met) }
+    }
+
+    private fun rebuiltWith(made: Face): Body? {
+        val affected = LinkedHashSet<Face>().apply {
+            add(old)
+            addAll(changed.keys)
+            parted.keys.forEach { addAll(body.facesOn(it)) }
+        }
+        val replaced = LinkedHashMap<Face, List<Face>>(affected.size)
+        for (face in affected) {
+            val updated = if (face === old) made else drawn(face) ?: return null
+            replaced[face] = listOf(updated)
+        }
+        return if (body.motion == null) {
+            carriedBody(body, replaced, emptyList())
+        } else {
+            Body(body.faces.flatMap { replaced[it] ?: listOf(it) }, body.motion)
+        }
     }
 
     private fun List<Coedge>.turnedBack(): List<Coedge> = asReversed().map(Coedge::reversed)
@@ -258,15 +276,31 @@ internal class GrownRound private constructor(
 
     /** [edges] in turn as one closed round; null where they are none. */
     private fun chained(edges: List<Edge>): List<Coedge>? {
-        val left = edges.toMutableList()
-        val round = mutableListOf(Coedge(left.removeAt(0), true))
-        while (left.isNotEmpty()) {
-            val at = round.last().endVertex
-            val next = left.singleOrNull { it.startVertex === at || it.endVertex === at } ?: return null
-            left.remove(next)
-            round += Coedge(next, next.startVertex === at)
+        val first = edges.firstOrNull() ?: return null
+        val byVertex = LinkedHashMap<Vertex, ArrayList<Edge>>()
+        for (edge in edges) {
+            byVertex.getOrPut(edge.startVertex) { ArrayList() } += edge
+            if (edge.endVertex !== edge.startVertex) byVertex.getOrPut(edge.endVertex) { ArrayList() } += edge
         }
-        return round.takeIf { it.last().endVertex === it.first().startVertex }
+        fun take(edge: Edge) {
+            byVertex[edge.startVertex]?.remove(edge)
+            if (edge.endVertex !== edge.startVertex) byVertex[edge.endVertex]?.remove(edge)
+        }
+        take(first)
+        val round = ArrayList<Coedge>(edges.size)
+        round += Coedge(first, true)
+        var ok = true
+        while (ok && round.size < edges.size) {
+            val at = round.last().endVertex
+            val next = byVertex[at]?.singleOrNull()
+            if (next == null) {
+                ok = false
+            } else {
+                take(next)
+                round += Coedge(next, next.startVertex === at)
+            }
+        }
+        return round.takeIf { ok && it.last().endVertex === it.first().startVertex }
     }
 
     companion object {

@@ -30,6 +30,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.Part
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import toolkit.appshell.keys.MarkupKeyBindings
 import toolkit.files.FileKind
 import toolkit.files.FilePath
 import toolkit.files.FileStore
@@ -56,6 +57,8 @@ class DittoCadModule(private val workspace: Workspace) : EditorExtension {
         // (report 366); everywhere is the host's own.
         for (scope in KeyScope.entries) if (scope != KeyScope.ALL) host.keyScope(scope.host) { scope.isOn(workspace) }
         host.keys(workspace.keymap.declarations)
+        // The feedback card's own, for the marks on its picture.
+        if (workspace.reporting != null) host.keys(MarkupKeyBindings.DECLARED.values.toList())
     }
 }
 

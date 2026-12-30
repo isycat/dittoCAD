@@ -30,7 +30,7 @@ internal class ChainStepFaces(
         faces.singleOrNull()?.let(::listOf) ?: faces.sortedWith(compareBy({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ }))
             .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("${face.name.value}#$index"), face.origins) }
 
-    fun of(laid: ChainStep.Laying): List<Face> {
+    fun of(laid: ChainStep.Laying): Pair<Map<Face, List<Face>>, List<Face>> {
         val (roots, rims) = ring.roots to ring.rims
         val parts = ring.parts
         val before = { m: Int -> laid.joints[(m + parts.size - 1) % parts.size] }
@@ -48,16 +48,10 @@ internal class ChainStepFaces(
             ring.outerSeams[k]?.let { swaps[it] = listOf(Along(shortened(it, use.endVertex, laid.feet[k]), true)) }
         }
         val uses = { use: Coedge -> swaps[use.edge]?.let { made -> inSense(made, use.forward).map { use(it, true) } } ?: listOf(use) }
-        val kept = body.faces.filter { it !== between }.map { face ->
-            if (face.edges.none {
-                    it in swaps
-                }
-            ) {
-                face
-            } else {
-                Face(face.surface, face.forward, face.loops.map { Loop(it.coedges.flatMap(uses)) }, face.name, face.origins)
+        val replaced = mapOf(between to emptyList<Face>()) +
+            swaps.keys.flatMapTo(LinkedHashSet(), body::facesOn).filter { it !== between }.associateWith { face ->
+                listOf(Face(face.surface, face.forward, face.loops.map { Loop(it.coedges.flatMap(uses)) }, face.name, face.origins))
             }
-        }
         val left = laid.floors.map { Face(between.surface, between.forward, listOf(Loop(it)), between.name, between.origins) }
         val filled = roots.indices.flatMap { root ->
             numbered(
@@ -66,7 +60,7 @@ internal class ChainStepFaces(
                 },
             )
         }
-        return kept + numbered(left) + rims.indices.flatMap { rounds(it, laid.rounds) } + filled
+        return replaced to (numbered(left) + rims.indices.flatMap { rounds(it, laid.rounds) } + filled)
     }
 
     /** The pieces of [rounds] on the face beyond convex edge [k], in the order the ring runs through them. */

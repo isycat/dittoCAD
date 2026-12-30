@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.CUTTER_FOLD_MESSAGE
 import dittocad.kernel.blend.MORE_THAN_ONE_RIM
 import dittocad.kernel.blend.NOTCHES
 import dittocad.kernel.blend.RUNS_ON_UNBLENDED
@@ -8,10 +9,14 @@ import dittocad.kernel.blend.UNEQUAL_CORNER
 import dittocad.kernel.blend.isOfLooseEdges
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.DRAFT_FILLET_FACE
+import dittocad.kernel.construct.DraftShapes
+import dittocad.kernel.construct.MEETS_ANEW
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.UNMET_CORNER
+import dittocad.kernel.construct.isOfLooseDraftEdges
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -34,6 +39,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.EdgesNearEditWork
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
@@ -206,7 +212,56 @@ class EdgesNearEditTest {
         assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, "the radius of the edge $NOTCHES"))
         assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, UNEQUAL_CORNER))
         assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, MORE_THAN_ONE_RIM))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, CUTTER_FOLD_MESSAGE))
         assertEquals(2, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, UNMET_CORNER))
+    }
+
+    /** A draft refused for its input, shape, fillet face, or changed topology is made once; an unmet corner still retries. */
+    @Test
+    fun aDraftRefusedForItsShapeIsMadeOnceAndOneWhoseCornerMissesTwice() {
+        val triesAt = { kind: FailureKind, message: String ->
+            var tries = 0
+            loose.editedOn(listOf(loose.top()), Tolerance.DEFAULT, Failure::isOfLooseDraftEdges) {
+                tries++
+                outcomeOf<Body> { fail(kind, message) }
+            }
+            tries
+        }
+        assertEquals(1, triesAt(FailureKind.INVALID_INPUT, "a face that lies along the neutral plane"))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, DRAFT_FILLET_FACE))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, DraftShapes.IN_PIECES))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, DraftShapes.AT_A_WALL))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, DraftShapes.PART_LEFT))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, MEETS_ANEW))
+        assertEquals(1, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, "$MEETS_ANEW: where two faces' offsets meet near an edge was not found"))
+        assertEquals(2, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, UNMET_CORNER))
+        assertEquals(2, triesAt(FailureKind.UNSUPPORTED_GEOMETRY, "where two faces' offsets meet near an edge was not found"))
+    }
+
+    /**
+     * A refused draft whose refusal cannot be lifted by laying loose edges lays no edges on a loose solid, doing the
+     * same work (zero laid-edge touches) with 10 and 1,000 unrelated remote boxes.
+     */
+    @Test
+    fun aRefusedDraftLaysNoEdgesAcrossSmallAndLargeDocuments() {
+        val edgesTouchedFor = { remoteCount: Int ->
+            val looseBox = Solids.box(Vec3(STEP, STEP, STEP), "loose", Frame.WORLD).orThrow()
+                .let { cornerOff(it, it.at(STEP), OFF) }
+            val remotes = (1..remoteCount).map { i ->
+                Solids.box(
+                    Vec3(STEP / 2, STEP / 2, STEP / 2),
+                    "remote$i",
+                    Frame.WORLD.copy(origin = Vec3(STEP * (i + 2), 0.0, 0.0)),
+                ).orThrow()
+            }
+            val body = Body(looseBox.faces + remotes.flatMap(Body::faces))
+            val before = EdgesNearEditWork.edgesTouched
+            val refused = Shells.draft(body, setOf(FaceName("loose.top")), 0.05, Frame.WORLD, Tolerance.DEFAULT)
+            assertIs<Outcome.Failed>(refused)
+            EdgesNearEditWork.edgesTouched - before
+        }
+        assertEquals(0L, edgesTouchedFor(10))
+        assertEquals(0L, edgesTouchedFor(1000))
     }
 
     /** A body with one edge beyond [LOOSEST_FIT] and a second loose within it, beside a clean remote face. */

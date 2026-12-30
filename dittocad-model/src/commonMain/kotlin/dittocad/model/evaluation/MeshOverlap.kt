@@ -4,6 +4,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.floatBoxTree
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.mesh.xAt
@@ -13,7 +14,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
  * Whether two solids, as their meshes draw them, come near enough to take up the same space: the cheap look that comes
@@ -146,9 +146,38 @@ internal object MeshOverlap {
             faceOf = IntArray(count)
             cornersOf.forEachIndexed { at, corners -> faceOf.fill(at, before[at], before[at] + corners.size / CORNERS) }
             val numbers = DoubleArray(TRIANGLE)
-            val boxes = List(count) { t -> triangleBox(numbers.also { read(t, it) }) }
-            own = boxes.takeIf { it.isNotEmpty() }?.reduce(Aabb::union) ?: Aabb(Vec3.ZERO, Vec3.ZERO)
-            tree = BoxTree(boxes)
+            val lows = DoubleArray(count * AXES)
+            val highs = DoubleArray(count * AXES)
+            var minX = Double.POSITIVE_INFINITY
+            var minY = Double.POSITIVE_INFINITY
+            var minZ = Double.POSITIVE_INFINITY
+            var maxX = Double.NEGATIVE_INFINITY
+            var maxY = Double.NEGATIVE_INFINITY
+            var maxZ = Double.NEGATIVE_INFINITY
+            for (t in 0 until count) {
+                read(t, numbers)
+                val lx = lowest(numbers, 0)
+                val ly = lowest(numbers, 1)
+                val lz = lowest(numbers, 2)
+                val hx = highest(numbers, 0)
+                val hy = highest(numbers, 1)
+                val hz = highest(numbers, 2)
+                val at = t * AXES
+                lows[at] = lx
+                lows[at + 1] = ly
+                lows[at + 2] = lz
+                highs[at] = hx
+                highs[at + 1] = hy
+                highs[at + 2] = hz
+                minX = min(minX, lx)
+                minY = min(minY, ly)
+                minZ = min(minZ, lz)
+                maxX = max(maxX, hx)
+                maxY = max(maxY, hy)
+                maxZ = max(maxZ, hz)
+            }
+            own = if (count == 0) Aabb(Vec3.ZERO, Vec3.ZERO) else Aabb(minX, minY, minZ, maxX, maxY, maxZ)
+            tree = floatBoxTree(lows, highs)
             first = if (count == 0) null else numbers.also { read(0, it) }.let { Vec3(it[0], it[1], it[2]) }
         }
 
@@ -168,11 +197,6 @@ internal object MeshOverlap {
                 out[k * AXES + 2] = from.zAt(index)
             }
         }
-
-        private fun triangleBox(numbers: DoubleArray): Aabb = Aabb(
-            Vec3(lowest(numbers, 0), lowest(numbers, 1), lowest(numbers, 2)),
-            Vec3(highest(numbers, 0), highest(numbers, 1), highest(numbers, 2)),
-        )
 
         private fun lowest(numbers: DoubleArray, axis: Int): Double =
             min(numbers[axis], min(numbers[AXES + axis], numbers[2 * AXES + axis]))

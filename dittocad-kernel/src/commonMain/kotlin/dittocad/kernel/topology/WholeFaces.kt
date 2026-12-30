@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.sideAlongU
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -100,23 +101,26 @@ private fun closedBothWays(surface: BSplineSurface): Boolean {
 /** The latitude a whole sphere's caps end at: half a right angle. */
 private const val CAP = PI / 4
 
+/** Work done chaining coedges into closed loops: counted, never timed. */
+internal object WholeFacesWork {
+    @Volatile
+    var chainSteps = 0L
+        internal set
+}
+
 /**
  * The pieces a Boolean cuts [body]'s faces in ([cutTilesOf]), a face round a torus's tube parted along its edges as
  * well as across it, and each other face that shares one of those edges given the same pieces of it.
  */
 internal fun cutTilesIn(body: Body): Body {
+    if (body.faces.none { it.tiled || it.surface is Sphere }) return body
     val tubes = body.faces.filter { !it.isWhole && it.tiled }
     if (tubes.isEmpty()) {
         return body.faces.flatMap(::cutTilesOf).let { pieces ->
-            if (pieces.size ==
-                body.faces.size
-            ) {
-                body
-            } else {
-                Body(pieces)
-            }
+            if (pieces.size == body.faces.size) body else Body(pieces)
         }
     }
+    val tubeSet = tubes.toCollection(LinkedHashSet())
     // Every edge of a face round a tube parted where any such face's plane crosses it, once, for each face that has it.
     val cuts = LinkedHashMap<Edge, List<Double>>()
     tubes.forEach { face ->
@@ -140,30 +144,31 @@ internal fun cutTilesIn(body: Body): Body {
     val pieces = { edge: Edge -> parted[edge] ?: listOf(edge) }
     return Body(
         body.faces.flatMap { face ->
-            if (face in tubes) {
+            if (face in tubeSet) {
                 tubeTilesOf(face, pieces)
             } else {
-                cutTilesOf(face).map { tile ->
-                    if (tile.edges.none(parted::containsKey)) {
-                        tile
-                    } else {
-                        tile.withLoops(
-                            tile.loops.map { loop ->
-                                Loop(
-                                    loop.coedges.flatMap { use ->
-                                        pieces(use.edge).let {
-                                            if (use.forward) it.map { Coedge(it, true) } else it.asReversed().map { Coedge(it, false) }
-                                        }
-                                    },
-                                )
-                            },
-                        )
-                    }
-                }
+                cutTilesOf(face).map { tile -> partedTile(tile, parted, pieces) }
             }
         },
     )
 }
+
+private fun partedTile(tile: Face, parted: Map<Edge, List<Edge>>, pieces: (Edge) -> List<Edge>): Face =
+    if (tile.edges.none(parted::containsKey)) {
+        tile
+    } else {
+        tile.withLoops(
+            tile.loops.map { loop ->
+                Loop(
+                    loop.coedges.flatMap { use ->
+                        pieces(use.edge).let {
+                            if (use.forward) it.map { Coedge(it, true) } else it.asReversed().map { Coedge(it, false) }
+                        }
+                    },
+                )
+            },
+        )
+    }
 
 /** Two cuts of one edge nearer than this share of it apart are one. */
 private const val SAME_CUT = 1e-9
@@ -261,17 +266,35 @@ private fun turnsRound(run: List<Vec3>, axis: Vec3): Double = (run + run.first()
 
 /** [uses], each run on from where another ends, in the closed loops they make. */
 internal fun chained(uses: List<Coedge>): List<Loop> {
-    val from = uses.groupBy { it.startVertex }.mapValues { it.value.toMutableList() }
-    val left = uses.toMutableSet()
+    val from = LinkedHashMap<Vertex, ArrayDeque<Coedge>>()
+    for (use in uses) from.getOrPut(use.startVertex) { ArrayDeque() }.addLast(use)
+    val left = uses.toCollection(LinkedHashSet())
     val loops = ArrayList<Loop>()
     while (left.isNotEmpty()) {
         val first = left.first()
-        val run = generateSequence(first) { use ->
-            from[use.endVertex]?.firstOrNull { it in left && it !== first }?.takeIf { use.endVertex !== first.startVertex }
-        }.onEach { left -= it }.toList()
+        left -= first
+        val run = ArrayList<Coedge>().apply { add(first) }
+        var corner = first.endVertex
+        while (corner !== first.startVertex) {
+            val next = nextLeaving(from, left, corner) ?: break
+            left -= next
+            run += next
+            corner = next.endVertex
+        }
         loops += Loop(run)
     }
     return loops
+}
+
+private fun nextLeaving(from: Map<Vertex, ArrayDeque<Coedge>>, left: Set<Coedge>, corner: Vertex): Coedge? {
+    val queue = from[corner] ?: return null
+    while (queue.isNotEmpty() && queue.first() !in left) {
+        WholeFacesWork.chainSteps++
+        queue.removeFirst()
+    }
+    if (queue.isEmpty()) return null
+    WholeFacesWork.chainSteps++
+    return queue.removeFirst()
 }
 
 /** Points along [use], the way it runs, its ends among them. */

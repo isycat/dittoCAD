@@ -409,7 +409,7 @@ internal class NotchedRim(private val body: Body, asked: Tolerance, private val 
     private class Arc(val old: List<Edge>, val edge: Edge)
 
     private fun end(edge: Edge, beside: Face): Vertex? = listOf(edge.startVertex, edge.endVertex).singleOrNull { v ->
-        body.edgesEnding(v).none { it in beside.edges }
+        beside !in body.facesAt[v].orEmpty()
     }
 
     private fun restored(faces: List<Face>, gone: Set<Edge>, added: List<Edge>, seed: Coedge? = null): Face? {

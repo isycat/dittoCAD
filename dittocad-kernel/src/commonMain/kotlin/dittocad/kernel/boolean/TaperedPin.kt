@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.facesHoldingMeeting
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.spanAlong
 import kotlin.math.abs
@@ -32,7 +33,7 @@ internal fun seatedPin(pin: Body, holder: Body, fit: Tolerance, visit: () -> Uni
     if (!pin.tapersAtBothEnds(shaft, cylinder)) return false
     val middle = shaft.middleAlong(cylinder, fit) ?: return false
     val centred = cylinder.copy(frame = cylinder.frame.copy(origin = middle))
-    val nearby = holder.faceTree.overlapping(pin.bounds, fit.linear).map(holder.faces::get)
+    val nearby = holder.facesHoldingMeeting(pin.bounds, fit.linear).filter { it.extent.overlaps(pin.bounds, fit.linear) }
     val local = nearby.maxOfOrNull { it.strayWithin(pin.bounds, fit) } ?: return false
     val within = minOf(fit.linear, FIT_MARGIN * local) - Tolerance.DEFAULT.linear
     return within > Tolerance.DEFAULT.linear && PinSeat(holder, centred, fit.copy(linear = within)).fits(pin, nearby, visit)

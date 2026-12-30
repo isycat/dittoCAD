@@ -40,8 +40,8 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
     val isFinite: Boolean
         get() = start.isFinite && pieces.all { it.end.isFinite && (it !is PathPiece.ArcTo || (it.centre.isFinite && it.axis.isFinite)) }
 
-    /** The points each piece starts from: the path's start, then each piece's end but the last. */
-    private val starts: List<Vec3> get() = listOf(start) + pieces.dropLast(1).map { it.end }
+    /** Where piece [index] starts: the path's start for the first, the previous piece's end otherwise. */
+    private fun startAt(index: Int): Vec3 = if (index == 0) start else pieces[index - 1].end
 
     /** How far round its axis an arc from [from] turns: a whole turn where it ends where it starts. */
     private fun turnOf(arc: PathPiece.ArcTo, from: Vec3): Double {
@@ -56,12 +56,19 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
     }
 
     /** The path's length along its lines and round its arcs. */
-    val length: Double get() = pieces.zip(starts).sumOf { (piece, from) -> lengthOf(piece, from) }
+    val length: Double
+        get() {
+            var total = 0.0
+            for (i in pieces.indices) total += lengthOf(pieces[i], startAt(i))
+            return total
+        }
 
     fun reversed(): SweepPath = SweepPath(
         pieces.last().end,
-        pieces.zip(starts).asReversed().map { (piece, from) ->
-            when (piece) {
+        List(pieces.size) { k ->
+            val i = pieces.lastIndex - k
+            val from = startAt(i)
+            when (val piece = pieces[i]) {
                 is PathPiece.LineTo -> PathPiece.LineTo(from)
                 is PathPiece.ArcTo -> piece.copy(end = from, axis = -piece.axis)
             }
@@ -70,19 +77,20 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
 
     /** Moves from the start at increasing distances, turning through each bend and corner where requested. */
     fun motions(distances: List<Double>, follows: Boolean): List<Transform> {
-        val from = starts
-        val lengths = pieces.mapIndexed { index, piece -> lengthOf(piece, from[index]) }
-        val ends = lengths.runningFold(0.0, Double::plus)
+        val lengths = DoubleArray(pieces.size) { i -> lengthOf(pieces[i], startAt(i)) }
+        val ends = DoubleArray(pieces.size + 1)
+        for (i in pieces.indices) ends[i + 1] = ends[i] + lengths[i]
         var index = 0
         var rotation = Transform.IDENTITY
         return distances.map { distance ->
             while (index < pieces.lastIndex && distance > ends[index + 1]) {
                 if (follows) {
                     val piece = pieces[index]
-                    val incoming = piece.tangent(from[index], piece.end)
+                    val startOf = startAt(index)
+                    val incoming = piece.tangent(startOf, piece.end)
                     val outgoing = pieces[index + 1].tangent(piece.end, piece.end)
                     val corner = incoming cross outgoing
-                    val bend = piece.turn(lengths[index], from[index]) after rotation
+                    val bend = piece.turn(lengths[index], startOf) after rotation
                     rotation = if (corner.length == 0.0) {
                         bend
                     } else {
@@ -92,7 +100,7 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
                 index++
             }
             val piece = pieces[index]
-            val startOfPiece = from[index]
+            val startOfPiece = startAt(index)
             val along = (distance - ends[index]).coerceIn(0.0, lengths[index])
             val turn = piece.turn(along, startOfPiece)
             val point = when (piece) {
@@ -120,12 +128,24 @@ data class SweepPath(val start: Vec3, val pieces: List<PathPiece>) {
      */
     fun upTo(portion: Double): SweepPath {
         if (portion >= 1.0) return this
-        val lengths = pieces.zip(starts).map { (piece, from) -> lengthOf(piece, from) }
-        val reach = lengths.sum() * portion
-        val before = lengths.runningFold(0.0, Double::plus)
-        val last = lengths.indices.firstOrNull { before[it + 1] >= reach } ?: lengths.lastIndex
-        val part = if (lengths[last] > 0.0) ((reach - before[last]) / lengths[last]).coerceIn(0.0, 1.0) else 1.0
-        val from = starts[last]
+        val lengths = DoubleArray(pieces.size) { i -> lengthOf(pieces[i], startAt(i)) }
+        var total = 0.0
+        for (len in lengths) total += len
+        val reach = total * portion
+        var acc = 0.0
+        var last = pieces.lastIndex
+        var beforeLast = 0.0
+        for (i in pieces.indices) {
+            if (acc + lengths[i] >= reach) {
+                last = i
+                beforeLast = acc
+                break
+            }
+            acc += lengths[i]
+            beforeLast = acc
+        }
+        val part = if (lengths[last] > 0.0) ((reach - beforeLast) / lengths[last]).coerceIn(0.0, 1.0) else 1.0
+        val from = startAt(last)
         val cut = when (val piece = pieces[last]) {
             is PathPiece.LineTo -> PathPiece.LineTo(from + (piece.end - from) * part)
             is PathPiece.ArcTo -> {
@@ -318,8 +338,12 @@ internal class CourseReader(private val frame: Frame, private val path: SweepPat
         if (abs((path.start - frame.origin) dot frame.z) > tolerance.linear) {
             fail(FailureKind.INVALID_INPUT, "a sweep's path starts on the plane its profile is drawn on", listOf(path.start))
         }
-        val starts = listOf(path.start) + path.pieces.map(PathPiece::end)
-        val legs = path.pieces.foldIndexed(emptyList<Leg>()) { index, legs, piece -> legs + legsOf(piece, starts[index], legs) }
+        val legs = ArrayList<Leg>(path.pieces.size)
+        var from = path.start
+        for (piece in path.pieces) {
+            addLegsOf(piece, from, legs)
+            from = piece.end
+        }
         val closed = path.pieces.last().end.distanceTo(path.start) <= tolerance.linear
         val round = legs.last().motion(1.0)
         if (!closed) return Course(legs, closed, ahead, mitres, round)
@@ -347,37 +371,40 @@ internal class CourseReader(private val frame: Frame, private val path: SweepPat
     /** Whether a piece of [length] leaving along [given] stays within tolerance of one leaving along [travel]. */
     private fun smooth(given: Vec3, travel: Vec3, length: Double) = (given - travel).length * length <= tolerance.linear
 
-    private fun legsOf(piece: PathPiece, from: Vec3, before: List<Leg>): List<Leg> {
+    private fun addLegsOf(piece: PathPiece, from: Vec3, legs: MutableList<Leg>) {
         val given = headingOf(piece, from)
-        val arrived = before.lastOrNull()?.motion(1.0) ?: Transform.IDENTITY
-        return when (piece) {
+        val arrived = legs.lastOrNull()?.motion(1.0) ?: Transform.IDENTITY
+        when (piece) {
             is PathPiece.LineTo -> {
                 val length = from.distanceTo(piece.end)
                 val smooth = smooth(given, heading(arrived), length)
-                if (!smooth && before.lastOrNull() !is Straight) refuse(before.isEmpty(), from)
-                val carried = if (smooth) arrived else cornered(given, arrived, before.size)
+                if (!smooth && legs.lastOrNull() !is Straight) refuse(legs.isEmpty(), from)
+                val carried = if (smooth) arrived else cornered(given, arrived, legs.size)
                 val travel = heading(carried)
-                listOf(Straight(carried, travel * ((piece.end - from) dot travel)))
+                legs.add(Straight(carried, travel * ((piece.end - from) dot travel)))
             }
 
             is PathPiece.ArcTo -> {
                 val (out, reach) = (from - piece.centre) to (piece.end - piece.centre)
                 val unit = piece.axis.normalized()
-                val offCircle = listOf(out dot unit, reach dot unit, out.length - reach.length).any { abs(it) > tolerance.linear }
+                val offCircle = abs(out dot unit) > tolerance.linear ||
+                    abs(reach dot unit) > tolerance.linear ||
+                    abs(out.length - reach.length) > tolerance.linear
                 if (offCircle) fail(FailureKind.INVALID_INPUT, "an arc of a sweep's path is off its circle", listOf(from, piece.end))
                 val turn = wrapped(atan2((out cross reach) dot unit, out dot reach), 0.0, TWO_PI)
                 val whole = turn * out.length <= tolerance.linear
                 val travel = heading(arrived)
-                if (!smooth(given, travel, out.length * (if (whole) TWO_PI else turn))) refuse(before.isEmpty(), from)
+                if (!smooth(given, travel, out.length * (if (whole) TWO_PI else turn))) refuse(legs.isEmpty(), from)
                 // The leg's own axis and centre, square to the heading the profile arrives with.
                 val axis = (unit - travel * (unit dot travel)).normalized()
                 val radial = travel cross axis
                 val centre = arrived.point(path.start) - radial * out.length
                 if (whole) {
                     val half = Bend(arrived, centre, axis, radial, PI, ahead)
-                    listOf(half, Bend(half.motion(1.0), centre, axis, -radial, PI, ahead))
+                    legs.add(half)
+                    legs.add(Bend(half.motion(1.0), centre, axis, -radial, PI, ahead))
                 } else {
-                    listOf(Bend(arrived, centre, axis, radial, turn, ahead))
+                    legs.add(Bend(arrived, centre, axis, radial, turn, ahead))
                 }
             }
         }

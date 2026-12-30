@@ -42,15 +42,27 @@ sealed interface ProfileLoop {
         override val isCounterclockwise: Boolean get() = signedArea() > 0.0
 
         override val isFinite: Boolean
-            get() = (listOf(start) + segments.flatMap(Segment::places)).all(Vec2::isFinite)
+            get() {
+                if (!start.isFinite) return false
+                for (segment in segments) {
+                    if (!segment.isFinite()) return false
+                }
+                return true
+            }
 
         /** The enclosed area, positive counterclockwise, arcs included exactly. */
-        fun signedArea(): Double = pieces.sumOf { (from, segment) ->
-            when (segment) {
-                is Segment.LineTo -> (from cross segment.end) / 2
-                is Segment.ArcTo -> (from cross segment.end) / 2 + arcBulge(from, segment)
-                is Segment.CurveTo -> sweptArea(segment.curve)
+        fun signedArea(): Double {
+            var from = start
+            var area = 0.0
+            for (segment in segments) {
+                area += when (segment) {
+                    is Segment.LineTo -> (from cross segment.end) / 2
+                    is Segment.ArcTo -> (from cross segment.end) / 2 + arcBulge(from, segment)
+                    is Segment.CurveTo -> sweptArea(segment.curve)
+                }
+                from = segment.end
             }
+            return area
         }
 
         /** Each piece with the point it starts from. */
@@ -58,8 +70,10 @@ sealed interface ProfileLoop {
 
         override fun reversed(): Path = Path(
             segments.last().end,
-            pieces.asReversed().map { (from, segment) ->
-                when (segment) {
+            List(segments.size) { k ->
+                val i = segments.lastIndex - k
+                val from = if (i == 0) start else segments[i - 1].end
+                when (val segment = segments[i]) {
                     is Segment.LineTo -> Segment.LineTo(from)
                     is Segment.ArcTo -> Segment.ArcTo(from, segment.centre, !segment.counterclockwise)
                     is Segment.CurveTo -> Segment.CurveTo(from, segment.curve.reversed())
@@ -175,12 +189,31 @@ data class Profile(val outer: ProfileLoop, val holes: List<ProfileLoop> = emptyL
 }
 
 /** Whether every piece of the path has length, so it can bound a face. */
-internal fun ProfileLoop.Path.hasDegeneratePiece(resolution: Double): Boolean = pieces.any { (from, segment) ->
-    when (segment) {
-        is Segment.LineTo -> from.distanceTo(segment.end) <= resolution
-        is Segment.ArcTo -> abs(from.distanceTo(segment.centre) - segment.end.distanceTo(segment.centre)) > resolution
-        is Segment.CurveTo -> segment.curve.points.zipWithNext().sumOf { (a, b) -> a.distanceTo(b) } <= resolution
+internal fun ProfileLoop.Path.hasDegeneratePiece(resolution: Double): Boolean {
+    var from = start
+    for (segment in segments) {
+        val degenerate = when (segment) {
+            is Segment.LineTo -> from.distanceTo(segment.end) <= resolution
+            is Segment.ArcTo -> abs(from.distanceTo(segment.centre) - segment.end.distanceTo(segment.centre)) > resolution
+            is Segment.CurveTo -> controlPolygonLength(segment.curve) <= resolution
+        }
+        if (degenerate) return true
+        from = segment.end
     }
+    return false
+}
+
+private fun Segment.isFinite(): Boolean = when (this) {
+    is Segment.LineTo -> end.isFinite
+    is Segment.ArcTo -> end.isFinite && centre.isFinite
+    is Segment.CurveTo -> end.isFinite && curve.points.all { it.x.isFinite() && it.y.isFinite() }
+}
+
+private fun controlPolygonLength(curve: BSplineCurve): Double {
+    val pts = curve.points
+    var sum = 0.0
+    for (i in 0 until pts.lastIndex) sum += pts[i].distanceTo(pts[i + 1])
+    return sum
 }
 
 /** The points that place [this] piece: its end, and an arc's centre or a curve's control points. */
@@ -191,22 +224,37 @@ internal fun Segment.places(): List<Vec2> = when (this) {
 }
 
 /** [this] curve run the other way: the same points, its parameters turned end for end. */
-fun BSplineCurve.reversed(): BSplineCurve = BSplineCurve(
-    degree,
-    knots.reversed().map { knots.first() + knots.last() - it },
-    points.reversed(),
-    weights?.reversed(),
-)
+fun BSplineCurve.reversed(): BSplineCurve {
+    val span = knots.first() + knots.last()
+    return BSplineCurve(
+        degree,
+        List(knots.size) { span - knots[knots.lastIndex - it] },
+        points.reversed(),
+        weights?.reversed(),
+    )
+}
 
 /**
  * The area [curve] sweeps from the origin, signed counterclockwise positive: half the integral of x y' - y x' along it,
  * exact for its polynomial pieces by Gauss-Legendre rules of enough points.
  */
-private fun sweptArea(curve: BSplineCurve): Double = curve.knots.distinct().zipWithNext().sumOf { (a, b) ->
-    GAUSS.sumOf { (node, weight) ->
-        val t = (a + b) / 2 + (b - a) / 2 * node
-        val p = curve.point(t)
-        val d = curve.derivative(t)
-        weight * (p.x * d.y - p.y * d.x) / 2 * (b - a) / 2
+private fun sweptArea(curve: BSplineCurve): Double {
+    val knots = curve.knots
+    var total = 0.0
+    for (i in 0 until knots.lastIndex) {
+        val a = knots[i]
+        val b = knots[i + 1]
+        if (b <= a) continue
+        val mid = (a + b) / 2
+        val half = (b - a) / 2
+        var span = 0.0
+        for ((node, weight) in GAUSS) {
+            val t = mid + half * node
+            val p = curve.point(t)
+            val d = curve.derivative(t)
+            span += weight * (p.x * d.y - p.y * d.x) / 2 * half
+        }
+        total += span
     }
+    return total
 }

@@ -2,6 +2,9 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.anyOverlapping
+import dittocad.kernel.math.anyWhere
 
 /**
  * Things of a body (faces or edges) in box trees, each tree made once and never changed: a body made from another by
@@ -17,7 +20,23 @@ internal class BoxLevels<T : Any> private constructor(private val levels: List<L
     val whole: Boolean get() = anew
 
     fun anyMeeting(box: Aabb, margin: Double, present: (T) -> Boolean): Boolean = levels.any { level ->
-        level.tree.root?.anyWhere({ it.overlaps(box, margin) }) { index -> present(level.things[index]) } == true
+        level.tree.anyOverlapping(box, margin) { index -> present(level.things[index]) }
+    }
+
+    fun anyWhere(near: (Aabb) -> Boolean, present: (T) -> Boolean): Boolean = levels.any { level ->
+        level.tree.anyWhere(near) { index -> present(level.things[index]) }
+    }
+
+    fun <U : Any> overlapping(other: BoxLevels<U>, margin: Double, into: Transform?, room: BoxTree.Room, found: (T, U) -> Boolean) {
+        for (mine in levels) {
+            for (theirs in other.levels) {
+                var stop = false
+                mine.tree.overlapping(theirs.tree, margin, into, room) { a, b ->
+                    found(mine.things[a], theirs.things[b]).also { if (it) stop = true }
+                }
+                if (stop) return
+            }
+        }
     }
 
     /** The things meeting [box] within [margin] that [present] says are in the body, each once, in no order. */
@@ -80,8 +99,10 @@ internal class BoxLevels<T : Any> private constructor(private val levels: List<L
     }
 
     companion object {
-        fun <T : Any> of(things: List<T>, boxOf: (T) -> Aabb): BoxLevels<T> =
-            BoxLevels(if (things.isEmpty()) emptyList() else listOf(level(things, boxOf)), anew = true)
+        fun <T : Any> of(things: List<T>, boxOf: (T) -> Aabb): BoxLevels<T> {
+            val items = if (things is RunFaces) ArrayList(things) else things
+            return BoxLevels(if (items.isEmpty()) emptyList() else listOf(level(items, boxOf)), anew = true)
+        }
 
         private fun <T : Any> level(things: List<T>, boxOf: (T) -> Aabb): Level<T> = Level(things, BoxTree(things.map(boxOf)))
     }
@@ -96,6 +117,9 @@ internal fun Body.holds(edge: Edge): Boolean = facesOf[edge] != null
 // A carried tree can still hold faces removed by a cut.
 internal fun Body.anyFaceMeeting(box: Aabb, margin: Double, accept: (Face) -> Boolean = { true }): Boolean =
     faceLevelsHeld.value.anyMeeting(box, margin) { holds(it) && accept(it) }
+
+internal fun Body.anyFaceWhere(near: (Aabb) -> Boolean, accept: (Face) -> Boolean = { true }): Boolean =
+    faceLevelsHeld.value.anyWhere(near) { holds(it) && accept(it) }
 
 /** The faces whose [box] meets [box] within [margin], in the body's order: found in the trees, never by walking the faces. */
 internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =

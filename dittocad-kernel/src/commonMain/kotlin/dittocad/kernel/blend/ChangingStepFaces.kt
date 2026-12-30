@@ -33,7 +33,7 @@ internal class ChangingStepFaces(
      */
     private class End(val stop: Stop, val heel: Vertex, val beyond: Along, val floor: Along?, val swaps: Map<Edge, List<Along>>)
 
-    fun of(rim: Edge, root: Edge, stretches: List<Stretch>): List<Face> = Build(rim, root, stretches).faces()
+    fun of(rim: Edge, root: Edge, stretches: List<Stretch>) = Build(rim, root, stretches).changes()
 
     private fun useOf(face: Face, edge: Edge): Coedge = body.usesOf.getValue(edge).single { it.first === face }.second
 
@@ -82,18 +82,12 @@ internal class ChangingStepFaces(
         private fun uses(use: Coedge): List<Coedge> =
             swaps[use.edge]?.let { made -> inSense(made, use.forward).map { use(it, true) } } ?: listOf(use)
 
-        fun faces(): List<Face> {
-            val kept = body.faces.filter { it !== sides.between }.map { face ->
-                if (face.edges.none {
-                        it in swaps
-                    }
-                ) {
-                    face
-                } else {
-                    Face(face.surface, face.forward, face.loops.map { Loop(it.coedges.flatMap(::uses)) }, face.name, face.origins)
+        fun changes(): Pair<Map<Face, List<Face>>, List<Face>> {
+            val replaced = mapOf(sides.between to emptyList<Face>()) +
+                swaps.keys.flatMapTo(LinkedHashSet(), body::facesOn).filter { it !== sides.between }.associateWith { face ->
+                    listOf(Face(face.surface, face.forward, face.loops.map { Loop(it.coedges.flatMap(::uses)) }, face.name, face.origins))
                 }
-            }
-            return kept + left() + rounds() + filled()
+            return replaced to (left() + rounds() + filled())
         }
 
         private fun rounds(): List<Face> {

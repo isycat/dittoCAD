@@ -1,5 +1,7 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.geometry.Surface
+
 /**
  * Where a face stands in its body's order: faces compare as their places in the list do. A face made in place of
  * another takes that one's place and its own number after it; a face added after the rest takes a place past every
@@ -56,6 +58,34 @@ internal class Ranked(val ranks: Trie<Face, Rank>, val runs: Runs?, val last: In
             (faces as? RunFaces)?.tree = runs
             return Ranked(ranks, runs, faces.size - 1)
         }
+    }
+}
+
+// Equal planes can have many pieces. A changed piece remakes only its run, as in the body's own list.
+internal class Supports private constructor(private val on: Trie<Surface, Runs>) {
+    operator fun get(surface: Surface): List<Face> = on[surface]?.let(::RunFaces).orEmpty()
+
+    fun carried(was: Ranked, gone: Set<Face>, now: Ranked, added: List<Face>): Supports {
+        val kept = gone.fold(on) { left, face ->
+            val support = face.surface
+            val runs = Runs.changed(left[support], was.rankOf(face), was::rankOf) { it.filterNot { old -> old === face } }
+            if (runs == null) left.remove(support) else left.put(support, runs)
+        }
+        return Supports(
+            added.fold(kept) { made, face ->
+                val support = face.surface
+                val runs = Runs.changed(made[support], now.rankOf(face), now::rankOf) { (it + face).sortedBy(now::rankOf) }
+                made.put(support, checkNotNull(runs))
+            },
+        )
+    }
+
+    companion object {
+        fun of(faces: List<Face>, ranked: Ranked): Supports = Supports(
+            faces.groupBy(Face::surface).entries.fold(Trie.empty<Surface, Runs>()) { into, (surface, group) ->
+                into.put(surface, checkNotNull(Runs.of(group, ranked::rankOf)))
+            },
+        )
     }
 }
 
@@ -172,7 +202,7 @@ internal fun carriedWith(
     from.answeringHeld.value
     val ranked = from.ranksHeld.value.carried(replaced, appended)
     val faces = RunFaces(ranked.runs)
-    val body = Body(faces)
+    val body = Body(faces, motion = null, known = null)
     val added = replaced.values.flatten() + appended
     // A body passed through on the way to the one made, as a blend's faces before those meeting across a face are made
     // one, is told as no step: the body made is told as made from what that one was made from.
@@ -193,11 +223,17 @@ internal fun carriedWith(
     } else {
         RimKeys(rims).carry(from, body)
     }
+    if (from.supportsHeld.isInitialized() && added.all(Face::surfaceKnown)) {
+        body.supportsHeld.seed(from.supportsHeld.value.carried(from.ranksHeld.value, replaced.keys, ranked, added))
+    }
     change.carry(from.calledHeld, body.calledHeld, Lookup.CALLED)
     change.carry(from.answeringHeld, body.answeringHeld, Lookup.ANSWERING)
     val shells = rims?.let { shelled.withRims(from, it) } ?: shelled.carried(from, body, replaced.keys, added, madeBefore)
     shells?.let(body.shelledHeld::seed)
     body.faceLevelsHeld.seed(faceLevels.carried(added, { it.box }) { body.holds(it) })
+    if (from.holdLevelsHeld.isInitialized()) {
+        body.holdLevelsHeld.seed(from.holdLevelsHeld.value.carried(added, { it.holding }) { body.holds(it) })
+    }
     body.edgeLevelsHeld.seed(edgeLevels.carried(edgesAdded, { it.box }) { body.holds(it) })
     return body to descent
 }
@@ -240,15 +276,8 @@ internal fun Body.withFaces(changed: Map<Face, List<Face>>): Body = when {
     else -> Body(faces.flatMap { changed[it] ?: listOf(it) }, motion)
 }
 
-/**
- * [Body.edgesEnding], in no order told: of a body made by changing a few faces of another, asked of the faces at [vertex],
- * which it knows, so the edges of the rest are not walked for it.
- */
-internal fun Body.edgesAround(vertex: Vertex): List<Edge> = if (faces is RunFaces) {
-    facesAt[vertex].orEmpty().flatMap { it.edges }.distinct().filter { it.startVertex === vertex || it.endVertex === vertex }
-} else {
-    edgesEnding(vertex)
-}
+/** [Body.edgesEnding], asked of the carried faces at [vertex] so the edges of the rest are not walked. */
+internal fun Body.edgesAround(vertex: Vertex): List<Edge> = edgesEnding(vertex)
 
 /** The faces [gone] from a body and those [added] to it, the new body's [faces], and where each stands ([rankOf]). */
 private class Change(val gone: Set<Face>, val added: List<Face>, val faces: List<Face>, val rankOf: (Face) -> Rank) {

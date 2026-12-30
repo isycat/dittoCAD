@@ -38,3 +38,4 @@ picker-git-remote-placeholder = Optional — https://github.com/user/repo or .gi
 picker-git-remote-invalid = Enter a git URL (.git or https link), or leave blank for a local repo
 picker-git-remote-origin = Remote origin: { $url }
 picker-git-setup-failed = Project saved, but git setup failed: { $why }
+picker-git-already-in-repo = This directory is already in a Git repository

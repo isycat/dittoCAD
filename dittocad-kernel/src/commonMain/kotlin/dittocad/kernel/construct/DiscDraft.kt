@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.anyFaceHoldingMeeting
 import dittocad.kernel.topology.carriedBody
 
 internal val discRims = WorkCounted()
@@ -42,7 +43,7 @@ internal fun Body.draftedBetweenDiscs(wall: Face, angle: Double, neutral: Frame,
         high.cap to listOf(disc(high.cap, top, forward)),
         wall to listOf(side),
     )
-    if (faceTree.overlapping(side.bounds, tolerance.linear).any { faces[it] !in changed }) return null
+    if (anyFaceHoldingMeeting(side.bounds, tolerance.linear) { it !in changed }) return null
     return carriedBody(this, changed, emptyList()).takeIf { BodyCheck.soundSince(it, listOf(this), tolerance) }
 }
 

@@ -92,9 +92,11 @@ internal class LevelCurves(
 
     /** The point of the curve Newton's steps across it come to from [start], a point of the first surface; null where none settles. */
     private fun settled(start: Vec3): Vec3? {
-        val point = (0 until SETTLE_STEPS).fold(start) { p, _ ->
-            val level = Level(p)
-            (p - level.across * level.slope).takeIf { it.isFinite }?.let { a.point(a.parameters(it)) } ?: p
+        var point = start
+        repeat(SETTLE_STEPS) {
+            val level = Level(point)
+            val next = point - level.across * level.slope
+            if (next.isFinite) point = a.point(a.parameters(next))
         }
         val level = Level(point)
         return point.takeIf { abs(b.signedDistance(it)) <= gap && abs(level.slope) <= gap }
@@ -114,35 +116,49 @@ internal class LevelCurves(
     private fun walk(start: Vec3, way: Vec3): Walk {
         val points = arrayListOf(start)
         val tangents = arrayListOf(way)
+        var currentLevel = Level(start)
         var end: Walk? = null
         var steps = 0
         while (end == null && steps < MAX_STEPS) {
             stillWanted()
-            end = stride(start, points, tangents)
+            val (nextLevel, done) = advanceWalk(points, tangents, start, currentLevel)
+            currentLevel = nextLevel
+            end = done
             steps++
         }
         return end ?: Walk(points, tangents, false)
     }
 
-    /** One step of a walk from [start] on along its [points] and [tangents], added to them; the walk, where it ends there. */
-    private fun stride(start: Vec3, points: ArrayList<Vec3>, tangents: ArrayList<Vec3>): Walk? {
+    private fun advanceWalk(points: MutableList<Vec3>, tangents: MutableList<Vec3>, start: Vec3, currentLevel: Level): Pair<Level, Walk?> {
         val here = points.last()
         val heading = tangents.last()
-        val length = minOf(Level(here).reach * STEP_SHARE, size * LONGEST_STEP)
-        val end = closings.firstOrNull { (it - here).let { off -> off.length <= length && (off dot heading) > 0.0 } }
+        val length = minOf(currentLevel.reach * STEP_SHARE, size * LONGEST_STEP)
+        val closing = closingAhead(here, heading, length)
         val back = points.size >= MIN_LOOP_STEPS && start.distanceTo(here) <= length && ((start - here) dot heading) > 0.0
-        val next = if (end == null && !back) stepped(here, heading, length) else null
-        next?.let {
-            points += it
-            tangents += Level(it).way.let { way -> if ((way dot heading) < 0.0) -way else way }
-        }
         return when {
-            end != null -> Walk(points + end, tangents + (end - here).normalized(), false)
-            back -> Walk(points, tangents, true)
-            next == null || !bounds.contains(next) -> Walk(points, tangents, false)
-            else -> null
+            closing != null -> currentLevel to Walk(points + closing, tangents + (closing - here).normalized(), false)
+            back -> currentLevel to Walk(points, tangents, true)
+            else -> stepForward(points, tangents, currentLevel, stepped(here, heading, length), heading)
         }
     }
+
+    private fun stepForward(
+        points: MutableList<Vec3>,
+        tangents: MutableList<Vec3>,
+        currentLevel: Level,
+        next: Vec3?,
+        heading: Vec3,
+    ): Pair<Level, Walk?> {
+        if (next == null) return currentLevel to Walk(points, tangents, false)
+        points += next
+        val nextLevel = Level(next)
+        val nextWay = nextLevel.way
+        tangents += if ((nextWay dot heading) < 0.0) -nextWay else nextWay
+        return nextLevel to if (bounds.contains(next)) null else Walk(points, tangents, false)
+    }
+
+    private fun closingAhead(here: Vec3, heading: Vec3, length: Double): Vec3? =
+        closings.firstOrNull { (it - here).let { off -> off.length <= length && (off dot heading) > 0.0 } }
 
     /**
      * The point of the curve a step of [length] ahead of [here] along [heading], halved until it settles near where it
@@ -185,8 +201,10 @@ internal class LevelCurves(
         private val mean = (h11 + h22) / 2
         private val spread = sqrt(((h11 - h22) / 2) * ((h11 - h22) / 2) + h12 * h12)
         private val angle = atan2(2 * h12, h11 - h22) / 2
-        private val high = first * cos(angle) + second * sin(angle)
-        private val low = second * cos(angle) - first * sin(angle)
+        private val cosAngle = cos(angle)
+        private val sinAngle = sin(angle)
+        private val high = first * cosAngle + second * sinAngle
+        private val low = second * cosAngle - first * sinAngle
         private val steep = abs(mean + spread) >= abs(mean - spread)
 
         val across: Vec3 = if (steep) high else low
@@ -197,7 +215,7 @@ internal class LevelCurves(
         val osculating: Boolean = abs(flat) <= OSCULATING * abs(bend)
 
         /** How sharply the more sharply bent surface bends at the point. */
-        private val sharpest = listOf(a, b).maxOf { it.curvatureBound(point, 0.0) }
+        private val sharpest = maxOf(a.curvatureBound(point, 0.0), b.curvatureBound(point, 0.0))
 
         /** Whether the distance bends no measurable amount either way: the surfaces lie on each other there, as one surface does. */
         val lying: Boolean = abs(bend) <= OSCULATING * maxOf(sharpest, 1.0 / size)

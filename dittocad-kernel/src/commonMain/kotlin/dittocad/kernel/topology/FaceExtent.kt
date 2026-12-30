@@ -125,8 +125,8 @@ private fun Face.axisBoundsAlong(axis: Vec3): Pair<Double, Double> {
     var high = Double.NEGATIVE_INFINITY
     for (edge in edges) {
         val b = edge.bounds
-        low = min(low, b.min dot axis)
-        high = max(high, b.max dot axis)
+        low = min(low, minAlong(b, axis))
+        high = max(high, maxAlong(b, axis))
     }
     return low to high
 }
@@ -227,9 +227,13 @@ private val ClosedFloatingPointRange<Double>.middle get() = (start + endInclusiv
  * box an edge's kept bounds hold its highest and lowest points, measured once for every face it bounds, and no edge is
  * searched; off them an edge whose box stays within [known] has no extreme past it, and its curve is not searched.
  */
-private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: List<Edge>, private val reach: Double) {
-    private var low = heights.min()
-    private var high = heights.max()
+private class SpanSearch(
+    private val axis: Vec3,
+    private var low: Double,
+    private var high: Double,
+    edges: List<Edge>,
+    private val reach: Double,
+) {
     private val pending by lazy(LazyThreadSafetyMode.NONE) {
         edges.mapNotNullTo(ArrayList()) { edge ->
             if (edge.curve is Line) return@mapNotNullTo null
@@ -244,27 +248,66 @@ private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: L
 
     val most: ClosedFloatingPointRange<Double>
         get() {
-            val bottom = minOf(low, pending.minOfOrNull { it.second.start } ?: low)
-            val top = maxOf(high, pending.maxOfOrNull { it.second.endInclusive } ?: high)
+            var bottom = low
+            var top = high
+            for (i in pending.indices) {
+                val span = pending[i].second
+                if (span.start < bottom) bottom = span.start
+                if (span.endInclusive > top) top = span.endInclusive
+            }
             return (bottom - reach)..(top + reach)
         }
 
     /** Searches the edge whose box reaches furthest above [known]; false where none does. */
-    fun searchUp(): Boolean = search(pending.filter { it.second.endInclusive > high }.maxByOrNull { it.second.endInclusive })
+    fun searchUp(): Boolean {
+        var best = -1
+        var bestTop = high
+        for (i in pending.indices) {
+            val top = pending[i].second.endInclusive
+            if (top > bestTop) {
+                bestTop = top
+                best = i
+            }
+        }
+        return searchAt(best)
+    }
 
     /** Searches the edge whose box reaches furthest below [known]; false where none does. */
-    fun searchDown(): Boolean = search(pending.filter { it.second.start < low }.minByOrNull { it.second.start })
+    fun searchDown(): Boolean {
+        var best = -1
+        var bestBottom = low
+        for (i in pending.indices) {
+            val bottom = pending[i].second.start
+            if (bottom < bestBottom) {
+                bestBottom = bottom
+                best = i
+            }
+        }
+        return searchAt(best)
+    }
 
     /** Searches the edge whose box is longest along the axis, as it most likely holds the furthest; false where none is left. */
-    fun searchFurthest(): Boolean = search(pending.maxByOrNull { it.second.length })
+    fun searchFurthest(): Boolean {
+        if (pending.isEmpty()) return false
+        var best = 0
+        var bestLen = pending[0].second.length
+        for (i in 1 until pending.size) {
+            val len = pending[i].second.length
+            if (len > bestLen) {
+                bestLen = len
+                best = i
+            }
+        }
+        return searchAt(best)
+    }
 
-    private fun search(next: Pair<Edge, ClosedFloatingPointRange<Double>>?): Boolean {
-        val edge = next?.first ?: return false
-        pending.remove(next)
-        edge.outermostAlong(axis).forEach { t ->
+    private fun searchAt(index: Int): Boolean {
+        if (index < 0) return false
+        val edge = pending.removeAt(index).first
+        for (t in edge.outermostAlong(axis)) {
             val height = edge.curve.point(t) dot axis
-            low = minOf(low, height)
-            high = maxOf(high, height)
+            if (height < low) low = height
+            if (height > high) high = height
         }
         prune(pending)
         return true
@@ -276,15 +319,31 @@ private class SpanSearch(private val axis: Vec3, heights: List<Double>, edges: L
 
     companion object {
         fun of(face: Face, axis: Vec3, crests: List<Vec3>): SpanSearch? {
-            val turns = crests.filter { face.locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.map { it dot axis }
-            val edges = face.edges
-            return if (axis in AXES) {
-                val heights = edges.flatMap { edge -> edge.bounds.let { listOf(it.min dot axis, it.max dot axis) } } + turns
-                heights.takeIf { it.isNotEmpty() }?.let { SpanSearch(axis, it, emptyList(), face.reach) }
-            } else {
-                val ends = edges.flatMap { listOf(it.startVertex.position dot axis, it.endVertex.position dot axis) } + turns
-                ends.takeIf { it.isNotEmpty() }?.let { SpanSearch(axis, it, edges, face.reach) }
+            var low = Double.POSITIVE_INFINITY
+            var high = Double.NEGATIVE_INFINITY
+            for (crest in crests) {
+                if (face.locate(crest, Tolerance.DEFAULT) != Containment.OUTSIDE) {
+                    val h = crest dot axis
+                    if (h < low) low = h
+                    if (h > high) high = h
+                }
             }
+            val edges = face.edges
+            if (axis in AXES) {
+                for (edge in edges) {
+                    val b = edge.bounds
+                    low = min(low, minAlong(b, axis))
+                    high = max(high, maxAlong(b, axis))
+                }
+                return if (low <= high) SpanSearch(axis, low, high, emptyList(), face.reach) else null
+            }
+            for (edge in edges) {
+                val a = edge.startVertex.position dot axis
+                val b = edge.endVertex.position dot axis
+                low = min(low, min(a, b))
+                high = max(high, max(a, b))
+            }
+            return if (low <= high) SpanSearch(axis, low, high, edges, face.reach) else null
         }
     }
 }

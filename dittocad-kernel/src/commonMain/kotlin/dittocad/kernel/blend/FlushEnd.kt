@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -62,7 +63,7 @@ internal class FlushEnd(private val body: Body, private val ask: ChamferAsk) {
         return when {
             stops.first().runsOn -> ChamferCurveSweep(first.ctx).runOutPast(made, way.first(), first.to)
             stops.last().runsOn -> ChamferCurveSweep(last.ctx).runOutPast(made, way.last(), last.from)
-            else -> made.takeIf { it.faces.none(ask::isWall) }
+            else -> made.takeIf { it.facesSince(body).none(ask::isWall) }
         }
     }
 

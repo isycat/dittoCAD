@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Where [a] and [b] meet within [region], as [intersect] finds it, where the one curve wanted runs through every point
@@ -106,7 +107,17 @@ internal fun branchFromSteepEnd(a: Surface, b: Surface, tolerance: Tolerance, re
 internal fun Meeting.offCurve(p: Vec3): Double? = outcomeOf { nearest(p) }.orNull()?.distanceTo(p)
 
 /** The sine of the angle the unit normals of the meeting's surfaces make at [p]. */
-internal fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
+internal fun Meeting.unitSine(p: Vec3): Double {
+    val ga = first.gradient(p)
+    val gb = second.gradient(p)
+    val la = ga.length
+    val lb = gb.length
+    require(la > 0.0 && lb > 0.0) { "a zero vector has no direction" }
+    val cx = ga.y * gb.z - ga.z * gb.y
+    val cy = ga.z * gb.x - ga.x * gb.z
+    val cz = ga.x * gb.y - ga.y * gb.x
+    return sqrt(cx * cx + cy * cy + cz * cz) / (la * lb)
+}
 
 /**
  * The stretch of the branch where [a] and [b] meet that runs from the first of [ends] to the second the way that heads
@@ -143,7 +154,9 @@ private fun towardShallowEnd(meeting: Meeting, from: Vec3, to: Vec3, tolerance: 
     // The end settled onto both surfaces: the walk must come through that point of the branch, or end at it where the
     // surfaces touch there rather than cross, as a cap where the face it ends on runs on from the blend's face. Where
     // they touch no step settles a point onto both, and an end already on both stands.
-    val on = { p: Vec3 -> listOf(meeting.first, meeting.second).all { abs(it.signedDistance(p)) <= tolerance.linear } }
+    val on = { p: Vec3 ->
+        abs(meeting.first.signedDistance(p)) <= tolerance.linear && abs(meeting.second.signedDistance(p)) <= tolerance.linear
+    }
     val settled = meeting.nearest(to) ?: to.takeIf(on) ?: return null
     // A walk that turns back from [to] before it passes it, as round a loop short of a point the surfaces do not quite
     // reach together, does not run there.

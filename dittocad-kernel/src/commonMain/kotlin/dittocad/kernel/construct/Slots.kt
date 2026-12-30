@@ -14,7 +14,6 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.facesCalledAny
-import dittocad.kernel.topology.over
 import kotlin.math.abs
 
 /** The slots, full rounds and tubes a face moved or resized is part of, told by how their faces run on into each other. */
@@ -25,7 +24,7 @@ internal object Slots {
      * them (a NIST part's slot, report 405). It moves with them, the slot wider or narrower all round ([slotOf]).
      */
     fun slotRound(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
-        body.faceCalled(face)?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
+        body.faceCalled(face)?.let { slotWalls(body, it, tolerance) } != null
 
     /**
      * The two flat walls of [round], where it is the round bottom or end of a slot, or a full round over a rib: a
@@ -34,21 +33,21 @@ internal object Slots {
      * half a cone, widens; a rib's drafted sides under a cylinder lean in, as a full round's ([Wedges.fullBetween]).
      * Null where [round] is no such face.
      */
-    private fun slotWalls(round: Face, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): List<Face>? {
+    private fun slotWalls(body: Body, round: Face, tolerance: Tolerance): List<Face>? {
         val axis = when (val surface = round.surface) {
             is Cylinder -> surface.frame.z
             is Cone -> surface.frame.z
             else -> return null
         }
         val walls = round.edges.flatMap { edge ->
-            facesOf.getValue(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
+            body.facesOn(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
         }.distinct()
         // Each wall's outward normal square to the axis, where it touches the round: the way across the axis it lies.
         val across = walls.fold(listOf<Face>()) { sides, wall ->
             // Pieces of one wall, as a boss across it leaves them, are one side.
             if (sides.any { coincident(it, wall, tolerance) }) sides else sides + wall
         }.map { wall ->
-            val at = round.edges.first { it in wall.edges }.midpoint
+            val at = round.edges.first { wall in body.facesOn(it) }.midpoint
             wall.normalAt(at).let { it - axis * (it dot axis) }.normalized()
         }
         // Parallel, or leaning in as a drafted rib's sides do under a round end that is a cylinder: a full round still.
@@ -65,13 +64,12 @@ internal object Slots {
      * rolled again by the move.
      */
     fun slotOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
-        val facesOf = facesOfEdges(body)
         val joined = { piece: Face ->
-            val walls = slotWalls(piece, facesOf, tolerance)
-            walls?.plus(ballsOf(piece, facesOf, tolerance)) ?: piece.edges.flatMap { edge ->
-                facesOf.getValue(edge).filter { other ->
+            val walls = slotWalls(body, piece, tolerance)
+            walls?.plus(ballsOf(body, piece, tolerance)) ?: piece.edges.flatMap { edge ->
+                body.facesOn(edge).filter { other ->
                     other !== piece && smoothAlong(edge, piece, other, tolerance) &&
-                        (coincident(piece, other, tolerance) || slotWalls(other, facesOf, tolerance)?.contains(piece) == true)
+                        (coincident(piece, other, tolerance) || slotWalls(body, other, tolerance)?.contains(piece) == true)
                 }
             }
         }
@@ -82,9 +80,9 @@ internal object Slots {
     }
 
     /** The balls the full round [round] ends on: as wide as it, about the middle of its end, they are the slot's end there. */
-    private fun ballsOf(round: Face, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): List<Face> = round.edges.flatMap { edge ->
+    private fun ballsOf(body: Body, round: Face, tolerance: Tolerance): List<Face> = round.edges.flatMap { edge ->
         val end = edge.curve as? Circle
-        facesOf.getValue(edge).filter { other ->
+        body.facesOn(edge).filter { other ->
             val ball = other.surface as? Sphere
             end != null && ball != null && ball.frame.origin.distanceTo(end.frame.origin) <= tolerance.linear &&
                 sectionOf(round.surface, end, tolerance) && smoothAlong(edge, round, other, tolerance)
@@ -107,10 +105,11 @@ internal object Slots {
      * is a face of its own, and stays.
      */
     fun withFootedBalls(body: Body, pieces: Set<FaceName>, tolerance: Tolerance): Set<FaceName> {
-        val facesOf = facesOfEdges(body)
         val balls = body.facesCalledAny(pieces).flatMap { piece ->
+            val pieceBalls = ballsOf(body, piece, tolerance).toSet()
+            if (pieceBalls.isEmpty()) return@flatMap emptyList()
             piece.edges.filter { footed(body, it, tolerance) }.flatMap { edge ->
-                facesOf.getValue(edge).filter { it in ballsOf(piece, facesOf, tolerance) }
+                body.facesOn(edge).filter { it in pieceBalls }
             }
         }
         return if (balls.isEmpty()) pieces else pieces + balls.map { it.name }
@@ -120,7 +119,8 @@ internal object Slots {
     private fun footed(body: Body, edge: Edge, tolerance: Tolerance): Boolean {
         val sides = body.facesOn(edge)
         return listOf(edge.startVertex, edge.endVertex).any { corner ->
-            val round = body.facesAt.getValue(corner).filter { it !in sides && it.surface !is Plane }
+            val around = body.edgesEnding(corner).flatMapTo(LinkedHashSet(), body::facesOn)
+            val round = around.filter { it !in sides && it.surface !is Plane }
             round.size == 2 && round.all { Rounds.roundOf(body, it.name, tolerance) != null }
         }
     }

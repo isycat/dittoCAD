@@ -58,7 +58,7 @@ internal class NarrowCrest(
             val a = end(edge.startVertex) ?: return null
             val b = end(edge.endVertex) ?: return null
             if (!fits(a, b, distance)) return null
-            val band = ChamferBand(edge, body.usesOf[edge].orEmpty(), distance, name)
+            val band = ChamferBand(edge, body.edgeUses(edge), distance, name)
             return if (band.convex && body.faceCalled(band.faceName) == null) Cut(band).make(a, b) else null
         }
 

@@ -162,7 +162,7 @@ fun DragHandles(
     DisposableEffect(grips) { onDispose { grips.now = null } }
     // Each handle, named where a press takes it, for whatever reads the view without seeing it: which are drawn read by
     // value, so the view turned composes them again only where one comes into view or leaves it; where, as laid out.
-    val keys = remember(projected) { derivedStateOf(structuralEqualityPolicy()) { drawnNow().map { it.key } } }.value
+    val keys = remember(projected, camera) { derivedStateOf(structuralEqualityPolicy()) { drawnNow().map { it.key } } }.value
     val lockedKeys = handles.filter { it.locked != null }.map { it.key }.toSet()
     val heldSaid = handles.mapNotNull { handle -> handle.held?.let { handle.key to it } }.toMap()
     val grip = with(density) { GRIP.toPx() }
@@ -387,6 +387,9 @@ private abstract class HandleHeld(start: HoldStart) {
     /** Let go at [release], having [moved] or not. */
     open fun done(release: PointerStep) = Unit
 
+    /** Before a drag that [moved] ends, as it is let go: what it sets is set where it stands. */
+    open fun ending() = Unit
+
     /** Takes [step]: whether the hold is over. */
     fun on(step: PointerStep): Boolean {
         when (step.kind) {
@@ -401,6 +404,7 @@ private abstract class HandleHeld(start: HoldStart) {
                 }
             }
             StepKind.RELEASE -> if (!step.pressed) {
+                if (moved) ending()
                 session.view.dragging = null
                 if (moved) session.endGesture()
                 letGo = step.uptimeMillis
@@ -467,6 +471,12 @@ private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val now: Gri
     private val taken = arrow.at(begun.down.position, now.seen)
     private val setting = Setting(session, if (pressed.locked != null) ({}) else actions.set)
 
+    // Where a blend after the face it moves stops the drag, found as the drag goes; read as the drag begins.
+    private val blendStop by lazy { session.dragStopOf(pressed) }
+
+    // Where the pointer last asked it to go.
+    private var asked = start
+
     init {
         session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
     }
@@ -475,10 +485,20 @@ private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val now: Gri
         val snap = snapOf(step)
         // A pointer past where the line meets the horizon, or one along the eye's sight of it, leaves it where it was.
         val here = arrow.at(step.position, now.seen) ?: return
-        val length = arrow.lengthAt(here - (taken ?: return), step.position, now.seen, snap)
+        asked = arrow.lengthAt(here - (taken ?: return), step.position, now.seen, snap)
+        to(asked, snap)
+    }
+
+    private fun to(wanted: Double, snap: Snap) {
+        val length = blendStop?.kept(session, wanted) ?: wanted
         // A locked parameter's size stays as it is, and says so, however far it is dragged.
         session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
         setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))
+    }
+
+    override fun ending() {
+        session.view.dragging?.let { to(asked, it.snap) }
+        blendStop?.drop()
     }
 
     override fun done(release: PointerStep) {

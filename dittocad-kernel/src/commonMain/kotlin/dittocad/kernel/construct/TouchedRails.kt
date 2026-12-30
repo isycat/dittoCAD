@@ -7,6 +7,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.withLoops
 
@@ -19,11 +20,38 @@ import dittocad.kernel.topology.withLoops
  */
 internal fun Body.withTouchedRailsParted(closing: Set<FaceName>): Body {
     val touched = LinkedHashSet<Vertex>()
-    val parted = facesCalledAny(closing).flatMap { round -> touches(round) }.fold(faces) { made, touch ->
-        made.map { face -> if (face.name == touch.wall) face.partedAt(touch) ?: face else face }
-            .also { if (it.indices.any { at -> it[at] !== made[at] }) touched += touch.at }
+    val current = partedWalls(closing, touched)
+    if (touched.isEmpty()) return this
+    // Every edge whose end is in [touched] belongs only to faces in facesAt[touched], so local separation is exact.
+    val local = LinkedHashSet<Face>().apply {
+        addAll(current.keys)
+        touched.forEach { addAll(facesAt[it].orEmpty()) }
+    }.toList()
+    val separated = separatePinchedVertices(local.map { current[it] ?: it }, touched::contains)
+    val changes = local.indices.mapNotNull { i ->
+        if (separated[i] !== local[i]) local[i] to listOf(separated[i]) else null
+    }.toMap()
+    return if (motion == null) {
+        carriedBody(this, changes, emptyList())
+    } else {
+        Body(faces.map { changes[it]?.single() ?: it }, motion)
     }
-    return if (touched.isEmpty()) this else Body(separatePinchedVertices(parted, touched::contains), motion)
+}
+
+private fun Body.partedWalls(closing: Set<FaceName>, touched: MutableSet<Vertex>): Map<Face, Face> {
+    val current = LinkedHashMap<Face, Face>()
+    for (round in facesCalledAny(closing)) {
+        for (touch in touches(round)) {
+            var partedAny = false
+            for (original in facesCalled(touch.wall)) {
+                val parted = (current[original] ?: original).partedAt(touch) ?: continue
+                current[original] = parted
+                partedAny = true
+            }
+            if (partedAny) touched += touch.at
+        }
+    }
+    return current
 }
 
 /** The wall called [wall]'s uses of two pieces of a rail, [into] the vertex [at] and [out] of it, with others between them. */
@@ -34,7 +62,7 @@ private fun Body.touches(round: Face): List<TouchedRail> = round.loops.flatMap {
     loop.coedges.indices.mapNotNull { index ->
         val (first, second) = loop.coedges[index] to loop.coedges[(index + 1) % loop.coedges.size]
         val at = first.endVertex
-        if (edgesAt[at].orEmpty().size <= 2 && first.edge !== second.edge) return@mapNotNull null
+        if (edgesEnding(at).size <= 2 && first.edge !== second.edge) return@mapNotNull null
         val wall = facesOn(first.edge).singleOrNull { it !== round } ?: return@mapNotNull null
         if (wall !== facesOn(second.edge).singleOrNull { it !== round }) return@mapNotNull null
         TouchedRail(wall.name, at, second.reversed(), first.reversed())

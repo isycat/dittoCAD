@@ -35,7 +35,8 @@ internal class FaceCells(private val tolerance: Tolerance, private val reach: (E
 
     /** Whether a cell holds no point of whichever of [face] and [other] lies on the surface it is seen from. */
     fun holdsNone(face: Face, other: Face): (Cell) -> Boolean = { cell ->
-        listOf(face, other).any { it.surface === cell.surface && holdsNone(it, cell) }
+        val noneOnFace = face.surface === cell.surface && holdsNone(face, cell)
+        noneOnFace || (other.surface === cell.surface && holdsNone(other, cell))
     }
 
     private fun holdsNone(face: Face, cell: Cell): Boolean = when {
@@ -46,7 +47,8 @@ internal class FaceCells(private val tolerance: Tolerance, private val reach: (E
 
     /** Whether the one sheet of [face]'s surface within [cell] lies outside the face, with no edge of it in the cell. */
     private fun outside(face: Face, cell: Cell): Boolean {
-        val (centre, radius) = cell.centre to cell.radius
+        val centre = cell.centre
+        val radius = cell.radius
         // How far from the centre no edge comes, as far as it strays, sought up to a few times the cell's radius.
         val clear = face.edges.minOf { edge -> boundsOf(edge).clearance(centre, radius * WIDEST + reach(edge)) - reach(edge) }
         if (clear <= radius) return false

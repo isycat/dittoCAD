@@ -78,15 +78,27 @@ internal class BlendTool(
      * and the way on from the edge there is back along the contact.
      */
     private fun chained(uses: List<Coedge>): List<Loop> {
-        val left = uses.toMutableList()
+        val remaining = LinkedHashSet<Coedge>(uses)
+        val chosenLeft = LinkedHashSet<Coedge>()
+        val byStart = LinkedHashMap<Vertex, ArrayList<Coedge>>()
+        for (use in uses) {
+            if (use.edge in chosen) chosenLeft += use
+            byStart.getOrPut(use.startVertex) { ArrayList() } += use
+        }
+        fun take(use: Coedge) {
+            remaining.remove(use)
+            if (use.edge in chosen) chosenLeft.remove(use)
+            byStart[use.startVertex]?.remove(use)
+        }
         val loops = ArrayList<Loop>()
-        while (left.isNotEmpty()) {
-            val loop = arrayListOf(left.firstOrNull { it.edge in chosen } ?: left.first())
-            left -= loop.first()
+        while (remaining.isNotEmpty()) {
+            val seed = chosenLeft.firstOrNull() ?: remaining.first()
+            take(seed)
+            val loop = arrayListOf(seed)
             while (true) {
-                val next = onFrom(loop.last(), left) ?: break
+                val next = onFrom(loop.last(), byStart[loop.last().endVertex]) ?: break
                 loop += next
-                left -= next
+                take(next)
             }
             val end = loop.last().endVertex
             if (end !== loop.first().startVertex) {
@@ -97,9 +109,10 @@ internal class BlendTool(
         return loops
     }
 
-    /** The one of [left] that goes on from [use], from an edge to a contact or back where either may; null where none does. */
-    private fun onFrom(use: Coedge, left: List<Coedge>): Coedge? {
-        val on = left.filter { it.startVertex === use.endVertex }
-        return on.firstOrNull { (it.edge in chosen) != (use.edge in chosen) } ?: on.firstOrNull()
+    /** The one of [candidates] starting at [use]'s end, from an edge to a contact or back where either may; null where none does. */
+    private fun onFrom(use: Coedge, candidates: List<Coedge>?): Coedge? {
+        if (candidates.isNullOrEmpty()) return null
+        val wantChosen = use.edge !in chosen
+        return candidates.firstOrNull { (it.edge in chosen) == wantChosen } ?: candidates.first()
     }
 }

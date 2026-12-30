@@ -1,8 +1,12 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Vec2
+import kotlin.math.abs
+
 // The compressed tree keeps the first start at each parameter pair. A leaf is the inverted index of that start.
 internal class SpreadStarts(private val alongU: List<Double>, private val alongV: List<Double>) {
     val owner = evaluatingThread()
+    val record = DipRecord()
     private var rows = IntArray(0)
     private var columns = IntArray(0)
     private var bounds = DoubleArray(0)
@@ -15,6 +19,7 @@ internal class SpreadStarts(private val alongU: List<Double>, private val alongV
 
     fun clear() {
         size = 0
+        record.clear()
     }
 
     private fun grow() {
@@ -112,5 +117,113 @@ internal class SpreadStarts(private val alongU: List<Double>, private val alongV
         heap[0] = heap[size]
         sink(0)
         return first
+    }
+}
+
+/**
+ * Primitive tables of searched points and tried dips for one dip-search run, reused with [SpreadStarts] on its owning
+ * thread so each candidate start and search leaves no [Dip], [Pair] or list behind.
+ */
+internal class DipRecord {
+    var headU = Double.NaN
+    var headV = Double.NaN
+    private var searchedU = DoubleArray(0)
+    private var searchedV = DoubleArray(0)
+    private var searchedGap = DoubleArray(0)
+    private var searchedCount = 0
+    private var triedU = DoubleArray(0)
+    private var triedV = DoubleArray(0)
+    private var triedHeadU = DoubleArray(0)
+    private var triedHeadV = DoubleArray(0)
+    private var triedCount = 0
+
+    fun clear() {
+        searchedCount = 0
+        triedCount = 0
+    }
+
+    fun addSearched(u: Double, v: Double, gap: Double) {
+        if (searchedCount == searchedU.size) {
+            val capacity = maxOf(1, searchedCount * 2)
+            searchedU = searchedU.copyOf(capacity)
+            searchedV = searchedV.copyOf(capacity)
+            searchedGap = searchedGap.copyOf(capacity)
+        }
+        searchedU[searchedCount] = u
+        searchedV[searchedCount] = v
+        searchedGap[searchedCount] = gap
+        searchedCount++
+    }
+
+    fun bestIndex(): Int {
+        var best = 0
+        var bestGap = searchedGap[0]
+        for (k in 1 until searchedCount) {
+            if (searchedGap[k].compareTo(bestGap) < 0) {
+                best = k
+                bestGap = searchedGap[k]
+            }
+        }
+        return best
+    }
+
+    fun searchedAt(index: Int): Vec2 = Vec2(searchedU[index], searchedV[index])
+
+    fun addTried(u: Double, v: Double) {
+        if (triedCount == triedU.size) {
+            val capacity = maxOf(1, triedCount * 2)
+            triedU = triedU.copyOf(capacity)
+            triedV = triedV.copyOf(capacity)
+            triedHeadU = triedHeadU.copyOf(capacity)
+            triedHeadV = triedHeadV.copyOf(capacity)
+        }
+        triedU[triedCount] = u
+        triedV[triedCount] = v
+        triedHeadU[triedCount] = headU
+        triedHeadV[triedCount] = headV
+        triedCount++
+    }
+
+    fun seed(first: Vec2, firstGap: Double, others: List<Vec2>, gapOf: (Vec2) -> Double): Double {
+        addSearched(first.x, first.y, firstGap)
+        var nearest = firstGap
+        for (k in others.indices) {
+            val other = others[k]
+            val gap = gapOf(other)
+            addSearched(other.x, other.y, gap)
+            nearest = minOf(nearest, gap)
+        }
+        return nearest
+    }
+
+    fun isRedundant(u: Double, v: Double, alongU: Basis, alongV: Basis): Boolean =
+        comesToAnySearched(u, v, alongU, alongV) || besidesAnyTried(u, v, alongU, alongV)
+
+    private fun comesToAnySearched(u: Double, v: Double, alongU: Basis, alongV: Basis): Boolean {
+        val straightU = alongU.degree == 1
+        val straightV = alongV.degree == 1
+        val reachU = alongU.reach
+        val reachV = alongV.reach
+        for (k in 0 until searchedCount) {
+            val nearU = straightU || headsNear(searchedU[k], headU, u, reachU)
+            val nearV = straightV || headsNear(searchedV[k], headV, v, reachV)
+            if (nearU && nearV) return true
+        }
+        return false
+    }
+
+    private fun besidesAnyTried(u: Double, v: Double, alongU: Basis, alongV: Basis): Boolean {
+        val straightU = alongU.degree == 1
+        val straightV = alongV.degree == 1
+        val reachU = alongU.reach
+        val reachV = alongV.reach
+        for (k in 0 until triedCount) {
+            val close = abs(triedU[k] - u) <= reachU && abs(triedV[k] - v) <= reachV
+            if (!close) continue
+            val nearU = straightU || headsNear(triedHeadU[k], headU, u, reachU)
+            val nearV = straightV || headsNear(triedHeadV[k], headV, v, reachV)
+            if (nearU && nearV) return true
+        }
+        return false
     }
 }

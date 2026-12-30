@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
@@ -127,9 +128,11 @@ internal class OverRoll(
     /** The ball's centre path: as far as its radius from the floor and from the rim, the branch through [nearCentre]. */
     val path: Curve = run {
         val straight = (rim.curve as? Line)?.takeIf { edge.curve is Line && floor.surface is Plane }
-        // Along a spline rim no path is closed form: where it runs only part of the way it is fitted there at once.
+        // Along a spline rim no path is closed form: where it runs only part of the way or must extend past the rim's
+        // ends on the rim's curve run on, it is fitted there at once.
         // Nor does a ball that narrows to nothing pass its last place but on a path that crosses itself there, which none traces.
-        val part = if (tip != null || (known.isNotEmpty() && rim.curve is BSplineCurve)) fittedPath() else null
+        val fitSpline = rim.curve is BSplineCurve && (known.isNotEmpty() || past > 0.0)
+        val part = if (tip != null || fitSpline) fittedPath() else null
         if (straight != null && abs(floor.normalAt(middle) dot straight.direction) <= tolerance.angular) {
             Line(nearCentre, straight.direction)
         } else if (part != null) {
@@ -138,13 +141,28 @@ internal class OverRoll(
             // Every centre lies a radius from a point of the rim.
             val region = Aabb(rim.bounds.min, rim.bounds.max).grown(size)
             // The rim lies on the wall, whose normal is square to it all along, as a pipe's reference must be.
-            val meeting = intersect(offset, Pipe(rim.curve, size, wall.surface, -PI), tolerance, region)
+            val pipe = Pipe(rim.curve, size, wall.surface, -PI)
+            tried { throughCentre(pipe, region) }?.let { return@run it }
+            val meeting = intersect(offset, pipe, tolerance, region)
             (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty()
                 .minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }
                 ?.takeIf { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
                 ?: fittedPath()
                 ?: noRoll("no path holds its centre a radius from both", middle)
         }
+    }
+
+    private fun throughCentre(pipe: Pipe, region: Aabb): Curve? {
+        val end = tip?.takeIf { offset is Plane && known.isEmpty() && rim.curve is IntersectionCurve } ?: return null
+        val split = when (end) {
+            rim.startVertex -> rim.end
+            rim.endVertex -> rim.start
+            else -> return null
+        }
+        val splitBall = centreThrough(rim.curve.point(split), rim.curve.derivative(split))
+        val tipBall = end.position + floor.normalAt(end.position) * size
+        val ball = RimBall((rim.start + rim.end) / 2, nearCentre)
+        return pipe.rollToTip(offset, region, ball, splitBall to tipBall, tolerance)
     }
 
     /**
@@ -293,12 +311,16 @@ internal class OverRoll(
      * the ball no longer touches both the floor and the rim, and a blend there folds over itself, enclosing the wrong volume.
      */
     fun requireFollowsRim(surface: Surface) {
-        val spine = (surface as? Pipe)?.spine as? IntersectionCurve
+        val pipe = surface as? Pipe ?: return
+        val spine = pipe.spine as? IntersectionCurve
         if (surface.periodU != null || spine == null) return
         // Read at the rim's ends and at its points the traced path's own points are square to.
-        val inside = spine.knots.map { rim.curve.parameter(spine.point(it)) }.filter { it > rim.start && it < rim.end }
+        val inside = spine.trace.points.map { rim.curve.parameter(it) }.filter { it > rim.start && it < rim.end }
         val on = (listOf(rim.start, rim.end) + inside).sorted()
-        val along = on.map { surface.parameters(rim.curve.point(it)).x }
+        val along = on.map {
+            val point = rim.curve.point(it)
+            if (pipe.varies) surface.parameters(point).x else spine.parameter(point)
+        }
         val steps = along.zipWithNext { a, b -> b - a }
         if (steps.any { it > tolerance.linear } && steps.any { it < -tolerance.linear }) {
             noRoll("its path turns back before the rim ends, where the ball no longer touches the floor", rim.midpoint)
@@ -393,6 +415,7 @@ internal class OverRims private constructor(
     fun takenOn(face: Face): Set<Edge> = taken[face].orEmpty() + stoppedOnWall[face].orEmpty()
 
     private val joints = LinkedHashMap<Vertex, Joint?>()
+    private val surfaces = LinkedHashMap<OverRoll, Surface>()
 
     /** Where the ball swings round a rim's end ([swungEnd]). */
     private val swung = LinkedHashSet<Vertex>()
@@ -414,12 +437,12 @@ internal class OverRims private constructor(
      * The surface of [roll]'s blend: round its path from the centre at one end to the one at the other, the centres
      * over its contacts on the floor there, and on to where it is capped, whose cap runs back from there.
      */
-    fun surfaceOf(roll: OverRoll): Surface {
+    fun surfaceOf(roll: OverRoll): Surface = surfaces.getOrPut(roll) {
         val centres = listOf(roll.edge.startVertex, roll.edge.endVertex).flatMap { vertex ->
             val onFloor = checkNotNull(jointAt(vertex)).contacts.getValue(roll.edge to roll.floor).position
             listOfNotNull(onFloor + roll.floor.normalAt(onFloor) * radius, split.caps[vertex]?.centre)
         }
-        return roll.surfaceOver(centres).also(roll::requireFollowsRim)
+        roll.surfaceOver(centres).also(roll::requireFollowsRim)
     }
 
     /** The joint at [vertex] where a stretch rolled over a rim ends; null where none does. */

@@ -15,6 +15,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -94,31 +95,89 @@ internal fun cutWithin(corners: List<Vec2>, curves: List<Drawn>, memory: RegionM
             .map { Found(i, j, it) }
     }
     // Each meeting is a corner: one there already, or a new one, and the curves it lies inside are cut there.
-    val start = Triple(corners, List(curves.size) { emptySet<Int>() }, emptyList<Pair<Int, Int>>())
-    val (all, cuts, crossings) = found.fold(start) { (places, cutAt, named), meeting ->
-        val there = places.indexOfFirst { it.distanceTo(meeting.at) <= margin }
-        val (next, index, more) = if (there >=
-            0
-        ) {
-            Triple(places, there, named)
+    val index = CornerIndex(corners, margin)
+    val cuts = Array(curves.size) { LinkedHashSet<Int>() }
+    val crossings = ArrayList<Pair<Int, Int>>()
+    for (meeting in found) {
+        val there = index.find(meeting.at)
+        val at = if (there >= 0) {
+            there
         } else {
-            Triple(places + meeting.at, places.size, named + (meeting.i to meeting.j))
+            crossings += meeting.i to meeting.j
+            index.add(meeting.at)
         }
-        val cutHere = cutAt.mapIndexed { k, set -> if ((k == meeting.i || k == meeting.j) && index !in ends[k]) set + index else set }
-        Triple(next, cutHere, more)
+        if (at !in ends[meeting.i]) cuts[meeting.i] += at
+        if (at !in ends[meeting.j]) cuts[meeting.j] += at
     }
     // A circle crossed once is cut across from there too, at a corner of its own.
-    val (withAcross, finalCuts) = curves.indices.fold(all to cuts) { (places, cutAt), k ->
-        val curve = curves[k]
-        if (curve is Drawn.Circle && cutAt[k].size == 1) {
-            val at = curve.centre + (curve.centre - places[cutAt[k].single()])
-            (places + at) to cutAt.mapIndexed { m, set -> if (m == k) set + places.size else set }
-        } else {
-            places to cutAt
+    curves.forEachIndexed { k, curve ->
+        if (curve is Drawn.Circle && cuts[k].size == 1) {
+            val at = curve.centre + (curve.centre - index.places[cuts[k].single()])
+            cuts[k] += index.add(at)
         }
     }
-    val split = curves.mapIndexed { k, curve -> splitAt(curve, finalCuts[k], withAcross).map { it to k } }.flatten()
-    return Cut(withAcross, split.map { it.first }, split.map { it.second }, crossings)
+    val split = curves.mapIndexed { k, curve -> splitAt(curve, cuts[k], index.places).map { it to k } }.flatten()
+    return Cut(index.places, split.map { it.first }, split.map { it.second }, crossings)
+}
+
+/**
+ * Corners of a drawing indexed in cells twice [margin] wide so finding the first corner within [margin] of a crossing
+ * checks only the nine cells around it, matching a linear search to the exact index.
+ */
+private class CornerIndex(initial: List<Vec2>, private val margin: Double) {
+    val places = ArrayList(initial)
+    private val origin = initial.firstOrNull() ?: Vec2(0.0, 0.0)
+    private val cellSize = margin * 2.0
+    private val maxCoord = Long.MAX_VALUE.toDouble() / 2.0
+    private val cells = LinkedHashMap<Pair<Long, Long>, ArrayList<Int>>()
+    private val overflow = ArrayList<Int>()
+
+    init {
+        initial.indices.forEach { file(it, initial[it]) }
+    }
+
+    fun find(at: Vec2): Int {
+        var best = bestIn(overflow, at, -1)
+        val center = cellOf(at) ?: return bestIn(places.indices, at, best)
+        for (dx in -1..1) {
+            for (dy in -1..1) {
+                val bucket = cells[(center.first + dx) to (center.second + dy)] ?: continue
+                best = bestIn(bucket, at, best)
+            }
+        }
+        return best
+    }
+
+    fun add(at: Vec2): Int {
+        val index = places.size
+        places += at
+        file(index, at)
+        return index
+    }
+
+    private fun bestIn(indices: Iterable<Int>, at: Vec2, current: Int): Int {
+        var best = current
+        for (idx in indices) {
+            RegionWork.cornerChecks++
+            if ((best < 0 || idx < best) && places[idx].distanceTo(at) <= margin) best = idx
+        }
+        return best
+    }
+
+    private fun file(index: Int, at: Vec2) {
+        val key = cellOf(at)
+        if (key == null) overflow += index else cells.getOrPut(key) { ArrayList() } += index
+    }
+
+    private fun cellOf(at: Vec2): Pair<Long, Long>? {
+        if (cellSize <= 0.0) return null
+        val gx = (at.x - origin.x) / cellSize
+        val gy = (at.y - origin.y) / cellSize
+        if (!inRange(gx) || !inRange(gy)) return null
+        return floor(gx).toLong() to floor(gy).toLong()
+    }
+
+    private fun inRange(value: Double): Boolean = value.isFinite() && abs(value) < maxCoord
 }
 
 internal fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve) {
@@ -268,11 +327,7 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
             is Drawn.Circle -> error("circles stand alone")
         }
     }
-    val kept = generateSequence(curves.indices.toSet()) { left ->
-        val degree = left.flatMap { listOf(ends[it].first, ends[it].second) }.groupingBy { it }.eachCount()
-        val loose = left.filter { degree.getValue(ends[it].first) < 2 || degree.getValue(ends[it].second) < 2 }.toSet()
-        (left - loose).takeIf { loose.isNotEmpty() }
-    }.last()
+    val kept = closedCurves(ends)
     if (kept.isEmpty()) {
         if (curves.isNotEmpty() && alone) {
             fail(
@@ -284,15 +339,17 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
         }
         return emptyList()
     }
-    val ways = kept.sorted().flatMap { listOf(Way(it, true), Way(it, false)) }
+    val ways = kept.flatMap { listOf(Way(it, true), Way(it, false)) }
     fun from(way: Way) = if (way.forward) ends[way.curve].first else ends[way.curve].second
     fun to(way: Way) = if (way.forward) ends[way.curve].second else ends[way.curve].first
     val around = ways.groupBy(::from).mapValues { (corner, leaving) -> leaving.sortedBy { departure(it, curves, corners, corner) } }
+    val position = LinkedHashMap<Way, Int>(ways.size)
+    around.values.forEach { leaving -> leaving.forEachIndexed { idx, way -> position[way] = idx } }
 
     // Arrived at a corner along a way, the walk leaves on the way next clockwise from the one back.
     fun next(way: Way): Way {
         val leaving = around.getValue(to(way))
-        val back = leaving.indexOf(Way(way.curve, !way.forward))
+        val back = position.getValue(Way(way.curve, !way.forward))
         return leaving[(back - 1 + leaving.size) % leaving.size]
     }
     // Each way walked once, round the first cycle it lies on.
@@ -315,6 +372,45 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
     }
     // A piece is the outline and the faces it reaches through the curves they share.
     return drawingsFrom(paths, curves.size)
+}
+
+/** Curves in [ends] left after peeling every curve with a free end, in index order. */
+private fun closedCurves(ends: List<Pair<Int, Int>>): List<Int> = CurvePeel(ends).kept()
+
+private class CurvePeel(private val ends: List<Pair<Int, Int>>) {
+    private val incident = LinkedHashMap<Int, ArrayList<Int>>()
+    private val degree = LinkedHashMap<Int, Int>()
+    private val alive = BooleanArray(ends.size) { true }
+    private val queue = ArrayDeque<Int>()
+
+    fun kept(): List<Int> {
+        ends.forEachIndexed { i, (a, b) ->
+            incident.getOrPut(a) { ArrayList() } += i
+            degree[a] = (degree[a] ?: 0) + 1
+            if (b != a) incident.getOrPut(b) { ArrayList() } += i
+            degree[b] = (degree[b] ?: 0) + 1
+        }
+        degree.forEach { (corner, count) -> if (count < 2) queue.addLast(corner) }
+        while (queue.isNotEmpty()) peel(queue.removeFirst())
+        return ends.indices.filter { alive[it] }
+    }
+
+    private fun peel(corner: Int) {
+        for (curve in incident[corner].orEmpty()) {
+            if (!alive[curve]) continue
+            alive[curve] = false
+            RegionWork.peelSteps++
+            val (a, b) = ends[curve]
+            drop(a)
+            drop(b)
+        }
+    }
+
+    private fun drop(corner: Int) {
+        val next = degree.getValue(corner) - 1
+        degree[corner] = next
+        if (next == 1) queue.addLast(corner)
+    }
 }
 
 /**
@@ -432,9 +528,11 @@ private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, m
     }
 }
 
-/** The pairs of curves looked at for where they cross, as a drawing is cut: work, counted and never timed. */
+/** The pairs of curves looked at for where they cross, and corner/peel steps: work, counted and never timed. */
 internal object RegionWork {
     var pairs = 0L
+    var cornerChecks = 0L
+    var peelSteps = 0L
 }
 
 /**
@@ -750,20 +848,43 @@ internal fun nested(drawings: List<Drawing>): List<Region> {
     // Only an outline whose box holds a point can hold it: a drawing of many shapes apart tries each with its own.
     if (drawings.isEmpty()) return emptyList()
     val boxes = BoxGrid(drawings.map { boxOfLoop(it.outline) })
-    val containers = drawings.map { inner ->
-        val at = sample(inner.outline)
-        boxes.holding(at).filter { drawings[it] !== inner && contains(drawings[it].outline, at) }
+    val samples = drawings.map { sample(it.outline) }
+    val containers = drawings.indices.map { inner ->
+        val at = samples[inner]
+        boxes.holding(at).filter { it != inner && contains(drawings[it].outline, at) }
     }
     val depth = containers.map { it.size }
     val parent = containers.map { found -> found.maxByOrNull { depth[it] } }
     val children = drawings.indices.groupBy { parent[it] }
     return drawings.indices.flatMap { outer ->
         val inside = children[outer].orEmpty()
-        drawings[outer].faces.map { face ->
-            val holes = inside.filter { contains(face, sample(drawings[it].outline)) }.map { drawings[it].outline }
-            Region(Profile(face, holes), filled = depth[outer] % 2 == 0)
+        val faces = drawings[outer].faces
+        val filled = depth[outer] % 2 == 0
+        val holesOf = holesByFace(faces, inside, drawings, samples)
+        faces.mapIndexed { idx, face -> Region(Profile(face, holesOf[idx]), filled = filled) }
+    }
+}
+
+private fun holesByFace(
+    faces: List<ProfileLoop>,
+    inside: List<Int>,
+    drawings: List<Drawing>,
+    samples: List<Vec2>,
+): List<List<ProfileLoop>> {
+    if (inside.isEmpty()) return List(faces.size) { emptyList() }
+    if (faces.size == 1) {
+        val face = faces.single()
+        return listOf(inside.filter { contains(face, samples[it]) }.map { drawings[it].outline })
+    }
+    val grid = BoxGrid(faces.map(::boxOfLoop))
+    val holes = List(faces.size) { ArrayList<ProfileLoop>() }
+    for (child in inside) {
+        val at = samples[child]
+        for (faceIdx in grid.holding(at)) {
+            if (contains(faces[faceIdx], at)) holes[faceIdx] += drawings[child].outline
         }
     }
+    return holes
 }
 
 /**

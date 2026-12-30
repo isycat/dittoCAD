@@ -17,8 +17,10 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.nextUp
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /**
  * The branches where [a] and [b] meet within [region], for surface pairs with no closed form. The region is divided
@@ -75,14 +77,16 @@ private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, sought:
     val (past, wanted, followedPast) = Triple(sought.past, sought.wanted, sought.followedPast)
     val closed = closedOn(meeting, region) + sought.ends
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
-    val cover = Cover(meeting, region, going, levels, closed, past, wanted)
+    val branches = Branches(meeting, region, closed, followedPast)
+    val section = if (closed.isEmpty()) ConeExit.of(meeting, region, branches) else null
+    val cover = Cover(meeting, region, going, levels, closed, past, wanted, section)
     val cells = cover.cells()
     if (cover.filtered) sought.onFiltered()
+    section?.complete?.let { return SurfaceIntersection.Curves(listOf(it)) }
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
     // are followed first, and a cell a branch runs through is asked for none.
     val first = Touched(meeting, cells, region)
-    val branches = Branches(meeting, region, closed, followedPast)
     cover.passed = branches::passes
     val seeded = crossed.all { cell ->
         val centre = cell.box.center
@@ -101,7 +105,7 @@ private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, sought:
 
 /** Where the surfaces touch among the cells [found] that could not be shown to cross, and the curves they touch along in [region]. */
 private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
-    private val touches = touchesAmong(meeting, found.filterIsInstance<Found.Unresolved>().map { it.centre })
+    private val touches = touchesAt(meeting, found.filterIsInstance<Found.Unresolved>().map { it.point(meeting) })
 
     // A touching point where the surfaces do not cross is all they share there.
     private val along = touches.filter { it.directions.isNotEmpty() }.takeIf { it.isNotEmpty() }
@@ -194,6 +198,82 @@ private fun alone(closed: List<Vec3>, curves: List<IntersectionCurve>): List<Vec
  * from changing at the rate of one along that normal anywhere in the cell.
  */
 internal class NearlyLinear(val value: Double, val normal: Vec3, val stray: Double)
+
+private fun Cell.apartFrom(other: Cell, box: Aabb, near: Double, flat: Double): Boolean {
+    if (surface !is Cone && other.surface !is Cone) return false
+    // A crossing or level cell is flat and its centre lies within its radius of both surfaces.
+    val limit = near + minOf(flatRadius(flat), other.flatRadius(flat))
+    if (max(abs(distance), abs(other.distance)) <= limit) return false
+    val a = band(limit)
+    val b = other.band(limit)
+    return a != null && b != null && a.apartFrom(b, box, centre)
+}
+
+private fun DistanceBand.apartFrom(other: DistanceBand, box: Aabb, centre: Vec3): Boolean {
+    // A rounded midpoint can lie nearer one side of the cell than the other.
+    val reach = Vec3(
+        max(centre.x - box.minX, box.maxX - centre.x),
+        max(centre.y - box.minY, box.maxY - centre.y),
+        max(centre.z - box.minZ, box.maxZ - centre.z),
+    )
+    return misses(reach) || other.misses(reach) || apart(other, reach)
+}
+
+// A crossing cell has radius times bend at most flat. Its centre cannot be farther from the axis than this ball reaches.
+private fun Cell.flatRadius(flat: Double): Double = when (val wall = surface) {
+    is Torus -> flat * wall.minor
+    is Cylinder -> flat * wall.radius
+    is Cone -> {
+        val scale = flat * sqrt(1.0 + wall.slope * wall.slope)
+        (wall.frame.offAxis(centre) + radius) * scale / (1.0 + scale)
+    }
+    else -> Double.POSITIVE_INFINITY
+}
+
+private class DistanceBand(val low: Double, val high: Double, val normal: Vec3) {
+    fun misses(reach: Vec3) = outside(low, high, normal, reach)
+
+    fun apart(other: DistanceBand, reach: Vec3): Boolean = if ((normal dot other.normal) >= 0.0) {
+        outside(low - other.high, high - other.low, normal - other.normal, reach)
+    } else {
+        outside(low + other.low, high + other.high, normal + other.normal, reach)
+    }
+
+    private fun outside(least: Double, most: Double, slope: Vec3, reach: Vec3): Boolean {
+        val spread = abs(slope.x) * reach.x + abs(slope.y) * reach.y + abs(slope.z) * reach.z
+        return least > spread || most < -spread
+    }
+}
+
+// A length exceeds its tangent by between zero and the squared displacement divided by twice the length.
+private fun Cell.band(near: Double): DistanceBand? = when (val wall = surface) {
+    is Plane -> DistanceBand(distance - near, distance + near, normal)
+    is Cylinder -> radialBand(wall.frame.offAxis(centre), 1.0, near)
+    is Cone -> {
+        // The signed distance uses the radius at this height, with its sign. Keep the search across the apex.
+        val at = wall.radius + wall.slope * ((centre - wall.frame.origin) dot wall.frame.z)
+        val scale = hypot(wall.slope, 1.0)
+        if (at <= abs(wall.slope) * radius + near * scale) null else radialBand(wall.frame.offAxis(centre), scale, near)
+    }
+    is Torus -> tubeBand(wall, near)
+    else -> null
+}
+
+private fun Cell.radialBand(radial: Double, scale: Double, near: Double): DistanceBand? = if (radial > radius + near) {
+    DistanceBand(distance - near, distance + near + radius * radius / (2 * radial * scale), normal)
+} else {
+    null
+}
+
+private fun Cell.tubeBand(wall: Torus, near: Double): DistanceBand? {
+    val radial = wall.frame.offAxis(centre)
+    val tube = hypot(radial - wall.major, (centre - wall.frame.origin) dot wall.frame.z)
+    if (wall.major <= wall.minor || radial <= radius + near || tube <= radius + near) return null
+    // Inside the core circle the radial excess lowers the tube distance, by at most that excess.
+    val lower = if (radial < wall.major) radius * radius / (2 * radial) else 0.0
+    // The distance to the centre's nearest point on that circle bounds the tube distance above.
+    return DistanceBand(distance - near - lower, distance + near + radius * radius / (2 * tube), normal)
+}
 
 /** The share of the region a cell is of, at least: one smaller that still shows no crossing is left as it is. */
 internal const val SMALLEST_CELL = 1e-7
@@ -305,6 +385,16 @@ internal class Branches(
 
     val followed: List<IntersectionCurve> get() = traced
 
+    private var first: Pair<Found.Seed, IntersectionCurve>? = null
+
+    // A provisional trace is used only if the ordinary search selects its seed.
+    fun prepare(seed: Found.Seed): IntersectionCurve? = follow(seed)?.also { first = seed to it }
+
+    private fun follow(seed: Found.Seed): IntersectionCurve? {
+        val trace = Marcher(meeting, region, closed, past).trace(seed.point) ?: return null
+        return IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawnOn, meeting.twinOn)
+    }
+
     /**
      * Follows the branch through [seed], unless one followed already passes it. A branch followed before that ended
      * short of the seed, as one does a little sooner past a border than the next, is all on the new one, which stands
@@ -312,8 +402,7 @@ internal class Branches(
      */
     fun take(seed: Found.Seed): Boolean {
         if (passes(seed)) return true
-        val trace = Marcher(meeting, region, closed, past).trace(seed.point) ?: return false
-        val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawnOn, meeting.twinOn)
+        val made = first?.takeIf { it.first === seed }?.second ?: follow(seed) ?: return false
         traced.removeAll { old ->
             val knots = old.trace.points
             listOf(knots.first(), knots[knots.size / 2], knots.last()).all { made.trace.passes(it, made.errorBound + old.errorBound) }
@@ -365,7 +454,9 @@ internal sealed interface Found {
     class Seed(val point: Vec3, val radius: Double) : Found
 
     /** A cell, as small as cells go, where the surfaces could not be shown to cross: a touching point lies in or near it. */
-    class Unresolved(val centre: Vec3) : Found
+    class Unresolved(val centre: Vec3, private val settled: Vec3? = null) : Found {
+        fun point(meeting: Meeting): Vec3 = settled ?: pointOfTouch(meeting, centre)
+    }
 }
 
 /**
@@ -374,32 +465,42 @@ internal sealed interface Found {
  * first surface, its second derivative there the second surface's less the first's curvature times its slope across.
  * A critical value off zero means the surfaces come close without touching there, which is not built yet.
  */
-internal fun touchesAmong(meeting: Meeting, centres: List<Vec3>): List<Touch> {
+internal fun touchesAmong(meeting: Meeting, centres: List<Vec3>): List<Touch> =
+    touchesAt(meeting, centres.map { pointOfTouch(meeting, it) })
+
+private fun pointOfTouch(meeting: Meeting, centre: Vec3): Vec3 {
     val (a, b) = meeting.first to meeting.second
-    val points = centres.mapNotNull { centre ->
-        (0 until TOUCH_STEPS).fold(a.point(a.parameters(centre))) { p, _ ->
-            val n = a.gradient(p)
-            val g = b.gradient(p)
-            val across = n.anyPerpendicular()
-            val along = n cross across
-            val hessian = b.hessian(p) + a.hessian(p) * -(g dot n)
-            val (h11, h12, h22) = Triple(hessian.form(across), across dot (hessian * along), hessian.form(along))
-            val (g1, g2) = (g dot across) to (g dot along)
-            val determinant = h11 * h22 - h12 * h12
-            val step = across * ((h22 * g1 - h12 * g2) / determinant) + along * ((h11 * g2 - h12 * g1) / determinant)
-            // A step that is no number, where the slopes' rates cancel, leads nowhere: the point stays.
-            (p - step).takeIf { it.isFinite }?.let { a.point(a.parameters(it)) } ?: p
-        }.takeIf { abs(b.signedDistance(it)) <= TOUCHING_GAP * (1.0 + it.largestComponent) }
-            ?: touching(centre)
-    }
+    return (0 until TOUCH_STEPS).fold(a.point(a.parameters(centre))) { p, _ ->
+        val n = a.gradient(p)
+        val g = b.gradient(p)
+        val across = n.anyPerpendicular()
+        val along = n cross across
+        val hessian = b.hessian(p) + a.hessian(p) * -(g dot n)
+        val (h11, h12, h22) = Triple(hessian.form(across), across dot (hessian * along), hessian.form(along))
+        val (g1, g2) = (g dot across) to (g dot along)
+        val determinant = h11 * h22 - h12 * h12
+        val step = across * ((h22 * g1 - h12 * g2) / determinant) + along * ((h11 * g2 - h12 * g1) / determinant)
+        // A step that is no number, where the slopes' rates cancel, leads nowhere: the point stays.
+        (p - step).takeIf { it.isFinite }?.let { a.point(a.parameters(it)) } ?: p
+    }.takeIf { abs(b.signedDistance(it)) <= TOUCHING_GAP * (1.0 + it.largestComponent) }
+        ?: touching(centre)
+}
+
+private fun touchesAt(meeting: Meeting, points: List<Vec3>): List<Touch> {
     val distinct = points.fold(emptyList<Vec3>()) { kept, p ->
         if (kept.any { it.distanceTo(p) <= SAME_TOUCH * (1.0 + p.largestComponent) }) kept else kept + p
     }
-    return distinct.map { Touch(a, b, it) }
+    return distinct.map { Touch(meeting.first, meeting.second, it) }
 }
 
 private const val TOUCH_STEPS = 12
 private const val TOUCHING_GAP = 1e-12
+
+internal fun Aabb.touchGap(): Double {
+    val largest = maxOf(min.largestComponent, max.largestComponent)
+    return (TOUCHING_GAP * (1.0 + largest).nextUp()).nextUp()
+}
+
 private const val SAME_TOUCH = 1e-9
 
 /**
@@ -488,6 +589,10 @@ object TracingWork {
     /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */
     var curvePoints: Long = 0L
         internal set
+
+    /** How many closed branches were traced along a cylinder's lines or a torus's circles ([turningBranches]). */
+    var rulingRings: Long = 0L
+        internal set
 }
 
 private fun Meeting.coverSheets(): Pair<Surface, Surface>? {
@@ -508,6 +613,263 @@ private fun BSplineSurface.isStripAcross(base: BSplineSurface): Boolean {
     return ruled && alongU.toLong() * alongV <= (base.breaksU.size - 1L) * (base.breaksV.size - 1)
 }
 
+private fun patchBendFrom(surface: Surface): ((Double, Double, Double, Double, Double) -> Double)? = when (surface) {
+    is BSplineSurface -> { lowU, lowV, highU, highV, reach -> surface.bends.boundOver(Vec2(lowU, lowV), Vec2(highU, highV), reach) }
+    is OffsetSurface -> { lowU, lowV, highU, highV, reach -> surface.bends.boundOver(Vec2(lowU, lowV), Vec2(highU, highV), reach) }
+    else -> null
+}
+
+private fun borderPatchBend(
+    surface: Surface,
+    at: (Double) -> Vec2,
+    carried: (Vec2, Double) -> Double?,
+): ((Double, Double, Double, Double, Double) -> Double)? = patchBendFrom(surface)?.let { own ->
+    { lowU, lowV, highU, highV, reach ->
+        val midU = (lowU + highU) * HALF
+        val midV = (lowV + highV) * HALF
+        val along = if (midV > reach) carried(at(midU), reach) else null
+        val a = at(lowU)
+        val b = at(highU)
+        along ?: own(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y), reach)
+    }
+}
+
+private class SpanEnds(breaks: List<Double>, degree: Int, spans: List<Int>) {
+    private val width = maxOf(2, degree)
+    private val offsets = spans.withIndex().associate { it.value to it.index * width }
+    val ends = StretchEnds(spans.flatMap { span -> stretches(breaks, span, width) })
+
+    fun of(span: Int): IntRange = offsets.getValue(span).let { it until it + width }
+}
+
+private class FormedHint(val centre: Vec3, val uv: Vec2, val dist: Double, val onHull: Boolean = false)
+
+private class BendBall(val centre: Vec3, val radius: Double, val bend: Double, val outer: BendBall? = null) {
+    fun covering(at: Vec3, reach: Double, nested: Boolean = false): BendBall? = when {
+        nested || at.distanceTo(centre) + reach <= radius -> this
+        outer != null && at.distanceTo(outer.centre) + reach <= outer.radius -> outer
+        else -> null
+    }
+
+    fun withOuter(parent: BendBall?, childReach: Double): BendBall = BendBall(
+        centre,
+        radius,
+        bend,
+        parent?.takeIf { it.radius > childReach }?.let { BendBall(it.centre, it.radius, it.bend) },
+    )
+}
+
+/** Inherited search bounds passed from a splitting patch to its two halves. */
+private class PatchParent(
+    val midU: Double,
+    val midV: Double,
+    val centre: Vec3,
+    val sought: Double,
+    val hint: FormedHint? = null,
+    val ownBend: BendBall? = null,
+    val formedBend: BendBall? = null,
+)
+
+/** Reusable scalar scratch for checking one patch, so pruned and crossing patches allocate no wrapper objects. */
+private class PatchWork {
+    var lowU = 0.0
+    var lowV = 0.0
+    var highU = 0.0
+    var highV = 0.0
+    var midU = 0.0
+    var midV = 0.0
+    var centre: Vec3 = Vec3.ZERO
+    var signed = 0.0
+    var beyond = 0.0
+    var uv: Vec2? = null
+    var dist = 0.0
+    var onHull = false
+    var reach = 0.0
+    var radius = 0.0
+    var bend = 0.0
+    var formedBend = 0.0
+    var angle = 0.0
+    var flatCrossing = false
+    var level = false
+    var monotonicFormed = false
+    var coveringBend: BendBall? = null
+    var coveringFormedBend: BendBall? = null
+}
+
+// A foot reaching the box projection attains the distance bound even if the offset folds elsewhere.
+private fun OffsetSurface.footOnHull(centre: Vec3, parent: FormedHint): Vec2? {
+    if (!parent.onHull || hull.contains(centre)) return null
+    val closest = hull.closestTo(centre)
+    return followed(closest, parent.uv).takeIf { point(it) == closest }
+}
+
+private fun Aabb.closestTo(p: Vec3): Vec3 = Vec3(
+    p.x.coerceIn(minX, maxX),
+    p.y.coerceIn(minY, maxY),
+    p.z.coerceIn(minZ, maxZ),
+)
+
+/**
+ * What a patch is of: its points over two parameters, none where it has none, its normals, how it bends within a
+ * reach of parameters given where those say so sooner than their point does, and the seed of the arc across a patch
+ * about parameters given, of a reach given. Without a seed a patch lies past a border, where nothing touches and
+ * the seed is the one [carried] gives, or found as any cell's is.
+ */
+private class Sheet(
+    val point: (Double, Double) -> Vec3?,
+    val normal: (Double, Double) -> Vec3,
+    val bend: ((Vec3, Double, Double, Double) -> Double)? = null,
+    val seed: ((Vec2, Double) -> List<Found>)? = null,
+    val carried: ((Vec2, Double) -> List<Found>?)? = null,
+    val patchBend: ((Double, Double, Double, Double, Double) -> Double)? = null,
+)
+
+/**
+ * The shortest step over a sheet past a border from its parameters [st] down the distance of [formed], the sheet's
+ * slopes there read from its points [reach] either side; null where the sheet has no point there or the distance
+ * no slope along it.
+ */
+private fun slid(formed: Surface, point: (Double, Double) -> Vec3?, st: Vec2, reach: Double): Vec2? {
+    if (!st.isFinite) return null
+    val p = point(st.x, st.y) ?: return null
+    val out = point(st.x, st.y + reach) ?: return null
+    val ahead = point(st.x + reach, st.y) ?: return null
+    val behind = point(st.x - reach, st.y) ?: return null
+    val offX = out.x - p.x
+    val offY = out.y - p.y
+    val offZ = out.z - p.z
+    val alongX = (ahead.x - behind.x) * HALF
+    val alongY = (ahead.y - behind.y) * HALF
+    val alongZ = (ahead.z - behind.z) * HALF
+    val grad = formed.gradient(p)
+    val slopeX = grad.x * alongX + grad.y * alongY + grad.z * alongZ
+    val slopeY = grad.x * offX + grad.y * offY + grad.z * offZ
+    val e = alongX * alongX + alongY * alongY + alongZ * alongZ
+    val f = alongX * offX + alongY * offY + alongZ * offZ
+    val g = offX * offX + offY * offY + offZ * offZ
+    val shortX = g * slopeX - f * slopeY
+    val shortY = e * slopeY - f * slopeX
+    val steep = slopeX * shortX + slopeY * shortY
+    return if (steep > 0.0) {
+        val scale = formed.signedDistance(p) / steep * reach
+        Vec2(st.x - shortX * scale, st.y - shortY * scale)
+    } else {
+        null
+    }
+}
+
+/** How a B-spline bends within a reach of a point of a sheet of it: proven, piece by piece of its spans ([SurfaceBends.bound]). */
+private fun bendFrom(surface: Surface): ((Vec3, Double, Double, Double) -> Double)? =
+    (surface as? BSplineSurface)?.let { own -> { centre, _, _, reach -> own.bends.bound(centre, reach) } }
+
+/** How the B-spline [surface] carried straight on past its side at [uv] bends within a reach given of that point of the side. */
+private fun carriedPast(surface: Surface, uv: Vec2): ((Double) -> Double?)? = (surface as? BSplineSurface)?.let { own ->
+    { reach -> own.sideBends.carriedNear(uv, own.point(uv), reach) }
+}
+
+private const val FLAT = 0.05
+
+/** How many times smaller than the last a level patch is before it is asked again for a curve the surfaces touch along. */
+private const val LEVEL_RETRY = 16.0
+
+private val CUBE_DIAGONAL = sqrt(3.0)
+
+private class Corners(val low: Vec3, val high: Vec3, val lowHigh: Vec3, val highLow: Vec3, val side: PatchParent? = null) {
+    fun furthestFrom(centre: Vec3): Double =
+        maxOf(low.distanceTo(centre), high.distanceTo(centre), lowHigh.distanceTo(centre), highLow.distanceTo(centre))
+}
+
+private fun cornersOf(sheet: Sheet, lowU: Double, lowV: Double, highU: Double, highV: Double): Corners? {
+    val a = sheet.point(lowU, lowV) ?: return null
+    val b = sheet.point(highU, highV) ?: return null
+    val c = sheet.point(lowU, highV) ?: return null
+    val d = sheet.point(highU, lowV) ?: return null
+    return Corners(a, b, c, d)
+}
+
+private fun surfacePoint(surface: Surface, u: Double, v: Double): Vec3 = when (surface) {
+    is BSplineSurface -> surface.pointAt(u, v)
+    is OffsetSurface -> surface.point(u, v)
+    else -> surface.point(Vec2(u, v))
+}
+
+private fun wrappedIn(period: Double?, span: ClosedFloatingPointRange<Double>, raw: Double): Double? {
+    val value = period?.let { wrapped(raw, span.start, it) } ?: raw
+    return value.takeIf { it in span }
+}
+
+private fun cube(centre: Vec3, radius: Double): Aabb =
+    (Vec3(1.0, 1.0, 1.0) * (radius / CUBE_DIAGONAL)).let { Aabb(centre - it, centre + it) }
+
+// The normals' spreads cannot close the angle between two nearly flat surfaces that cross.
+private fun crosses(normalA: Vec3, normalB: Vec3, ka: Double, kb: Double, radius: Double): Boolean {
+    val spread = PI * (ka + kb) * radius
+    val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
+    return radius * max(ka, kb) <= FLAT && angle > spread && angle < PI - spread
+}
+
+/** The reach below which a level patch or cell's halves are sought again: its own where it was sought, else [sought]. */
+private fun soughtBelow(level: Boolean, reach: Double, sought: Double): Double = if (seeks(level, reach, sought)) reach else sought
+
+/** Whether a patch of [sheet] is [level] and drawn over the other surface's parameters, as a curve they touch along is followed from. */
+private fun drawn(level: Boolean, sheet: Sheet): Boolean = level && sheet.seed != null
+
+private fun seeks(level: Boolean, reach: Double, sought: Double): Boolean = level && reach * LEVEL_RETRY <= sought
+
+/**
+ * Whether surfaces that run side by side through a flat cell of [radius], their distances from its centre and
+ * their normals there, stay apart all through it.
+ */
+private fun apart(first: Cell, second: Cell): Boolean {
+    val radius = first.radius
+    val bend = first.bend + second.bend
+    val normalA = first.normal
+    val normalB = second.normal
+    val sense = if ((normalA dot normalB) >= 0.0) 1.0 else -1.0
+    val dx = normalA.x - normalB.x * sense
+    val dy = normalA.y - normalB.y * sense
+    val dz = normalA.z - normalB.z * sense
+    val slope = sqrt(dx * dx + dy * dy + dz * dz)
+    val turn = bend / (1.0 - 2 * bend * radius)
+    return abs(first.distance - second.distance * sense) > slope * radius + turn * radius * radius * HALF
+}
+
+/**
+ * Whether a cell holds no point of both surfaces, told by where two of their distances,
+ * each nearly linear in it, vanish together ([meetBeyond]).
+ */
+private fun meetsNowhere(first: Cell, second: Cell, squares: TubePair.Reading?): Boolean {
+    val radius = first.radius
+    val linearA = linearCell(first)
+    val linearB = linearCell(second)
+    val level = squares?.linear(radius)
+    val abClear = linearA != null && linearB != null && meetBeyond(linearA, linearB, radius)
+    val alClear = linearA != null && level != null && meetBeyond(linearA, level, radius)
+    val blClear = linearB != null && level != null && meetBeyond(linearB, level, radius)
+    return abClear || alClear || blClear
+}
+
+private fun linearCell(cell: Cell): NearlyLinear? {
+    val bend = cell.bend
+    val radius = cell.radius
+    val product = bend * radius
+    if (product > FLAT) return null
+    return NearlyLinear(cell.distance, cell.normal, bend / (1.0 - 2 * product) * radius * radius * HALF)
+}
+
+/**
+ * Whether two functions nearly linear in a cell of [radius] ([NearlyLinear]) vanish together nowhere in it.
+ */
+private fun meetBeyond(one: NearlyLinear, other: NearlyLinear, radius: Double): Boolean {
+    val a = one.value
+    val b = other.value
+    val cosine = one.normal dot other.normal
+    val sine = sqrt(max(0.0, 1.0 - cosine * cosine))
+    if (sine <= 0.0) return false
+    val nearest = sqrt(max(0.0, a * a + b * b - 2 * cosine * a * b)) / sine
+    return nearest - (one.stray + other.stray) / sine > radius
+}
+
 private class Cover(
     private val meeting: Meeting,
     private val region: Aabb,
@@ -516,10 +878,14 @@ private class Cover(
     private val closed: List<Vec3>,
     past: Double? = null,
     private val wanted: Wanted? = null,
+    private val section: ConeExit? = null,
 ) {
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
+
+    // Terminal cells reach the level margin or have no representable midpoint on their longest side.
+    private val nearestCell = max(smallest * LEVEL_WITH, max(region.min.largestComponent, region.max.largestComponent).ulp * CUBE_DIAGONAL)
     private val closing = region.size.length * CLOSING_CELL
     private val drawnClosing = region.size.length * CLOSING_PATCH
     private val margin = region.size.length * PAST_BORDER
@@ -533,8 +899,19 @@ private class Cover(
     private var visited = 0
     var filtered = false
     private val walks = Marcher(meeting, region)
+    private val coneBox = when {
+        closed.isNotEmpty() -> null
+        a is Cone && b is Pipe -> reachableContact(b)
+        b is Cone && a is Pipe -> reachableContact(a)
+        else -> null
+    }
     private val tubes = TubePair.of(a, b)
     private val pipes = listOf(a, b).filterIsInstance<Pipe>()
+    private val signedAndGap = DoubleArray(2)
+    private val framedScratch = DoubleArray(Framed.SIZE)
+    private val patchWork = PatchWork()
+    private var seedU = 0.0
+    private var seedV = 0.0
 
     /** Where two tubes' spines keep too far apart for them to meet, found once for the region. */
     private val spacing by lazy { tubes?.spacing(region, smallest) }
@@ -561,11 +938,6 @@ private class Cover(
      * border the surface is its border's points carried straight on across it, as far as curves are sought there: a
      * patch out there is one of a border's parameter and the distance past it.
      */
-    private fun BSplineSurface.hasPositiveWeights(): Boolean {
-        if (weights == null) return true
-        return shapeRead.positiveWeights ?: weights.all { row -> row.all { it > 0.0 } }.also { shapeRead.positiveWeights = it }
-    }
-
     private fun coverBox(formed: Surface): Aabb? {
         val hull = when (formed) {
             is BSplineSurface -> formed.hull.takeIf { formed.hasPositiveWeights() }
@@ -592,39 +964,42 @@ private class Cover(
         val found = ArrayList<Found>()
         if (inside.isNotEmpty()) {
             val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
-            val sheet = Sheet(surface::point, surface::normal, bendFrom(surface), seed)
-            val patches = Patches(formed, surface, sheet, found)
-            visitInside(base, surface, patches, inside, columns)
+            val pointOf: (Double, Double) -> Vec3 = when (surface) {
+                is BSplineSurface -> surface::pointAt
+                is OffsetSurface -> surface::point
+                else -> { u, v -> surface.point(Vec2(u, v)) }
+            }
+            val normalOf: (Double, Double) -> Vec3 = when (surface) {
+                is BSplineSurface -> surface::normalAt
+                is OffsetSurface -> surface::normal
+                else -> { u, v -> surface.normal(Vec2(u, v)) }
+            }
+            val sheet = Sheet(pointOf, normalOf, bendFrom(surface), seed, patchBend = patchBendFrom(surface))
+            val strip = if (positive) PlaneStrip.of(formed, surface, inside, smallest) else null
+            val patches = Patches(formed, surface, sheet, found, strip)
+            visitInside(base, pointOf, patches, inside, columns)
         }
         borderPatches(formed, surface, base, outside, found)
         return found
     }
 
-    private fun visitInside(base: BSplineSurface, surface: Surface, patches: Patches, inside: List<Int>, columns: Int) {
+    private fun visitInside(base: BSplineSurface, pointOf: (Double, Double) -> Vec3, patches: Patches, inside: List<Int>, columns: Int) {
         val row = inside.groupBy({ it / columns }, { it % columns })
         val u = SpanEnds(base.breaksU, base.degreeU, row.keys.toList())
         val v = SpanEnds(base.breaksV, base.degreeV, row.values.flatten().distinct().sorted())
-        val net = CornerRows(surface, u.ends, v.ends)
+        val net = CornerRows(pointOf, u.ends, v.ends)
         for ((span, near) in row) net.visit(u.of(span), near.map(v::of), patches)
     }
 
-    private class SpanEnds(breaks: List<Double>, degree: Int, spans: List<Int>) {
-        private val width = maxOf(2, degree)
-        private val offsets = spans.withIndex().associate { it.value to it.index * width }
-        val ends = StretchEnds(spans.flatMap { span -> stretches(breaks, span, width) })
-
-        fun of(span: Int): IntRange = offsets.getValue(span).let { it until it + width }
-    }
-
     // Only the two rows bordering this strip can be shared with a later patch.
-    private class CornerRows(private val surface: Surface, private val u: StretchEnds, private val v: StretchEnds) {
+    private class CornerRows(private val pointOf: (Double, Double) -> Vec3, private val u: StretchEnds, private val v: StretchEnds) {
         private val points = arrayOfNulls<Vec3>(2 * v.count).also { TracingWork.cornerSlots += it.size }
         private val rows = IntArray(points.size) { -1 }
 
         private fun corner(i: Int, j: Int): Vec3 {
             val slot = (i and 1) * v.count + j
             if (rows[slot] == i) return checkNotNull(points[slot])
-            val point = surface.point(Vec2(u[i], v[j]))
+            val point = pointOf(u[i], v[j])
             points[slot] = point
             rows[slot] = i
             return point
@@ -644,7 +1019,7 @@ private class Cover(
             val k = v.from[b]
             val l = v.to[b]
             val corners = Corners(corner(i, k), corner(j, l), corner(i, l), corner(j, k))
-            patches.visit(Vec2(u[i], v[k]), Vec2(u[j], v[l]), corners)
+            patches.visit(u[i], v[k], u[j], v[l], corners)
         }
     }
 
@@ -655,7 +1030,7 @@ private class Cover(
             for (index in near) {
                 val span = selected(index) ?: continue
                 for ((from, to) in stretches(breaks, span, maxOf(2, degree))) {
-                    edge.visit(Vec2(from, 0.0), Vec2(to, soughtPast))
+                    edge.visit(from, 0.0, to, soughtPast)
                 }
             }
         }
@@ -678,20 +1053,6 @@ private class Cover(
     }
 
     /**
-     * What a patch is of: its points over two parameters, none where it has none, its normals, how it bends within a
-     * reach of parameters given where those say so sooner than their point does, and the seed of the arc across a patch
-     * about parameters given, of a reach given. Without a seed a patch lies past a border, where nothing touches and
-     * the seed is the one [carried] gives, or found as any cell's is.
-     */
-    private class Sheet(
-        val point: (Vec2) -> Vec3?,
-        val normal: (Vec2) -> Vec3,
-        val bend: ((Vec3, Vec2, Double) -> Double)? = null,
-        val seed: ((Vec2, Double) -> List<Found>)? = null,
-        val carried: ((Vec2, Double) -> List<Found>?)? = null,
-    )
-
-    /**
      * The surface past the border whose parameters are [at]: each point of the border carried straight on across it,
      * within the surface's slope there, by the sheet's second parameter. [slopes] gives the slope leading off the
      * surface and the border's own. A border drawn into one point carries nothing on, nor does one where
@@ -701,29 +1062,31 @@ private class Cover(
         // Each point of the border, and the way off it, is asked for again by every patch out from it: worked out once.
         val leading = LinkedHashMap<Double, Pair<Vec3, Vec3>?>()
         val normals = LinkedHashMap<Double, Vec3>()
-        val point = { st: Vec2 ->
-            leading.remembered(st.x) {
-                val (off, along) = slopes(surface.derivatives(at(st.x)))
-                val from = surface.point(at(st.x))
+        val point = { s: Double, t: Double ->
+            leading.remembered(s) {
+                val uv = at(s)
+                val (off, along) = slopes(surface.derivatives(uv))
+                val from = surface.point(uv)
                 // A border drawn into one point has its own slope only as rounding leaves it, which says no way along it.
                 (along dot along).takeIf { along.length > from.largestComponent * LEADING_OFF }
                     ?.let { off - along * ((off dot along) / it) }
                     ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
                     ?.let { from to it.normalized() }
-            }?.let { (from, way) -> from + way * st.y }
+            }?.let { (from, way) -> from + way * t }
         }
         return Sheet(
             point = point,
-            normal = { st -> normals.getOrPut(st.x) { surface.normal(at(st.x)) } },
+            normal = { s, _ -> normals.getOrPut(s) { surface.normal(at(s)) } },
             bend = bendFrom(surface)?.let { own ->
                 // A patch further out than it reaches is of the side carried straight on alone, which bends as the side does.
-                { centre, st, reach -> carriedPast(surface, at(st.x)).takeIf { st.y > reach }?.invoke(reach) ?: own(centre, st, reach) }
+                { centre, s, t, reach -> carriedPast(surface, at(s)).takeIf { t > reach }?.invoke(reach) ?: own(centre, s, t, reach) }
             },
             carried = { from, radius ->
                 carried(formed, point, from, radius) { seed, st ->
                     (surface as? BSplineSurface)?.parametersNear(seed, at(st.x), st.y + smallest)
                 }
             },
+            patchBend = borderPatchBend(surface, at) { uv, reach -> carriedPast(surface, uv)?.invoke(reach) },
         )
     }
 
@@ -737,11 +1100,20 @@ private class Cover(
      * sheet or do not settle, or come to rest before the border or further out than curves are followed: the seed is
      * then found as any cell's is.
      */
-    private fun carried(formed: Surface, point: (Vec2) -> Vec3?, from: Vec2, radius: Double, known: (Vec3, Vec2) -> Unit): List<Found>? {
+    private fun carried(
+        formed: Surface,
+        point: (Double, Double) -> Vec3?,
+        from: Vec2,
+        radius: Double,
+        known: (Vec3, Vec2) -> Unit,
+    ): List<Found>? {
         val reach = radius * SLOPE_REACH
-        val at = (0 until SEED_STEPS).fold<Int, Vec2?>(from) { st, _ -> st?.let { slid(formed, point, it, reach) } }
-        val seed = at?.let(point)?.takeIf { abs(formed.signedDistance(it)) <= smallest }
-        val start = point(from)
+        var at: Vec2? = from
+        for (step in 0 until SEED_STEPS) {
+            at = at?.let { slid(formed, point, it, reach) } ?: break
+        }
+        val seed = at?.let { point(it.x, it.y) }?.takeIf { abs(formed.signedDistance(it)) <= smallest }
+        val start = point(from.x, from.y)
         return when {
             at == null || seed == null || start == null -> null
             seed.distanceTo(start) > 2 * radius -> emptyList()
@@ -752,227 +1124,248 @@ private class Cover(
         }
     }
 
-    /**
-     * The shortest step over a sheet past a border from its parameters [st] down the distance of [formed], the sheet's
-     * slopes there read from its points [reach] either side; null where the sheet has no point there or the distance
-     * no slope along it.
-     */
-    private fun slid(formed: Surface, point: (Vec2) -> Vec3?, st: Vec2, reach: Double): Vec2? {
-        val p = point(st)
-        val beside = listOf(Vec2(st.x, st.y + reach), Vec2(st.x + reach, st.y), Vec2(st.x - reach, st.y)).map(point)
-        if (p == null || null in beside || !st.isFinite) return null
-        val (out, ahead, behind) = beside.filterNotNull()
-        val (off, along) = (out - p) to (ahead - behind) * HALF
-        val slope = formed.gradient(p).let { Vec2(it dot along, it dot off) }
-        val (e, f, g) = Triple(along dot along, along dot off, off dot off)
-        val shortest = Vec2(g * slope.x - f * slope.y, e * slope.y - f * slope.x)
-        val steep = slope dot shortest
-        return (st - shortest * (formed.signedDistance(p) / steep * reach)).takeIf { steep > 0.0 }
-    }
-
-    /** How a B-spline bends within a reach of a point of a sheet of it: proven, piece by piece of its spans ([SurfaceBends.bound]). */
-    private fun bendFrom(surface: Surface): ((Vec3, Vec2, Double) -> Double)? =
-        (surface as? BSplineSurface)?.let { own -> { centre, _, reach -> own.bends.bound(centre, reach) } }
-
-    /** How the B-spline [surface] carried straight on past its side at [uv] bends within a reach given of that point of the side. */
-    private fun carriedPast(surface: Surface, uv: Vec2): ((Double) -> Double?)? = (surface as? BSplineSurface)?.let { own ->
-        { reach -> own.sideBends.carriedNear(uv, own.point(uv), reach) }
-    }
-
-    /**
-     * The cells of [surface]'s patch between [corners] that may hold a curve of both. A patch level with [formed] all
-     * over is asked for a curve the two touch along no oftener than once each [LEVEL_RETRY] times smaller, [sought]
-     * being the reach of the last such patch about it that held none.
-     */
-    private class FormedHint(val centre: Vec3, val uv: Vec2, val dist: Double, val onHull: Boolean = false)
-
-    private class BendBall(val centre: Vec3, val radius: Double, val bend: Double)
-
-    private class FormedRead(val signed: Double, val beyond: Double, val hint: FormedHint?)
-
-    private class PatchAt(val middle: Vec2, val centre: Vec3, val reach: Double, val hint: FormedHint?, val ownBend: BendBall?)
-
     // Each crossing goes straight to the result, once, in the order the halves are visited.
     private inner class Patches(
         private val formed: Surface,
         private val surface: Surface,
         private val sheet: Sheet,
         private val found: MutableList<Found>,
+        private val strip: PlaneStrip? = null,
     ) {
-        fun visit(low: Vec2, high: Vec2, known: Corners? = null, sought: Double = Double.POSITIVE_INFINITY, parent: PatchBounds? = null) {
-            val at = known ?: cornersOf(sheet, low, high) ?: return
-            val middle = (low + high) * HALF
-            val centre = sheet.point(middle) ?: return
-            val patch = PatchAt(middle, centre, at.furthestFrom(centre), parent?.hint, parent?.ownBend)
-            val check = checkPatch(formed, surface, sheet, patch) ?: return
-            val bounds = check.bounds
-            val crossing = if (check.flatCrossing) {
-                Found.Crossing(cube(centre, bounds.radius), seedOf(formed, sheet, middle, bounds.radius))
-            } else {
-                turnedCrossing(formed, sheet, check)
+        private var splitCorners: Corners? = null
+
+        fun visit(
+            lowU: Double,
+            lowV: Double,
+            highU: Double,
+            highV: Double,
+            known: Corners? = null,
+            sought: Double = Double.POSITIVE_INFINITY,
+            parent: PatchParent? = null,
+        ) {
+            if (strip?.clear(Vec2(lowU, lowV), Vec2(highU, highV)) == true) return
+            val at = known ?: cornersOf(sheet, lowU, lowV, highU, highV) ?: return
+            val midU = (lowU + highU) * HALF
+            val midV = (lowV + highV) * HALF
+            val centre = sheet.point(midU, midV) ?: return
+            patchWork.lowU = lowU
+            patchWork.lowV = lowV
+            patchWork.highU = highU
+            patchWork.highV = highV
+            patchWork.midU = midU
+            patchWork.midV = midV
+            patchWork.centre = centre
+            patchWork.reach = at.furthestFrom(centre)
+            if (!checkPatch(formed, surface, sheet, centre, parent)) return
+            val crossing = when {
+                outside(centre) > 0.0 -> null
+                patchWork.flatCrossing -> Found.Crossing(
+                    cube(centre, patchWork.radius),
+                    seedOf(formed, sheet, Vec2(midU, midV), patchWork.radius),
+                )
+                else -> turnedCrossing(formed, sheet, centre)
             }
             if (crossing != null) {
                 found += crossing
             } else {
-                refine(low, high, at, check, sought)
+                splitCorners = at
+                refine(sought, parent)
             }
         }
 
-        private fun refine(low: Vec2, high: Vec2, at: Corners, check: PatchCheck, sought: Double) {
-            val bounds = check.bounds
-            val centre = bounds.centre
-            val level = drawn(check.level, sheet)
-            if (sheet.seed != null && aboutClosing(surface, formed, centre, bounds.reach)) return
-            if (check.level && alongBorder(surface, sheet, low, high)) return
-            if (touchingOnly(level, centre, bounds.reach, sought, bounds.middle)) return
-            if (bounds.reach <= smallest || !split(low, high, at, bounds, soughtBelow(level, bounds.reach, sought))) {
-                if (sheet.seed != null) found += Found.Unresolved(centre)
-            }
+        // A seam, level curve or second spline can leave local nearest parameters for a later patch.
+        private var settleFirst = meeting.drawn != null && surface is BSplineSurface && surface.periodU == null && surface.periodV == null
+
+        private fun unresolved(centre: Vec3): Found.Unresolved {
+            val point = if (settleFirst) pointOfTouch(meeting, centre) else null
+            settleFirst = false
+            return Found.Unresolved(centre, point)
         }
 
-        private fun split(low: Vec2, high: Vec2, at: Corners, bounds: PatchBounds, sought: Double): Boolean {
+        private fun refine(sought: Double, parent: PatchParent?) {
+            val lowU = patchWork.lowU
+            val lowV = patchWork.lowV
+            val highU = patchWork.highU
+            val highV = patchWork.highV
+            val centre = patchWork.centre
+            val reach = patchWork.reach
+            val level = drawn(patchWork.level, sheet)
+            if (sheet.seed != null && aboutClosing(surface, formed, centre, reach)) return
+            if (patchWork.level && alongBorder(lowU, lowV, highU, highV)) return
+            if (level) settleFirst = false
+            val middle = if (level && seeks(true, reach, sought)) Vec2(patchWork.midU, patchWork.midV) else null
+            if (touchingOnly(level, centre, reach, sought, middle)) return
+            val resolved = reach > smallest && split(lowU, lowV, highU, highV, nextParent(level, sought, parent))
+            if (!resolved && sheet.seed != null) found += unresolved(centre)
+        }
+
+        private fun nextParent(level: Boolean, sought: Double, parent: PatchParent?): PatchParent {
+            val centre = patchWork.centre
+            val reach = patchWork.reach
+            val nextHint = patchWork.uv?.let { FormedHint(centre, it, patchWork.dist, patchWork.onHull) }
+            val nextBend = if (patchWork.bend.isFinite()) {
+                BendBall(centre, reach, patchWork.bend).withOuter(parent?.ownBend, reach)
+            } else {
+                patchWork.coveringBend
+            }
+            val nextFormed = if (patchWork.monotonicFormed && patchWork.formedBend.isFinite()) {
+                BendBall(centre, patchWork.radius, patchWork.formedBend).withOuter(parent?.formedBend, patchWork.radius)
+            } else {
+                patchWork.coveringFormedBend
+            }
+            return PatchParent(patchWork.midU, patchWork.midV, centre, soughtBelow(level, reach, sought), nextHint, nextBend, nextFormed)
+        }
+
+        private fun alongBorder(lowU: Double, lowV: Double, highU: Double, highV: Double): Boolean {
+            if (sheet.seed == null) return true
+            val base = checkNotNull(surface.splineBase)
+            val onU = base.periodU == null && (lowU <= base.spanU.start || highU >= base.spanU.endInclusive)
+            val onV = base.periodV == null && (lowV <= base.spanV.start || highV >= base.spanV.endInclusive)
+            return onU || onV
+        }
+
+        private fun pointAt(side: PatchParent?, u: Double, v: Double): Vec3? =
+            if (side != null && side.midU == u && side.midV == v) side.centre else sheet.point(u, v)
+
+        private fun split(lowU: Double, lowV: Double, highU: Double, highV: Double, parent: PatchParent): Boolean {
+            val at = checkNotNull(splitCorners)
             val level = at.low.distanceTo(at.highLow) + at.lowHigh.distanceTo(at.high)
             val upright = at.low.distanceTo(at.lowHigh) + at.highLow.distanceTo(at.high)
-            val middle = bounds.middle
             val across = level >= upright
-            val from = if (across) Vec2(middle.x, low.y) else Vec2(low.x, middle.y)
-            val to = if (across) Vec2(middle.x, high.y) else Vec2(high.x, middle.y)
-            if (from == low || to == high) return false
-            fun point(uv: Vec2) = at.side?.takeIf { it.middle == uv }?.centre ?: sheet.point(uv)
-            val a = point(from)
-            val b = point(to)
+            val fromU = if (across) parent.midU else lowU
+            val fromV = if (across) lowV else parent.midV
+            val toU = if (across) parent.midU else highU
+            val toV = if (across) highV else parent.midV
+            val sameLow = fromU == lowU && fromV == lowV
+            val sameHigh = toU == highU && toV == highV
+            if (sameLow || sameHigh) return false
+            val a = pointAt(at.side, fromU, fromV)
+            val b = pointAt(at.side, toU, toV)
+            val sought = parent.sought
             if (a == null || b == null) {
-                visit(low, to, null, sought, bounds)
-                visit(from, high, null, sought, bounds)
+                visit(lowU, lowV, toU, toV, null, sought, parent)
+                visit(fromU, fromV, highU, highV, null, sought, parent)
             } else if (across) {
-                visit(low, to, Corners(at.low, b, at.lowHigh, a, bounds), sought, bounds)
-                visit(from, high, Corners(a, at.high, b, at.highLow, bounds), sought, bounds)
+                visit(lowU, lowV, toU, toV, Corners(at.low, b, at.lowHigh, a, parent), sought, parent)
+                visit(fromU, fromV, highU, highV, Corners(a, at.high, b, at.highLow, parent), sought, parent)
             } else {
-                visit(low, to, Corners(at.low, b, a, at.highLow, bounds), sought, bounds)
-                visit(from, high, Corners(a, at.high, at.lowHigh, b, bounds), sought, bounds)
+                visit(lowU, lowV, toU, toV, Corners(at.low, b, a, at.highLow, parent), sought, parent)
+                visit(fromU, fromV, highU, highV, Corners(a, at.high, at.lowHigh, b, parent), sought, parent)
             }
             return true
         }
     }
 
-    /** A patch's midpoint, its 3D centre, its corner reach, its curvature-adjusted radius, and inherited search bounds. */
-    private class PatchBounds(
-        val middle: Vec2,
-        val centre: Vec3,
-        val reach: Double,
-        val radius: Double,
-        val bend: Double,
-        val hint: FormedHint? = null,
-        val ownBend: BendBall? = null,
-    )
-
-    /** Geometry of a patch that survived box, distance and face-exclusion pruning; null if proved empty. */
-    private class PatchCheck(
-        val bounds: PatchBounds,
-        val formedBend: Double,
-        val angle: Double,
-        val flatCrossing: Boolean,
-        val level: Boolean,
-    )
-
-    private fun readFormed(formed: Surface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? = when (formed) {
+    private fun readFormed(formed: Surface, centre: Vec3, far: Double, hint: FormedHint?): Boolean = when (formed) {
         is BSplineSurface -> readFormedSpline(formed, centre, far, hint)
         is OffsetSurface -> readFormedOffset(formed, centre, far, hint)
         else -> {
             val signed = formed.signedDistance(centre)
-            FormedRead(signed, if (abs(signed) > far) 0.0 else formed.beyond(centre), null)
+            patchWork.signed = signed
+            patchWork.beyond = if (abs(signed) > far) 0.0 else formed.beyond(centre)
+            patchWork.uv = null
+            true
         }
     }
 
-    private fun readFormedSpline(formed: BSplineSurface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
+    private fun readFormedSpline(formed: BSplineSurface, centre: Vec3, far: Double, hint: FormedHint?): Boolean {
         val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
-        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
-        val uv = formed.parametersWithin(centre, maxDist, hint?.uv) ?: return null
-        val delta = centre - formed.point(uv)
-        return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), FormedHint(centre, uv, delta.length))
+        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return false
+        val uv = formed.parametersWithin(centre, maxDist, hint?.uv) ?: return false
+        formed.signedAndGapInto(centre, uv, signedAndGap)
+        patchWork.signed = signedAndGap[0]
+        patchWork.dist = signedAndGap[1]
+        patchWork.beyond = formed.beyond(centre, uv)
+        patchWork.uv = uv
+        patchWork.onHull = false
+        return true
     }
 
-    // A foot reaching the box projection attains the distance bound even if the offset folds elsewhere.
-    private fun OffsetSurface.footOnHull(centre: Vec3, parent: FormedHint): Vec2? {
-        if (!parent.onHull || hull.contains(centre)) return null
-        val closest = hull.closestTo(centre)
-        return followed(closest, parent.uv).takeIf { point(it) == closest }
-    }
-
-    private fun Aabb.closestTo(p: Vec3): Vec3 = Vec3(
-        p.x.coerceIn(minX, maxX),
-        p.y.coerceIn(minY, maxY),
-        p.z.coerceIn(minZ, maxZ),
-    )
-
-    private fun readFormedOffset(formed: OffsetSurface, centre: Vec3, far: Double, hint: FormedHint?): FormedRead? {
+    private fun readFormedOffset(formed: OffsetSurface, centre: Vec3, far: Double, hint: FormedHint?): Boolean {
         val maxDist = hypot(far, far + soughtPast) + Tolerance.DEFAULT.linear
-        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return null
-        if (!formed.base.pieceTree.hasHolding(centre, maxDist + abs(formed.distance))) return null
+        if (hint != null && hint.dist - centre.distanceTo(hint.centre) > maxDist) return false
+        if (!formed.base.pieceTree.hasHolding(centre, maxDist + abs(formed.distance))) return false
         val warm = hint?.let { formed.footOnHull(centre, it) }
         val uv = warm ?: formed.parameters(centre)
         val foot = formed.point(uv)
-        val delta = centre - foot
-        val onHull = warm != null || (formed.base.weights == null && formed.hull.closestTo(centre) == foot)
-        val next = FormedHint(centre, uv, delta.length, onHull)
-        return FormedRead(delta dot formed.normal(uv), formed.beyond(centre, uv), next)
+        val dx = centre.x - foot.x
+        val dy = centre.y - foot.y
+        val dz = centre.z - foot.z
+        val normal = formed.normal(uv)
+        val hull = formed.hull
+        val onHull = warm != null || (
+            formed.base.weights == null &&
+                foot.x == centre.x.coerceIn(hull.minX, hull.maxX) &&
+                foot.y == centre.y.coerceIn(hull.minY, hull.maxY) &&
+                foot.z == centre.z.coerceIn(hull.minZ, hull.maxZ)
+            )
+        patchWork.signed = dx * normal.x + dy * normal.y + dz * normal.z
+        patchWork.dist = sqrt(dx * dx + dy * dy + dz * dz)
+        patchWork.beyond = formed.beyond(centre, uv)
+        patchWork.uv = uv
+        patchWork.onHull = onHull
+        return true
     }
 
-    private fun checkPatch(formed: Surface, surface: Surface, sheet: Sheet, at: PatchAt): PatchCheck? {
-        val centre = at.centre
-        val reach = at.reach
+    private fun checkPatch(formed: Surface, surface: Surface, sheet: Sheet, centre: Vec3, parent: PatchParent?): Boolean {
+        val reach = patchWork.reach
         count(centre)
         val far = reach * FAR
         val out = outside(centre)
-        val clearAlready = out > far || wantedClear(centre, far, surface, formed)
-        val read = (if (clearAlready) null else readFormed(formed, centre, far, at.hint)) ?: return null
-        val gap = abs(read.signed)
-        val clear = if (gap > far) gap else maxOf(gap, out, read.beyond - soughtPast)
-        val bounds = resolvePatchBend(surface, sheet, at, clear, read.hint) ?: return null
-        return finishPatchCheck(formed, surface, sheet, bounds, gap)
+        if (out > far || wantedClear(centre, far, surface, formed) || !readFormed(formed, centre, far, parent?.hint)) return false
+        val gap = abs(patchWork.signed)
+        val clear = if (gap > far) gap else maxOf(gap, out, patchWork.beyond - soughtPast)
+        patchWork.monotonicFormed = formed is OffsetSurface || (formed is BSplineSurface && patchWork.beyond == 0.0)
+        return resolvePatchBend(surface, sheet, centre, clear, parent) &&
+            finishPatchCheck(formed, surface, sheet, gap, parent)
     }
 
-    private fun resolvePatchBend(surface: Surface, sheet: Sheet, at: PatchAt, clear: Double, hint: FormedHint?): PatchBounds? {
-        val middle = at.middle
-        val centre = at.centre
-        val reach = at.reach
+    private fun patchCurvature(surface: Surface, sheet: Sheet, centre: Vec3, reach: Double): Double =
+        sheet.patchBend?.invoke(patchWork.lowU, patchWork.lowV, patchWork.highU, patchWork.highV, reach)
+            ?: sheet.bend?.invoke(centre, patchWork.midU, patchWork.midV, reach)
+            ?: surface.curvatureBound(centre, reach)
+
+    private fun resolvePatchBend(surface: Surface, sheet: Sheet, centre: Vec3, clear: Double, parent: PatchParent?): Boolean {
+        val reach = patchWork.reach
         val far = reach * FAR
-        val covering = at.ownBend?.takeIf { centre.distanceTo(it.centre) + reach <= it.radius }
+        val covering = parent?.ownBend?.covering(centre, reach, sheet.seed != null && sheet.patchBend != null)
         val quickRadius = covering?.let { if (it.bend * reach <= TRUSTED) reach * (1.0 + it.bend * reach) else far }
-        if (quickRadius != null && clear > quickRadius) return null
+        if (quickRadius != null && clear > quickRadius) return false
         val bend = if (clear > far) {
             Double.POSITIVE_INFINITY
         } else {
-            val fresh = sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+            val fresh = patchCurvature(surface, sheet, centre, reach)
             if (covering != null) minOf(covering.bend, fresh) else fresh
         }
         val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else far
-        if (clear > radius) return null
-        val nextBend = if (bend.isFinite()) BendBall(centre, reach, bend) else covering
-        return PatchBounds(middle, centre, reach, radius, bend, hint, nextBend)
+        if (clear > radius) return false
+        patchWork.bend = bend
+        patchWork.radius = radius
+        patchWork.coveringBend = covering
+        return true
     }
 
-    private fun finishPatchCheck(formed: Surface, surface: Surface, sheet: Sheet, bounds: PatchBounds, gap: Double): PatchCheck? {
-        val middle = bounds.middle
-        val centre = bounds.centre
-        val radius = bounds.radius
-        val bend = bounds.bend
-        val normalSurface = sheet.normal(middle)
+    private fun finishPatchCheck(formed: Surface, surface: Surface, sheet: Sheet, gap: Double, parent: PatchParent?): Boolean {
+        val centre = patchWork.centre
+        val radius = patchWork.radius
+        val bend = patchWork.bend
+        val normalSurface = sheet.normal(patchWork.midU, patchWork.midV)
+        val normalFormed = formedGradientAt(formed, centre, patchWork.uv)
+        val angle = acos((normalSurface dot normalFormed).coerceIn(-1.0, 1.0))
+        val coveringFormed = if (patchWork.monotonicFormed) parent?.formedBend?.covering(centre, radius) else null
+        if (coveringFormed != null && gap > sin(angle) * radius + (bend + coveringFormed.bend) * radius * radius) return false
         val formedBend = formed.bendAbout(centre, radius)
-        val normalFormed = formedGradientAt(formed, centre, bounds.hint?.uv)
         val turn = bend + formedBend
         val spread = PI * turn * radius
-        val angle = acos((normalSurface dot normalFormed).coerceIn(-1.0, 1.0))
         // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
         val change = sin(angle) * radius + turn * radius * radius
-        if (gap > change || wantedClear(centre, radius, surface, formed)) return null
-        return PatchCheck(
-            bounds,
-            formedBend,
-            angle,
-            flatCrossing = radius * turn <= FLAT && angle > spread && angle < PI - spread,
-            level = gap + change <= smallest * LEVEL_WITH,
-        )
+        if (gap > change || wantedClear(centre, radius, surface, formed)) return false
+        patchWork.formedBend = formedBend
+        patchWork.coveringFormedBend = coveringFormed
+        patchWork.angle = angle
+        patchWork.flatCrossing = radius * turn <= FLAT && angle > spread && angle < PI - spread
+        patchWork.level = gap + change <= smallest * LEVEL_WITH
+        return true
     }
 
     private fun formedGradientAt(formed: Surface, centre: Vec3, uv: Vec2?): Vec3 = when {
@@ -993,22 +1386,23 @@ private class Cover(
             wanted.holdsNone(Cell(centre, far, formed, 0.0, Vec3.ZERO, Double.POSITIVE_INFINITY))
         ).also { if (it) filtered = true }
 
-    private fun turnedCrossing(formed: Surface, sheet: Sheet, check: PatchCheck): Found? {
-        val bend = check.bounds.bend
-        val formedBend = check.formedBend
-        val middle = check.bounds.middle
-        val centre = check.bounds.centre
-        val radius = check.bounds.radius
+    private fun turnedCrossing(formed: Surface, sheet: Sheet, centre: Vec3): Found? {
+        val bend = patchWork.bend
+        val formedBend = patchWork.formedBend
+        val midU = patchWork.midU
+        val midV = patchWork.midV
+        val radius = patchWork.radius
+        val angle = patchWork.angle
         val halfSpread = PI * (bend + formedBend) * radius * HALF
         val blocked = formed.splineBase == null ||
-            (sheet.seed != null && (check.angle <= halfSpread || check.angle >= PI - halfSpread))
+            (sheet.seed != null && (angle <= halfSpread || angle >= PI - halfSpread))
         if (blocked) return null
         // Whether normals that turn by so much all told stay apart: each further turn only brings them nearer, so a sum
         // that does not is not taken on, and the other surface's turn is not asked where its own already does not.
-        val apart = { turn: Double -> (PI * turn).let { spread -> check.angle > spread && check.angle < PI - spread } }
+        val apart = { turn: Double -> (PI * turn).let { spread -> angle > spread && angle < PI - spread } }
         val own = sheet.bend?.let { bending ->
             turnWithin(radius, bend * radius, apart, minOuter = sheet.seed != null, exactOuter = false) {
-                bending(centre, middle, it)
+                bending(centre, midU, midV, it)
             }
         } ?: (bend * radius)
         val other = own.takeIf(apart)?.let {
@@ -1021,7 +1415,7 @@ private class Cover(
             ) { formed.bendAbout(centre, it) }
         }
         val found = other?.takeIf { apart(own + it) }?.let {
-            seedOf(formed, sheet, middle, radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } }
+            seedOf(formed, sheet, Vec2(midU, midV), radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } }
         } ?: return null
         return Found.Crossing(cube(centre, radius)) { found }
     }
@@ -1079,18 +1473,6 @@ private class Cover(
     }
 
     /**
-     * Whether a patch is past a border of [surface] or along one. One that lies on the other surface there, all of it
-     * nearer than cells go, holds no curve across it: the surfaces part level with each other, as a round leaves the
-     * face beside it.
-     */
-    private fun alongBorder(surface: Surface, sheet: Sheet, low: Vec2, high: Vec2): Boolean {
-        if (sheet.seed == null) return true
-        val base = checkNotNull(surface.splineBase)
-        val ends = { from: Double, to: Double, span: ClosedFloatingPointRange<Double> -> from <= span.start || to >= span.endInclusive }
-        return (base.periodU == null && ends(low.x, high.x, base.spanU)) || (base.periodV == null && ends(low.y, high.y, base.spanV))
-    }
-
-    /**
      * Whether a patch about [centre] of [reach] lies about a point [surface] closes to that lies on the other: what the
      * surfaces share there is a branch's end, or the point alone. About such a point off the other the cut is refused,
      * as it is about one [formed] closes to where that is another spline, whose points it closes to are not among those
@@ -1104,17 +1486,18 @@ private class Cover(
         else -> false
     }
 
-    private class Corners(val low: Vec3, val high: Vec3, val lowHigh: Vec3, val highLow: Vec3, val side: PatchBounds? = null) {
-        fun furthestFrom(centre: Vec3): Double =
-            maxOf(low.distanceTo(centre), high.distanceTo(centre), lowHigh.distanceTo(centre), highLow.distanceTo(centre))
-    }
-
-    private fun cornersOf(sheet: Sheet, low: Vec2, high: Vec2): Corners? {
-        val a = sheet.point(low) ?: return null
-        val b = sheet.point(high) ?: return null
-        val c = sheet.point(Vec2(low.x, high.y)) ?: return null
-        val d = sheet.point(Vec2(high.x, low.y)) ?: return null
-        return Corners(a, b, c, d)
+    private fun readTangents(surface: Surface, u: Double, v: Double) {
+        if (surface is BSplineSurface) {
+            surface.framed(u, v, framedScratch, keep = true)
+        } else {
+            val (du, dv) = surface.derivatives(Vec2(u, v))
+            framedScratch[Framed.ALONG_U] = du.x
+            framedScratch[Framed.ALONG_U + 1] = du.y
+            framedScratch[Framed.ALONG_U + 2] = du.z
+            framedScratch[Framed.ALONG_V] = dv.x
+            framedScratch[Framed.ALONG_V + 1] = dv.y
+            framedScratch[Framed.ALONG_V + 2] = dv.z
+        }
     }
 
     /**
@@ -1125,44 +1508,62 @@ private class Cover(
      */
     private fun seeded(formed: Surface, surface: Surface, from: Vec2, radius: Double): List<Found> {
         val base = checkNotNull(surface.splineBase)
-        val start = surface.point(from)
-        var uv = from
+        val start = surfacePoint(surface, from.x, from.y)
+        seedU = from.x
+        seedV = from.y
         var point = start
         var gap = formed.signedDistance(point)
         var steps = 0
         while (steps++ < SEED_STEPS && abs(gap) > smallest * SMALLEST_CELL) {
-            val (du, dv) = surface.derivatives(uv)
-            val slope = formed.gradient(point).let { Vec2(it dot du, it dot dv) }
-            val (along, skew, across) = Triple(du dot du, du dot dv, dv dot dv)
-            val shortest = Vec2(across * slope.x - skew * slope.y, along * slope.y - skew * slope.x)
-            val steep = slope dot shortest
-            if (steep <= 0.0 || !uv.isFinite) return emptyList()
-            val next = held(base, uv - shortest * (gap / steep)) ?: return emptyList()
-            if (next == uv) break
-            uv = next
-            point = surface.point(uv)
+            val prevU = seedU
+            val prevV = seedV
+            if (!stepSeed(formed, surface, base, point, gap)) return emptyList()
+            if (seedU == prevU && seedV == prevV) break
+            point = surfacePoint(surface, seedU, seedV)
             gap = formed.signedDistance(point)
         }
         val found = abs(gap) <= smallest && point.distanceTo(start) <= 2 * radius
         return listOfNotNull(Found.Seed(point, radius).takeIf { found })
     }
 
-    /** [uv] within the parameters of [base], brought round where they close; null where it has left them. */
-    private fun held(base: BSplineSurface, uv: Vec2): Vec2? {
-        val u = base.periodU?.let { wrapped(uv.x, base.spanU.start, it) } ?: uv.x
-        val v = base.periodV?.let { wrapped(uv.y, base.spanV.start, it) } ?: uv.y
-        return Vec2(u, v).takeIf { u in base.spanU && v in base.spanV }
+    private fun stepSeed(formed: Surface, surface: Surface, base: BSplineSurface, point: Vec3, gap: Double): Boolean {
+        if (!seedU.isFinite() || !seedV.isFinite()) return false
+        readTangents(surface, seedU, seedV)
+        val dux = framedScratch[Framed.ALONG_U]
+        val duy = framedScratch[Framed.ALONG_U + 1]
+        val duz = framedScratch[Framed.ALONG_U + 2]
+        val dvx = framedScratch[Framed.ALONG_V]
+        val dvy = framedScratch[Framed.ALONG_V + 1]
+        val dvz = framedScratch[Framed.ALONG_V + 2]
+        val grad = formed.gradient(point)
+        val slopeU = grad.x * dux + grad.y * duy + grad.z * duz
+        val slopeV = grad.x * dvx + grad.y * dvy + grad.z * dvz
+        val along = dux * dux + duy * duy + duz * duz
+        val skew = dux * dvx + duy * dvy + duz * dvz
+        val across = dvx * dvx + dvy * dvy + dvz * dvz
+        val shortU = across * slopeU - skew * slopeV
+        val shortV = along * slopeV - skew * slopeU
+        val steep = slopeU * shortU + slopeV * shortV
+        if (steep <= 0.0) return false
+        val scale = gap / steep
+        val nextU = wrappedIn(base.periodU, base.spanU, seedU - shortU * scale)
+        val nextV = wrappedIn(base.periodV, base.spanV, seedV - shortV * scale)
+        return if (nextU != null && nextV != null) {
+            seedU = nextU
+            seedV = nextV
+            true
+        } else {
+            false
+        }
     }
 
-    private fun cube(centre: Vec3, radius: Double): Aabb =
-        (Vec3(1.0, 1.0, 1.0) * (radius / CUBE_DIAGONAL)).let { Aabb(centre - it, centre + it) }
-
     /** How far [p] lies outside the region: nothing within it. */
-    private fun outside(p: Vec3): Double = Vec3(
-        max(max(region.minX - p.x, p.x - region.maxX), 0.0),
-        max(max(region.minY - p.y, p.y - region.maxY), 0.0),
-        max(max(region.minZ - p.z, p.z - region.maxZ), 0.0),
-    ).length
+    private fun outside(p: Vec3): Double {
+        val dx = max(max(region.minX - p.x, p.x - region.maxX), 0.0)
+        val dy = max(max(region.minY - p.y, p.y - region.maxY), 0.0)
+        val dz = max(max(region.minZ - p.z, p.z - region.maxZ), 0.0)
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
 
     private fun count(at: Vec3) {
         whileWanted(going)
@@ -1194,7 +1595,24 @@ private class Cover(
      * What [box] holds of the curve. A cell level with both surfaces all over is asked for a curve they touch along no
      * oftener than once each [LEVEL_RETRY] times smaller, [sought] being the radius of the last such cell about it that held none.
      */
-    private fun cell(box: Aabb, sought: Double = Double.POSITIVE_INFINITY): List<Found> {
+    private fun cell(box: Aabb, sought: Double = Double.POSITIVE_INFINITY): List<Found> =
+        if (section?.complete != null || coneBox?.withinReachOf(box) == false) emptyList() else inspect(box, sought)
+
+    // Flat cells can seed a branch up to twice their reach away. Unresolved cells can project their centres farther.
+    private fun reachableContact(pipe: Pipe): Aabb? {
+        val reach = (FLAT.nextUp() * pipe.radius).nextUp()
+        val search = region.grown(2 * reach + region.touchGap())
+        val gap = max(smallest, search.touchGap())
+        return coneSearch(a, b, search, gap)?.takeIf { region.contains(it.min) && region.contains(it.max) }
+    }
+
+    // Every descendant's reach is at most this box's diagonal.
+    private fun Aabb.withinReachOf(box: Aabb): Boolean {
+        val longest = maxOf(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ)
+        return overlaps(box, 2 * CUBE_DIAGONAL * longest)
+    }
+
+    private fun inspect(box: Aabb, sought: Double): List<Found> {
         count(box.center)
         val centre = box.center
         val radius = box.reachFrom(centre)
@@ -1205,30 +1623,45 @@ private class Cover(
         if (abs(toA) > radius || abs(toB) > radius) return emptyList()
         val ka = a.bendAbout(centre, radius)
         val kb = b.bendAbout(centre, radius)
-        val flat = radius * max(ka, kb) <= FLAT
         val normalA = a.gradient(centre)
         val normalB = b.gradient(centre)
         val first = Cell(centre, radius, a, toA, normalA, ka)
         val second = Cell(centre, radius, b, toB, normalB, kb)
         if (leftOut(first, second)) return emptyList()
+        return inspectCells(box, first, second, sought)
+    }
+
+    private fun inspectCells(box: Aabb, first: Cell, second: Cell, sought: Double): List<Found> {
+        val centre = first.centre
+        val radius = first.radius
+        val toA = first.distance
+        val toB = second.distance
+        val normalA = first.normal
+        val normalB = second.normal
+        val ka = first.bend
+        val kb = second.bend
+        val flat = radius * max(ka, kb) <= FLAT
         // Two tubes are told apart, or crossing, by how their spines' squared distances differ where they lie close beside each other.
         val squares = tubes?.at(centre, radius)
         val crossing = crossing(first, second, squares)
-        val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
+        val level = flat && level(first, second)
         return when {
             squares?.clear == true || spacing?.holdsNone(centre, radius) == true -> emptyList()
-            meetsNowhere(radius, toA to toB, normalA to normalB, ka to kb, squares) -> emptyList()
-            crossing -> listOf(Found.Crossing(box))
-            flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
+            meetsNowhere(first, second, squares) -> emptyList()
+            crossing -> listOf(section?.start(box, ::seeds) ?: Found.Crossing(box))
+            flat && apart(first, second) -> emptyList()
             aboutClosedCell(centre, radius) -> emptyList()
             // Level with each other all over and along where they touch: it holds no crossing.
             touchingOnly(level, centre, radius, sought) -> emptyList()
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> unresolved(centre, radius)
-            else -> halves(box)?.flatMap { cell(it, soughtBelow(level, radius, sought)) }
-                ?: if (meeting.beyond(centre) <= radius) lastSeeds(box) else emptyList()
+            !flat && tubes == null && first.apartFrom(second, box, nearestCell, FLAT) -> emptyList()
+            else -> smallerCells(box, first, soughtBelow(level, radius, sought))
         }
     }
+
+    private fun smallerCells(box: Aabb, first: Cell, sought: Double): List<Found> = halves(box)?.flatMap { cell(it, sought) }
+        ?: if (meeting.beyond(first.centre) <= first.radius) lastSeeds(box) else emptyList()
 
     private fun aboutClosedCell(centre: Vec3, radius: Double): Boolean = when {
         radius > closing -> false
@@ -1252,13 +1685,6 @@ private class Cover(
             crosses(second.normal, level, second.bend, squares.bendOfLevel, radius)
     }
 
-    // The normals' spreads cannot close the angle between two nearly flat surfaces that cross.
-    private fun crosses(normalA: Vec3, normalB: Vec3, ka: Double, kb: Double, radius: Double): Boolean {
-        val spread = PI * (ka + kb) * radius
-        val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
-        return radius * max(ka, kb) <= FLAT && angle > spread && angle < PI - spread
-    }
-
     /**
      * Whether a patch or cell about [centre] of [reach], [level] with the other surface all over, holds nothing but a
      * curve the two touch along: one followed already, or one followed now from it, sought only where [sought], the
@@ -1268,78 +1694,22 @@ private class Cover(
     private fun touchingOnly(level: Boolean, centre: Vec3, reach: Double, sought: Double, near: Vec2? = null): Boolean =
         level && (levels.passes(centre, reach) || (seeks(level, reach, sought) && levels.found(centre, reach, near)))
 
-    /** The reach below which a level patch or cell's halves are sought again: its own where it was sought, else [sought]. */
-    private fun soughtBelow(level: Boolean, reach: Double, sought: Double): Double = if (seeks(level, reach, sought)) reach else sought
-
-    /** Whether a patch of [sheet] is [level] and drawn over the other surface's parameters, as a curve they touch along is followed from. */
-    private fun drawn(level: Boolean, sheet: Sheet): Boolean = level && sheet.seed != null
-
-    private fun seeks(level: Boolean, reach: Double, sought: Double): Boolean = level && reach * LEVEL_RETRY <= sought
-
     /**
-     * Whether surfaces that run side by side through a flat cell of [radius], their [distances] from its centre and
-     * their [normals] there, stay apart all through it. Where they meet the two distances are both
-     * nothing, so their difference, signed so its slopes nearly cancel, is too; and that difference changes across the
-     * cell by no more than its slope at the centre and the two surfaces' bend, [bend], allow. Each distance's own slope
-     * turns by its surface's curvature over one less that curvature times how far off the surface it is measured.
-     */
-    private fun apart(distances: Pair<Double, Double>, normals: Pair<Vec3, Vec3>, bend: Double, radius: Double): Boolean {
-        val (toA, toB) = distances
-        val (normalA, normalB) = normals
-        val sense = if ((normalA dot normalB) >= 0.0) 1.0 else -1.0
-        val slope = (normalA - normalB * sense).length
-        val turn = bend / (1.0 - 2 * bend * radius)
-        return abs(toA - toB * sense) > slope * radius + turn * radius * radius * HALF
-    }
-
-    /**
-     * Whether a cell of [radius] holds no point of both surfaces, told by where two of their distances,
-     * each nearly linear in it, vanish together ([meetBeyond]): the surfaces' own, their [distances] with unit
-     * [normals] and [bends], where both are flat in it, and either flat one's with the level two tubes meet on
-     * ([squares]).
-     */
-    private fun meetsNowhere(
-        radius: Double,
-        distances: Pair<Double, Double>,
-        normals: Pair<Vec3, Vec3>,
-        bends: Pair<Double, Double>,
-        squares: TubePair.Reading?,
-    ): Boolean {
-        val stray = { bend: Double -> (bend * radius).takeIf { it <= FLAT }?.let { bend / (1.0 - 2 * it) * radius * radius * HALF } }
-        val first = stray(bends.first)?.let { NearlyLinear(distances.first, normals.first, it) }
-        val second = stray(bends.second)?.let { NearlyLinear(distances.second, normals.second, it) }
-        val level = squares?.linear(radius)
-        val pairs = listOf(first to second, first to level, second to level)
-        return pairs.any { (one, other) -> one != null && other != null && meetBeyond(one, other, radius) }
-    }
-
-    /**
-     * Whether two functions nearly linear in a cell of [radius] ([NearlyLinear]) vanish together nowhere in it. Where each
-     * changes as its normal at the centre says, the two vanish together on a line, at its nearest to the centre as far
-     * off as √((a² + b² − 2ab·c) / (1 − c²)), a and b their values and c the normals' cosine; their strays move it by no
-     * more than their sum over the sine between the normals. A cell that line keeps further from than its radius holds
-     * no point of both: the curve crosses the cells beside it.
-     */
-    private fun meetBeyond(one: NearlyLinear, other: NearlyLinear, radius: Double): Boolean {
-        val (a, b) = one.value to other.value
-        val cosine = one.normal dot other.normal
-        val sine = sqrt(max(0.0, 1.0 - cosine * cosine))
-        if (sine <= 0.0) return false
-        val nearest = sqrt(max(0.0, a * a + b * b - 2 * cosine * a * b)) / sine
-        return nearest - (one.stray + other.stray) / sine > radius
-    }
-
-    /**
-     * Whether surfaces that run side by side through a flat cell of [radius] lie level with each other all over it, no
+     * Whether surfaces that run side by side through a flat cell lie level with each other all over it, no
      * more than [LEVEL_WITH] of the smallest cells apart anywhere in it, as [apart] bounds how far that is.
      */
-    private fun level(distances: Pair<Double, Double>, normals: Pair<Vec3, Vec3>, bend: Double, radius: Double): Boolean {
-        val (toA, toB) = distances
-        val (normalA, normalB) = normals
+    private fun level(first: Cell, second: Cell): Boolean {
+        val radius = first.radius
+        val bend = first.bend + second.bend
+        val normalA = first.normal
+        val normalB = second.normal
         val sense = if ((normalA dot normalB) >= 0.0) 1.0 else -1.0
-        val slope = (normalA - normalB * sense).length
+        val dx = normalA.x - normalB.x * sense
+        val dy = normalA.y - normalB.y * sense
+        val dz = normalA.z - normalB.z * sense
+        val slope = sqrt(dx * dx + dy * dy + dz * dz)
         val turn = bend / (1.0 - 2 * bend * radius)
-        return abs(toA - toB * sense) + slope * radius + turn * radius * radius * HALF <= smallest * LEVEL_WITH
+        return abs(first.distance - second.distance * sense) + slope * radius + turn * radius * radius * HALF <= smallest * LEVEL_WITH
     }
 
     /**
@@ -1360,50 +1730,8 @@ private class Cover(
         return listOf(Found.Unresolved(near))
     }
 
-    // A convex distance lies above each tangent plane and below the largest corner value.
-    private fun Surface.misses(corners: List<Vec3>): Boolean {
-        if (!hasConvexDistance) return false
-        if (corners.all { signedDistance(it) < 0.0 }) return true
-        if (corners.any { signedDistance(it) <= 0.0 }) return false
-        return corners.any { at ->
-            val gap = signedDistance(at)
-            val normal = gradient(at)
-            corners.all { gap + (normal dot (it - at)) > 0.0 }
-        }
-    }
-
     private fun unresolved(centre: Vec3, radius: Double): List<Found> =
         listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
-
-    // Split long sides at a shared interior coordinate. Adjacent floating-point values have none.
-    private fun halves(box: Aabb): List<Aabb>? {
-        val mid = box.center
-        val split = splitAxes(box, mid)
-        if (split == 0) return null
-        val out = ArrayList<Aabb>(CORNERS)
-        for (high in 0 until CORNERS) {
-            if (high and split != high) continue
-            val low = split xor high
-            out += Aabb(
-                if (high and 1 != 0) mid.x else box.minX,
-                if (high shr 1 and 1 != 0) mid.y else box.minY,
-                if (high shr 2 and 1 != 0) mid.z else box.minZ,
-                if (low and 1 != 0) mid.x else box.maxX,
-                if (low shr 1 and 1 != 0) mid.y else box.maxY,
-                if (low shr 2 and 1 != 0) mid.z else box.maxZ,
-            )
-        }
-        return out
-    }
-
-    private fun splitAxes(box: Aabb, mid: Vec3): Int {
-        val size = box.size
-        val half = size.largestComponent / 2
-        val x = if (size.x >= half && mid.x > box.minX && mid.x < box.maxX) 1 else 0
-        val y = if (size.y >= half && mid.y > box.minY && mid.y < box.maxY) 1 else 0
-        val z = if (size.z >= half && mid.z > box.minZ && mid.z < box.maxZ) 1 else 0
-        return x or (y shl 1) or (z shl 2)
-    }
 
     /**
      * The surfaces meet at or beside a point one of them closes to, where it bends without bound: the nearer the
@@ -1417,13 +1745,8 @@ private class Cover(
     )
 
     private companion object {
-        const val FLAT = 0.05
-
         /** How many shells, each half as wide as the next out, a patch's turn is summed over, the innermost from its middle. */
         const val TURN_SHELLS = 6
-
-        /** How many times smaller than the last a level patch is before it is asked again for a curve the surfaces touch along. */
-        const val LEVEL_RETRY = 16.0
 
         /** The share of the region a cell is of, at most, where a curve is taken to pass through a point a surface closes to. */
         const val CLOSING_CELL = 1e-3
@@ -1439,7 +1762,6 @@ private class Cover(
 
         /** The least slope leading off a border, as a share of its point's size, that says which way that is. */
         const val LEADING_OFF = 1e-9
-        const val CORNERS = 8
         const val SEED_CLEAR = 4
 
         /** The most a patch may bend over its reach, as an angle, for its reach to be taken from its corners. */
@@ -1449,8 +1771,56 @@ private class Cover(
         const val FAR = 2.0
         const val SEED_STEPS = 12
         const val SLOPE_REACH = 1e-3
-        val CUBE_DIAGONAL = sqrt(3.0)
     }
+}
+
+private const val CORNERS = 8
+
+private fun BSplineSurface.hasPositiveWeights(): Boolean {
+    if (weights == null) return true
+    return shapeRead.positiveWeights ?: weights.all { row -> row.all { it > 0.0 } }.also { shapeRead.positiveWeights = it }
+}
+
+// A convex distance lies above each tangent plane and below the largest corner value.
+private fun Surface.misses(corners: List<Vec3>): Boolean {
+    if (!hasConvexDistance) return false
+    if (corners.all { signedDistance(it) < 0.0 }) return true
+    if (corners.any { signedDistance(it) <= 0.0 }) return false
+    return corners.any { at ->
+        val gap = signedDistance(at)
+        val normal = gradient(at)
+        corners.all { gap + (normal dot (it - at)) > 0.0 }
+    }
+}
+
+// Split long sides at a shared interior coordinate. Adjacent floating-point values have none.
+private fun halves(box: Aabb): List<Aabb>? {
+    val mid = box.center
+    val split = splitAxes(box, mid)
+    if (split == 0) return null
+    val out = ArrayList<Aabb>(CORNERS)
+    for (high in 0 until CORNERS) {
+        if (high and split != high) continue
+        val low = split xor high
+        out += Aabb(
+            if (high and 1 != 0) mid.x else box.minX,
+            if (high shr 1 and 1 != 0) mid.y else box.minY,
+            if (high shr 2 and 1 != 0) mid.z else box.minZ,
+            if (low and 1 != 0) mid.x else box.maxX,
+            if (low shr 1 and 1 != 0) mid.y else box.maxY,
+            if (low shr 2 and 1 != 0) mid.z else box.maxZ,
+        )
+    }
+    return out
+}
+
+private fun splitAxes(box: Aabb, mid: Vec3): Int {
+    val size = box.size
+    val half = size.largestComponent / 2
+    val x = if (size.x >= half && mid.x > box.minX && mid.x < box.maxX) 1 else 0
+    val y = if (size.y >= half && mid.y > box.minY && mid.y < box.maxY) 1 else 0
+    val z = if (size.z >= half && mid.z > box.minZ && mid.z < box.maxZ) 1 else 0
+    return x or (y shl 1) or (z shl 2)
 }
 
 /**
@@ -1482,6 +1852,11 @@ internal class Marcher(
 
     // How many of the walk's last steps were of one length, no longer than a point lies off a surface unseen.
     private var crept = 0
+
+    // Reused across steps of one walk to avoid per-step Pair, boxed Double, and StepFrom allocations.
+    private val asked = StepFrom()
+    private var stepCurvature = 0.0
+    private var stepLength = 0.0
 
     /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
     fun trace(seed: Vec3): Trace? = trace(OnSheets(seed), wholly = false)
@@ -1546,11 +1921,11 @@ internal class Marcher(
             stillWanted()
             TracingWork.walkSteps++
             arrival(on, ahead)?.let { return WalkedOut(points + it.point, curvatures + it.bend, it.heading) }
-            val (reached, curvature) = step(on, ahead) ?: return WalkedOut(points, curvatures)
+            val reached = step(on, ahead) ?: return WalkedOut(points, curvatures)
             val next = reached.point
             on = reached
             points += next
-            curvatures += curvature
+            curvatures += stepCurvature
             ahead = meeting.tangentAt(reached, ahead)
             if (left(reached, points[points.size - 2]) || stop(next)) return WalkedOut(points, curvatures)
         }
@@ -1589,20 +1964,39 @@ internal class Marcher(
      * short of it, the walk creeps on in ever shorter steps, and each failed arrival searched both sheets for each of
      * [BETWEEN], several times the steps' own work.
      */
-    private fun arrival(on: OnSheets, heading: Vec3): Arrival? = closed.withIndex().firstNotNullOfOrNull { (index, point) ->
+    private fun arrival(on: OnSheets, heading: Vec3): Arrival? {
+        for (index in closed.indices) arrivalAt(index, on, heading)?.let { return it }
+        return null
+    }
+
+    private fun arrivalAt(index: Int, on: OnSheets, heading: Vec3): Arrival? {
         val here = on.point
-        val chord = point - here
-        val along = chord dot heading
-        val bend = MEASURED * 2 * (chord - heading * along).length / (chord dot chord)
-        val near = along > 0.0 && chord.length <= reach * FIRST_STEP && bend * chord.length * ARC_PER_CHORD <= PIECE_BEND &&
-            chord.length <= missedAt[index] * HALF
-        chord.takeIf { near }?.normalized()?.takeIf { way ->
-            TracingWork.arrivals++
-            BETWEEN.all { share ->
-                val found = meeting.projectionOnSheets(here + chord * share, way, on)?.point
-                found != null && found.distanceTo(here + chord * share) <= sagitta(bend, chord.length) + reach * OFF_SURFACE
-            }.also { if (!it) missedAt[index] = chord.length }
-        }?.let { Arrival(point, bend, arrivalHeading(point, it * (2 * (it dot heading)) - heading)) }
+        val point = closed[index]
+        val cx = point.x - here.x
+        val cy = point.y - here.y
+        val cz = point.z - here.z
+        val along = cx * heading.x + cy * heading.y + cz * heading.z
+        val lenSq = cx * cx + cy * cy + cz * cz
+        val len = sqrt(lenSq)
+        val ax = cx - heading.x * along
+        val ay = cy - heading.y * along
+        val az = cz - heading.z * along
+        val bend = MEASURED * 2 * sqrt(ax * ax + ay * ay + az * az) / lenSq
+        val near = along > 0.0 && len <= reach * FIRST_STEP && len <= missedAt[index] * HALF
+        if (!near || bend * len * ARC_PER_CHORD > PIECE_BEND) return null
+        val way = Vec3(cx / len, cy / len, cz / len)
+        val chord = Vec3(cx, cy, cz)
+        TracingWork.arrivals++
+        val reached = BETWEEN.all { share ->
+            val aim = here + chord * share
+            val found = meeting.projectionOnSheets(aim, way, on)?.point
+            found != null && found.distanceTo(aim) <= sagitta(bend, len) + reach * OFF_SURFACE
+        }
+        if (!reached) {
+            missedAt[index] = len
+            return null
+        }
+        return Arrival(point, bend, arrivalHeading(point, way * (2 * (way dot heading)) - heading))
     }
 
     // Where two offsets touch, the centre path ends in their common tangent plane.
@@ -1649,14 +2043,14 @@ internal class Marcher(
                     )
                 }
             if (ended != null) return ended
-            val (reached, curvature) = step(on, heading)
+            val reached = step(on, heading)
                 ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin, stopped = !pastBorder(on))
             val next = reached.point
             on = reached
             drawn += drawnOf(reached)
             twin?.add(twinOf(reached))
             points += next
-            curvatures += curvature
+            curvatures += stepCurvature
             heading = meeting.tangentAt(reached, heading)
             tangents += heading
             if (left(reached, here)) return Walk(points, drawn, tangents, curvatures, false, twin = twin)
@@ -1676,13 +2070,17 @@ internal class Marcher(
     /** The curvature bound of the step that closes the walk on [seed], if the seed lies within one step ahead. */
     private fun closing(here: Vec3, heading: Vec3, seed: Vec3, taken: Int): Double? {
         if (taken < MIN_LOOP_STEPS) return null
-        val offset = seed - here
-        val along = offset dot heading
-        val aside = (offset - heading * along).length
+        val ox = seed.x - here.x
+        val oy = seed.y - here.y
+        val oz = seed.z - here.z
+        val along = ox * heading.x + oy * heading.y + oz * heading.z
+        val ax = ox - heading.x * along
+        val ay = oy - heading.y * along
+        val az = oz - heading.z * along
+        val limit = along * CLOSING_SLANT
         // Only a seed ahead, within the slant, is asked whether the piece to it is proven: a seed behind the walk or
         // off to its side is no closing however the curve bends, and the bound over a long piece is costly to read.
-        if (!(along > 0.0 && aside <= along * CLOSING_SLANT)) return null
-        return meeting.pieceCurvature(here, seed)
+        return if (along > 0.0 && ax * ax + ay * ay + az * az <= limit * limit) meeting.pieceCurvature(here, seed) else null
     }
 
     /**
@@ -1698,11 +2096,12 @@ internal class Marcher(
     }
 
     /** How far [p] lies outside the bounds: nothing within them. */
-    private fun outside(p: Vec3): Double = Vec3(
-        max(max(bounds.minX - p.x, p.x - bounds.maxX), 0.0),
-        max(max(bounds.minY - p.y, p.y - bounds.maxY), 0.0),
-        max(max(bounds.minZ - p.z, p.z - bounds.maxZ), 0.0),
-    ).length
+    private fun outside(p: Vec3): Double {
+        val dx = max(max(bounds.minX - p.x, p.x - bounds.maxX), 0.0)
+        val dy = max(max(bounds.minY - p.y, p.y - bounds.maxY), 0.0)
+        val dz = max(max(bounds.minZ - p.z, p.z - bounds.maxZ), 0.0)
+        return if (dx == 0.0 && dy == 0.0 && dz == 0.0) 0.0 else sqrt(dx * dx + dy * dy + dz * dz)
+    }
 
     /**
      * The longest step, halving from twice the walk's step before (an eighth of the region at first, and the lengths
@@ -1712,7 +2111,7 @@ internal class Marcher(
      * One that comes to a crease of either surface ends there too, as a B-spline's piece does at its crease
      * ([creased]): no step across it is proven, and none is wanted, for each side is another surface.
      */
-    private fun step(from: OnSheets, heading: Vec3): Pair<OnSheets, Double>? {
+    private fun step(from: OnSheets, heading: Vec3): OnSheets? {
         val here = from.point
         val sine = meeting.crossingSine(from)
         val outA = a.beyondOn(here, from.first)
@@ -1720,14 +2119,13 @@ internal class Marcher(
         // Within [halvesWithin] past a border, where a caller wants the walk to reach a point, steps halve as inside. Past
         // where a file drew a surface run on, where asked, the walk steps as past a border: its lines carried on straight
         // bend no more there, and a curve crossing there at 0.05° tried 70,000 ever shorter steps before it was lost.
-        val drawnOut = { if (drawnBorders) maxOf(a.pastDrawn(here), b.pastDrawn(here)) else 0.0 }
-        val out = maxOf(outA, outB).takeIf { it > 0.0 } ?: drawnOut()
+        val out = maxOf(outA, outB).let { if (it > 0.0 || !drawnBorders) it else maxOf(a.pastDrawn(here), b.pastDrawn(here)) }
         val shortest = if (out > maxOf(reach * OFF_SURFACE, halvesWithin)) margin * NEAR_JUMP else 0.0
         // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
         // proven ([ends]), and the halvings alone stop short of it by up to half again. Tried in a loop of numbers: a
         // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search. One test of a spline's bend serves
         // every length tried, each a lambda made anew before.
-        val asked = StepFrom(from, heading, sine, outA, outB)
+        asked.reset(from, heading, sine, outA, outB)
         // From twice the step before, not from an eighth of the region each time: a walk whose steps are short tries
         // a length or two a step, not dozens. A walk on two faces of an RC buggy's front suspension, crossing at five
         // ten-thousandths of a degree, took 98,295 steps of about a ten-millionth of its region, each tried at some
@@ -1735,15 +2133,14 @@ internal class Marcher(
         // (2026-12-10). Where none from there is proven, the lengths above it are tried as before.
         val top = reach * FIRST_STEP
         val start = minOf(top, 2 * stepped)
-        (tried(asked, start, shortest, 0.0) ?: tried(asked, top, 0.0, start))?.let { found ->
-            val length = found.second
+        (tried(start, shortest, 0.0) ?: tried(top, 0.0, start))?.let { found ->
             crept = when {
-                length > reach * OFF_SURFACE -> 0
-                length == stepped -> crept + 1
+                stepLength > reach * OFF_SURFACE -> 0
+                stepLength == stepped -> crept + 1
                 else -> 1
             }
-            stepped = length
-            return found.first
+            stepped = stepLength
+            return found
         }
         return if (shortest > 0.0 || creased(here, heading)) {
             null
@@ -1753,14 +2150,14 @@ internal class Marcher(
     }
 
     /**
-     * The longest step [asked] from [first] down, halving, whose bend is proven, with its length: none shorter than [MAX_HALVINGS]
-     * halvings of an eighth of the region, nor, once as many steps in a row were of one such length, than a point lies off a
-     * surface unseen; past a border none shorter than [shortest], that itself the last tried; none as short as [above], where the
-     * lengths below it were tried already.
+     * The longest step [asked] from [first] down, halving, whose bend is proven, with its length in [stepLength]: none
+     * shorter than [MAX_HALVINGS] halvings of an eighth of the region, nor, once as many steps in a row were of one such
+     * length, than a point lies off a surface unseen; past a border none shorter than [shortest], that itself the last
+     * tried; none as short as [above], where the lengths below it were tried already.
      */
-    private fun tried(asked: StepFrom, first: Double, shortest: Double, above: Double): Pair<Pair<OnSheets, Double>, Double>? {
+    private fun tried(first: Double, shortest: Double, above: Double): OnSheets? {
         val from = asked.at
-        val heading = asked.ends.first()
+        val heading = asked.ends[0]
         val here = from.point
         // Beside a fold no longer step is ever proven, where past a near touch the steps shorten and then grow again.
         val least = reach * if (crept < MAX_HALVINGS) FIRST_STEP / (1L shl MAX_HALVINGS) else OFF_SURFACE
@@ -1774,26 +2171,32 @@ internal class Marcher(
                 last = true
             }
             TracingWork.stepLengths++
-            val proven = if (shortEnough(here, length, asked)) proven(from, heading, length) else null
-            if (proven != null) return proven to length
+            val next = if (shortEnough(here, length, asked)) proven(from, heading, length) else null
+            if (next != null) {
+                stepLength = length
+                return next
+            }
             length /= 2
         }
         return null
     }
 
     /**
-     * The step of [length] from [from] along [heading], with its bend, where it is proven: a projection that lands back
-     * where the walk stands, as onto a crease it cannot pass, is no step. Each step goes on from the parameters the last
-     * had, along the sheet of each surface the walk is on.
+     * The step of [length] from [from] along [heading], recording its bend in [stepCurvature], where it is proven: a
+     * projection that lands back where the walk stands, as onto a crease it cannot pass, is no step. Each step goes on
+     * from the parameters the last had, along the sheet of each surface the walk is on.
      */
-    private fun proven(from: OnSheets, heading: Vec3, length: Double): Pair<OnSheets, Double>? {
+    private fun proven(from: OnSheets, heading: Vec3, length: Double): OnSheets? {
         val here = from.point
-        return meeting.projectionOnSheets(here + heading * length, heading, from)?.takeIf {
-            ((it.point - here) dot heading) > 0.0
-        }?.let { next ->
-            meeting.pieceCurvature(from, next)?.takeIf {
-                (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
-            }?.let { next to it }
+        val target = Vec3(here.x + heading.x * length, here.y + heading.y * length, here.z + heading.z * length)
+        val next = meeting.projectionOnSheets(target, heading, from) ?: return null
+        val ahead = (next.point.x - here.x) * heading.x + (next.point.y - here.y) * heading.y + (next.point.z - here.z) * heading.z
+        val curvature = if (ahead > 0.0) meeting.pieceCurvature(from, next) else null
+        return if (curvature != null && (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT) {
+            stepCurvature = curvature
+            next
+        } else {
+            null
         }
     }
 
@@ -1838,20 +2241,28 @@ internal class Marcher(
         val outA = from.outA
         val outB = from.outB
         val most = from.most
-        if (meeting.tubes == null && (a is BSplineSurface || b is BSplineSurface)) {
-            return if (b is BSplineSurface) {
+        if (a.splineBase != null || b.splineBase != null) {
+            return if (b is BSplineSurface || a.splineBase == null) {
                 from.other = a.bendAbout(here, length) { outA }
                 from.length = length
-                b.fitsAbout(here, length, { outB }, from)
+                b.fitsWithCover(here, length, outB, from)
             } else {
                 from.other = b.bendAbout(here, length) { outB }
                 from.length = length
-                a.fitsAbout(here, length, { outA }, from)
+                a.fitsWithCover(here, length, outA, from)
             }
         }
         val bendA = a.bendAbout(here, length) { outA }
         val bendB = b.bendAbout(here, length) { outB }
-        return length * (bendA + bendB) <= most || meeting.mayStepOnLevel(here, length, bendA, bendB)
+        return length * (bendA + bendB) <= most || meeting.mayStepOnLevel(from.at, length, bendA, bendB)
+    }
+
+    private fun Surface.fitsWithCover(here: Vec3, length: Double, out: Double, from: StepFrom): Boolean {
+        if (this is BSplineSurface && out <= 0.0) {
+            val cover = bends.coveringBound(here, length)
+            if (cover.isFinite() && from.holds(cover)) return true
+        }
+        return fitsAbout(here, length, { out }, from)
     }
 
     /**
@@ -1859,13 +2270,32 @@ internal class Marcher(
      * past its border each lies, [outA] and [outB]. As a test, whether a spline's bend fits beside the [other] surface's
      * over a step of [length] from there: the two together turn it by no more than [PIECE_BEND] allows at that crossing.
      */
-    private class StepFrom(val at: OnSheets, heading: Vec3, val sine: Double, val outA: Double, val outB: Double) : ValueTest {
-        /** The one tangent every length tried turns from ([Meeting.turnAlong]). */
-        val ends = listOf(heading)
+    private class StepFrom : ValueTest {
+        var at: OnSheets = OnSheets(Vec3.ZERO)
+            private set
 
-        val most = PIECE_BEND * sine
+        /** The one tangent every length tried turns from ([Meeting.turnAlong]). */
+        val ends = arrayListOf(Vec3.ZERO)
+
+        var sine = 0.0
+            private set
+        var outA = 0.0
+            private set
+        var outB = 0.0
+            private set
+        var most = 0.0
+            private set
         var other = 0.0
         var length = 0.0
+
+        fun reset(from: OnSheets, heading: Vec3, crossing: Double, pastA: Double, pastB: Double) {
+            at = from
+            ends[0] = heading
+            sine = crossing
+            outA = pastA
+            outB = pastB
+            most = PIECE_BEND * crossing
+        }
 
         override fun holds(value: Double): Boolean = length * (other + value) <= most
     }
@@ -1877,8 +2307,10 @@ internal class Marcher(
      * two balls' spheres meet, and its normal turns at once from one ball's to the other's.
      */
     private fun creased(here: Vec3, heading: Vec3): Boolean {
-        val ahead = here + heading * (reach * CREASE_STEP)
-        return listOf(a, b).any { (it.gradient(here) cross it.gradient(ahead)).length > CREASE_SINE }
+        val step = reach * CREASE_STEP
+        val ahead = Vec3(here.x + heading.x * step, here.y + heading.y * step, here.z + heading.z * step)
+        return (a.gradient(here) cross a.gradient(ahead)).length > CREASE_SINE ||
+            (b.gradient(here) cross b.gradient(ahead)).length > CREASE_SINE
     }
 
     /**

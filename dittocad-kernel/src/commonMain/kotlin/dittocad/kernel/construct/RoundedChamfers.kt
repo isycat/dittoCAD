@@ -2,14 +2,13 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
-import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -25,7 +24,7 @@ internal object RoundedChamfers {
      */
     fun ridden(body: Body, face: FaceName, tolerance: Tolerance, made: Body, moved: (Body) -> Body): Body? {
         val fine = tolerance.over(body)
-        val stepped = made.faces.any { body.faceNamed(it.name) == null }
+        val stepped = made.facesSince(body).any { body.faceNamed(it.name) == null }
         val likely = likely(body, face, tolerance).filterTo(LinkedHashSet()) { stepped || !keeps(body, made, it, fine) }
         if (likely.isEmpty()) return null
         val sharp = Rounds.sharpAround(body, likely + face, tolerance)
@@ -41,7 +40,7 @@ internal object RoundedChamfers {
             }
         }.orNull()
         return ridden?.takeIf { whole ->
-            body.faces.all { whole.faceNamed(it.name) != null } && BodyCheck.soundSince(whole, listOf(body), fine)
+            body.facesSince(whole).all { whole.faceNamed(it.name) != null } && BodyCheck.soundSince(whole, listOf(body), fine)
         }
     }
 

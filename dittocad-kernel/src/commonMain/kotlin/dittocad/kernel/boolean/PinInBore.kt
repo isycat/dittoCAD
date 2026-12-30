@@ -10,6 +10,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesHoldingMeeting
 import kotlin.math.abs
 
 // The open pin is connected. With no boundary inside, the inward bore wall puts all of it outside the holder.
@@ -27,9 +28,10 @@ private fun seatedIn(holder: Body, pin: Body, into: Transform, visited: () -> Un
     val wall = PinWall.of(side, into) ?: return false
     val span = wall.ends(side, into) ?: return false
     if (pin.faces.any { it !== side && !wall.cappedBy(it, into, span) }) return false
-    return holder.faceTree.overlapping(wall.box(span), 0.0).fold(false) { seated, index ->
+    val box = wall.box(span)
+    return holder.facesHoldingMeeting(box, 0.0).fold(false) { seated, face ->
+        if (!face.extent.overlaps(box, 0.0)) return@fold seated
         visited()
-        val face = holder.faces[index]
         if (!wall.clearOf(face, span)) return false
         seated || wall.seatedIn(face, span)
     }

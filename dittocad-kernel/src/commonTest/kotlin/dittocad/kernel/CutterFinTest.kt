@@ -2,11 +2,15 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.blend.CarriedCut
+import dittocad.kernel.blend.CutterChecks
+import dittocad.kernel.blend.MadeUpEnds
 import dittocad.kernel.blend.Section
 import dittocad.kernel.blend.carriedCuts
 import dittocad.kernel.blend.cutterFolds
 import dittocad.kernel.blend.foldsCutter
+import dittocad.kernel.blend.ranked
 import dittocad.kernel.blend.showsCutter
+import dittocad.kernel.blend.stopAtWall
 import dittocad.kernel.blend.withoutCutterFolds
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
@@ -19,6 +23,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
@@ -34,6 +39,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.FaceReads
 import dittocad.kernel.topology.TrieWork
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.holds
 import kotlin.math.PI
@@ -167,6 +173,11 @@ class CutterFinTest {
         val flatEnded = assertNotNull(cut)
         assertTrue(flatEnded.showsCutter(plate, "round"), "flat cutter ends stay where no wall trims them")
         assertFalse(flatEnded.foldsCutter(plate, "round"), "clean flat cutter ends are not folded")
+        val checks = CutterChecks(plate, "round")
+        assertFalse(checks.folded(flatEnded))
+        val reads = FaceReads.faces to TrieWork.entries
+        assertSame(flatEnded, checks.checked(flatEnded))
+        assertEquals(reads, FaceReads.faces to TrieWork.entries)
         assertSame(flatEnded, flatEnded.withoutCutterFolds(plate, "round"), "clean flat ends are not refused")
 
         val race = ballInRace()
@@ -225,17 +236,84 @@ class CutterFinTest {
         return Booleans.subtract(rounded, sliceBox, Tolerance.DEFAULT).orThrow()
     }
 
+    private fun slantedEdge(stock: Body) = stock.edges.single { edge ->
+        val on = stock.facesOn(edge)
+        on.size == 2 &&
+            on.any { it.surface is Cylinder && it.name.value.startsWith("root[") } &&
+            on.any { it.surface is Plane && it.name.value.startsWith("slant.") }
+    }
+
+    @Test
+    fun aRunBetweenCurvedWallsNeedsNoClosuresToRuleOutAStop() {
+        val plate = roundEndedPlate()
+        val fit = Tolerance.DEFAULT
+        val straight = plate.edges.single { edge ->
+            edge.curve is Line && abs(edge.midpoint.y - PLATE_ROUND) <= fit.linear && abs(edge.midpoint.z - PLATE_THICK) <= fit.linear
+        }
+        val picks = listOf(straight)
+        val raw = assertNotNull(CarriedCut.of(plate, picks, Section.Round(1.0), "round", fit, trimmed = false))
+
+        fun measured(unrelated: Int): Long {
+            val others = Body(otherFaces(unrelated))
+            val stock = carriedBody(others, emptyMap(), plate.faces)
+            val cut = carriedBody(others, emptyMap(), raw.faces)
+            val checks = CutterChecks(stock, "round")
+            assertTrue(straight in stock.edgesEnding(straight.startVertex))
+            assertTrue(checks.shows(cut))
+            var closures = 0
+            val close = { made: Body ->
+                closures++
+                made
+            }
+            val before = FaceReads.faces
+            val stop = stock.stopAtWall(picks) { error("Neither end has a planar wall") }
+            assertTrue(checks.ranked(cut, cut, true, close, stop).isEmpty())
+            assertEquals(listOf(stock), checks.ranked(cut, stock, true, close, stop))
+            assertEquals(listOf(stock), checks.ranked(stock, cut, true, close, stop))
+            assertEquals(0, closures)
+            return FaceReads.faces - before
+        }
+        assertEquals(measured(SMALL_DOC), measured(LARGE_DOC))
+    }
+
+    @Test
+    fun onlyCandidatesThatCanReplaceTheFilletAreClosedForComparison() {
+        val channel = slantedFilletedChannel()
+        val edge = slantedEdge(channel)
+        for (count in listOf(SMALL_DOC, LARGE_DOC)) {
+            val others = (1..count).flatMap { i ->
+                val at = Frame(Vec3(100.0 + i * 3.0, 0.0, 0.0), Vec3.X, Vec3.Y)
+                Solids.box(Vec3(1.0, 1.0, 1.0), "u$i", at).orThrow().faces
+            }
+            val stock = Body(channel.faces + others)
+            val checks = CutterChecks(stock, "f")
+            val picks = listOf(edge)
+            val cuts = checks.carriedCuts(picks, FILLET_RADIUS, Tolerance.DEFAULT, trimmed = false)
+            assertEquals(2, cuts.size)
+            assertTrue(cuts.all(checks::shows))
+            val clean = Blends.fillet(stock, picks, FILLET_RADIUS, "f").orThrow()
+            assertFalse(checks.shows(clean))
+            val ends = MadeUpEnds(stock, picks, FILLET_RADIUS, "f", Tolerance.DEFAULT)
+            var closures = 0
+            val close = { cut: Body ->
+                closures++
+                ends.off(cut)
+            }
+            val (plain, rolled) = cuts
+            assertTrue(checks.ranked(plain, rolled, trimmed = true, close).isEmpty())
+            assertEquals(listOf(clean), checks.ranked(plain, clean, trimmed = true, close))
+            assertEquals(listOf(clean), checks.ranked(clean, rolled, trimmed = true, close))
+            assertEquals(0, closures)
+            assertEquals(cuts, checks.ranked(plain, rolled, trimmed = false, close))
+            assertEquals(2, closures)
+        }
+    }
+
     @Test
     fun cleanlyClosedCarriedCutBeatsSteppedFallback() {
         val stock = slantedFilletedChannel()
-        val edge = stock.edges.single { e ->
-            stock.facesOn(e).let { on ->
-                on.size == 2 &&
-                    on.any { it.surface is Cylinder && it.name.value.startsWith("root[") } &&
-                    on.any { it.surface is Plane && it.name.value.startsWith("slant.") }
-            }
-        }
-        val cuts = stock.carriedCuts(listOf(edge), FILLET_RADIUS, "f", Tolerance.DEFAULT, trimmed = false)
+        val edge = slantedEdge(stock)
+        val cuts = CutterChecks(stock, "f").carriedCuts(listOf(edge), FILLET_RADIUS, Tolerance.DEFAULT, trimmed = false)
         assertTrue(cuts.isNotEmpty(), "carried cut candidates produced on slanted plane-to-round edge")
         val made = assertIs<Outcome.Done<Body>>(Blends.filletMade(stock, listOf(edge), FILLET_RADIUS, "f")).value
         assertEquals(emptyList(), BodyCheck.findings(made), "fillet must be sound")
@@ -250,11 +328,8 @@ class CutterFinTest {
     @Test
     fun cutterFoldCheckScalesOnlyWithChangedFaces() {
         fun measured(unrelated: Int): Pair<Long, Long> {
-            val boxes = (0 until unrelated).map { i ->
-                Solids.box(Vec3(1.0, 1.0, 1.0), "u$i", Frame(Vec3(100.0 + i * 3.0, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
-            }
             val stock = pocketWithBore(clearance = 0.0)
-            val big = Body(stock.faces + boxes.flatMap { it.faces })
+            val big = Body(stock.faces + otherFaces(unrelated))
             val edges = pocketFloorCorner(big)
             val folded = assertNotNull(CarriedCut.of(big, edges, Section.Round(FILLET_RADIUS), "f", Tolerance.DEFAULT, trimmed = false))
             val readsBefore = FaceReads.faces
@@ -263,6 +338,43 @@ class CutterFinTest {
             return (FaceReads.faces - readsBefore) to (TrieWork.entries - trieBefore)
         }
         assertEquals(measured(SMALL_DOC), measured(LARGE_DOC), "fold check work must not grow with unrelated solids")
+        val stock = pocketWithBore(clearance = 0.0)
+        val cut = CarriedCut.of(stock, pocketFloorCorner(stock), Section.Round(FILLET_RADIUS), "f", Tolerance.DEFAULT, trimmed = false)
+        val raw = assertNotNull(cut)
+        assertEquals(comparisonReads(stock, raw, SMALL_DOC), comparisonReads(stock, raw, LARGE_DOC))
+    }
+
+    private fun otherFaces(unrelated: Int): List<Face> = (0 until unrelated).flatMap { i ->
+        val at = Frame(Vec3(100.0 + i * 3.0, 0.0, 0.0), Vec3.X, Vec3.Y)
+        Solids.box(Vec3(1.0, 1.0, 1.0), "u$i", at).orThrow().faces
+    }
+
+    private fun comparisonReads(stock: Body, raw: Body, unrelated: Int): Pair<Long, Long> {
+        val others = Body(otherFaces(unrelated))
+        val big = carriedBody(others, emptyMap(), stock.faces)
+        val folded = carriedBody(others, emptyMap(), raw.faces)
+        val checks = CutterChecks(big, "f")
+        val readsBefore = FaceReads.faces
+        val trieBefore = TrieWork.entries
+        assertTrue(checks.shows(folded))
+        assertTrue(checks.folded(folded))
+        val reads = FaceReads.faces to TrieWork.entries
+        assertTrue(reads.first > readsBefore, "the first comparison reads changed faces")
+        assertTrue(checks.shows(folded))
+        assertTrue(checks.folded(folded))
+        assertEquals(reads, FaceReads.faces to TrieWork.entries, "repeated comparison reads no faces")
+        assertSame(big, checks.checked(big))
+        val beforeFinish = FaceReads.faces
+        val refusal = assertIs<Outcome.Failed>(outcomeOf { checks.checked(folded) }).failure
+        assertEquals(beforeFinish, FaceReads.faces, "final refusal reuses the folded edges of this candidate")
+        val direct = assertIs<Outcome.Failed>(outcomeOf { folded.withoutCutterFolds(big, "f") }).failure
+        assertEquals(direct.kind, refusal.kind)
+        assertEquals(direct.message, refusal.message)
+        assertEquals(direct.at, refusal.at)
+        assertEquals(direct.faces, refusal.faces)
+        assertFalse(CutterChecks(big, "other").folded(folded))
+        assertFalse(CutterChecks(folded, "f").folded(folded))
+        return (reads.first - readsBefore) to (reads.second - trieBefore)
     }
 
     private companion object {

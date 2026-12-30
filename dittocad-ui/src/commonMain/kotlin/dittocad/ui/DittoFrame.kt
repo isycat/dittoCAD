@@ -42,13 +42,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
@@ -89,7 +82,7 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
             LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
             LocalMaterials provides workspace.materials,
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
-            LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
+            LocalReportFault provides workspace.reporting?.let { reporting -> reporting::start },
             content = content,
         )
     }
@@ -108,6 +101,7 @@ fun DittoServices(workspace: Workspace) {
         }
     }
     workspace.reporting?.let { reporting ->
+        ServesCard(workspace, reporting)
         LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
     }
     LaunchedEffect(workspace.git) { workspace.git.serve() }
@@ -239,31 +233,11 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     }
     if (workspace.paletteOpen) Palette(workspace)
     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
-    workspace.reporting?.let { reporting ->
-        reporting.draft?.let { draft ->
-            // A layer of its own over everything, a host's dialog such as Preferences too: the newest layer is on top.
-            Popup(popupPositionProvider = WindowOrigin, properties = PopupProperties(focusable = true)) {
-                Box(Modifier.onKeyEvent { handleKey(workspace, it) }) {
-                    BugReportDialog(reporting, draft, workspace::runMarkupKeys)
-                }
-            }
-        }
-    }
     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
     workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
     // Over everything else: what is asked of the files waits on it.
     workspace.documentFiles?.Picker()
-}
-
-/** A popup laid out from the window's own top left corner, whatever it is opened from. */
-private object WindowOrigin : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ) = IntOffset.Zero
 }
 
 /**

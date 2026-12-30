@@ -48,7 +48,7 @@ internal class SplineStop(private val body: Body, private val edge: Edge, privat
             val low = minOf(path.from, edge.start - distance / path.derivative(edge.start).length)
             val high = maxOf(path.to, edge.end + distance / path.derivative(edge.end).length)
             if (!low.isFinite() || !high.isFinite()) return null
-            return ChamferBand(edge, body.usesOf[edge].orEmpty(), distance, name, low..high, flank to wider)
+            return ChamferBand(edge, body.edgeUses(edge), distance, name, low..high, flank to wider)
         }
 
         private inner class Cut(val band: ChamferBand, val at: Vertex, val cap: Corner, val far: Vertex, val next: Corner) {

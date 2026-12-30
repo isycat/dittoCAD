@@ -68,10 +68,10 @@ class SurfaceView(private val target: FrameTarget) {
         )
     }
 
-    /** Draws a frame on the surface; false, drawing nothing, once its native window is going or gone. */
-    private suspend fun render(): Boolean = drawing.withLock {
+    /** Draws a frame of [drawn] (null for warm-up) on the surface; false, drawing nothing, once its native window is going or gone. */
+    private suspend fun render(drawn: DrawnFrame? = null): Boolean = drawing.withLock {
         if (gone || !target.displayable) return@withLock false
-        target.renderFrame()
+        target.renderFrame(drawn)
         backend?.isLost != true
     }
 
@@ -369,12 +369,13 @@ class SurfaceView(private val target: FrameTarget) {
             if (within.isEmpty) return@runBlocking false
             val model = checkNotNull(view)
             model.place(ModelPlace(within.x, within.y, within.width, within.height))
+            val drawn = shown.frame.owner?.let { DrawnFrame(it, shown.frame.framing.camera, shown.frame.viewFrame) }
             if (shown.frame.owner !== owner) {
                 // Another view's model is on the surface: it is cleared at once, before this one's is made ready, which
                 // for a large model takes seconds the last document's would stay up for (report 387).
                 owner = shown.frame.owner
                 model.show(shown.frame.emptied())
-                render()
+                render(drawn)
             }
             model.show(joins.pass(shown.frame, model::toJoin).also { drawnScene = it.scene })
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
@@ -383,7 +384,7 @@ class SurfaceView(private val target: FrameTarget) {
             val size = pixels().let { it.width to it.height }
             val settling = model.takeUnsettled()
             if (size != sized || settling) {
-                render()
+                render(drawn)
                 // A surface that gave nothing to draw this frame into is not asked again for the one after it, which
                 // may wait on it as long again: both are drawn when the frame is shown again.
                 if (backend?.isLastFramePresented == false) {
@@ -393,7 +394,7 @@ class SurfaceView(private val target: FrameTarget) {
                 }
                 sized = size
             }
-            render()
+            render(drawn)
             tellRefusals()
             tellWaits()
             backend?.isLastFramePresented != false

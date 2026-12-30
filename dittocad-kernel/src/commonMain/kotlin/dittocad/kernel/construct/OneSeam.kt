@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 
 /**
  * [body] without [taken] where only two faces lie round them: the two run on until they meet, in one edge across the gap.
@@ -25,7 +26,7 @@ internal class OneSeam(private val body: Body, private val taken: Set<Face>, pri
 
     fun result(): Body? {
         val gone = taken.flatMapTo(LinkedHashSet()) { it.edges }
-        val beside = body.faces.filter { it !in taken && it.edges.any(gone::contains) }
+        val beside = gone.flatMapTo(LinkedHashSet()) { body.facesOn(it) }.filter { it !in taken }.sortedWith(body.inBodyOrder)
         val rim = rims(beside, gone)?.first() ?: return null
         val spurs = listOf(rim.from, rim.to).mapNotNull { spurAt(it, gone, beside) }
         return rims(beside, gone + spurs)?.let { (first, second) -> joined(first, second) }
@@ -36,8 +37,11 @@ internal class OneSeam(private val body: Body, private val taken: Set<Face>, pri
         val seam = seam(first.face, second.face, first.from, first.to)
             ?.takeIf { second.from === first.to && second.to === first.from && it.edge.endGap <= maxOf(tolerance.linear, body.fit) }
             ?: return null
-        val made = listOf(first, second).associate { it.face to closed(it, seam) }
-        return Body(body.faces.filter { it !in taken }.map { made[it] ?: it }, body.motion)
+        val replaced = LinkedHashMap<Face, List<Face>>(taken.size + 2)
+        taken.forEach { replaced[it] = emptyList() }
+        replaced[first.face] = listOf(closed(first, seam))
+        replaced[second.face] = listOf(closed(second, seam))
+        return carriedBody(body, replaced, emptyList())
     }
 
     /** The use of the edge [a] and [b] meet in that runs [from] one end of the gap [to] the other; null where they do not. */
@@ -49,9 +53,8 @@ internal class OneSeam(private val body: Body, private val taken: Set<Face>, pri
     }
 
     /** The edge the two faces [beside] the gap meet in that ends at [vertex] of its rim, where no other edge does; null otherwise. */
-    private fun spurAt(vertex: Vertex, gone: Set<Edge>, beside: List<Face>): Edge? =
-        body.edges.filter { it !in gone && (it.startVertex === vertex || it.endVertex === vertex) }.singleOrNull()
-            ?.takeIf { body.facesOf.getValue(it).toSet() == beside.toSet() }
+    private fun spurAt(vertex: Vertex, gone: Set<Edge>, beside: List<Face>): Edge? = body.edgesEnding(vertex).singleOrNull { it !in gone }
+        ?.takeIf { body.facesOf.getValue(it).toSet() == beside.toSet() }
 
     /** Where each of the two faces [beside] borders the edges [gone]; null where they are not two, or one borders them in several places or all round. */
     private fun rims(beside: List<Face>, gone: Set<Edge>): List<Rim>? = beside.mapNotNull { rimOf(it, gone) }.takeIf {

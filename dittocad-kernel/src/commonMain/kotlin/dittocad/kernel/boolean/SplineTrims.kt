@@ -97,6 +97,19 @@ internal class SplineRims(
         }
     }
 
+    // A wall already bounding the sheet can cut it again only outside the error of their common trim.
+    fun followsTrim(curve: Curve, span: ClosedFloatingPointRange<Double>, face: Face, other: Face): Boolean {
+        if (curve !is IntersectionCurve || curve.period != null || strays.isEmpty()) return false
+        val (sheet, wall) = if (face.openSpline) face to other else other to face
+        if (!sheet.openSpline || wall.openSpline) return false
+        return sheet.edges.any { seam ->
+            val gap = strays[seam] ?: return@any false
+            if (gap <= own.linear) return@any false
+            val held = edgeFaces[seam].orEmpty().any { it !== sheet && it.surface == wall.surface }
+            held && seam.curve is BSplineCurve && curve.follows(seam, span, gap, own.linear)
+        }
+    }
+
     // A trace swallowed by a fitted rim on one side cannot separate regions on both sides.
     fun swallowed(face: Face, through: List<Edge>, regions: List<List<Loop>>): Set<Edge> {
         if (own.linear >= tolerance.linear || !face.openSpline) return emptySet()
@@ -104,5 +117,27 @@ internal class SplineRims(
         if (crossed.isEmpty()) return emptySet()
         val kept = regions.flatten().flatMapTo(mutableSetOf()) { loop -> loop.coedges.map { it.edge } }
         return crossed.toSet() - kept
+    }
+}
+
+// Each trace chord stands for its entire arc, including the portions beyond the ends of the cut.
+internal fun IntersectionCurve.follows(edge: Edge, span: ClosedFloatingPointRange<Double>, gap: Double, precision: Double): Boolean {
+    val reach = gap - errorBound
+    if (period != null || reach <= 0.0 || span.start >= span.endInclusive) return false
+    if (span.start < 0.0 || span.endInclusive > knots.last()) return false
+    val first = knots.binarySearch(span.start).let { if (it < 0) -it - 2 else it }
+    val last = knots.binarySearch(span.endInclusive).let { if (it < 0) -it - 1 else it }
+    return (first until last).all { chordInside(edge, trace.points[it], trace.points[it + 1], reach, precision) }
+}
+
+// Distance to the edge grows by at most the distance travelled from the midpoint.
+private fun chordInside(edge: Edge, a: Vec3, b: Vec3, reach: Double, precision: Double): Boolean {
+    val centre = (a + b) * 0.5
+    val distance = edge.distanceTo(centre)
+    val radius = maxOf(centre.distanceTo(a), centre.distanceTo(b))
+    return when {
+        distance + radius <= reach -> true
+        distance > reach || radius <= precision || centre == a || centre == b -> false
+        else -> chordInside(edge, a, centre, reach, precision) && chordInside(edge, centre, b, reach, precision)
     }
 }

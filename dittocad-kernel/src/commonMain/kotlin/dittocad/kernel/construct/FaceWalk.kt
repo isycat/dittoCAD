@@ -16,6 +16,7 @@ import kotlin.concurrent.Volatile
  */
 object MoveWork {
     internal var surfacesRead = 0L
+    internal var movingFacesAsked = 0L
     internal var cornersRead = 0L
     internal var edgesRead = 0L
 

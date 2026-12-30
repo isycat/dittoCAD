@@ -37,15 +37,16 @@ internal class PackedPoints private constructor(internal val numbers: DoubleArra
          */
         fun of(points: List<Vec3>): List<Vec3> = if (points is PackedPoints || points is MovedPoints || points is SamePoints) {
             points
-        } else if (points.size > 1 && points.all { it == points[0] }) {
+        } else if (points.size > 1 && allSame(points)) {
             SamePoints(points[0], points.size)
         } else {
             PackedPoints(
                 DoubleArray(points.size * AXES).also { numbers ->
-                    points.forEachIndexed { index, point ->
-                        numbers[index * AXES] = point.x
-                        numbers[index * AXES + 1] = point.y
-                        numbers[index * AXES + 2] = point.z
+                    for (index in points.indices) {
+                        val at = index * AXES
+                        numbers[at] = points.xAt(index)
+                        numbers[at + 1] = points.yAt(index)
+                        numbers[at + 2] = points.zAt(index)
                     }
                 },
             )
@@ -77,15 +78,16 @@ internal class PackedDirections private constructor(private val numbers: FloatAr
             directions is SamePoints
         ) {
             directions
-        } else if (directions.size > 1 && directions.all { it == directions[0] }) {
+        } else if (directions.size > 1 && allSame(directions)) {
             SamePoints(directions[0], directions.size)
         } else {
             PackedDirections(
                 FloatArray(directions.size * AXES).also { numbers ->
-                    directions.forEachIndexed { index, direction ->
-                        numbers[index * AXES] = direction.x.toFloat()
-                        numbers[index * AXES + 1] = direction.y.toFloat()
-                        numbers[index * AXES + 2] = direction.z.toFloat()
+                    for (index in directions.indices) {
+                        val at = index * AXES
+                        numbers[at] = directions.xAt(index).toFloat()
+                        numbers[at + 1] = directions.yAt(index).toFloat()
+                        numbers[at + 2] = directions.zAt(index).toFloat()
                     }
                 },
             )
@@ -106,10 +108,11 @@ fun List<Vec3>.packed(): List<Vec3> = PackedPoints.of(this)
  */
 fun List<Vec3>.numbers(): DoubleArray = ((this as? PackedPoints) ?: PackedPoints.of(this) as? PackedPoints)?.numbers
     ?: DoubleArray(size * AXES).also { numbers ->
-        forEachIndexed { index, point ->
-            numbers[index * AXES] = point.x
-            numbers[index * AXES + 1] = point.y
-            numbers[index * AXES + 2] = point.z
+        for (index in indices) {
+            val at = index * AXES
+            numbers[at] = xAt(index)
+            numbers[at + 1] = yAt(index)
+            numbers[at + 2] = zAt(index)
         }
     }
 
@@ -164,15 +167,36 @@ internal class PackedPlaces private constructor(private val numbers: DoubleArray
 
     override fun get(index: Int): Vec2 = Vec2(numbers[2 * index], numbers[2 * index + 1])
 
+    fun u(index: Int): Double = numbers[2 * index]
+
+    fun v(index: Int): Double = numbers[2 * index + 1]
+
     companion object {
         /** [places] kept as numbers; those kept so already as they are. */
         fun of(places: List<Vec2>): List<Vec2> = places as? PackedPlaces ?: PackedPlaces(
             DoubleArray(places.size * 2).also { numbers ->
-                places.forEachIndexed { index, place ->
+                for (index in places.indices) {
+                    val place = places[index]
                     numbers[2 * index] = place.x
                     numbers[2 * index + 1] = place.y
                 }
             },
         )
     }
+}
+
+/** The x of the place at [index] of these, read with no vector made for it where they are kept as numbers. */
+internal fun List<Vec2>.uAt(index: Int): Double = if (this is PackedPlaces) u(index) else this[index].x
+
+/** The y of the place at [index] of these, as [uAt] reads the x. */
+internal fun List<Vec2>.vAt(index: Int): Double = if (this is PackedPlaces) v(index) else this[index].y
+
+private fun allSame(points: List<Vec3>): Boolean {
+    val x0 = points.xAt(0)
+    val y0 = points.yAt(0)
+    val z0 = points.zAt(0)
+    for (index in 1 until points.size) {
+        if (points.xAt(index) != x0 || points.yAt(index) != y0 || points.zAt(index) != z0) return false
+    }
+    return true
 }

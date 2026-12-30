@@ -238,9 +238,13 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     fun limit(moving: Set<Edge>, carried: Set<Edge>): Double {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val beside = { other: Edge -> other !== edge && (edge.isClosed || (other.startVertex !in ends && other.endVertex !in ends)) }
-        val across = plane.edges.filter { edge.isClosed && it !== edge }.map { other ->
-            val (near, far) = distances(other)
-            (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
+        val across = if (edge.isClosed) {
+            plane.edges.filter { it !== edge }.map { other ->
+                val (near, far) = distances(other)
+                (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
+            }
+        } else {
+            emptyList()
         }
         val along = wallClearances(moving, carried, beside)
         // The fit check compares against the larger distance. Each side limits only its own share of it.
@@ -268,17 +272,41 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * a wall that a slot cuts across holds the other side's rim too, level with this one, which leaves it room, and the
      * edges that meet the arc's ends there only touch its span.
      */
-    private fun overArc(other: Edge): Boolean = edge.isClosed ||
-        other.samples(SAMPLES).any { wrapped(wallCircle.parameter(it) - start, 0.0, 2 * PI) in INSIDE..span - INSIDE }
+    private fun overArc(other: Edge): Boolean {
+        if (edge.isClosed) return true
+        for (i in 0..SAMPLES) {
+            val angle = wrapped(wallCircle.parameter(sampleAt(other, i)) - start, 0.0, 2 * PI)
+            if (angle in INSIDE..span - INSIDE) return true
+        }
+        return false
+    }
+
+    private fun sampleAt(other: Edge, index: Int): Vec3 = when (index) {
+        0 -> other.startVertex.position
+        SAMPLES -> other.endVertex.position
+        else -> other.curve.point(other.start + (other.end - other.start) * index / SAMPLES)
+    }
 
     /** The nearest and farthest distances of [other], in the plane, from the circle's centre. */
     private fun distances(other: Edge): Pair<Double, Double> = when (val curve = other.curve) {
-        is Line -> other.distanceTo(centre) to listOf(other.startVertex, other.endVertex).maxOf { it.position.distanceTo(centre) }
+        is Line -> other.distanceTo(centre) to maxOf(
+            other.startVertex.position.distanceTo(centre),
+            other.endVertex.position.distanceTo(centre),
+        )
         is Circle -> {
             val apart = curve.frame.origin.distanceTo(centre)
             abs(apart - curve.radius) to apart + curve.radius
         }
-        else -> other.samples(SAMPLES).map { it.distanceTo(centre) }.let { it.min() to it.max() }
+        else -> {
+            var near = Double.POSITIVE_INFINITY
+            var far = Double.NEGATIVE_INFINITY
+            for (i in 0..SAMPLES) {
+                val dist = sampleAt(other, i).distanceTo(centre)
+                if (dist < near) near = dist
+                if (dist > far) far = dist
+            }
+            near to far
+        }
     }
 
     /** How far up the wall from the circle [this] edge's points lie, at its ends and its extremes along the axis. */

@@ -3,10 +3,12 @@ package dittocad.kernel.mesh
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * [face]'s mesh as [old]'s carried along one way, where [face] is the face [old] meshed moved along it unturned: its
@@ -28,7 +30,18 @@ private fun wayOf(old: Face, was: List<List<Vec3>>, face: Face, loops: List<List
     if (!alike || at == null) return null
     val way = at - was[0][0]
     val linear = Tolerance.DEFAULT.linear
-    val bounded = was.indices.all { k -> was[k].indices.all { i -> (was[k][i] + way).distanceTo(loops[k][i]) <= linear } }
+    val bounded = was.indices.all { k ->
+        val wasLoop = was[k]
+        val nowLoop = loops[k]
+        wasLoop.indices.all { i ->
+            val w = wasLoop[i]
+            val n = nowLoop[i]
+            val dx = w.x + way.x - n.x
+            val dy = w.y + way.y - n.y
+            val dz = w.z + way.z - n.z
+            sqrt(dx * dx + dy * dy + dz * dz) <= linear
+        }
+    }
     if (!bounded) return null
     val moved = old.surface.transformed(Transform.translation(way))
     // The same point set may face the other way: the normals kept are then the wrong side's.
@@ -66,11 +79,31 @@ private fun sameSizes(was: List<List<Vec3>>, loops: List<List<Vec3>>) =
 // Whether each triangle of [triangles] through [positions] lies within [tolerance] of [surface] at its middle and the
 // middles of its sides, as refining a mesh made from nothing holds it.
 private fun within(positions: List<Vec3>, triangles: MeshCorners, surface: Surface, tolerance: Double): Boolean {
-    val strays = { p: Vec3 -> abs(surface.signedDistance(p)) > tolerance }
-    for (t in triangles.indices step TRIANGLE_CORNERS) {
-        val (a, b, c) = Triple(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])
-        val middles = listOf((a + b + c) / TRIANGLE_CORNERS.toDouble(), (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0)
-        if (middles.any(strays)) return false
+    val third = TRIANGLE_CORNERS.toDouble()
+    var t = 0
+    while (t < triangles.size) {
+        val i0 = triangles[t]
+        val i1 = triangles[t + 1]
+        val i2 = triangles[t + 2]
+        val ax = positions.xAt(i0)
+        val ay = positions.yAt(i0)
+        val az = positions.zAt(i0)
+        val bx = positions.xAt(i1)
+        val by = positions.yAt(i1)
+        val bz = positions.zAt(i1)
+        val cx = positions.xAt(i2)
+        val cy = positions.yAt(i2)
+        val cz = positions.zAt(i2)
+        val centerOrFirst = abs(surface.signedDistance((ax + bx + cx) / third, (ay + by + cy) / third, (az + bz + cz) / third)) >
+            tolerance ||
+            abs(surface.signedDistance((ax + bx) / 2.0, (ay + by) / 2.0, (az + bz) / 2.0)) > tolerance
+        if (centerOrFirst ||
+            abs(surface.signedDistance((bx + cx) / 2.0, (by + cy) / 2.0, (bz + cz) / 2.0)) > tolerance ||
+            abs(surface.signedDistance((cx + ax) / 2.0, (cy + ay) / 2.0, (cz + az) / 2.0)) > tolerance
+        ) {
+            return false
+        }
+        t += TRIANGLE_CORNERS
     }
     return true
 }

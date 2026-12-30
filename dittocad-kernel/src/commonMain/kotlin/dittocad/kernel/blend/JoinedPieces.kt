@@ -81,11 +81,14 @@ internal fun Body.withSidesJoined(edges: List<Edge>, tolerance: Tolerance): Body
     return made.takeIf { it !== this }
 }
 
-/** What [make] makes of this edit of [edges]; refused, what it makes with the edges they end on in one piece each ([withSidesJoined]). */
+/** What [make] makes of this edit of [edges]; refused for a liftable reason, what it makes with the edges they end on in one piece each ([withSidesJoined]). */
 internal fun NearEdit.orWithSidesJoined(edges: List<Edge>, make: (NearEdit) -> Outcome<Body>): Outcome<Body> {
     val made = make(this)
-    val whole = if (made is Outcome.Failed) body.withSidesJoined(edges, tolerance) else null
-    return whole?.let { make(NearEdit(it, tolerance, emptyMap())) as? Outcome.Done } ?: made
+    val whole = if (made is Outcome.Failed && made.failure.isLiftableBySideJoin()) body.withSidesJoined(edges, tolerance) else null
+    return whole?.let {
+        BlendWork.sideJoinRetry()
+        make(NearEdit(it, tolerance, emptyMap())) as? Outcome.Done
+    } ?: made
 }
 
 private fun Body.sideJoined(edges: List<Edge>, fit: Double): Body? {

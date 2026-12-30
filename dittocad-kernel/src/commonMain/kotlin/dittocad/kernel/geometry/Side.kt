@@ -96,9 +96,21 @@ private fun lineThrough(values: List<Double>, ends: List<Double>, width: Double)
 private const val AT_KNOT_OR_END = 1e-9
 
 /** Whether every one of [params] lies at one u or one v of this surface, within [within] of its span that way. */
-internal fun BSplineSurface.oneLine(params: List<Vec2>, within: Double): Boolean =
-    listOf(params.map { it.x } to spanU, params.map { it.y } to spanV)
-        .any { (values, span) -> values.max() - values.min() <= within * (span.endInclusive - span.start) }
+internal fun BSplineSurface.oneLine(params: List<Vec2>, within: Double): Boolean {
+    if (params.isEmpty()) return false
+    var minX = params[0].x
+    var maxX = minX
+    var minY = params[0].y
+    var maxY = minY
+    for (i in 1 until params.size) {
+        val uv = params[i]
+        if (uv.x < minX) minX = uv.x
+        if (uv.x > maxX) maxX = uv.x
+        if (uv.y < minY) minY = uv.y
+        if (uv.y > maxY) maxY = uv.y
+    }
+    return maxX - minX <= within * (spanU.endInclusive - spanU.start) || maxY - minY <= within * (spanV.endInclusive - spanV.start)
+}
 
 /**
  * [params], points along an edge, with each taken to one end of the parameters where the surface closes on itself and
@@ -246,10 +258,16 @@ private fun inLineAcross(shifts: List<List<Vec3>>, degree: Int, knots: List<Doub
  * the shift between its neighbours' as far along as it lies ([joinsOf]): no crease is made there. A point at an index
  * before [from] keeps its shift.
  */
-private fun List<Vec3>.keptInLine(degree: Int, knots: List<Double>, points: List<Vec3>, from: Int): List<Vec3> =
-    joinsOf(degree, knots, points).filterKeys { it >= from }.entries.fold(this) { shifts, (j, along) ->
-        shifts.mapIndexed { k, s -> if (k == j) shifts[j - 1] * (1 - along) + shifts[j + 1] * along else s }
+private fun List<Vec3>.keptInLine(degree: Int, knots: List<Double>, points: List<Vec3>, from: Int): List<Vec3> {
+    val joins = joinsOf(degree, knots, points)
+    var out: MutableList<Vec3>? = null
+    for ((j, along) in joins) {
+        if (j < from) continue
+        val list = out ?: toMutableList().also { out = it }
+        list[j] = list[j - 1] * (1 - along) + list[j + 1] * along
     }
+    return out ?: this
+}
 
 /**
  * How much of a carried side's move each row of control points across takes: the first two all of it, those past
@@ -278,16 +296,42 @@ private const val EASE_C = 10.0
 private const val HALF = 0.5
 
 /** The middle of the widest piece along u, of what of it lies before [ends]. */
-private fun BSplineSurface.widestPieceU(ends: Double): Double = knotsU.distinct().zipWithNext()
-    .map { (a, b) -> a to minOf(b, ends) }.filter { (a, b) -> b > a }
-    .maxBy { (a, b) -> b - a }.let { (a, b) -> (a + b) * HALF }
+private fun BSplineSurface.widestPieceU(ends: Double): Double {
+    var bestWidth = -1.0
+    var bestMid = 0.0
+    var prev = knotsU[0]
+    for (i in 1 until knotsU.size) {
+        val k = knotsU[i]
+        if (k > prev) {
+            val end = minOf(k, ends)
+            val width = end - prev
+            if (width > 0.0 && width > bestWidth) {
+                bestWidth = width
+                bestMid = (prev + end) * HALF
+            }
+            prev = k
+        }
+    }
+    return bestMid
+}
 
 /** The middle of each piece along v. */
-private fun BSplineSurface.middlesV(): List<Double> = knotsV.distinct().zipWithNext().map { (a, b) -> (a + b) * HALF }
+private fun BSplineSurface.middlesV(): List<Double> {
+    val mids = mutableListOf<Double>()
+    var prev = knotsV[0]
+    for (i in 1 until knotsV.size) {
+        val k = knotsV[i]
+        if (k > prev) {
+            mids.add((prev + k) * HALF)
+            prev = k
+        }
+    }
+    return mids
+}
 
 /** Whether this surface's knots along u are each end's written once more than the degree, as it ends on its net. */
 private val BSplineSurface.clampedU: Boolean
-    get() = knotsU.take(degreeU + 1).distinct().size == 1 && knotsU.takeLast(degreeU + 1).distinct().size == 1
+    get() = knotsU.size > degreeU && knotsU[0] == knotsU[degreeU] && knotsU[knotsU.size - degreeU - 1] == knotsU.last()
 
 /** This surface one degree higher along u, each column of its net raised as a curve is ([BSplineCurve.raised]). */
 private fun BSplineSurface.raisedAcross(): BSplineSurface {

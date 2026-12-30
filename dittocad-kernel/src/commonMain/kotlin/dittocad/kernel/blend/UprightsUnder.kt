@@ -5,6 +5,7 @@ import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Wedges
 import dittocad.kernel.construct.pairs
+import dittocad.kernel.construct.withRoundTries
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
@@ -72,7 +73,13 @@ internal class UprightsUnder(
 
     /** The rounds with every round of the chains they run on into, which come off and go back with them. */
     private val taken: List<Round> by lazy {
-        rounds.flatMap { round -> round.chain.mapNotNull { Rounds.roundOf(body, it, tolerance) } + round }.distinctBy(Round::face)
+        val known = rounds.associateBy(Round::face)
+        val members = LinkedHashSet<FaceName>()
+        rounds.forEach { round ->
+            members += round.chain
+            members += round.face
+        }
+        members.mapNotNull { known[it] ?: Rounds.roundOf(body, it, tolerance) }
     }
 
     fun chamfer(section: Section.Flat, larger: (Body, List<Edge>) -> Outcome<Body>): Body? {
@@ -94,17 +101,20 @@ internal class UprightsUnder(
     /** The body blended so, [larger] making the blend of [size]; null where they run round no smaller round, or it is not made so. */
     fun made(larger: (Body, List<Edge>) -> Outcome<Body>): Body? = made(null, larger)
 
-    private fun made(corner: BlendCorner?, larger: (Body, List<Edge>) -> Outcome<Body>): Body? {
-        if (rounds.isEmpty()) return null
+    private fun made(corner: BlendCorner?, larger: (Body, List<Edge>) -> Outcome<Body>): Body? = withRoundTries {
+        if (rounds.isEmpty()) return@withRoundTries null
         val under = rounds.mapTo(LinkedHashSet(), Round::face)
         val off = taken.mapTo(LinkedHashSet(), Round::face)
         val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) to edge }.filter { (faces, _) -> faces.none { it in under } }
-        if (sides.any { (faces, _) -> faces.any { it in off } }) return null
-        return Rounds.around(body, off, tolerance, Rounds.sharpAround(body, off, tolerance, Rounds.Taken.THESE)) { left ->
+        if (sides.any { (faces, _) -> faces.any { it in off } }) return@withRoundTries null
+        Rounds.around(body, off, tolerance, Rounds.sharpAround(body, off, tolerance, Rounds.Taken.THESE)) { left ->
             outcomeOf {
                 val bare = pointed(left)
+                val between = LinkedHashMap<Pair<FaceName, FaceName>, List<Edge>>()
                 val own = sides.flatMap { (faces, edge) ->
-                    Blends.edgesBetween(bare, faces.first(), faces.last()).filter { it.distanceTo(edge.midpoint) <= tolerance.linear }
+                    val pair = faces.first() to faces.last()
+                    val shared = between.getOrPut(pair) { Blends.edgesBetween(bare, pair.first, pair.second) }
+                    shared.filter { it.distanceTo(edge.midpoint) <= tolerance.linear }
                 }.distinct()
                 val within = tolerance.over(body).linear
                 val sizes = taken.sortedByDescending(Round::radius).fold(emptyList<Pair<Double, List<Round>>>()) { groups, round ->
@@ -128,7 +138,8 @@ internal class UprightsUnder(
 
     /** [made] with [rounds] of one [radius] put back along their edges and on over the fillets, under their own names. */
     private fun back(bare: Body, made: Body, radius: Double, rounds: List<Round>, corner: BlendCorner?): Body {
-        val edges = rounds.flatMap { it.pairs() }.flatMap { (one, other) -> Blends.edgesBetween(made, one, other) }.distinct()
+        val pairs = rounds.flatMapTo(LinkedHashSet()) { it.pairs() }
+        val edges = pairs.flatMap { (one, other) -> Blends.edgesBetween(made, one, other) }.distinct()
         val run = tangentChains(made, edges + ridges(made, edges)) { edge -> made.facesOn(edge).any { bare.faceCalled(it.name) == null } }
         val names = rounds.flatMap { round ->
             round.pairs().map { (one, other) -> listOf(one.value, other.value).sorted().joinToString("|", "$name[", "]") to round.face }

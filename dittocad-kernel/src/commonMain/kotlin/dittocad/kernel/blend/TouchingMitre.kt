@@ -315,8 +315,11 @@ private fun fittedTouchingSeam(surfaces: Pair<Surface, Surface>, touch: Touch, e
 
 private fun projectOntoMeeting(first: Surface, second: Surface, seed: Vec3, tolerance: Tolerance): Vec3? {
     val tight = tolerance.linear * tolerance.linear
-    val gap = { q: Vec3 -> max(abs(first.signedDistance(q)), abs(second.signedDistance(q))) }
-    val step = { q: Vec3 ->
+    val angSq = tolerance.angular * tolerance.angular
+    var q = seed
+    var curGap = max(abs(first.signedDistance(q)), abs(second.signedDistance(q)))
+    var advancing = true
+    while (advancing) {
         val uv1 = first.parameters(q)
         val uv2 = second.parameters(q)
         val n1 = first.normal(uv1)
@@ -325,11 +328,20 @@ private fun projectOntoMeeting(first: Surface, second: Surface, seed: Vec3, tole
         val f2 = (q - second.point(uv2)) dot n2
         val d = n1 dot n2
         val det = 1.0 - d * d
-        (q - n1 * ((f1 - d * f2) / det) - n2 * ((f2 - d * f1) / det))
-            .takeIf { max(abs(f1), abs(f2)) > tight && det > tolerance.angular * tolerance.angular }
+        if (max(abs(f1), abs(f2)) > tight && det > angSq) {
+            val next = q - n1 * ((f1 - d * f2) / det) - n2 * ((f2 - d * f1) / det)
+            val nextGap = max(abs(first.signedDistance(next)), abs(second.signedDistance(next)))
+            if (nextGap < curGap) {
+                q = next
+                curGap = nextGap
+            } else {
+                advancing = false
+            }
+        } else {
+            advancing = false
+        }
     }
-    val settled = generateSequence(seed) { q -> step(q)?.takeIf { gap(it) < gap(q) } }.last()
-    return settled.takeIf { gap(it) <= tolerance.linear }
+    return q.takeIf { curGap <= tolerance.linear }
 }
 
 private const val SEAM_MARGIN = 0.5

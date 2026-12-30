@@ -1,7 +1,6 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.wantedStill
 import dittocad.kernel.diagnostics.whileWanted
@@ -46,9 +45,7 @@ internal class DraftHollow(private val body: Body, private val face: Face, priva
         val filled = filledRound(channel) ?: return null
         val cut = cutFor(channel) ?: return null
         val made = cut.fold(filled as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } } ?: return null
-        val own = body.faces.toSet()
-        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
-        return Body(Simplifier(tolerance, names, across = { a, b -> a !in own || b !in own }).run(made.faces))
+        return body.mergeAcrossChanged(made, tolerance)
             .takeIf { it.faces != body.faces && BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 

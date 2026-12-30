@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.construct.CornerSplits
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.OffsetMove
 import dittocad.kernel.construct.Resurfacing
 import dittocad.kernel.construct.Swept
@@ -22,6 +23,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -146,9 +148,8 @@ class ResurfacingAndRoundReadingTest {
         val fB = quad(flat, "B", Coedge(eBc, true), Coedge(o3, true), Coedge(o4, true), Coedge(eAb, false))
         val fC = quad(tiltedC, "C", Coedge(eCd, true), Coedge(o5, true), Coedge(o6, true), Coedge(eBc, false))
         val fD = quad(tiltedD, "D", Coedge(eDa, true), Coedge(o7, true), Coedge(o8, true), Coedge(eCd, false))
-        val body = Body(listOf(fA, fB, fC, fD))
-
-        val split = CornerSplits(
+        val local = listOf(fA, fB, fC, fD)
+        fun split(body: Body) = CornerSplits(
             body,
             listOf(c),
             placed = { _, three, _ ->
@@ -163,9 +164,16 @@ class ResurfacingAndRoundReadingTest {
             },
             Tolerance.DEFAULT,
         )
-        val after = split.result()
-        val made = split.made.single()
-        val between = after.faces.filter { made in it.edges }.map { it.name.value }.toSet()
-        assertEquals(setOf("A", "C"), between, "split prefers sided way over onward when a smooth seam is present")
+        for (size in listOf(10, 1_000)) {
+            val boxes = (1..size).flatMap { box(1.0, 1.0, 1.0, Vec3(it * 2.0 + 5.0, 0.0, 0.0), "box$it").faces }
+            val body = Body(local + boxes)
+            val split = split(body)
+            val before = MoveWork.surfacesRead
+            val after = split.result()
+            assertEquals(local.size.toLong(), MoveWork.surfacesRead - before)
+            assertEquals(local.map { it.name }, after.facesSince(body).map { it.name })
+            val made = split.made.single()
+            assertEquals(setOf("A", "C"), after.facesOn(made).map { it.name.value }.toSet())
+        }
     }
 }

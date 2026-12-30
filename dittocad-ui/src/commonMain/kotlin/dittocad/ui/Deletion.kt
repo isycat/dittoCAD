@@ -16,7 +16,13 @@ import dittocad.viewport.FaceKey
  * for the feature that made it), and the [faces] picked on the model whose features stay. Edges and vertices picked
  * beside them are not deleted: they are where something is, not something there.
  */
-internal class Deletion(val parts: List<PartId>, val assemblies: List<AssemblyId>, val members: Members, val faces: List<FaceKey>) {
+internal class Deletion(
+    val parts: List<PartId>,
+    val assemblies: List<AssemblyId>,
+    val members: Members,
+    val faces: List<FaceKey>,
+    val keptLastPart: Boolean = false,
+) {
     val isEmpty: Boolean get() = parts.isEmpty() && assemblies.isEmpty() && members.isEmpty && faces.isEmpty()
 }
 
@@ -30,13 +36,15 @@ internal fun Session.deletion(): Deletion {
         .filter { assembly -> assembly in document.assembliesById }.distinct()
     val held = assemblies.flatMap { assembly -> document.partsWithin(assembly).map { it.id } }.toSet()
     // Parts go while one is left: what assemblies picked hold is counted with them.
-    val picked = items.filterIsInstance<Selection.Part>().map { it.id }.filter { it !in held }.distinct()
+    val picked = items.filterIsInstance<Selection.Part>().map { it.id }
+        .filter { it !in held && it in document.partsById }.distinct()
     val room = (document.parts.size - held.size - 1).coerceAtLeast(0)
-    val parts = picked.filter { part -> part in document.partsById }.take(room)
+    val parts = picked.take(room)
     val keptAssemblies = assemblies.takeIf { held.size < document.parts.size }.orEmpty()
+    val keptLastPart = parts.size < picked.size || keptAssemblies.size < assemblies.size
     val members = membersOf(view.selection)
     val faces = items.flatMap { it.picks.faces }.filter { makerOf(it) !in members.features }.distinct()
-    return Deletion(parts, keptAssemblies, members, faces)
+    return Deletion(parts, keptAssemblies, members, faces, keptLastPart)
 }
 
 // What Delete takes whole: things picked, in the elements panel or on the model, and faces.

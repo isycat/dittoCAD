@@ -2,10 +2,14 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
 
@@ -26,8 +30,30 @@ internal object TaperedRounds {
         return outcomeOf { Resurfacing(body, move, tolerance).result() }.orNull()
     }
 
+    // A round at an end rolls again on the sliding cone and the wall on its far side.
+    fun ends(body: Body, face: FaceName, tolerance: Tolerance): List<RoundAnew>? {
+        val cone = body.faceCalled(face) ?: return null
+        val ends = body.facesBeside(cone).filter { beside ->
+            beside.surface !is Plane && cone.edges.any { edge -> edge in beside.edges && smoothAlong(edge, cone, beside, tolerance) }
+        }
+        return ends.map { end ->
+            val supports = supports(body, cone, end, tolerance) ?: return null
+            RolledRound(end, supports, tolerance, exact = true, followOnly = true)
+        }
+    }
+
+    private fun supports(body: Body, cone: Face, end: Face, tolerance: Tolerance): Pair<List<Face>, List<Face>>? {
+        val round = end.takeIf { it.surface is Torus || it.surface is Pipe }
+        val sides = round?.let { Rounds.roundOf(body, it.name, tolerance)?.sides } ?: return null
+        val walls = listOf(sides.first, sides.second).map { side ->
+            side.singleOrNull()?.let { body.facesCalled(it).singleOrNull() } ?: return null
+        }
+        val fixed = walls.singleOrNull { it !== cone }?.surface
+        return if (fixed is Plane || fixed is Cylinder) listOf(walls.first()) to listOf(walls.last()) else null
+    }
+
     /** How far, and which way, [face] slides along the line its two flat sides meet on for each unit its middle moves out. */
-    private fun slideOf(body: Body, face: FaceName, tolerance: Tolerance): Vec3? {
+    fun slideOf(body: Body, face: FaceName, tolerance: Tolerance): Vec3? {
         val round = body.faceCalled(face)?.takeIf { it.surface is Cone } ?: return null
         val facesOf = facesOfEdges(body)
         val rails = round.edges.mapNotNull { edge ->

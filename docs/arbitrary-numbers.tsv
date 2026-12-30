@@ -365,8 +365,6 @@ iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchDrawing.kt	SLOT_S
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchMode.kt	STEPS	72
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchTrim.kt	STEPS	48
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/SketchView.kt	CIRCLE_STEPS	72
-iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/ViewCube.kt	AXIS_STEPS	27
-iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/ViewCube.kt	SPIN_STEPS	12
 iterations	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Viewport.kt	TRACE_STEPS	24
 iterations	dittocad-viewport/src/commonMain/kotlin/dittocad/viewport/Measurement.kt	SETTLE_STEPS	200
 iterations	dittocad-viewport/src/commonMain/kotlin/dittocad/viewport/Rasterizer.kt	LINE_STEPS	2.0

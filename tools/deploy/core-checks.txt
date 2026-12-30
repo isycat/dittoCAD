@@ -9,3 +9,4 @@ ui-check
 orbit-check
 two-documents
 interface-fails
+view-cube

@@ -31,6 +31,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.reachable
+import dittocad.kernel.topology.throughs
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -361,7 +362,7 @@ internal object FaceMoves {
      * past, they carry on meeting so; nothing of the fillet is left to move on (KB-30).
      */
     private fun closed(body: Body, round: Round, tolerance: Tolerance): Body =
-        Rounds.remove(body, round.chain + round.face, tolerance).orFail()
+        withRoundTries { it.closed(body, round.chain + round.face, tolerance) }
 
     /**
      * [resized], [round] of [body] made [radius] for a move, where it is a whole solid with no more ways through it than
@@ -382,7 +383,7 @@ internal object FaceMoves {
         }
         val why = when {
             failure == null -> resized.orFail().takeIf {
-                throughs(it) > throughs(body)
+                it.throughs() > body.throughs()
             }?.let { Message.of("it opens a hole through the solid") }
                 ?: return resized.orFail()
             failure.kind == FailureKind.INVALID_RESULT -> failure.said
@@ -659,8 +660,12 @@ internal object FaceMoves {
     const val FAULT = "the move could not be worked out, the kernel having stopped on a fault of its own"
 
     /** Whether a fillet of [body] lies beside [face], to come off for a move of it and go back. */
-    fun besideRounds(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
-        Rounds.withSwept(body, tolerance.over(body)).any { face in it.sides.first || face in it.sides.second }
+    fun besideRounds(body: Body, face: FaceName, tolerance: Tolerance): Boolean {
+        val fit = tolerance.over(body)
+        return body.facesCalled(face).flatMap(body::facesBeside).distinct().any { other ->
+            Rounds.roundOf(body, other.name, fit)?.let { face in it.sides.first || face in it.sides.second } == true
+        }
+    }
 
     private fun movedSlot(move: Move, ready: Ready): Body = with(move) {
         val sign = if (distance < 0.0) -1.0 else 1.0
@@ -860,15 +865,6 @@ private fun Outcome<Body>.asNotBuilt(): Outcome<Body> = if (this is Outcome.Fail
     Outcome.Failed(failure.copy(kind = FailureKind.UNSUPPORTED_GEOMETRY))
 } else {
     this
-}
-
-/**
- * How many ways through [body] there are, as through a ring or a cup holed: its shells less half the Euler count
- * of its vertices, edges and faces, each face counted once for itself and less once for each loop past its first.
- */
-private fun throughs(body: Body): Int {
-    val euler = body.vertices.size - body.edges.size + body.faces.sumOf { 2 - it.loops.size }
-    return body.shells.size - euler / 2
 }
 
 private fun plainCylinder(body: Body, name: FaceName, tolerance: Tolerance): Boolean {

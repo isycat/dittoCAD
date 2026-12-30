@@ -21,6 +21,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
 /**
@@ -98,7 +100,6 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
     private val onto: Face = hop.onto
     private val wall: Face = hop.wall
     private val valley: Edge = hop.valley
-    private val uses = body.usesOf
 
     init {
         if (hops.any { it.left !== left || it.onto !== onto || it.valley !== valley }) notBuilt("onto more than one face", e.midpoint)
@@ -124,15 +125,14 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
     private val under: Coedge = coedges[(first + run.size + 2) % coedges.size].takeIf {
         it.edge === valley && connector.endVertex === it.startVertex
     } ?: notBuilt("with no edge running down to the smooth one", connector.edge.midpoint)
-    private val third: Face = uses.getValue(connector.edge).map { it.first }.singleOrNull { it !== left }
+    private val third: Face = body.facesOn(connector.edge).singleOrNull { it !== left }
         ?: notBuilt("where the strip's corner edge has no face beside it", connector.edge.midpoint)
     private val corner: Vertex = connector.endVertex
     private val onward: Edge = edgeAt(corner, setOf(third, onto)) { it !== valley }
 
     private fun edgeAt(at: Vertex, faces: Set<Face>, also: (Edge) -> Boolean = { true }): Edge =
-        uses.entries.singleOrNull { (edge, users) ->
-            also(edge) && (edge.startVertex === at || edge.endVertex === at) && users.map { it.first }.toSet() == faces
-        }?.key ?: notBuilt("where faces meet at a corner in more than one edge", at.position)
+        body.edgesEnding(at).singleOrNull { edge -> also(edge) && body.facesOn(edge).toSet() == faces }
+            ?: notBuilt("where faces meet at a corner in more than one edge", at.position)
 
     private val plane: Plane = crossing.section
     private val q = Vertex(e.curve.point(crossing.from))
@@ -180,7 +180,7 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
         (if (c.edge === hopped) low else moved.getValue(c.startVertex)) to (if (c === connector) corner else moved.getValue(c.endVertex))
 
     private val feet: List<Edge> = walls.map { c ->
-        val x = uses.getValue(if (c.edge === hopped) e else c.edge).single { it.first !== left }.first
+        val x = body.facesOn(if (c.edge === hopped) e else c.edge).single { it !== left }
         val (a, b) = endsOf(c)
         meetingCurve(x.surface, onto.surface, a, b, tolerance)?.let { curve -> tried { along(curve, a, b, c.edge.midpoint) } }
             ?: notBuilt("where a wall's foot on the face rolled onto is not found", c.edge.midpoint)
@@ -189,11 +189,9 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
     // The edge onward, through any corners on its line that only it passes, as a face left from an earlier fillet leaves.
     private val ways: List<Coedge> = generateSequence(Coedge(onward, onward.startVertex === corner)) { way ->
         val at = way.endVertex
-        uses.keys.singleOrNull { it !== way.edge && (it.startVertex === at || it.endVertex === at) }
-            ?.takeIf { next ->
-                uses.keys.count { it.startVertex === at || it.endVertex === at } == 2 &&
-                    runsOn(way.edge, next, uses, tolerance)
-            }
+        val around = body.edgesEnding(at)
+        around.singleOrNull { it !== way.edge }
+            ?.takeIf { next -> around.size == 2 && runsOn(way.edge, next, body, tolerance) }
             ?.let { Coedge(it, it.startVertex === at) }
     }.toList()
     private val far: Vertex = ways.last().endVertex
@@ -243,19 +241,24 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
         }
     }
 
-    private val rebuilt: Map<Face, Face> = body.faces.associateWith { face ->
-        Face(
-            face.surface,
-            face.forward,
-            face.loops.map { l ->
-                Loop(rebuiltLoop(face, l.coedges.flatMap(::expanded)))
-            },
-            face.name,
-            face.origins,
-        )
+    private val rebuilt: Map<Face, Face> = run {
+        val affected = LinkedHashSet<Face>()
+        affected.add(left)
+        affected.add(onto)
+        affected.add(third)
+        affected.add(wall)
+        affected.addAll(body.facesOn(e))
+        affected.addAll(body.facesOn(valley))
+        affected.addAll(body.facesOn(connector.edge))
+        for (edge in swaps.keys) affected.addAll(body.facesOn(edge))
+        for (c in walls) affected.addAll(body.facesOn(if (c.edge === hopped) e else c.edge))
+        for (c in ways) affected.addAll(body.facesOn(c.edge))
+        affected.associateWith { face ->
+            face.withLoops(face.loops.map { l -> Loop(rebuiltLoop(face, l.coedges.flatMap(::expanded))) })
+        }
     }
 
-    val made = Body(rebuilt.values.toList() + stepFace)
+    val made = carriedBody(body, rebuilt.mapValues { listOf(it.value) }, listOf(stepFace))
 
     /** [chosen] as they are in [made]. */
     fun edgesFor(chosen: List<Edge>): List<Edge> = chosen.flatMap { edge ->
@@ -292,17 +295,48 @@ internal fun crossingOn(edge: Edge, at: Vertex, surface: Surface, reach: Double)
     val span = reach / maxOf(edge.curve.derivative(t).length, Double.MIN_VALUE)
     val f = { u: Double -> surface.signedDistance(edge.curve.point(u)) }
     val steps = CROSSING_STEPS
-    val pairs = (1..steps).flatMap { i ->
-        listOf(
-            (t + span * (i - 1) / steps) to (t + span * i / steps),
-            (t - span * (i - 1) / steps) to (t - span * i / steps),
-        )
+    val f0 = f(t)
+    var posPrev = t
+    var fPosPrev = f0
+    var negPrev = t
+    var fNegPrev = f0
+    var a = Double.NaN
+    var b = Double.NaN
+    var fa = 0.0
+    var i = 1
+    while (i <= steps && a.isNaN()) {
+        val posNext = t + span * i / steps
+        val fPosNext = f(posNext)
+        if (fPosPrev * fPosNext <= 0.0) {
+            a = posPrev
+            b = posNext
+            fa = fPosPrev
+        } else {
+            posPrev = posNext
+            fPosPrev = fPosNext
+            val negNext = t - span * i / steps
+            val fNegNext = f(negNext)
+            if (fNegPrev * fNegNext <= 0.0) {
+                a = negPrev
+                b = negNext
+                fa = fNegPrev
+            } else {
+                negPrev = negNext
+                fNegPrev = fNegNext
+            }
+        }
+        i++
     }
-    val bracket = pairs.firstOrNull { (a, b) -> f(a) * f(b) <= 0.0 } ?: return null
-    var (a, b) = bracket
+    if (a.isNaN()) return null
     repeat(CROSSING_BISECTIONS) {
         val m = (a + b) / 2
-        if (f(a) * f(m) <= 0.0) b = m else a = m
+        val fm = f(m)
+        if (fa * fm <= 0.0) {
+            b = m
+        } else {
+            a = m
+            fa = fm
+        }
     }
     return edge.curve.point((a + b) / 2)
 }
@@ -323,11 +357,10 @@ internal fun extendedTo(edge: Edge, from: Vertex, to: Vertex): Edge {
 }
 
 /** Whether [next] carries on [edge]'s line between the same two faces. */
-private fun runsOn(edge: Edge, next: Edge, uses: Map<Edge, List<Pair<Face, Coedge>>>, tolerance: Tolerance): Boolean {
+private fun runsOn(edge: Edge, next: Edge, body: Body, tolerance: Tolerance): Boolean {
     val one = edge.curve as? Line ?: return false
     val other = next.curve as? Line ?: return false
-    val faces = { e: Edge -> uses[e].orEmpty().map { it.first }.toSet() }
-    return faces(edge) == faces(next) && (one.direction cross other.direction).length <= tolerance.angular
+    return body.facesOn(edge).toSet() == body.facesOn(next).toSet() && (one.direction cross other.direction).length <= tolerance.angular
 }
 
 /** [loop] with the run of coedges [old] replaced by [new], wherever round the loop it lies. */
@@ -343,6 +376,7 @@ internal fun meetingCurve(a: Surface, b: Surface, from: Vertex, to: Vertex, tole
     if (a is Plane && b is Plane) return segment(from, to).curve
     val reach = from.position.distanceTo(to.position) + tolerance.linear * REACH
     val region = Aabb(from.position, from.position).including(to.position).grown(reach)
+    steppedArc(a, b, from.position to to.position, region, tolerance)?.let { return it }
     val curves = (intersect(a, b, tolerance, region) as? SurfaceIntersection.Curves)?.curves.orEmpty()
     return curves.minByOrNull { curve -> listOf(from, to).maxOf { curve.point(curve.parameter(it.position)).distanceTo(it.position) } }
 }
@@ -351,17 +385,29 @@ private const val REACH = 1e3
 
 /** The point the three [surfaces] share, by Newton's steps from [near]; null where they do not settle. */
 internal fun meetingOf(surfaces: List<Surface>, near: Vec3, tolerance: Tolerance): Vec3? {
+    val s0 = surfaces[0]
+    val s1 = surfaces[1]
+    val s2 = surfaces[2]
+    val limit = tolerance.linear * SETTLED
     var p = near
     repeat(MEETING_STEPS) {
-        val rows = surfaces.map { it.normal(it.parameters(p)) }
-        val gaps = surfaces.map { -it.signedDistance(p) }
-        if (gaps.all { abs(it) <= tolerance.linear * SETTLED }) return p
-        val (a, b, c) = rows
-        val det = a dot (b cross c)
+        val g0 = -s0.signedDistance(p)
+        val g1 = -s1.signedDistance(p)
+        val g2 = -s2.signedDistance(p)
+        if (abs(g0) <= limit && abs(g1) <= limit && abs(g2) <= limit) return p
+        val a = s0.normal(s0.parameters(p))
+        val b = s1.normal(s1.parameters(p))
+        val c = s2.normal(s2.parameters(p))
+        val bc = b cross c
+        val det = a dot bc
         if (abs(det) <= tolerance.angular) return null
-        p += ((b cross c) * gaps[0] + (c cross a) * gaps[1] + (a cross b) * gaps[2]) / det
+        p += (bc * g0 + (c cross a) * g1 + (a cross b) * g2) / det
     }
-    return p.takeIf { surfaces.all { abs(it.signedDistance(p)) <= tolerance.linear } }
+    return p.takeIf {
+        abs(s0.signedDistance(p)) <= tolerance.linear &&
+            abs(s1.signedDistance(p)) <= tolerance.linear &&
+            abs(s2.signedDistance(p)) <= tolerance.linear
+    }
 }
 
 private const val MEETING_STEPS = 50

@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.forEachHoldingPair
 
 /**
  * How much work intersecting [one], placed by [oneAt], with [other], placed by [otherAt], is likely to ask, read before
@@ -13,9 +14,12 @@ import dittocad.kernel.topology.Face
  * pairs met, never with the faces of either.
  */
 fun likelyWork(one: Body, oneAt: Transform, other: Body, otherAt: Transform): Long {
+    val into = otherAt.inverse() after oneAt
     var work = 0L
-    one.faceTree.overlapping(other.faceTree, 0.0, otherAt.inverse() after oneAt) { a, b ->
-        work += piecesOf(one.faces[a]).toLong() * piecesOf(other.faces[b])
+    one.forEachHoldingPair(other, 0.0, into) { a, b ->
+        if (into.placed(a.extent).overlaps(b.extent, 0.0)) {
+            work += piecesOf(a).toLong() * piecesOf(b)
+        }
         false
     }
     return work

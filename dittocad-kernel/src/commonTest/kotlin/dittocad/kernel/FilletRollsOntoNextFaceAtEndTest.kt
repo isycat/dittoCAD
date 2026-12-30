@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.CutterChecks
 import dittocad.kernel.blend.carriedCuts
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
@@ -53,7 +54,7 @@ class FilletRollsOntoNextFaceAtEndTest {
     /** The fillet's faces, none meeting another face at a slight angle: smooth to within [SMOOTH], or a plain corner. */
     private fun filleted(edges: Body.() -> List<Edge>): List<Face> {
         val body = bored()
-        val made = body.carriedCuts(body.edges(), RADIUS, "rim", Tolerance.DEFAULT, trimmed = false).first()
+        val made = CutterChecks(body, "rim").carriedCuts(body.edges(), RADIUS, Tolerance.DEFAULT, trimmed = false).first()
         assertTrue(BodyCheck.findings(made).isEmpty())
         assertTrue(made.properties.volume < body.properties.volume)
         val blend = made.faces.filter { it.name.value.startsWith("rim[") }

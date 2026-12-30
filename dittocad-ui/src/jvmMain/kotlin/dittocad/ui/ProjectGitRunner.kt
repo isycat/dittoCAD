@@ -16,7 +16,8 @@ internal object ProjectGitRunner {
      */
     suspend fun setup(projectFile: Path, setup: ProjectGitSetup, git: String = "git") = withContext(offWindowFiles) {
         val directory = projectFile.toAbsolutePath().parent
-        if (!Files.exists(directory.resolve(GIT_DIR))) {
+        val inRepo = DesktopGitBackend(git).findRepoRoot(directory.toString()) != null
+        if (!inRepo) {
             runRequired(directory, listOf(git, "init"))
         }
         ensureWritingIgnored(directory)
@@ -51,7 +52,9 @@ internal object ProjectGitRunner {
     }
 
     private fun run(directory: Path, command: List<String>): CommandResult = try {
-        val process = ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).start()
+        val builder = ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true)
+        builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
+        val process = builder.start()
         val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
         CommandResult(process.waitFor(), output)
     } catch (failed: IOException) {
@@ -63,7 +66,6 @@ internal object ProjectGitRunner {
 
     private class CommandResult(val code: Int, val output: String)
 
-    private const val GIT_DIR = ".git"
     private const val GITIGNORE = ".gitignore"
     private const val WRITING_IGNORE = "*.writing"
     private const val ORIGIN = "origin"

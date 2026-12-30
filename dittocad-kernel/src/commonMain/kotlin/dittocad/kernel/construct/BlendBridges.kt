@@ -27,6 +27,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
@@ -48,10 +49,9 @@ internal class BlendBridges(
     private val surfaces: (Face) -> Surface,
     private val move: SurfaceMove,
     private val tolerance: Tolerance,
+    private val edgesAt: Map<Vertex, List<Edge>> = body.edgesAtEnds,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
-
-    private val edgesAt: Map<Vertex, List<Edge>> get() = body.edgesAtEnds
 
     /** One end of a section: its [corner], the face beside the first round there, the face beside the second, and the edge between those two. */
     private class End(val corner: Vertex, val early: Face, val late: Face, val junction: Edge)
@@ -91,22 +91,46 @@ internal class BlendBridges(
 
     /** [body] with each of [bridges] made, and the corners and edges of each, which stand where they now lie. */
     fun result(bridges: List<Bridge>): Pair<Body, Placed> {
-        val ends = bridges.flatMap { it.ends.entries }.associate { it.key to it.value }
-        val swapped = bridges.flatMap { it.swapped.entries }.associate { it.key to it.value }
-        val inserted = bridges.flatMap { it.inserted.entries }.associate { it.key to it.value }
-        val gone = bridges.mapNotNull { it.gone }.toSet()
-        val dropped = bridges.flatMap { it.dropped }.toSet()
-        val turned = bridges.flatMap { it.turned }.toSet()
-        val rebuilt = LinkedHashMap<Edge, Edge>()
-        val edgeOf = { edge: Edge ->
-            rebuilt.getOrPut(edge) {
-                val start = ends[edge to edge.startVertex]
-                val end = ends[edge to edge.endVertex]
-                if (start == null && end == null) edge else spanned(edge, start ?: edge.startVertex, end ?: edge.endVertex)
-            }
+        val edits = BridgeEdits(bridges, facesOf, ::spanned)
+        val replacements = edits.replacements()
+        val appended = bridges.flatMap { it.faces }
+        val next = if (replacements.isEmpty() && appended.isEmpty()) body else carriedBody(body, replacements, appended)
+        return next to Placed(bridges.flatMap { it.corners }.toSet(), bridges.flatMap { it.placed }.toSet())
+    }
+
+    private class BridgeEdits(
+        bridges: List<Bridge>,
+        private val facesOf: Map<Edge, List<Face>>,
+        private val spanned: (Edge, Vertex, Vertex) -> Edge,
+    ) {
+        private val ends = bridges.flatMap { it.ends.entries }.associate { it.key to it.value }
+        private val swapped = bridges.flatMap { it.swapped.entries }.associate { it.key to it.value }
+        private val inserted = bridges.flatMap { it.inserted.entries }.associate { it.key to it.value }
+        private val gone = bridges.mapNotNull { it.gone }.toSet()
+        private val dropped = bridges.flatMap { it.dropped }.toSet()
+        private val turned = bridges.flatMap { it.turned }.toSet()
+        private val rebuilt = LinkedHashMap<Edge, Edge>()
+
+        fun replacements(): Map<Face, List<Face>> {
+            val affected = affectedFaces()
+            val out = LinkedHashMap<Face, List<Face>>(affected.size + gone.size)
+            gone.forEach { out[it] = emptyList() }
+            for (face in affected) if (face !in gone) out[face] = listOf(rebuiltFace(face))
+            return out
         }
-        val faces = body.faces.filter { it !in gone }.map { face ->
-            val loops = face.loops.map { loop ->
+
+        private fun affectedFaces(): Set<Face> {
+            val affected = LinkedHashSet<Face>()
+            ends.keys.forEach { (e, _) -> affected += facesOf[e].orEmpty() }
+            swapped.keys.forEach { (f, _) -> affected += f }
+            inserted.keys.forEach { (f, _) -> affected += f }
+            dropped.forEach { e -> affected += facesOf[e].orEmpty() }
+            turned.forEach { (f, _) -> affected += f }
+            return affected
+        }
+
+        private fun rebuiltFace(face: Face): Face = face.withLoops(
+            face.loops.map { loop ->
                 Loop(
                     loop.coedges.filter { it.edge !in dropped }.flatMap { use ->
                         val now = Coedge(swapped[face to use.edge] ?: edgeOf(use.edge), use.forward != (face to use.edge) in turned)
@@ -114,11 +138,14 @@ internal class BlendBridges(
                         listOfNotNull(now, after)
                     },
                 )
-            }
-            face.withLoops(loops)
+            },
+        )
+
+        private fun edgeOf(edge: Edge): Edge = rebuilt.getOrPut(edge) {
+            val start = ends[edge to edge.startVertex]
+            val end = ends[edge to edge.endVertex]
+            if (start == null && end == null) edge else spanned(edge, start ?: edge.startVertex, end ?: edge.endVertex)
         }
-        return Body(faces + bridges.flatMap { it.faces }) to
-            Placed(bridges.flatMap { it.corners }.toSet(), bridges.flatMap { it.placed }.toSet())
     }
 
     /** [edge] run from [start] to [end] on its own curve, as near as the curve passes them: a curve its faces move off is found anew. */

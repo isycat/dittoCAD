@@ -14,17 +14,20 @@ import dittocad.kernel.math.Vec3
 internal object StepSplines {
     fun curve(entity: StepEntity, file: StepFile, scale: Double): BSplineCurve {
         val simple = entity.types.size == 1
-        val curve = if (simple) {
-            entity.record("B_SPLINE_CURVE_WITH_KNOTS", CURVE_ATTRIBUTES).drop(1)
+        val (curve, withKnots, rational) = if (simple) {
+            val all = entity.record("B_SPLINE_CURVE_WITH_KNOTS", CURVE_ATTRIBUTES + KNOT_LISTS)
+            Triple(all.subList(1, CURVE_ATTRIBUTES), all.subList(CURVE_ATTRIBUTES, all.size), null)
         } else {
-            entity.record("B_SPLINE_CURVE", CURVE_ATTRIBUTES - 1)
+            val records = entity.records
+            Triple(
+                records.requireRecord(entity, "B_SPLINE_CURVE", CURVE_ATTRIBUTES - 1),
+                records.requireRecord(entity, "B_SPLINE_CURVE_WITH_KNOTS", KNOT_LISTS),
+                records["RATIONAL_B_SPLINE_CURVE"],
+            )
         }
-        val withKnots = entity.record("B_SPLINE_CURVE_WITH_KNOTS", if (simple) CURVE_ATTRIBUTES + KNOT_LISTS else KNOT_LISTS)
-            .let { if (simple) it.drop(CURVE_ATTRIBUTES) else it }
         val degree = curve[0].number().toInt()
         val points = curve[1].items().map { point(file[it], scale) }
-        val weights = entity.takeIf { it.has("RATIONAL_B_SPLINE_CURVE") }
-            ?.attributes("RATIONAL_B_SPLINE_CURVE")?.get(0)?.items()?.map { it.number() }
+        val weights = rational?.get(0)?.items()?.map { it.number() }
         val knots = knots(entity, withKnots[0], withKnots[1])
         fits(entity, degree, knots, points.size, "control points")
         if (weights != null && weights.size != points.size) {
@@ -35,25 +38,24 @@ internal object StepSplines {
 
     fun surface(entity: StepEntity, file: StepFile, scale: Double): BSplineSurface {
         val simple = entity.types.size == 1
-        val surface = if (simple) {
-            entity.record("B_SPLINE_SURFACE_WITH_KNOTS", SURFACE_ATTRIBUTES).drop(1)
+        val (surface, withKnots, rational) = if (simple) {
+            val all = entity.record("B_SPLINE_SURFACE_WITH_KNOTS", SURFACE_ATTRIBUTES + KNOTS_V + 1)
+            Triple(all.subList(1, SURFACE_ATTRIBUTES), all.subList(SURFACE_ATTRIBUTES, all.size), null)
         } else {
-            entity.record("B_SPLINE_SURFACE", SURFACE_ATTRIBUTES - 1)
+            val records = entity.records
+            Triple(
+                records.requireRecord(entity, "B_SPLINE_SURFACE", SURFACE_ATTRIBUTES - 1),
+                records.requireRecord(entity, "B_SPLINE_SURFACE_WITH_KNOTS", KNOTS_V + 1),
+                records["RATIONAL_B_SPLINE_SURFACE"],
+            )
         }
-        val withKnots = entity.record("B_SPLINE_SURFACE_WITH_KNOTS", if (simple) SURFACE_ATTRIBUTES + KNOTS_V + 1 else KNOTS_V + 1)
-            .let { if (simple) it.drop(SURFACE_ATTRIBUTES) else it }
         val (degreeU, degreeV) = surface[0].number().toInt() to surface[1].number().toInt()
         val net = surface[2].items().map { row -> row.items().map { point(file[it], scale) } }
-        val weights = if (entity.has("RATIONAL_B_SPLINE_SURFACE")) {
-            entity.attributes("RATIONAL_B_SPLINE_SURFACE")[0].items().map { row -> row.items().map { it.number() } }
-        } else {
-            null
-        }
+        val weights = rational?.get(0)?.items()?.map { row -> row.items().map { it.number() } }
         val knotsU = knots(entity, withKnots[0], withKnots[2])
         val knotsV = knots(entity, withKnots[1], withKnots[KNOTS_V])
         val columns = net.firstOrNull()?.size ?: 0
-        val ragged = net.any { it.size != columns }
-        if (ragged) {
+        if (net.any { it.size != columns }) {
             throw StepException("#${entity.id}: a B-spline surface's rows of control points differ in length")
         }
         fits(entity, degreeU, knotsU, net.size, "rows of control points")
@@ -71,9 +73,19 @@ internal object StepSplines {
     fun isCurve(entity: StepEntity) = entity.has("B_SPLINE_CURVE_WITH_KNOTS")
 
     private fun knots(entity: StepEntity, times: StepValue, values: StepValue): List<Double> {
-        val (counts, knots) = times.items().map { it.number().toInt() } to values.items().map { it.number() }
-        if (counts.size != knots.size) throw StepException("#${entity.id}: ${knots.size} knots but ${counts.size} multiplicities")
-        return knots.zip(counts).flatMap { (knot, n) -> List(n) { knot } }
+        val countValues = times.items()
+        val knotValues = values.items()
+        if (countValues.size != knotValues.size) {
+            throw StepException("#${entity.id}: ${knotValues.size} knots but ${countValues.size} multiplicities")
+        }
+        val counts = IntArray(countValues.size) { countValues[it].number().toInt() }
+        val total = counts.sum()
+        val expanded = ArrayList<Double>(total)
+        for (i in counts.indices) {
+            val knot = knotValues[i].number()
+            repeat(counts[i]) { expanded += knot }
+        }
+        return expanded
     }
 
     /** Whether [count] control points along a direction are what [knots] of [degree] ask for, as the kernel will take them. */
@@ -90,8 +102,13 @@ internal object StepSplines {
         if (it.size < size) throw StepException("#$id: a ${type.lowercase()} with ${it.size} attributes, not $size")
     }
 
-    private fun point(entity: StepEntity, scale: Double): Vec3 =
-        entity.attributes("CARTESIAN_POINT")[1].items().map { it.number() * scale }.let { Vec3(it[0], it[1], it.getOrElse(2) { 0.0 }) }
+    private fun Map<String, List<StepValue>>.requireRecord(entity: StepEntity, type: String, size: Int): List<StepValue> {
+        val found = this[type] ?: throw StepException("#${entity.id} is ${entity.type}, not $type")
+        if (found.size < size) throw StepException("#${entity.id}: a ${type.lowercase()} with ${found.size} attributes, not $size")
+        return found
+    }
+
+    private fun point(entity: StepEntity, scale: Double): Vec3 = entity.readTriple("CARTESIAN_POINT", scale)
 
     /** The attributes a simple curve repeats from B_SPLINE_CURVE after its name: degree, points, form, closed, crossing. */
     private const val CURVE_ATTRIBUTES = 6

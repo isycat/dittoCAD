@@ -16,6 +16,8 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Touch
 import dittocad.kernel.geometry.branchNear
+import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.followedOver
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.isFlat
@@ -27,6 +29,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 import kotlin.math.sign
+import kotlin.math.sqrt
 
 /**
  * Corners on the curves two of their faces touch along, under a move ([Resurfacing]). Two faces that meet smoothly lie
@@ -204,7 +207,16 @@ internal class TouchingCorners(
         val p = vertex.position
         if (faces.size != 2 || edgesAt.getValue(vertex).any { !it.isClosed }) return null
         val moved = surfaces.getValue(faces[0]) to surfaces.getValue(faces[1])
-        val met = intersect(moved.first, moved.second, tolerance) as? SurfaceIntersection.Curves ?: return null
+        val met = if (moved.first.followedOver || moved.second.followedOver) {
+            null
+        } else {
+            val near = meetingSteps(listOf(moved.first, moved.second), p, ALONG_SAMPLES)
+            if (crossesTransversely(moved.first, moved.second, near, tolerance)) {
+                null
+            } else {
+                intersect(moved.first, moved.second, tolerance) as? SurfaceIntersection.Curves
+            }
+        } ?: return null
         val touched = met.curves.filter { touchesAlong(it, moved, p, tolerance) }
         return touched.map { it.point(it.parameter(p)) }.minByOrNull { it.distanceTo(p) }
     }
@@ -657,4 +669,15 @@ internal fun cornerBranch(a: Surface, b: Surface, at: Vec3, region: Aabb, tolera
         (a.gradient(at) cross b.gradient(at)).length <= tolerance.angular &&
         tried { Touch(a, b, at).directions.isEmpty() } == true
     return if (isolated) null else branchNear(a, b, at, region)
+}
+
+private fun crossesTransversely(a: Surface, b: Surface, at: Vec3, tolerance: Tolerance): Boolean {
+    if (!at.isFinite || abs(a.signedDistance(at)) > tolerance.linear || abs(b.signedDistance(at)) > tolerance.linear) return false
+    val ga = a.gradient(at)
+    val gb = b.gradient(at)
+    if (ga.length == 0.0 || gb.length == 0.0) return false
+    val sine = (ga.normalized() cross gb.normalized()).length
+    val bend = a.curvatureBound(at, tolerance.linear) + b.curvatureBound(at, tolerance.linear)
+    val band = if (bend.isFinite()) 2.0 * sqrt(bend * tolerance.linear) else Double.POSITIVE_INFINITY
+    return sine > maxOf(tolerance.angular, band)
 }

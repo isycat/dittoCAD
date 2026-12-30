@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.CubeSpot
 import com.isycat.compose.ditto.Edge
@@ -48,5 +47,3 @@ private fun Vec3.shared() = SharedVec3(x, y, z)
 
 private fun SharedVec3.ours() = Vec3(x, y, z)
 
-/** How wide and high the view cube is. */
-internal val CUBE_SIZE = 84.dp

@@ -1,9 +1,38 @@
 package dittocad.exchange.step
 
 import dittocad.kernel.Tasks
+import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+/** Counted work of STEP parsing, reading, styling, and splitting: verified by work-count tests, never timed. */
+internal object StepWork {
+    @Volatile
+    var entitiesSkipped: Long = 0L
+        internal set
+
+    @Volatile
+    var attributesParsed: Long = 0L
+        internal set
+
+    @Volatile
+    var directTriples: Long = 0L
+        internal set
+
+    @Volatile
+    var styleResolutions: Long = 0L
+        internal set
+
+    @Volatile
+    var sameAsScans: Long = 0L
+        internal set
+
+    @Volatile
+    var splitStyleLookups: Long = 0L
+        internal set
+}
 
 /**
  * A value in a STEP exchange file (ISO 10303-21): a string, a number, an enumeration, a reference to another entity
@@ -69,6 +98,22 @@ class StepEntity private constructor(
         given == null && typed == type -> Parser(checkNotNull(text), sourceFirst, keeping = false).attributes()
         else -> records[type]
     } ?: throw StepException("#$id is ${this.type}, not $type")
+
+    /**
+     * Reads a `(x, y[, z])` triple directly from an entity of [expectedType] (such as `CARTESIAN_POINT` or
+     * `DIRECTION`), scaled by [scale], without allocating intermediate [StepValue] lists or boxed numbers.
+     */
+    internal fun readTriple(expectedType: String, scale: Double = 1.0): Vec3 {
+        if (given == null && typed == expectedType) {
+            StepWork.directTriples++
+            return Parser(checkNotNull(text), sourceFirst, keeping = false).triple(scale)
+        }
+        val coords = attributes(expectedType)[1].items()
+        val x = coords[0].number() * scale
+        val y = coords[1].number() * scale
+        val z = if (coords.size > 2) coords[2].number() * scale else 0.0
+        return Vec3(x, y, z)
+    }
 
     fun has(type: String): Boolean = (typed as? String)?.let { it == type } ?: (typed as Array<*>).contains(type)
 
@@ -282,9 +327,9 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
     // over, and the RC buggy's front suspension held a name, an empty text and a .T. for every instance as it was read.
     // An instance read alone, as its values are asked for, keeps nothing: what it reads goes with it.
     private val names = if (keeping) Kept() else null
-    private val enumerations = if (keeping) LinkedHashMap<String, StepValue.Enumeration>() else null
-    private val texts = if (keeping) LinkedHashMap<String, StepValue.Text>() else null
-    private val strings = if (keeping) Kept() else null
+    private val enumerations by lazy { if (keeping) LinkedHashMap<String, StepValue.Enumeration>() else null }
+    private val texts by lazy { if (keeping) LinkedHashMap<String, StepValue.Text>() else null }
+    private val strings by lazy { if (keeping) Kept() else null }
 
     fun file(tasks: Tasks): StepFile {
         expectWord("ISO-10303-21")
@@ -349,16 +394,18 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
         expect('=')
         skipSpace()
         if (peek() == '(') {
-            // Read whole, so a file that cannot be read is refused as it is read, then let go: kept as where it lies.
-            val types = complex().keys.toTypedArray()
+            // Validate syntax without allocating parameter trees; records are read from the text when asked.
+            val types = skipComplexTypes()
             expect(';')
+            StepWork.entitiesSkipped++
             val entity = StepEntity.read(id, text, types, start, at - 1)
             for (type in types) byType.getOrPut(type) { ArrayList() } += entity
             return entity
         }
         val type = keyword()
-        parameters()
+        skipParameters()
         expect(';')
+        StepWork.entitiesSkipped++
         val entity = StepEntity.read(id, text, type, start, at - 1)
         byType.getOrPut(type) { ArrayList() } += entity
         return entity
@@ -366,15 +413,17 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
 
     /** The values of the simple instance whose text begins at the cursor, at its `#`. */
     fun attributes(): List<StepValue> {
+        StepWork.attributesParsed++
         expect('#')
         natural()
         expect('=')
-        keyword()
+        skipKeyword()
         return parameters()
     }
 
     /** The records of the instance whose text begins at the cursor, at its `#`. */
     fun records(): Map<String, List<StepValue>> {
+        StepWork.attributesParsed++
         expect('#')
         natural()
         expect('=')
@@ -382,6 +431,197 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
         if (peek() == '(') return complex()
         val type = keyword()
         return mapOf(type to parameters())
+    }
+
+    /** Reads `(label, (x, y[, z]))` of a simple point or direction entity directly into a [Vec3]. */
+    fun triple(scale: Double): Vec3 {
+        expect('#')
+        natural()
+        expect('=')
+        skipKeyword()
+        expect('(')
+        skipValue()
+        expect(',')
+        expect('(')
+        val x = readDouble() * scale
+        expect(',')
+        val y = readDouble() * scale
+        skipSpace()
+        val z = if (peek() == ',') {
+            at++
+            readDouble() * scale
+        } else {
+            0.0
+        }
+        expect(')')
+        expect(')')
+        return Vec3(x, y, z)
+    }
+
+    private fun readDouble(): Double {
+        skipSpace()
+        val c = peek() ?: fail("the file ends inside an entity")
+        return if (c == '-' || c == '+' || c.isDigit()) plainDouble() else value().number()
+    }
+
+    private fun plainDouble(): Double {
+        val start = at
+        if (text[at] == '-' || text[at] == '+') at++
+        spilled = 0
+        cut = false
+        val wholeFrom = at
+        val whole = mantissaOnto(0)
+        val wholeTo = at
+        val pointed = wholeTo > wholeFrom && point()
+        val mantissa = if (pointed) mantissaOnto(whole) else whole
+        val scale = if (pointed) at - wholeTo - 1 else 0
+        val exponentFrom = at
+        val power = exponent()
+        val parsed = when {
+            wholeTo == wholeFrom || power == null || goesOn() -> Double.NaN
+            pointed || at > exponentFrom -> {
+                val reckoned = reckoned(mantissa, power - scale + spilled)
+                when {
+                    reckoned.isNaN() -> Double.NaN
+                    text[start] == '-' -> -reckoned
+                    else -> reckoned
+                }
+            }
+            spilled == 0 -> signed(start, mantissa).toDouble()
+            else -> Double.NaN
+        }
+        if (!parsed.isNaN()) return parsed
+        at = start
+        return writtenNumber().number()
+    }
+
+    /** Validates a complex instance's partial records and returns their distinct type names in order. */
+    private fun skipComplexTypes(): Array<String> {
+        at++
+        val types = ArrayList<String>()
+        while (true) {
+            skipSpace()
+            if (peek() == ')') {
+                at++
+                return types.toTypedArray()
+            }
+            val type = keyword()
+            skipParameters()
+            if (type !in types) types += type
+        }
+    }
+
+    /** Validates a parenthesised parameter list without allocating [StepValue] objects or lists. */
+    private fun skipParameters() {
+        expect('(')
+        skipSpace()
+        if (peek() == ')') {
+            at++
+            return
+        }
+        while (true) {
+            skipValue()
+            skipSpace()
+            when (val next = text.getOrNull(at++)) {
+                ',' -> continue
+                ')' -> return
+                else -> fail("expected , or ) but found ${next ?: "the end"}")
+            }
+        }
+    }
+
+    private fun skipValue() {
+        skipSpace()
+        val c = peek() ?: fail("the file ends inside an entity")
+        when {
+            c == '\'' -> skipString()
+            c == '#' -> {
+                at++
+                natural()
+            }
+            c == '.' -> {
+                at++
+                skipKeyword()
+                expect('.')
+            }
+            c == '$' || c == '*' -> at++
+            c == '(' -> skipParameters()
+            c == '-' || c == '+' || c.isDigit() -> skipNumber()
+            c.isLetter() || c == '_' -> {
+                skipKeyword()
+                skipParameters()
+            }
+            c == '"' -> skipBinary()
+            else -> fail("unexpected '$c'")
+        }
+    }
+
+    private fun skipNumber() {
+        val start = at
+        if (text[at] == '-' || text[at] == '+') at++
+        spilled = 0
+        cut = false
+        val wholeFrom = at
+        mantissaOnto(0)
+        val wholeTo = at
+        val pointed = wholeTo > wholeFrom && point()
+        if (pointed) mantissaOnto(0)
+        val exponentFrom = at
+        val power = exponent()
+        val syntaxOk = wholeTo > wholeFrom && power != null && !goesOn()
+        val fits = pointed || at > exponentFrom || spilled == 0
+        if (!syntaxOk || !fits) {
+            at = start
+            writtenNumber()
+        }
+    }
+
+    private fun skipString() {
+        expect('\'')
+        val end = text.indexOf('\'', at)
+        if (end >= 0 && text.getOrNull(end + 1) != '\'') {
+            var escaped = false
+            for (i in at until end) if (text[i] == '\\') escaped = true
+            if (escaped) decoded(unbroken(text.substring(at, end)))
+            at = end + 1
+            return
+        }
+        val out = StringBuilder()
+        var escaped = false
+        while (true) {
+            val c = text.getOrNull(at++) ?: fail("a string runs to the end of the file")
+            when {
+                c == '\'' && peek() == '\'' -> {
+                    out.append('\'')
+                    at++
+                }
+                c == '\'' -> {
+                    if (escaped) decoded(unbroken(out.toString()))
+                    return
+                }
+                else -> {
+                    if (c == '\\') escaped = true
+                    out.append(c)
+                }
+            }
+        }
+    }
+
+    private fun skipBinary() {
+        expect('"')
+        val end = text.indexOf('"', at).takeIf { it >= 0 } ?: fail("a binary runs to the end of the file")
+        at = end + 1
+    }
+
+    private fun skipKeyword() {
+        skipSpace()
+        val start = at
+        while (at < text.length) {
+            val c = text[at]
+            if (!(c.isLetterOrDigit() || c == '_' || c == '-')) break
+            at++
+        }
+        if (start == at) fail("expected a name")
     }
 
     /** Where an instance seems to begin at the head of a line, at or after [from]: null where none does. */

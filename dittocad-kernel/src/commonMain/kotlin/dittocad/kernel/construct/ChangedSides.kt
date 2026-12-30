@@ -23,6 +23,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.withFaces
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -32,8 +33,13 @@ internal fun Body.withSidesChanged(before: Body, move: SurfaceMove, tolerance: T
     (move as? ShiftMove)?.let { ChangedSides(this, tolerance).mended(before, it.resized) } ?: this
 
 /** This body with the two edges at each of [points] made one. */
-internal fun Body.joinedAt(points: Set<Vertex>, tolerance: Tolerance): Body =
-    if (points.isEmpty()) this else Body(Simplifier(tolerance).joinEdges(faces, points::contains))
+internal fun Body.joinedAt(points: Set<Vertex>, tolerance: Tolerance): Body {
+    if (points.isEmpty()) return this
+    val beside = points.flatMap { facesAt[it].orEmpty() }.distinct().sortedWith(inBodyOrder)
+    if (beside.isEmpty()) return this
+    val joined = beside.zip(Simplifier(tolerance).joinEdges(beside, points::contains)).filterNot { (was, now) -> was === now }
+    return withFaces(joined.associate { (was, now) -> was to listOf(now) })
+}
 
 /**
  * A fillet whose ball runs on from face to face on both its sides is in pieces, parted where it leaves a face on either.

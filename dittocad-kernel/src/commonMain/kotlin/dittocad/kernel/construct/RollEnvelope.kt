@@ -31,12 +31,35 @@ internal class RollEnvelope(
 
     fun holds() = radius > within && source.spanPatches().all(::holdsOver)
 
-    private fun holdsOver(patch: SpanPatch): Boolean {
+    private class Station(val at: Vec3, val tangent: Vec3, val bend: Double, val reach: Double)
+
+    private class PatchPoints(val points: List<Vec3>, val low: Double, val high: Double)
+
+    private fun readPatch(patch: SpanPatch): PatchPoints {
         val net = patch.weighted
-        val stride = net.size / ((patch.degreeU + 1) * (patch.degreeV + 1))
-        val points = (net.indices step stride).map { k -> Vec3(net[k], net[k + 1], net[k + 2]) / net[k + stride - 1] }
-        val low = points.minOf(graph::level) - outer
-        val high = points.maxOf(graph::level) + outer
+        val count = (patch.degreeU + 1) * (patch.degreeV + 1)
+        val stride = net.size / count
+        val points = ArrayList<Vec3>(count)
+        var minLevel = Double.POSITIVE_INFINITY
+        var maxLevel = Double.NEGATIVE_INFINITY
+        var k = 0
+        while (k < net.size) {
+            val invW = 1.0 / net[k + stride - 1]
+            val p = Vec3(net[k] * invW, net[k + 1] * invW, net[k + 2] * invW)
+            points.add(p)
+            val lv = graph.level(p)
+            if (lv < minLevel) minLevel = lv
+            if (lv > maxLevel) maxLevel = lv
+            k += stride
+        }
+        return PatchPoints(points, minLevel - outer, maxLevel + outer)
+    }
+
+    private fun holdsOver(patch: SpanPatch): Boolean {
+        val read = readPatch(patch)
+        val points = read.points
+        val low = read.low
+        val high = read.high
         val bend = graph.acceleration(low, high) ?: return false
         val middle = patch.point(patch.span.middleU, patch.span.middleV)
         val t = foot(middle, low, high)
@@ -44,7 +67,7 @@ internal class RollEnvelope(
         val tangentAt = graph.tangent(t)
         val speed2 = tangentAt dot tangentAt
         val inSpan = points.all { t + (((it - at) dot tangentAt) / speed2) in low..high }
-        val range = if (inSpan) deviations(t, points, middle, bend, max(high - t, t - low)) else null
+        val range = if (inSpan) deviations(Station(at, tangentAt, bend, max(high - t, t - low)), points, middle) else null
         return when {
             range != null && range.first >= radius - within + precision && range.second <= outer - precision -> true
             range != null && (range.first > outer || range.second < radius - within) -> false
@@ -68,23 +91,36 @@ internal class RollEnvelope(
         return (a + b) / 2
     }
 
-    private fun deviations(t: Double, points: List<Vec3>, sample: Vec3, bend: Double, reach: Double): Pair<Double, Double>? {
-        val c = graph.position(t)
-        val d = graph.tangent(t)
+    private fun deviations(station: Station, points: List<Vec3>, sample: Vec3): Pair<Double, Double>? {
+        val c = station.at
+        val d = station.tangent
         val speed = d.length
         // The foot equation bounds travel along the tangent, less the quadratic remainder on the reachable arc.
         val speed2 = speed * speed
-        val rate = graph.stationRate?.invoke(points)?.coerceAtMost(speed2) ?: (speed2 - bend * (outer + speed * reach / 2))
+        val rate = graph.stationRate?.invoke(points)?.coerceAtMost(speed2)
+            ?: (speed2 - station.bend * (outer + speed * station.reach / 2))
         val direction = d / speed
-        fun across(p: Vec3): Vec3 = (p - c).let { it - direction * (it dot direction) }
-        val radial = across(sample)
+        val sampleDelta = sample - c
+        val radial = sampleDelta - direction * (sampleDelta dot direction)
         if (rate <= 0.0 || radial.length <= precision) return null
         val normal = radial.normalized()
-        val travel = points.maxOf { abs((it - c) dot d) } / rate
-        if (travel > reach) return null
-        val error = bend * travel * travel / 2
-        val lower = points.minOf { (it - c) dot normal } - error
-        val upper = points.maxOf { across(it).length } + error
-        return lower to upper
+        var maxDot = 0.0
+        for (p in points) {
+            val v = abs((p - c) dot d)
+            if (v > maxDot) maxDot = v
+        }
+        val travel = maxDot / rate
+        if (travel > station.reach) return null
+        val error = station.bend * travel * travel / 2
+        var minNorm = Double.POSITIVE_INFINITY
+        var maxAcross = 0.0
+        for (p in points) {
+            val delta = p - c
+            val alongNorm = delta dot normal
+            if (alongNorm < minNorm) minNorm = alongNorm
+            val acrossLen = (delta - direction * (delta dot direction)).length
+            if (acrossLen > maxAcross) maxAcross = acrossLen
+        }
+        return (minNorm - error) to (maxAcross + error)
     }
 }

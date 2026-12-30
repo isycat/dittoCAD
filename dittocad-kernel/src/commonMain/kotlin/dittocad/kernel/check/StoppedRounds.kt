@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /**
@@ -21,15 +22,32 @@ import kotlin.math.abs
  * A fillet here is a face on a cylinder or a torus running smoothly into a face along each of two edges that run along
  * its axis or round it, its rails. Its end is any edge of it that is no rail, with the faces across those [ends].
  */
+internal object StoppedRoundsWork {
+    @Volatile
+    var checked = 0L
+        internal set
+
+    internal fun checked() {
+        checked++
+    }
+}
+
 internal object StoppedRounds {
     /** The fillet [round] stopped at [at] partway along the edge between [sides], which runs on from there as [sharp]. */
     class Stopped(val round: Face, val sides: List<Face>, val sharp: Edge, val at: Vec3)
 
     /** The fillets of [body] stopped partway along the edges they round. */
-    fun of(body: Body): List<Stopped> {
+    fun of(body: Body): List<Stopped> = of(body, body.faces)
+
+    /** Those of [candidates] of [body] that are fillets stopped partway along the edges they round. */
+    fun of(body: Body, candidates: Collection<Face>): List<Stopped> {
         val across = body.facesOf
-        return body.faces.filter { it.surface is Cylinder || it.surface is Torus }.mapNotNull { round -> stopped(round, across) }
+        return candidates.filter { it.surface is Cylinder || it.surface is Torus }.mapNotNull { round -> stopped(round, across) }
     }
+
+    /** [round] as a stopped fillet of [body], or null where it is none. */
+    fun stoppedAt(body: Body, round: Face): Stopped? =
+        if (round.surface is Cylinder || round.surface is Torus) stopped(round, body.facesOf) else null
 
     /** The faces across the ends of the fillet [round] of [body], each edge of it that is no rail; empty where it is no fillet. */
     fun ends(body: Body, round: Face): List<Face> {
@@ -45,31 +63,64 @@ internal object StoppedRounds {
     }
 
     private fun stopped(round: Face, across: Map<Edge, List<Face>>): Stopped? {
+        StoppedRoundsWork.checked()
         val rails = railsOf(round, across)
         val sides = rails.map { it.second }.distinct()
         if (sides.size != SIDES) return null
+        val (a, b) = sides
+        val (smaller, other) = if (a.edges.size <= b.edges.size) a to b else b to a
+        val sharp = smaller.edges.filter { edge ->
+            StoppedRoundWork.edgeChecked()
+            val adjacent = across[edge]
+            adjacent != null && other in adjacent && !smooth(a, b, edge)
+        }
+        if (sharp.isEmpty()) return null
         val ends = round.edges.filter { edge -> rails.none { it.first === edge } }
         val endFaces = ends.flatMap { across[it].orEmpty() }.filter { it !== round && it !in sides }
-        val corners = (listOf(round) + endFaces).flatMap { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
-        val (a, b) = sides
-        val sharp = a.edges.filter { edge -> edge in b.edges && !smooth(a, b, edge) }
+        val corners = LinkedHashSet<Vertex>().also { set ->
+            addVertices(round, set)
+            endFaces.forEach { addVertices(it, set) }
+        }
+        val railEdges = rails.map { it.first }
         return sharp.firstNotNullOfOrNull { edge ->
-            listOf(edge.startVertex, edge.endVertex).firstOrNull { it in corners && runsOn(edge, it, rails.map { rail -> rail.first }) }
-                ?.let { Stopped(round, sides, edge, it.position) }
+            val at = when {
+                edge.startVertex in corners && runsOn(edge, edge.startVertex, railEdges) -> edge.startVertex
+                edge.endVertex in corners && runsOn(edge, edge.endVertex, railEdges) -> edge.endVertex
+                else -> null
+            }
+            at?.let { Stopped(round, sides, edge, it.position) }
+        }
+    }
+
+    private fun addVertices(face: Face, into: MutableSet<Vertex>) {
+        for (edge in face.edges) {
+            into.add(edge.startVertex)
+            into.add(edge.endVertex)
         }
     }
 
     /** Whether [edge] leaves [vertex] the way the rails run there: on along the edge the fillet rounds. */
     private fun runsOn(edge: Edge, vertex: Vertex, rails: List<Edge>): Boolean {
         val way = if (vertex === edge.startVertex) edge.curve.derivative(edge.start) else edge.curve.derivative(edge.end)
-        val near = { rail: Edge ->
-            minOf(rail.startVertex.position.distanceTo(vertex.position), rail.endVertex.position.distanceTo(vertex.position))
+        if (way.length <= 0.0) return false
+        val pos = vertex.position
+        var bestRail = rails[0]
+        var bestDistance = Double.POSITIVE_INFINITY
+        var bestNearStart = true
+        for (rail in rails) {
+            val startDist = rail.startVertex.position.distanceTo(pos)
+            val endDist = rail.endVertex.position.distanceTo(pos)
+            val nearStart = startDist <= endDist
+            val dist = if (nearStart) startDist else endDist
+            if (dist < bestDistance) {
+                bestDistance = dist
+                bestRail = rail
+                bestNearStart = nearStart
+            }
         }
-        val rail = rails.minBy(near)
-        val nearStart = rail.startVertex.position.distanceTo(vertex.position) <= rail.endVertex.position.distanceTo(vertex.position)
-        val along = rail.curve.derivative(if (nearStart) rail.start else rail.end)
+        val along = bestRail.curve.derivative(if (bestNearStart) bestRail.start else bestRail.end)
         // A point edge, or a rail with no length, has no way to run.
-        if (way.length <= 0.0 || along.length <= 0.0) return false
+        if (along.length <= 0.0) return false
         return abs(abs(way.normalized() dot along.normalized()) - 1.0) <= PARALLEL
     }
 
@@ -98,4 +149,15 @@ internal object StoppedRounds {
 
     /** How far apart two unit normals may be along an edge for its faces to run smoothly into each other. */
     private const val SMOOTH = 1e-4
+}
+
+/** Counted work inside [StoppedRounds]: never timed. */
+internal object StoppedRoundWork {
+    @Volatile
+    var edgeChecks = 0L
+        private set
+
+    fun edgeChecked() {
+        edgeChecks++
+    }
 }

@@ -20,18 +20,23 @@ internal class RoundsFollowing(
     private val sign: Double,
     private val tolerance: Tolerance,
 ) {
-    private val named: Map<FaceName, Face> = body.faces.associateBy { it.name }
-
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
+    private fun faceOf(name: FaceName): Face = body.facesCalled(name).last()
+
     /** Those that run from the pieces into faces that stay. */
-    private val beside: Map<FaceName, Round> = Rounds.withSwept(body, tolerance).filter { round ->
-        round.face !in pieces && round.walls().count { side -> side.any(pieces::contains) } == 1
-    }.associateBy { it.face }
+    private val beside: Map<FaceName, Round> = pieces.asSequence()
+        .flatMap { body.facesCalled(it).asSequence() }
+        .flatMap { facesBeside(it).asSequence() }
+        .distinct()
+        .filter { it.name !in pieces }
+        .mapNotNull(::roundOf)
+        .filter { round -> round.walls().count { side -> side.any(pieces::contains) } == 1 }
+        .associateBy { it.face }
 
     /** Those and each that runs along one of them in turn. */
     private val following: Map<FaceName, Round> = generateSequence(beside) { known ->
-        val more = known.keys.flatMap { facesBeside(named.getValue(it)) }.distinct().filter { it.name !in known && it.name !in pieces }
+        val more = known.keys.flatMap { facesBeside(faceOf(it)) }.distinct().filter { it.name !in known && it.name !in pieces }
             .mapNotNull(::roundOf).filter { round -> round.walls().any { side -> side.any(known::contains) } }
         if (more.isEmpty()) null else known + more.associateBy { it.face }
     }.last()
@@ -50,7 +55,7 @@ internal class RoundsFollowing(
     private fun rolled(rounds: Map<FaceName, Round>): List<RoundAnew>? {
         val balls = ballsAmong(rounds.keys)
         val parts = rounds.values.any { round ->
-            val face = named.getValue(round.face)
+            val face = faceOf(round.face)
             face.edges.any { edge ->
                 facesOf.getValue(edge).any { other ->
                     val stays = other !== face && other.name !in rounds && other.name !in balls && other.name !in pieces &&
@@ -61,13 +66,13 @@ internal class RoundsFollowing(
         }
         val inTurn = if (parts) null else ordered(emptyList(), (rounds + goingOn(rounds)).values.toList())
         return inTurn?.map { round ->
-            val sides = round.sides.first.map(named::getValue) to round.sides.second.map(named::getValue)
-            RoundAnew.of(named.getValue(round.face), sides, tolerance, exact = true)
+            val sides = round.sides.first.map(::faceOf) to round.sides.second.map(::faceOf)
+            RoundAnew.of(faceOf(round.face), sides, tolerance, exact = true)
         }?.plus(balls.values)
     }
 
     /** The balls where one of [rounds] meets two rounds more, each made anew where their middle lines then meet. */
-    private fun ballsAmong(rounds: Set<FaceName>): Map<FaceName, BallAnew> = rounds.flatMap { facesBeside(named.getValue(it)) }.distinct()
+    private fun ballsAmong(rounds: Set<FaceName>): Map<FaceName, BallAnew> = rounds.flatMap { facesBeside(faceOf(it)) }.distinct()
         .filter { it.name !in rounds && it.name !in pieces }
         .mapNotNull { face ->
             val met = facesBeside(face)
@@ -84,7 +89,7 @@ internal class RoundsFollowing(
      * One made shorter stays on the surface it had.
      */
     private fun goingOn(rounds: Map<FaceName, Round>): Map<FaceName, Round> = rounds.values.flatMap { round ->
-        val face = named.getValue(round.face)
+        val face = faceOf(round.face)
         facesBeside(face).filter {
             it.surface is BSplineSurface && it.name !in rounds && it.name !in pieces &&
                 goesOnAs(round, it.name, rounds) && lengthened(it, face)
@@ -93,7 +98,7 @@ internal class RoundsFollowing(
 
     /** Whether the pieces draw the end that [fillet] shares with [round] away from [fillet]. */
     private fun lengthened(fillet: Face, round: Face): Boolean = fillet.edges.first { it in round.edges }.let { end ->
-        val way = named.getValue(pieces.first()).normalAt(end.midpoint) * sign
+        val way = faceOf(pieces.first()).normalAt(end.midpoint) * sign
         (fillet.justInside(end, tolerance) - end.midpoint) dot way < 0.0
     }
 
@@ -106,7 +111,7 @@ internal class RoundsFollowing(
         val (followed, staying) = round.walls().partition { side -> side.any(rounds::contains) }
         val along = followed.singleOrNull()?.firstNotNullOfOrNull(rounds::get) ?: return false
         val left = along.walls().filter { side -> side.none { it in pieces || it in rounds } }
-        val walls = roundOf(named.getValue(other))?.walls() ?: return false
+        val walls = roundOf(faceOf(other))?.walls() ?: return false
         return walls.any { wall -> staying.any { it.meets(wall) } } && walls.any { wall -> left.any { it.meets(wall) } }
     }
 

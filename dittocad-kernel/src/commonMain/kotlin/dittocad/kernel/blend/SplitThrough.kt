@@ -105,12 +105,16 @@ internal class SplitThrough(
 
     /** Where [curve] crosses the edge's normal plane at the split, found from the curve's point nearest it. */
     private fun crossing(curve: Curve): Vec3? {
-        val found = (0 until CROSSING_STEPS).fold(curve.parameter(at)) { t, _ ->
+        var t = curve.parameter(at)
+        repeat(CROSSING_STEPS) {
             val slope = curve.derivative(t) dot across
             if (abs(slope) <= Double.MIN_VALUE) return null
-            t - ((curve.point(t) - at) dot across) / slope
+            val p = curve.point(t)
+            val next = t - ((p - at) dot across) / slope
+            if (next == t) return p.takeIf { abs((p - at) dot across) <= tolerance.linear }
+            t = next
         }
-        return curve.point(found).takeIf { abs((it - at) dot across) <= tolerance.linear }
+        return curve.point(t).takeIf { abs((it - at) dot across) <= tolerance.linear }
     }
 
     private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near

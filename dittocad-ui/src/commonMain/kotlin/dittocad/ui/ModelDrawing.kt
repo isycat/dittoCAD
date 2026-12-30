@@ -3,6 +3,8 @@ package dittocad.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import dittocad.kernel.math.Transform
+import dittocad.viewport.Camera
 import dittocad.viewport.ModelFrame
 import org.jetbrains.skia.Canvas
 
@@ -36,6 +38,13 @@ interface ModelSurface : ModelDrawing {
 
     /** Whether it can draw the model: where not, its [Host] says why, and nothing waits for a picture of the model. */
     val draws: Boolean get() = true
+
+    /**
+     * The camera of the picture shown for [owner] in [frame] during this window frame, read from snapshot state so
+     * overlays drawn over the model follow the picture on screen rather than a newer camera the GPU has not finished
+     * yet; null until a picture of [owner] in [frame] has been taken, or where the surface shows no shared pictures.
+     */
+    fun shownCamera(owner: Any, frame: Transform = Transform.IDENTITY): Camera? = null
 }
 
 /** The GPU's drawing of the model, or null where the viewport paints it. */

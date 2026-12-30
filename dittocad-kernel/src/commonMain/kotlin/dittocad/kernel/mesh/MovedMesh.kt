@@ -24,11 +24,13 @@ fun BodyMesh.movedTo(body: Body): BodyMesh {
  */
 fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
     val (from, by) = motion?.let { it.source to (transform after it.transform) } ?: (this to transform)
+    val facePlaces = Indexer(source.faces)
+    val edgePlaces = Indexer(source.edges)
     return BodyMesh(
         faces.mapIndexed { index, mesh ->
             val first = from.faces[index]
             FaceMesh(
-                body.faces[placeOf(mesh.face, source.faces, index)],
+                body.faces[facePlaces.placeOf(mesh.face, index)],
                 MovedPoints(first.positions, by, points = true),
                 MovedPoints(first.normals, by, points = false),
                 mesh.triangles,
@@ -36,21 +38,34 @@ fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
             )
         },
         edges.mapIndexed { index, line ->
-            EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(from.edges[index].points, by, points = true))
+            EdgePolyline(body.edges[edgePlaces.placeOf(line.edge, index)], MovedPoints(from.edges[index].points, by, points = true))
         },
         MeshMotion(from, by),
     ).also { moved -> from.divided?.let { moved.divided = Divided(body, it.rule) } }
 }
 
 /**
- * Where [item] stands in [all]: found by identity, first at [guess], where a mesh lists the faces or edges of its body in
- * their own order; then by equality. No map is made of the source's faces and edges for each body moved at each step
- * of a drag, as was (Wabeco's moved group, 2026-11-17).
+ * Where an item stands in [all]: found by identity, first at [guess], where a mesh lists the faces or edges of its body
+ * in their own order (making no map for each body moved at each step of a drag, Wabeco's moved group, 2026-11-17), and
+ * only on a first miss indexed in one pass so an out-of-order mesh stays O(n) instead of O(n²).
  */
-private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
-    if (all.getOrNull(guess) === item) return guess
-    val same = all.indexOfFirst { it === item }
-    return if (same >= 0) same else all.indexOf(item).also { check(it >= 0) { "not one of the source's" } }
+private class Indexer<T : Any>(private val all: List<T>) {
+    private var places: LinkedHashMap<T, Int>? = null
+
+    fun placeOf(item: T, guess: Int): Int {
+        if (all.getOrNull(guess) === item) return guess
+        val map = places ?: LinkedHashMap<T, Int>(all.size).also { built ->
+            all.forEachIndexed { index, element ->
+                MeshWork.movedIndexScanned()
+                if (element !in built) built[element] = index
+            }
+            places = built
+        }
+        val at = map[item]
+        if (at != null && all[at] === item) return at
+        val same = all.indexOfFirst { it === item }
+        return if (same >= 0) same else checkNotNull(at) { "not one of the source's" }
+    }
 }
 
 /**
@@ -82,9 +97,13 @@ internal class MovedPoints(private val source: List<Vec3>, private val move: Tra
  * meshed on a copy of itself ([dittocad.kernel.topology.unsearched]), so what meshing searched and kept stays with
  * the copy, and is let go with it.
  */
-fun BodyMesh.onto(body: Body, source: Body): BodyMesh = BodyMesh(
-    faces.mapIndexed { index, mesh ->
-        FaceMesh(body.faces[placeOf(mesh.face, source.faces, index)], mesh.positions, mesh.normals, mesh.triangles, mesh.passing)
-    },
-    edges.mapIndexed { index, line -> EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], line.points) },
-)
+fun BodyMesh.onto(body: Body, source: Body): BodyMesh {
+    val facePlaces = Indexer(source.faces)
+    val edgePlaces = Indexer(source.edges)
+    return BodyMesh(
+        faces.mapIndexed { index, mesh ->
+            FaceMesh(body.faces[facePlaces.placeOf(mesh.face, index)], mesh.positions, mesh.normals, mesh.triangles, mesh.passing)
+        },
+        edges.mapIndexed { index, line -> EdgePolyline(body.edges[edgePlaces.placeOf(line.edge, index)], line.points) },
+    )
+}

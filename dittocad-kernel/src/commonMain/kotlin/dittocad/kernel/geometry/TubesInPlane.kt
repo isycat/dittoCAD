@@ -108,9 +108,18 @@ private fun rolledOn(reference: Surface, normal: Vec3): List<Double>? = when (re
  */
 private fun reaching(tube: TubePair.Tube, stretch: ClosedFloatingPointRange<Double>, against: FaceSide): ClosedFloatingPointRange<Double>? {
     val line = tube.spine as? Line ?: return stretch
-    val along = against.extent.corners.map(line::parameter)
+    val box = against.extent
+    val x0 = (box.minX - line.origin.x) * line.direction.x
+    val x1 = (box.maxX - line.origin.x) * line.direction.x
+    val y0 = (box.minY - line.origin.y) * line.direction.y
+    val y1 = (box.maxY - line.origin.y) * line.direction.y
+    val z0 = (box.minZ - line.origin.z) * line.direction.z
+    val z1 = (box.maxZ - line.origin.z) * line.direction.z
+    val lo = min(x0, x1) + min(y0, y1) + min(z0, z1)
+    val hi = max(x0, x1) + max(y0, y1) + max(z0, z1)
     val speed = line.direction.length
-    val (from, to) = max(stretch.start, along.min() - tube.radius / speed) to min(stretch.endInclusive, along.max() + tube.radius / speed)
+    val from = max(stretch.start, lo - tube.radius / speed)
+    val to = min(stretch.endInclusive, hi + tube.radius / speed)
     return (from..to).takeIf { from <= to }
 }
 
@@ -142,21 +151,37 @@ private fun stretchProven(tube: TubePair.Tube, other: TubePair.Tube, stretch: Cl
     val beyond = { t: Double ->
         excess.getOrPut(t) { tube.spine.point(t).let { p -> p.distanceTo(other.spine.point(other.spine.parameter(p))) - reach } }
     }
-    val pending = ArrayDeque(listOf(stretch.start to stretch.endInclusive))
+    var stackFrom = DoubleArray(16)
+    var stackTo = DoubleArray(16)
+    var top = 0
+    stackFrom[top] = stretch.start
+    stackTo[top] = stretch.endInclusive
+    top++
     var spans = 0
-    while (pending.isNotEmpty()) {
-        val (from, to) = pending.removeLast()
+    while (top > 0) {
+        top--
+        val from = stackFrom[top]
+        val to = stackTo[top]
         TracingWork.spacingSpans += 1
         val middle = (from + to) * HALF
         val arc = fastest * (to - from)
-        val (f0, f1) = beyond(from) to beyond(to)
+        val f0 = beyond(from)
+        val f1 = beyond(to)
         val clear = f0 > 0.0 && f1 > 0.0 && f0 + f1 > arc
         val near = if (clear) null else other.nearest(tube.spine.point(middle), arc * HALF + tube.radius)
         val read = near != null && (!apart || near.squared > arc * arc * QUARTER)
         if (!clear && !read) {
             if (++spans > MOST_SPANS) return false
-            pending.addLast(middle to to)
-            pending.addLast(from to middle)
+            if (top + 2 > stackFrom.size) {
+                stackFrom = stackFrom.copyOf(stackFrom.size * 2)
+                stackTo = stackTo.copyOf(stackTo.size * 2)
+            }
+            stackFrom[top] = middle
+            stackTo[top] = to
+            top++
+            stackFrom[top] = from
+            stackTo[top] = middle
+            top++
         }
     }
     return true

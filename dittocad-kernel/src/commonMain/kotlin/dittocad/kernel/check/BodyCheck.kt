@@ -3,7 +3,6 @@ package dittocad.kernel.check
 import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
-import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -19,6 +18,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Answers
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
@@ -26,29 +26,32 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.FirstExit
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.RunFaces
 import dittocad.kernel.topology.Shelled
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.facesMeeting
-import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.hasRingAlone
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.reachable
 import dittocad.kernel.topology.reaching
-import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.tracksFacesSince
 import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /** A defect the structural check found, with where it is. */
 data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
@@ -182,7 +185,7 @@ object BodyCheck {
      * an edit that ask this then do: the check of each step of an operation does not ask it.
      */
     private fun movedVolume(result: Body, operands: List<Body>, tolerance: Tolerance): Finding? {
-        val (change, shift) = unclosed(result, tolerance, operands.singleOrNull()) ?: return null
+        val (change, shift) = unclosed(result, tolerance, operands.singleOrNull(), operands.firstOrNull()) ?: return null
         if (operands.any { unclosed(it, tolerance) != null }) return null
         return Finding(
             Message.say("the solid's volume changes by {} when it is moved {}", Message.Size.Volume(change), Message.Size.Length(shift)),
@@ -191,11 +194,7 @@ object BodyCheck {
     }
 
     // The change in volume under any unit translation is bounded by the change in oriented area divided by three.
-    private fun balanced(result: Body, before: Body): Boolean {
-        val added = result.facesSince(before)
-        if (added.size == result.faces.size) return false
-        val gone = before.facesSince(result)
-        if (added.size + gone.size >= result.faces.size) return false
+    private fun balanced(added: List<Face>, gone: List<Face>): Boolean {
         fun facing(faces: List<Face>) = faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }
         val change = facing(added) - facing(gone)
         return change.length / SPACE_DIMENSIONS <= MEASURED * abs(added.sumOf { it.measure.area })
@@ -206,21 +205,26 @@ object BodyCheck {
      * the faces' outward areas summed, as their volumes sum them, times the move over 3. Each shell's volume is summed
      * about its own middle ([MassProperties.of]), so measuring it moved would find nothing.
      */
-    private fun unclosed(body: Body, tolerance: Tolerance, before: Body? = null): Pair<Double, Double>? {
-        if (body.isEmpty || (before != null && balanced(body, before))) return null
+    private fun unclosed(body: Body, tolerance: Tolerance, before: Body? = null, carryFrom: Body? = before): Pair<Double, Double>? {
+        if (body.isEmpty) return null
+        val diff = carryFrom?.let { faceDiff(body, it) }
+        val sameBefore = before != null && before === carryFrom
+        if (sameBefore && diff != null && balanced(diff.first, diff.second)) return null
         val d = body.bounds.let { it.max - it.min }
         val shift = d.length
         if (shift == 0.0) return null
-        val here = body.properties
-        val change = -(d dot body.faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }) / SPACE_DIMENSIONS
-        val edges = body.edges.sumOf { edge ->
-            (0 until EDGE_PIECES).sumOf { i -> edge.curve.point(edge.at(i)).distanceTo(edge.curve.point(edge.at(i + 1))) }
+        val sums = closureSums(body, carryFrom, diff, EDGE_PIECES)
+        val change = -(d dot sums.facing) / SPACE_DIMENSIONS
+        val gap = shift * maxOf(body.fit, tolerance.linear) * sums.edges.first / SPACE_DIMENSIONS
+        val allowedMin = gap + MEASURED * shift * sums.area
+        val allowedMax = allowedMin + MEASURED * (sums.absVolume + maxCornerDistance(body.bounds) * sums.absFacing / SPACE_DIMENSIONS)
+        val drift = closureDrift(body.faces.size, shift, gap, sums, MEASURED)
+        return when {
+            abs(change) + drift <= allowedMin -> null
+            abs(change) - drift > allowedMax -> change to shift
+            else -> unclosedFull(body, tolerance, d, MEASURED, EDGE_PIECES)
         }
-        val allowed = shift * maxOf(body.fit, tolerance.linear) * edges / 3 + MEASURED * (abs(here.volume) + shift * here.area)
-        return if (abs(change) > allowed) change to shift else null
     }
-
-    private fun Edge.at(i: Int) = start + (end - start) * i / EDGE_PIECES
 
     /**
      * What is wrong with [result], an operation's, that its [operands] did not already have: a file's edge whose vertex
@@ -278,10 +282,12 @@ object BodyCheck {
         val near = tolerance.linear * INHERITED_REACH
         // What the operands' edges and faces alone find is a part of what a whole check of them finds: what it excuses,
         // the whole check excuses too, and the whole check is made only for a finding left unexcused by everything else.
-        val alone = Inherited(operands.flatMap { ownFindings(it, tolerance) }, near)
+        val places = found.mapNotNullTo(LinkedHashSet()) { it.at }
+        if (places.isEmpty()) return found
+        val alone = Inherited(operands.flatMap { ownFindings(it, tolerance, places, near) }, near)
         val whole = lazy { Inherited(operands.flatMap(check), near) }
-        val index = Excusing(result, operands, carried, tolerance)
-        val held = heldAt(loosened, index, tolerance)
+        val index by lazy(LazyThreadSafetyMode.NONE) { Excusing(result, operands, carried, tolerance) }
+        val held by lazy(LazyThreadSafetyMode.NONE) { heldAt(loosened, index, tolerance) }
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
             val inherited = { before: Inherited ->
@@ -296,15 +302,23 @@ object BodyCheck {
         }
     }
 
-    /**
-     * What a whole check of [body] finds of its loops, its edges' uses and ends and each face alone ([Face.alone]):
-     * each face's own check is found once whichever solids hold it, so a solid made from a checked one costs only its
-     * edges' uses again. Its faces' edges crossing, its shell passing through itself and the way it faces are not asked.
-     */
-    private fun ownFindings(body: Body, tolerance: Tolerance): List<Finding> {
-        val alone = body.faces.map { it.alone }
-        return closedLoops(body.faces) + edgeUses(body, tolerance) + alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
+    // Only the whole check can rule out inheritance. The preliminary check can prove it from nearby faces alone.
+    private fun ownFindings(body: Body, tolerance: Tolerance, places: Set<Vec3>, near: Double): List<Finding> {
+        val faces = if (body.faceLevelsHeld.isInitialized()) {
+            places.flatMapTo(LinkedHashSet()) { body.facesMeeting(Aabb(it, it), near) }.toList()
+        } else {
+            body.faces
+        }
+        val alone = faces.map { it.alone }
+        val ends = if (faces === body.faces) edgeUses(body, tolerance) else nearbyUses(body, faces, tolerance)
+        return closedLoops(faces) + ends + alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } + alone.mapNotNull { noArea(it.face, it.area, tolerance) }
+    }
+
+    private fun nearbyUses(body: Body, faces: List<Face>, tolerance: Tolerance): List<Finding> {
+        val edges = faces.flatMapTo(LinkedHashSet()) { it.edges }
+        val uses = if (body.usesOfHeld.isInitialized()) body.usesOf else usesNear(body, edges)
+        return buildList { edges.forEach { edge -> edgeUse(edge, uses.getValue(edge), tolerance, emptyList()) } }
     }
 
     /**
@@ -413,12 +427,12 @@ object BodyCheck {
      * edges, and walking every vertex, edge and operand edge end for each made the check grow with their product.
      */
     private class Excusing(val result: Body, operands: List<Body>, val carried: Map<Edge, Double>, tolerance: Tolerance) {
-        private val vertices: Map<Vec3, List<Vertex>> by lazy { result.vertices.groupBy { it.position } }
-        private val byMiddle: Map<Vec3, List<Edge>> by lazy { result.edges.groupBy { it.midpoint } }
+        private val vertices = CheckedCorners(result)
+
         private val carriedByMiddle: Map<Vec3, List<Pair<Edge, Double>>> by lazy {
             carried.entries.groupBy({ it.key.midpoint }, { it.key to it.value })
         }
-        private val loose: List<Map.Entry<Edge, Double>> = operands.flatMap { it.looseness.entries }
+        private val loose: List<Map.Entry<Edge, Double>> by lazy { operands.flatMap { it.checkedLooseness().entries } }
         private val looseCurves: Map<Curve, Double> by lazy {
             loose.groupBy({ it.key.curve }, { it.value }).mapValues { (_, by) -> by.max() }
         }
@@ -449,13 +463,13 @@ object BodyCheck {
         private val faces: Map<Surface, List<Face>> by lazy { operands.flatMap { it.faces }.groupBy { it.surface } }
 
         /** The first vertex of the result at [at]. */
-        fun vertexAt(at: Vec3): Vertex? = vertices[at]?.first().also { CheckWork.excused++ }
+        fun vertexAt(at: Vec3): Vertex? = vertices.at(at).firstOrNull().also { CheckWork.excused++ }
 
         /** The result's edges with an end at a vertex at [at]. */
-        fun edgesEndingAt(at: Vec3): List<Edge> = vertices[at].orEmpty().flatMap(result::edgesEnding).distinct().counted()
+        fun edgesEndingAt(at: Vec3): List<Edge> = vertices.at(at).flatMap(result::edgesEnding).distinct().counted()
 
         /** The result's edges whose middle is [at]. */
-        fun edgesAlong(at: Vec3): List<Edge> = byMiddle[at].orEmpty().counted()
+        fun edgesAlong(at: Vec3): List<Edge> = vertices.along(at).counted()
 
         /** The edges carried whose middle is [at], with how far off each was. */
         fun carriedAt(at: Vec3): List<Pair<Edge, Double>> = carriedByMiddle[at].orEmpty().counted()
@@ -544,7 +558,7 @@ object BodyCheck {
          */
         fun changedBeside(body: Body): List<Face> = if (faces.isEmpty()) {
             body.faces
-        } else if (fresh != null && gone != null) {
+        } else if (fresh != null && faces is AllBut) {
             // A kept face with a changed face beside it shares an edge with a fresh one: the faces gone left none behind.
             val across = body.facesOf
             fresh.flatMap { face -> face.edges.flatMap { across[it].orEmpty() } }.distinct().filter { it in fresh || it in faces }
@@ -557,7 +571,38 @@ object BodyCheck {
         companion object {
             fun of(result: Body, operands: List<Body>, since: Body.Descent? = null): Kept {
                 if (operands.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
-                return carried(result, operands, since ?: result.descent) ?: found(result, operands)
+                return carried(result, operands, since ?: result.descent)
+                    ?: operands.singleOrNull()?.let { indexed(result, it) }
+                    ?: sinceRuns(result, operands)
+                    ?: found(result, operands)
+            }
+
+            private fun Body.indexed(): Boolean =
+                ranksHeld.isInitialized() && ranksHeld.value.ranks.size == faces.size && shelledHeld.isInitialized()
+
+            private fun indexed(result: Body, operand: Body): Kept? {
+                if (result.faces !is RunFaces || !result.indexed() || !operand.indexed()) return null
+                val fresh = result.facesSince(operand).filterNot { face ->
+                    val edge = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
+                    edge != null && operand.facesOn(edge).any { old ->
+                        old.surface === face.surface && old.forward == face.forward && old.loops == face.loops
+                    }
+                }
+                if (fresh.size == result.faces.size) return Kept(listOf(operand), emptySet(), facesTheSameWay = false)
+                if (fresh.any { it.edges.isEmpty() }) return null
+                val faces = AllBut(result.faces, fresh.toSet())
+                val shells = result.shelledHeld.value
+                val same = operand.shelledHeld.value.count == shells.count && shells.keepFaces(result, fresh, faces)
+                val gone = operand.facesSince(result).toCollection(LinkedHashSet())
+                return Kept(listOf(operand), faces, same, fresh, gone)
+            }
+
+            // In a connected shell holding both old and fresh faces, some edge joins one of each.
+            private fun Shelled.keepFaces(result: Body, fresh: List<Face>, kept: Set<Face>): Boolean {
+                if (count == 1) return true
+                val touched = fresh.mapTo(LinkedHashSet(), ::shellOf)
+                val witnessed = fresh.filter { face -> face.edges.any { edge -> result.facesOn(edge).any(kept::contains) } }
+                return witnessed.mapTo(LinkedHashSet(), ::shellOf) == touched
             }
 
             // What [result] kept, found by looking for each of its faces among those of [operands].
@@ -601,26 +646,70 @@ object BodyCheck {
                 if (descent == null) return null
                 val operand = operands.firstOrNull { descent.from === it.answers } ?: return null
                 val added = descent.added ?: return null
-                val fresh = added.filterTo(LinkedHashSet()) { face ->
-                    val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
-                    first == null || operands.none { before ->
-                        before.facesOf[first].orEmpty().any { old ->
-                            old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
-                        }
-                    }
-                }
+                val fresh = added.filterTo(LinkedHashSet()) { face -> isFresh(face, operands) }
                 val faces = AllBut(result.faces, fresh)
                 if (faces.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
                 // Shells carried by the faces made joining the rest as those gone did ([Shelled.carried]) are as many,
                 // each still holding a face kept.
                 // Where they are carried but not each proven so, they tell which are to be asked: no other shell is gone over.
                 val shelled = result.shelledHeld.takeIf { it.isInitialized() }?.value
-                val sameWay = shelled?.carried == true || (
-                    shelled?.asked == null && operand.shells.size == result.shells.size &&
-                        result.shells.all { shell -> shell.any { it !in fresh } }
-                    )
+                val sameCount = shelled?.asked == null && operand.shelledHeld.value.count == result.shelledHeld.value.count
+                val sameWay = shelled?.carried == true || (sameCount && allShellsKeepAFace(result, fresh))
                 return Kept(operands, faces, sameWay, fresh.sortedWith(result.inBodyOrder), descent.gone, shelled)
             }
+
+            /**
+             * What [result] kept of an operand over several carried edits, using shared [RunFaces] trees so unchanged
+             * faces are never walked even when [Body.Descent] only names the last intermediate step.
+             */
+            private fun sinceRuns(result: Body, operands: List<Body>): Kept? {
+                val operand = (operands.singleOrNull() ?: operands.firstOrNull(result::tracksFacesSince))
+                    ?.takeIf(result::tracksFacesSince) ?: return null
+                val added = result.facesSince(operand).takeIf { it.size < result.faces.size } ?: return null
+                val fresh = added.filterTo(LinkedHashSet()) { face -> isFresh(face, operands) }
+                val faces = AllBut(result.faces, fresh)
+                if (faces.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
+                val gone = operand.facesSince(result).toCollection(LinkedHashSet())
+                val oneShell = result.shelledHeld.value.count == 1 && operand.shelledHeld.value.count == 1
+                val sameCount = operand.shelledHeld.value.count == result.shelledHeld.value.count
+                val addedSet = if (operands.size > 1) added.toCollection(LinkedHashSet()) else fresh
+                val sameWay = oneShell || (sameCount && allShellsKeepAFace(result, addedSet))
+                return Kept(operands, faces, sameWay, fresh.sortedWith(result.inBodyOrder), gone)
+            }
+
+            // Every shell without a fresh face already keeps all its faces; only fresh clusters need to reach a kept neighbour.
+            private fun allShellsKeepAFace(body: Body, fresh: Set<Face>): Boolean {
+                val checked = LinkedHashSet<Face>(fresh.size)
+                for (seed in fresh) {
+                    if (!checked.add(seed)) continue
+                    if (!reachesKeptFace(body, seed, fresh, checked)) return false
+                }
+                return true
+            }
+
+            private fun reachesKeptFace(body: Body, seed: Face, fresh: Set<Face>, checked: MutableSet<Face>): Boolean {
+                val queue = ArrayDeque<Face>().apply { add(seed) }
+                var kept = false
+                while (queue.isNotEmpty()) {
+                    val next = queue.removeFirst().edges.asSequence().flatMap { body.facesOn(it).asSequence() }
+                    for (other in next) {
+                        when {
+                            other !in fresh -> kept = true
+                            checked.add(other) -> queue.add(other)
+                        }
+                    }
+                }
+                return kept
+            }
+            private fun isFresh(face: Face, operands: List<Body>): Boolean {
+                val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge ?: return true
+                return operands.none { before ->
+                    before.facesOf[first].orEmpty().any { old -> old === face || sameFace(old, face) }
+                }
+            }
+
+            private fun sameFace(old: Face, face: Face): Boolean =
+                old.surface === face.surface && old.forward == face.forward && old.loops == face.loops
         }
     }
 
@@ -707,19 +796,26 @@ object BodyCheck {
      * solid's order of edges: every other edge has the uses it had.
      */
     private fun edgeUses(body: Body, tolerance: Tolerance, kept: Kept? = null): List<Finding> {
-        val uses = body.usesOf
         val gone = kept?.gone
         val fresh = kept?.fresh
-        val edges = if (gone == null || fresh == null) {
-            uses.keys
-        } else {
-            (gone.flatMap { it.edges } + fresh.flatMap { it.edges }).filter { it in uses }.toSet().sortedWith(body.inEdgeOrder)
-        }
+        val changed = if (gone == null || fresh == null) null else (gone + fresh).flatMapTo(LinkedHashSet()) { it.edges }
+        val local = changed?.takeUnless { body.usesOfHeld.isInitialized() }?.let { usesNear(body, it) }
+        val uses = local ?: body.usesOf
+        val edges = if (changed == null || local != null) uses.keys else changed.filter { it in uses }.sortedWith(body.inEdgeOrder)
         val findings = buildList {
             edges.forEach { edge -> edgeUse(edge, uses.getValue(edge), tolerance, kept?.before.orEmpty()) }
         }
-        if (findings.isEmpty() && edges.size == uses.size) body.answers.paired = true
+        val total = if (local == null) uses.size else body.facesOf.size
+        if (findings.isEmpty() && edges.size == total) body.answers.paired = true
         return findings
+    }
+
+    // Visit each incident face once in body order. An edge on a seam has both uses on the same face.
+    private fun usesNear(body: Body, edges: Set<Edge>): Map<Edge, List<Pair<Face, Coedge>>> {
+        val faces = edges.flatMapTo(LinkedHashSet(), body::facesOn)
+        return faces.sortedWith(body.inBodyOrder).flatMap { face ->
+            face.loops.flatMap { loop -> loop.coedges.mapNotNull { use -> if (use.edge in edges) face to use else null } }
+        }.groupBy { it.second.edge }
     }
 
     private fun MutableList<Finding>.edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance, before: List<Body>) {
@@ -862,7 +958,11 @@ object BodyCheck {
         return face.loops.indices.filterNot(known::get).firstNotNullOfOrNull { at ->
             CheckWork.loops += 1
             val loop = face.loops[at]
-            val near = face.loops.indices.filter { it != at && lays[it].value.near(lays[at].value, beside) }.map(face.loops::get)
+            val near = if (face.surface is Plane) {
+                face.loopTree.overlapping(lays[at].value.box, beside.linear).filter { it != at }.map(face.loops::get)
+            } else {
+                face.loops.indices.filter { it != at && lays[it].value.near(lays[at].value, beside) }.map(face.loops::get)
+            }
             val rest = Face(face.surface, face.forward, near, face.name)
             val located = { points: List<Vec3> ->
                 points.map { it to rest.locate(it, tolerance) }.filter { it.second != Containment.BOUNDARY }
@@ -1019,8 +1119,8 @@ object BodyCheck {
 
     private fun eulerOfEach(body: Body): List<Finding> = body.shells.mapNotNull { shell ->
         // A solid of one shell has its edges and corners counted once for it, as its other checks ask of them.
-        val (edges, vertices) = if (body.shells.size == 1) {
-            body.edges.size to body.vertices.size
+        val (edges, vertices) = if (body.shelledHeld.value.count == 1) {
+            body.facesOf.size to body.facesAt.size
         } else {
             shell.flatMap { it.edges }.distinct().let { edges ->
                 edges.size to
@@ -1043,10 +1143,11 @@ object BodyCheck {
      * ray proves anything, the volume decides, integrated over every face.
      */
     private fun orientation(body: Body, tolerance: Tolerance): List<Finding> {
+        if (FirstExit.proves(body, tolerance)) return emptyList()
         val alone = body.shells.takeIf { it.size > 1 }?.map(::Body)
         val shells = body.shells.mapIndexed { index, shell ->
             CheckWork.shells++
-            shell to (alone?.get(index) ?: body).outwardSample(shell, tolerance)
+            shell to (alone?.get(index) ?: body).outwardSample(shell, tolerance, single = alone == null)
         }
         if (shells.any { it.second == null }) return volume(body)
         return shells.mapIndexedNotNull { index, (shell, sample) ->
@@ -1244,4 +1345,125 @@ private fun curvedProbeAxes(face: Face, hit: List<Int>, edge: Edge, plane: Plane
             }
         }
     return axes
+}
+
+private data class ClosureKey(val owner: Answers)
+
+private class ClosureSums(
+    val facing: Vec3,
+    val absFacing: Double,
+    val area: Double,
+    val absArea: Double,
+    val absVolume: Double,
+    val edges: Pair<Double, Int>,
+) {
+    operator fun plus(other: ClosureSums): ClosureSums = ClosureSums(
+        facing = facing + other.facing,
+        absFacing = absFacing + other.absFacing,
+        area = area + other.area,
+        absArea = absArea + other.absArea,
+        absVolume = absVolume + other.absVolume,
+        edges = (edges.first + other.edges.first) to (edges.second + other.edges.second),
+    )
+
+    operator fun minus(other: ClosureSums): ClosureSums = ClosureSums(
+        facing = facing - other.facing,
+        absFacing = (absFacing - other.absFacing).coerceAtLeast(0.0),
+        area = area - other.area,
+        absArea = (absArea - other.absArea).coerceAtLeast(0.0),
+        absVolume = (absVolume - other.absVolume).coerceAtLeast(0.0),
+        edges = (edges.first - other.edges.first).coerceAtLeast(0.0) to (edges.second - other.edges.second).coerceAtLeast(0),
+    )
+
+    companion object {
+        val ZERO = ClosureSums(Vec3.ZERO, 0.0, 0.0, 0.0, 0.0, 0.0 to 0)
+    }
+}
+
+private fun faceDiff(result: Body, before: Body): Pair<List<Face>, List<Face>>? {
+    val added = result.facesSince(before)
+    if (added.size == result.faces.size) return null
+    val gone = before.facesSince(result)
+    return if (added.size + gone.size >= result.faces.size) null else added to gone
+}
+
+private fun closureSums(body: Body, before: Body?, diff: Pair<List<Face>, List<Face>>?, pieces: Int): ClosureSums =
+    body.keptOrCarried(ClosureKey(body.answers)) {
+        val computed = if (before != null && diff != null) {
+            carriedClosureSums(closureSums(before, null, null, pieces), body, before, diff, pieces)
+        } else {
+            fullClosureSums(body, pieces)
+        }
+        computed to emptySet()
+    }
+
+private fun fullClosureSums(body: Body, pieces: Int): ClosureSums {
+    val faces = faceClosureSums(body.faces)
+    val edges = body.edges
+    val edgeLen = edges.sumOf { edgeSpan(it, pieces) }
+    return ClosureSums(faces.facing, faces.absFacing, faces.area, faces.absArea, faces.absVolume, edgeLen to edges.size)
+}
+
+private fun carriedClosureSums(
+    was: ClosureSums,
+    result: Body,
+    before: Body,
+    diff: Pair<List<Face>, List<Face>>,
+    pieces: Int,
+): ClosureSums {
+    val (added, gone) = diff
+    val merged = (was + faceClosureSums(added)) - faceClosureSums(gone)
+    val addedEdges = added.flatMapTo(LinkedHashSet()) { it.edges }.filterNot(before::holds)
+    val removedEdges = gone.flatMapTo(LinkedHashSet()) { it.edges }.filterNot(result::holds)
+    val edgeLen = (was.edges.first + addedEdges.sumOf { edgeSpan(it, pieces) } - removedEdges.sumOf { edgeSpan(it, pieces) })
+        .coerceAtLeast(0.0)
+    val edgeCount = (was.edges.second + addedEdges.size - removedEdges.size).coerceAtLeast(0)
+    return ClosureSums(merged.facing, merged.absFacing, merged.area, merged.absArea, merged.absVolume, edgeLen to edgeCount)
+}
+
+private fun faceClosureSums(faces: List<Face>): ClosureSums = faces.fold(ClosureSums.ZERO) { sum, face ->
+    val m = face.measure
+    ClosureSums(
+        facing = sum.facing + m.facing,
+        absFacing = sum.absFacing + m.facing.length,
+        area = sum.area - m.area,
+        absArea = sum.absArea + abs(m.area),
+        absVolume = sum.absVolume + abs(m.volume),
+        edges = sum.edges,
+    )
+}
+
+private fun edgeSpan(edge: Edge, pieces: Int): Double = if (edge.curve is Line) {
+    edge.curve.point(edge.start).distanceTo(edge.curve.point(edge.end))
+} else {
+    (0 until pieces).sumOf { i ->
+        val a = edge.start + (edge.end - edge.start) * i / pieces
+        val b = edge.start + (edge.end - edge.start) * (i + 1) / pieces
+        edge.curve.point(a).distanceTo(edge.curve.point(b))
+    }
+}
+
+private fun maxCornerDistance(box: Aabb): Double = Vec3(
+    maxOf(abs(box.min.x), abs(box.max.x)),
+    maxOf(abs(box.min.y), abs(box.max.y)),
+    maxOf(abs(box.min.z), abs(box.max.z)),
+).length
+
+private fun closureDrift(faceCount: Int, shift: Double, gap: Double, sums: ClosureSums, measured: Double): Double {
+    val faceFactor = 1.0.ulp * (faceCount + 1)
+    val edgeFactor = 1.0.ulp * (sums.edges.second + 1)
+    val facingDrift = (shift * sums.absFacing / SPACE_DIMENSIONS) * faceFactor
+    val areaDrift = (measured * shift * sums.absArea) * faceFactor
+    return facingDrift + gap * edgeFactor + areaDrift
+}
+
+private fun unclosedFull(body: Body, tolerance: Tolerance, d: Vec3, measured: Double, pieces: Int): Pair<Double, Double>? {
+    val shift = d.length
+    val here = body.properties
+    val change = -(d dot body.faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }) / SPACE_DIMENSIONS
+    val base = measured * (abs(here.volume) + shift * here.area)
+    if (abs(change) <= base) return null
+    val edges = body.edges.sumOf { edgeSpan(it, pieces) }
+    val allowed = shift * maxOf(body.fit, tolerance.linear) * edges / SPACE_DIMENSIONS + base
+    return if (abs(change) > allowed) change to shift else null
 }

@@ -7,7 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.isycat.compose.ditto.MenuHeading
+import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
 import com.isycat.compose.ditto.ViewEye
@@ -284,38 +284,49 @@ private fun angleOf(definition: String): Double? =
     (evaluateExpression(definition, emptyMap()) as? Checked.Accepted)?.value?.takeIf { it.dimension == Dimension.ANGLE }?.value
 
 /**
- * The eye at the view's bottom right: a menu of how the views project the model, what they orbit about, the grid and the
- * glow, those in use ticked, and a reset of the part's view. The other preferences kept between runs are in Settings,
- * View (regression case 499).
+ * The eye at the view's bottom right: submenus for how the views project the model and what they orbit about, then the
+ * grid and the glow, those in use ticked, and a reset of the part's view. A choice in a submenu or a tick leaves the
+ * menu open so one after another can be looked at; Reset view closes it. The other preferences kept between runs are in
+ * Settings, View (regression case 499).
  */
 @Composable
 fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) = ViewEye(modifier.testTag(VIEW_MENU)) {
     val viewing = workspace.viewing
     val parts = workspace.documents
-    val byFaces = viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES
-    PROJECTIONS.map { (projection, title) -> ticked(title, viewing.projection == projection) { viewing.choose(projection, parts) } } +
-        listOfNotNull(
-            ticked(Language.spoken.orthoWhenOrbitedFaceOn(), viewing.orthoWhenFaceOn) {
-                viewing.orthoWhenFaceOn(!viewing.orthoWhenFaceOn, parts)
-            }.takeIf { byFaces },
-            MenuLine,
-            MenuHeading(ORBIT_TITLE),
-        ) +
-        ORBITS.map { (about, title) -> ticked(title, viewing.orbitAbout == about) { viewing.choose(about, parts) } } +
-        listOf(
-            MenuLine,
-            ticked(Language.spoken.grid(), viewing.grid) { viewing.showGrid(!viewing.grid, parts) },
-            ticked(Language.spoken.gridOnlyInOrtho(), viewing.gridOnlyInOrtho) { viewing.gridOnlyInOrtho = !viewing.gridOnlyInOrtho },
-            ticked(BLOOM_TITLE, viewing.bloom) { viewing.showBloom(!viewing.bloom, parts) },
-            MenuLine,
-            MenuItem(Language.spoken.resetView()) { workspace.front?.view?.frameAll() },
-        )
+    listOf(
+        MenuItem(PROJECTION_TITLE, submenu = { projectionEntries(viewing, parts) }),
+        MenuItem(ORBIT_TITLE, submenu = { orbitEntries(viewing, parts) }),
+        MenuLine,
+        ticked(Language.spoken.grid(), viewing.grid) { viewing.showGrid(!viewing.grid, parts) },
+        ticked(Language.spoken.gridOnlyInOrtho(), viewing.gridOnlyInOrtho) { viewing.gridOnlyInOrtho = !viewing.gridOnlyInOrtho },
+        ticked(BLOOM_TITLE, viewing.bloom) { viewing.showBloom(!viewing.bloom, parts) },
+        MenuLine,
+        MenuItem(Language.spoken.resetView()) { workspace.front?.view?.frameAll() },
+    )
 }
+
+private fun projectionEntries(viewing: Viewing, parts: List<Session>): List<MenuEntry> {
+    val byFaces = viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES
+    val choices = PROJECTIONS.map { (projection, title) ->
+        ticked(title, viewing.projection == projection) { viewing.choose(projection, parts) }
+    }
+    return choices + listOfNotNull(
+        ticked(Language.spoken.orthoWhenOrbitedFaceOn(), viewing.orthoWhenFaceOn) {
+            viewing.orthoWhenFaceOn(!viewing.orthoWhenFaceOn, parts)
+        }.takeIf { byFaces },
+    )
+}
+
+private fun orbitEntries(viewing: Viewing, parts: List<Session>): List<MenuEntry> =
+    ORBITS.map { (about, title) -> ticked(title, viewing.orbitAbout == about) { viewing.choose(about, parts) } }
 
 private fun ticked(title: String, on: Boolean, choose: () -> Unit) = MenuItem(title, checked = on, onClick = choose)
 
 /** Marks the eye that opens the view menu. */
 const val VIEW_MENU = "view-menu"
+
+/** What the view menu and Settings call the projection choices. */
+val PROJECTION_TITLE: String get() = Language.spoken.projection()
 
 // The projections in the order the menu offers them, each with its title.
 internal val PROJECTIONS get() = listOf(
@@ -325,7 +336,7 @@ internal val PROJECTIONS get() = listOf(
 )
 
 // What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
-internal val ORBIT_TITLE: String get() = Language.spoken.orbitAround()
+val ORBIT_TITLE: String get() = Language.spoken.orbitAround()
 
 internal val HANDLES_TITLE: String get() = Language.spoken.handles()
 

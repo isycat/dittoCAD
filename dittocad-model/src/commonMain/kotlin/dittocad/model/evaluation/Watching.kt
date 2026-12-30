@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
@@ -105,6 +106,7 @@ internal class Watched(
     private val around: Aabb? = null,
     /** By composite element, the volumes its Combine children joined, each with those it took in ([Evaluation.joins]). */
     private val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
+    private val input: PreviewBodies.Source? = null,
     /** The box these volumes and [around] lie in together, where it is kept as they come and go; else found of them all. */
     private val all: (() -> Aabb?)? = null,
 ) : Map<BodyId, Body>,
@@ -198,10 +200,17 @@ internal class Watched(
     fun havingStanding(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Volume> =
         havingVolumes(what) { id, volume -> has(id, volume.solid) }
 
-    fun havingVolumes(what: String, has: (BodyId, Volume) -> Boolean): Map<BodyId, Volume> {
-        val took = bodies.filter { (id, volume) -> has(id, volume) }
+    fun havingVolumes(
+        what: String,
+        preview: PreviewBodies? = null,
+        names: Set<FaceName> = emptySet(),
+        has: (BodyId, Volume) -> Boolean,
+    ): Map<BodyId, Volume> {
+        val pick = input?.takeIf { names.isNotEmpty() }?.let { preview?.matching(it, names, bodies, identities, has) }
+        val took = pick?.found ?: bodies.filter { (id, volume) -> has(id, volume) }
         took.keys.forEach { seen += Seen.Is(it, identities[it]) }
-        seen += Seen.Only(what, took.keys.toSet(), (bodies.keys - took.keys).associateWith { identities[it] }, has)
+        val passed = pick?.passed ?: (bodies.keys - took.keys).associateWith { identities[it] }
+        seen += Seen.Only(what, took.keys.toSet(), passed, has)
         return took
     }
 

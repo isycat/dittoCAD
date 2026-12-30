@@ -6,7 +6,6 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.UPRIGHT
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -52,13 +51,14 @@ internal class CornerBall(
         // The ball turns about an axis that leaves it outside the corner, so the face cut from it holds neither pole.
         // It is the same ball about any such axis; where the corner's planes pass through the very points one way of
         // turning it splits its faces at, another is taken.
-        val cutters = cornerBallAxes(normals, tolerance).asSequence().map { pole ->
+        val balls = cornerBallAxes(normals, tolerance).take(MAX_BALL_TURNS).map { pole ->
             val away = -(middle - pole * (middle dot pole)).normalized()
             val turned = Solids.revolve(half, Frame(centre, away, pole), UPRIGHT, TWO_PI, corner.value, tolerance).orFail()
-            Booleans.subtract(beyond, turned.renamed { corner }, tolerance)
+            turned.renamed { corner }
         }
-        val tried = cutters.take(MAX_BALL_TURNS).toList()
-        return tried.firstNotNullOfOrNull { (it as? Outcome.Done)?.value } ?: tried.first().orFail()
+        val cuts = balls.asSequence().map { Booleans.subtract(beyond, it, tolerance) }.iterator()
+        val first = cuts.next()
+        return first.orNull() ?: cuts.asSequence().firstNotNullOfOrNull { it.orNull() } ?: first.orFail()
     }
 }
 

@@ -34,10 +34,17 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
      * no face lies there, but other surfaces met across the whole canal, as a shell's offsets, find it regular. The rate
      * and bend are along the edge, whose length is [unit] times the parameter: a circle's radius, or one along a line.
      */
-    fun keepsCirclesApart(unit: Double, allRound: Boolean = false): Boolean = (0..REGULARITY_SAMPLES).all { k ->
-        val t = start + length * k / REGULARITY_SAMPLES
-        val (rate, bend) = rate(t) / unit to bend(t) / (unit * unit)
-        value(t) * abs(bend) * (if (allRound) SQRT2 + 1 else SQRT2 - 1) < (1 + rate * rate) * (if (allRound) ROUND_SPARE else SPARE)
+    fun keepsCirclesApart(unit: Double, allRound: Boolean = false): Boolean {
+        val factor = if (allRound) SQRT2 + 1 else SQRT2 - 1
+        val spare = if (allRound) ROUND_SPARE else SPARE
+        val unitSq = unit * unit
+        for (k in 0..REGULARITY_SAMPLES) {
+            val t = start + length * k / REGULARITY_SAMPLES
+            val r = rate(t) / unit
+            val b = bend(t) / unitSq
+            if (!(value(t) * abs(b) * factor < (1 + r * r) * spare)) return false
+        }
+        return true
     }
 
     /** The most its rate's and its bend's sizes are over the parameters from [a] to [b]: at an end, or where either turns. */
@@ -45,9 +52,17 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
 
     fun bendMost(a: Double, b: Double): Double = most(a, b, BEND_TURNS) { abs(bend(it)) }
 
-    private fun most(a: Double, b: Double, turns: List<Double>, size: (Double) -> Double): Double {
-        val (low, high) = minOf(x(a), x(b)) to maxOf(x(a), x(b))
-        return (listOf(a, b) + turns.filter { it > low && it < high }.map { start + length * it }).maxOf(size)
+    private inline fun most(a: Double, b: Double, turns: DoubleArray, size: (Double) -> Double): Double {
+        val xa = x(a)
+        val xb = x(b)
+        val low = minOf(xa, xb)
+        val high = maxOf(xa, xb)
+        var best = maxOf(size(a), size(b))
+        for (i in turns.indices) {
+            val turn = turns[i]
+            if (turn > low && turn < high) best = maxOf(best, size(start + length * turn))
+        }
+        return best
     }
 
     /** The largest the size is anywhere, the least, and a bound on its rate. */
@@ -66,8 +81,8 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
         const val STEEPEST = 1.875
 
         /** Where the rate's size is greatest, its middle, and where the bend's is, (3 ∓ √3)/6, as shares of the easing. */
-        val RATE_TURNS = listOf(0.5)
-        val BEND_TURNS = listOf((3 - sqrt(3.0)) / 6, (3 + sqrt(3.0)) / 6)
+        val RATE_TURNS = doubleArrayOf(0.5)
+        val BEND_TURNS = doubleArrayOf((3 - sqrt(3.0)) / 6, (3 + sqrt(3.0)) / 6)
 
         const val REGULARITY_SAMPLES = 400
         const val SQRT2 = 1.4142135623730951
@@ -159,18 +174,20 @@ class EasedSpine internal constructor(
     /** Along the base from its nearest point, within the span's turn round a circle, then Newton's method on the foot. */
     override fun parameter(p: Vec3): Double {
         val middle = (span.start + span.endInclusive) / 2
-        val first = circle?.let { round ->
+        var t = circle?.let { round ->
             val offset = p - round.frame.origin
             middle + wrapped(atan2(offset dot round.frame.y, offset dot round.frame.x) - middle, -PI, TWO_PI)
         } ?: base.parameter(p)
-        return (0 until NEAREST_STEPS).fold(first) { t, _ ->
+        repeat(NEAREST_STEPS) {
             val miss = p - point(t)
             val velocity = derivative(t)
             val square = velocity dot velocity
             // Far off the spine where it bends, Newton's step may run the wrong way: the plain foot's step is taken there.
-            val curving = (square - (miss dot secondDerivative(t))).takeIf { it >= square / 2 } ?: square
-            t + (miss dot velocity) / curving
+            val denom = square - (miss dot secondDerivative(t))
+            val curving = if (denom >= square / 2) denom else square
+            t += (miss dot velocity) / curving
         }
+        return t
     }
 
     override fun transformed(transform: Transform) = EasedSpine(
@@ -244,10 +261,17 @@ class EasedSpine internal constructor(
     override fun extremes(axis: Vec3): List<Double> {
         val step = (span.endInclusive - span.start) / PIECES
         val rate = { t: Double -> derivative(t).normalized() dot axis }
-        return (0 until PIECES).flatMap { index ->
-            val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), turnOver(from, to), turn = ::turnOver, rate = rate)
+        val found = mutableListOf<Double>()
+        var from = span.start
+        var rFrom = rate(from)
+        for (index in 0 until PIECES) {
+            val to = span.start + step * (index + 1)
+            val rTo = rate(to)
+            found.addAll(rootsOfRate(from to rFrom, to to rTo, turnOver(from, to), turn = ::turnOver, rate = rate))
+            from = to
+            rFrom = rTo
         }
+        return found
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||

@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.exchange.step.sha256
 import dittocad.kernel.construct.RegionMemory
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
@@ -58,9 +59,11 @@ internal class SketchTexts {
     fun of(owner: Any, sketch: SketchDefinition): String {
         val was = last[owner]
         if (was != null && was.sketch == sketch) return was.text
-        val curves = was?.takeIf { it.sketch.curves === sketch.curves }?.curves ?: sketch.curves.toString()
-        val constraints = was?.takeIf { it.sketch.constraints === sketch.constraints }?.constraints ?: sketch.constraints.toString()
-        val text = buildString(sketch.points.size * POINT_CHARS + curves.length + constraints.length) {
+        val curves = was?.takeIf { it.sketch.curves === sketch.curves }?.curves
+            ?: sha256(sketch.curves.toString().encodeToByteArray())
+        val constraints = was?.takeIf { it.sketch.constraints === sketch.constraints }?.constraints
+            ?: sha256(sketch.constraints.toString().encodeToByteArray())
+        val raw = buildString(sketch.points.size * POINT_CHARS + curves.length + constraints.length) {
             sketch.points.forEach { point ->
                 append(point.id.value).append(':').append(point.x.toRawBits().toString(RADIX))
                 append(',').append(point.y.toRawBits().toString(RADIX)).append(';')
@@ -68,6 +71,7 @@ internal class SketchTexts {
             append('|').append(curves).append('|').append(constraints).append('|')
             append(sketch.copy(points = emptyList(), curves = emptyList(), constraints = emptyList()))
         }
+        val text = sha256(raw.encodeToByteArray())
         last[owner] = Written(sketch, curves, constraints, text)
         return text
     }
@@ -83,8 +87,12 @@ internal class SketchTexts {
     }
 }
 
-/** The key written out from [parts] for [owner], each as it prints with a bar between: the one kept where they are what they were. */
-internal fun Kept<List<Any?>, String>.written(owner: Any, parts: List<Any?>): String = of(owner, parts) { parts.joinToString("|") }
+/** Fixed-size cache key under [prefix] for [content]: keeps a 64-char SHA-256 digest instead of the full text. */
+internal fun digestKey(prefix: String, content: String): String = "$prefix|${sha256(content.encodeToByteArray())}"
+
+/** The digest key written out from [parts] for [owner] under [prefix]: kept where [parts] are what they were. */
+internal fun Kept<List<Any?>, String>.written(owner: Any, prefix: String, parts: List<Any?>): String =
+    of(owner, parts) { digestKey(prefix, parts.joinToString("|")) }
 
 /**
  * What a part's evaluator reads off its elements before it can look anything up, kept between evaluations: the names

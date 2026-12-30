@@ -72,7 +72,7 @@ internal class StepStop(private val body: Body, private val edge: Edge, private 
             val patch = flank.surface as BSplineSurface
             val uv = ends.map { patch.parameters(it.position) }
             val support = patch.continued(uv.map { it.x }, uv.map { it.y }, distance) ?: return null
-            val band = ChamferBand(edge, body.usesOf[edge].orEmpty(), distance, name, null, flank to support)
+            val band = ChamferBand(edge, body.edgeUses(edge), distance, name, null, flank to support)
             return if (band.convex) null else End(band, step).cut()
         }
 

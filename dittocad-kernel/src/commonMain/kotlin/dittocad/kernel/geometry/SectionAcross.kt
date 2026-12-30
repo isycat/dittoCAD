@@ -68,12 +68,24 @@ class SectionAcross internal constructor(
     }
 
     /** Newton's method on u from [seed]; null where it does not settle, or a step runs off without end. */
-    private fun newton(v: Double, seed: Double): Double? = generateSequence(seed to Double.MAX_VALUE) { (u, _) ->
-        val uv = Vec2(u, v)
-        val p = surface.point(uv)
-        val step = cutter.signedDistance(p) / (cutter.gradient(p) dot surface.derivatives(uv).first)
-        if (step.isFinite() && spline?.open?.contains(u - step) != false) (u - step) to abs(step) else null
-    }.drop(1).take(STEPS).firstOrNull { (u, step) -> step <= SETTLED * (1.0 + abs(u)) }?.first
+    private fun newton(v: Double, seed: Double): Double? {
+        val open = spline?.open
+        val grad = DoubleArray(3)
+        var u = seed
+        repeat(STEPS) {
+            val uv = Vec2(u, v)
+            val p = surface.point(uv)
+            val du = surface.derivatives(uv).first
+            cutter.gradientInto(p, grad, 0)
+            val slope = grad[0] * du.x + grad[1] * du.y + grad[2] * du.z
+            val step = cutter.signedDistance(p) / slope
+            val next = u - step
+            if (!step.isFinite() || (open != null && next !in open)) return null
+            u = next
+            if (abs(step) <= SETTLED * (1.0 + abs(u))) return u
+        }
+        return null
+    }
 
     /**
      * Where the section at [v] crosses the cutter nearest to [seed], found without the cutter's slope: where the cutter
@@ -149,8 +161,13 @@ class SectionAcross internal constructor(
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
         (
             other is SectionAcross && surface == other.surface && cutter == other.cutter &&
-                listOf(0.0, 1.0).all { other.point(other.parameter(point(it))).distanceTo(point(it)) <= tolerance.linear }
+                matchesEnd(other, 0.0, tolerance) && matchesEnd(other, 1.0, tolerance)
             )
+
+    private fun matchesEnd(other: SectionAcross, t: Double, tolerance: Tolerance): Boolean {
+        val p = point(t)
+        return other.point(other.parameter(p)).distanceTo(p) <= tolerance.linear
+    }
 
     override fun toString(): String = "SectionAcross(${cutter::class.simpleName} across ${surface::class.simpleName})"
 
@@ -167,12 +184,12 @@ private fun pipeSecant(pipe: Pipe, cutter: Surface, v: Double, seed: Double): Do
     val f0 = cutter.signedDistance(p0)
     if (!f0.isFinite()) return null
     val firstStep = if (f0 == 0.0) 0.0 else f0 / (cutter.gradient(p0) dot pipe.velocityAt(seed))
-    return if (!firstStep.isFinite()) null else pipe.secantFrom(cutter, v, seed to f0, firstStep)
+    return if (!firstStep.isFinite()) null else pipe.secantFrom(cutter, v, seed, f0, firstStep)
 }
 
-private fun Pipe.secantFrom(cutter: Surface, v: Double, start: Pair<Double, Double>, firstStep: Double): Double? {
-    var prevU = start.first
-    var prevF = start.second
+private fun Pipe.secantFrom(cutter: Surface, v: Double, startU: Double, startF: Double, firstStep: Double): Double? {
+    var prevU = startU
+    var prevF = startF
     var u = prevU - firstStep
     var settled: Double? = u.takeIf { abs(firstStep) <= SectionAcross.SETTLED * (1.0 + abs(u)) }
     var remaining = SectionAcross.STEPS - 1

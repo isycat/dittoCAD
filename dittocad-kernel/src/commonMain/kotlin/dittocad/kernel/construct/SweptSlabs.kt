@@ -121,40 +121,45 @@ internal object SweptSlabs {
         private val caps: Pair<Face, Face>,
         private val tolerance: Tolerance,
     ) {
+        /** Whether [name] lies on another surface in [moved] than on any face of [body] with that name. */
+        private fun isChanged(name: FaceName): Boolean {
+            val surface = moved.faceCalled(name)?.surface ?: return false
+            return body.facesCalled(name).any { it.surface !== surface }
+        }
+
         /** The run along [end] of [of] (body or moved): each coedge of the end's loop with the wall beside it, from the run's start. */
-        private fun run(of: Body, end: Face, changed: Set<FaceName>): List<Pair<Coedge, Face>>? {
+        private fun run(of: Body, end: Face): List<Pair<Coedge, Face>>? {
             val users = of.facesOf
             val endHere = of.faceCalled(end.name)
             val loop = endHere?.loops?.firstOrNull { loop -> loop.coedges.any { c -> users.getValue(c.edge).any { it.name == face } } }
             val walls = loop?.coedges?.mapNotNull { c -> users.getValue(c.edge).firstOrNull { it !== endHere }?.let { c to it } }
                 ?.takeIf { it.size == loop.coedges.size }
-            return walls?.let { stretchOf(it, changed) }
+            return walls?.let(::stretchOf)
         }
 
-        /** The stretch of [walls], round a loop, whose walls are [changed], from its start; null where they are not one stretch. */
-        private fun stretchOf(walls: List<Pair<Coedge, Face>>, changed: Set<FaceName>): List<Pair<Coedge, Face>>? {
-            val inRun = walls.map { it.second.name in changed }
+        /** The stretch of [walls], round a loop, whose walls changed, from its start; null where they are not one stretch. */
+        private fun stretchOf(walls: List<Pair<Coedge, Face>>): List<Pair<Coedge, Face>>? {
+            val inRun = walls.map { isChanged(it.second.name) }
             val start = inRun.indices.firstOrNull { inRun[it] && !inRun[(it - 1 + inRun.size) % inRun.size] } ?: return null
-            val run = (walls.indices).map { walls[(start + it) % walls.size] }.takeWhile { it.second.name in changed }
+            val run = (walls.indices).map { walls[(start + it) % walls.size] }.takeWhile { isChanged(it.second.name) }
             // The run is one stretch of the loop: no changed wall is left beyond it.
             return run.takeIf { it.size == inRun.count { c -> c } }
         }
 
         fun made(): List<Lobe>? {
-            val changed = body.faces.filter { wall ->
-                moved.faceCalled(wall.name)?.surface.let { it != null && it !== wall.surface }
-            }.mapTo(LinkedHashSet()) { it.name }
             val (top, bottom) = caps
-            val wasTop = run(body, top, changed)
+            val wasTop = run(body, top)
             // The same walls along the top before and after the move.
-            val nowTop = run(moved, top, changed)?.takeIf { now -> now.map { it.second.name } == wasTop?.map { it.second.name } }
-            val underneath = run(body, bottom, changed)?.let { run ->
-                upOf(top.surface as Plane, bottom.surface as Plane)?.takeIf { face in changed }?.let { run to it }
+            val nowTop = run(moved, top)?.takeIf { now -> now.map { it.second.name } == wasTop?.map { it.second.name } }
+            val underneath = run(body, bottom)?.let { run ->
+                upOf(top.surface as Plane, bottom.surface as Plane)?.takeIf { isChanged(face) }?.let { run to it }
             }
             if (wasTop == null || nowTop == null || underneath == null) return null
             val (wasBottom, up) = underneath
+            val bottomByName = LinkedHashMap<FaceName, Edge>(wasBottom.size)
+            wasBottom.forEach { (coedge, wall) -> if (wall.name !in bottomByName) bottomByName[wall.name] = coedge.edge }
             val now = nowChain(wasTop, nowTop, up)
-            val was = wasTop.mapNotNull { (coedge, wall) -> bottomOf(wasBottom, wall.name)?.let { piece(coedge, it, wall, up) } }
+            val was = wasTop.mapNotNull { (coedge, wall) -> bottomByName[wall.name]?.let { piece(coedge, it, wall, up) } }
                 .takeIf { it.size == wasTop.size }
             val (nowShort, wasShort) = now?.let { n -> was?.let { w -> shorn(n, w, up) } }
                 ?.let { (n, w) -> shorn(reversedChain(n), reversedChain(w), up) } ?: return null
@@ -190,9 +195,6 @@ internal object SweptSlabs {
 
         private fun line(from: Vertex, to: Vertex): Edge =
             Edge(Line(from.position, (to.position - from.position).normalized()), 0.0, from.position.distanceTo(to.position), from, to)
-
-        /** The edge of [wall] along the bottom end in [run]. */
-        private fun bottomOf(run: List<Pair<Coedge, Face>>, wall: FaceName): Edge? = run.firstOrNull { it.second.name == wall }?.first?.edge
 
         /**
          * The walls as moved, from the corner the run began at before the move, along the wall beside to where it begins

@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -55,18 +56,19 @@ internal class EdgeFlips(
                 if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
             }
         }
-        return Body(
-            body.faces.map { face ->
-                val loops = face.loops.map { loop ->
-                    Loop(
-                        loop.coedges.filterNot { it.edge in gone }.flatMap { coedge ->
-                            listOfNotNull(Coedge(rebuilt(coedge.edge), coedge.forward), after[coedge])
-                        },
-                    )
-                }
-                face.withLoops(loops)
-            },
-        )
+        val touched = flips.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+            .flatMapTo(LinkedHashSet()) { facesAt.getValue(it) }
+        val changed = touched.associateWith { face ->
+            val loops = face.loops.map { loop ->
+                Loop(
+                    loop.coedges.filterNot { it.edge in gone }.flatMap { coedge ->
+                        listOfNotNull(Coedge(rebuilt(coedge.edge), coedge.forward), after[coedge])
+                    },
+                )
+            }
+            listOf(face.withLoops(loops))
+        }
+        return if (changed.isEmpty()) body else carriedBody(body, changed, emptyList())
     }
 
     private fun flip(edge: Edge) {
@@ -83,7 +85,7 @@ internal class EdgeFlips(
         }
         // Every other edge that ended at either end now ends at the new corner of whichever of A and B it lies on.
         listOf(first, second).forEach { end ->
-            body.edges.filter { it !== edge && (it.startVertex === end || it.endVertex === end) }.forEach { other ->
+            body.edgesEnding(end).filter { it !== edge }.forEach { other ->
                 val on = facesOf.getValue(other).firstNotNullOfOrNull(corners::get) ?: refuse(edge)
                 endsAt[other to end] = on
             }

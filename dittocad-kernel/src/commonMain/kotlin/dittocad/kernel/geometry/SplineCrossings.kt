@@ -1,8 +1,20 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
+
+/** Work counted inside [SplineCrossings]: candidate segment pairs tested and sample evaluations in line/circle root searches. */
+internal object SplineCrossingsWork {
+    @Volatile
+    var segmentChecks: Long = 0L
+
+    @Volatile
+    var rootEvaluations: Long = 0L
+}
 
 /**
  * Where curves lying in the plane z = 0 cross, a spline among them: found between samples along each knot span, then
@@ -42,32 +54,51 @@ object SplineCrossings {
     /** Where [f] of [spline]'s point passes through nothing along it: each change of sign between samples, halved down to one. */
     private fun roots(spline: BSplineCurve, f: (Vec3) -> Double): List<Vec2> {
         val places = samples(spline)
-        val of = { t: Double -> f(spline.point(t)) }
-        return places.zipWithNext().mapNotNull { (a, b) ->
-            val (fa, fb) = of(a) to of(b)
+        val of = { t: Double ->
+            SplineCrossingsWork.rootEvaluations++
+            f(spline.point(t))
+        }
+        val params = ArrayList<Double>()
+        var fa = of(places[0])
+        for (i in 0 until places.lastIndex) {
+            val a = places[i]
+            val b = places[i + 1]
+            val fb = of(b)
             when {
-                fa == 0.0 -> a
-                fa * fb < 0.0 -> halved(a, b, fa < 0.0, of)
-                else -> null
+                fa == 0.0 -> params += a
+                fa * fb < 0.0 -> params += halved(a, b, fa < 0.0, of)
             }
-        }.plus(places.last().takeIf { of(it) == 0.0 }).filterNotNull().map { spline.point(it).let { p -> Vec2(p.x, p.y) } }
+            fa = fb
+        }
+        if (fa == 0.0) params += places.last()
+        return params.map { spline.point(it).let { p -> Vec2(p.x, p.y) } }
     }
 
     /** Where splines [a] and [b] cross, each crossing once. */
     fun of(a: BSplineCurve, b: BSplineCurve): List<Vec2> {
         val (sa, sb) = samples(a) to samples(b)
+        if (sa.size < 2 || sb.size < 2) return emptyList()
         val (pa, pb) = sa.map(a::point) to sb.map(b::point)
-        val size = (pa + pb).let { all -> all.maxOf { p -> all.maxOf { it.distanceTo(p) } } }
-        val found = sa.indices.toList().dropLast(1).flatMap { i ->
-            sb.indices.toList().dropLast(1).mapNotNull { j ->
-                segmentsCross(pa[i], pa[i + 1], pb[j], pb[j + 1])?.let { (u, v) ->
-                    settled(a, b, sa[i] + (sa[i + 1] - sa[i]) * u, sb[j] + (sb[j + 1] - sb[j]) * v)
-                }
+        val size = Aabb.of(pa).union(Aabb.of(pb)).size.length
+        val boxesB = List(sb.size - 1) { j -> segmentBox(pb[j], pb[j + 1]) }
+        val treeB = BoxTree(boxesB)
+        val found = ArrayList<Vec3>()
+        for (i in 0 until sa.lastIndex) {
+            val candidates = treeB.overlapping(segmentBox(pa[i], pa[i + 1]), 0.0)
+            for (j in candidates) {
+                SplineCrossingsWork.segmentChecks++
+                val hit = segmentsCross(pa[i], pa[i + 1], pb[j], pb[j + 1]) ?: continue
+                settled(a, b, sa[i] + (sa[i + 1] - sa[i]) * hit.first, sb[j] + (sb[j + 1] - sb[j]) * hit.second)?.let(found::add)
             }
         }
         return found.fold(emptyList<Vec3>()) { kept, p -> if (kept.any { it.distanceTo(p) <= size * SAME }) kept else kept + p }
             .map { Vec2(it.x, it.y) }
     }
+
+    private fun segmentBox(p: Vec3, q: Vec3): Aabb = Aabb(
+        Vec3(minOf(p.x, q.x), minOf(p.y, q.y), minOf(p.z, q.z)),
+        Vec3(maxOf(p.x, q.x), maxOf(p.y, q.y), maxOf(p.z, q.z)),
+    )
 
     /** Where the segments from [p] to [q] and from [r] to [s] cross, as the share of the way along each; null where they do not. */
     private fun segmentsCross(p: Vec3, q: Vec3, r: Vec3, s: Vec3): Pair<Double, Double>? {

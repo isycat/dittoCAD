@@ -119,11 +119,9 @@ private fun reportsSection(workspace: Workspace, reporting: BugReporting) = sett
     workspace,
     Language.spoken.bugReports(),
     listOf(
-        Language.spoken.savesAScreenshotOfTheWindow(
-            REPORT_TITLE,
-            workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty(),
-        ),
+        Language.spoken.savesAScreenshotOfTheWindow(REPORT_TITLE, ""),
     ),
+    keys = workspace.keymap.chordsFor(ReportCommands.REPORT_BUG).firstOrNull()?.let { keyCaps(keysText(it)) }.orEmpty(),
 ) { row(FOLDER) { ReportsFolderField(workspace, reporting) } }
 
 private fun mcpSection(workspace: Workspace) = if (!workspace.mcp.possible) {

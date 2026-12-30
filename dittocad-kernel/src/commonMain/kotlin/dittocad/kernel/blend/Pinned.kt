@@ -80,15 +80,19 @@ internal class Pinned private constructor(
          */
         private fun centreAt(from: Double, offset: Double, slant: Double): Vec3? {
             val face = top.first
-            val off = { t: Double ->
-                face.surface.signedDistance(cylinder.frame.origin + axis * t) * (if (face.forward) 1.0 else -1.0) -
-                    offset
-            }
+            val sign = if (face.forward) 1.0 else -1.0
+            val off = { t: Double -> face.surface.signedDistance(cylinder.frame.origin + axis * t) * sign - offset }
             val step = abs(offset) * STEP
-            return generateSequence(from - off(from) / slant) { t ->
+            val limit = tolerance.linear * CLOSE
+            var t = from - off(from) / slant
+            repeat(STEPS) {
+                val value = off(t)
+                if (abs(value) <= limit) return cylinder.frame.origin + axis * t
                 val rate = (off(t + step) - off(t - step)) / (2 * step)
-                if (abs(rate) <= tolerance.angular) null else t - off(t) / rate
-            }.take(STEPS).firstOrNull { abs(off(it)) <= tolerance.linear * CLOSE }?.let { cylinder.frame.origin + axis * it }
+                if (abs(rate) <= tolerance.angular) return null
+                t -= value / rate
+            }
+            return null
         }
     }
 
@@ -133,16 +137,28 @@ internal class Pinned private constructor(
 
         private fun phiAtOffset(offset: Double): Double? {
             val face = top.first
-            val off = { phi: Double ->
-                face.surface.signedDistance(spine.point(phi)) * (if (face.forward) 1.0 else -1.0) - offset
-            }
+            val sign = if (face.forward) 1.0 else -1.0
+            val off = { phi: Double -> face.surface.signedDistance(spine.point(phi)) * sign - offset }
+            val minRate = tolerance.angular * torus.major
             val startRate = normal dot spine.derivative(phiAt)
-            if (abs(startRate) <= tolerance.angular * torus.major) return null
+            if (abs(startRate) <= minRate) return null
             val step = STEP
-            return generateSequence(phiAt - off(phiAt) / startRate) { phi ->
-                val rate = (off(phi + step) - off(phi - step)) / (2 * step)
-                if (abs(rate) <= tolerance.angular * torus.major) null else phi - off(phi) / rate
-            }.take(STEPS).firstOrNull { abs(off(it)) <= tolerance.linear * CLOSE }
+            val limit = tolerance.linear * CLOSE
+            var phi = phiAt - off(phiAt) / startRate
+            var found: Double? = null
+            var stepIndex = 0
+            while (stepIndex < STEPS && found == null) {
+                val value = off(phi)
+                if (abs(value) <= limit) {
+                    found = phi
+                } else {
+                    val rate = (off(phi + step) - off(phi - step)) / (2 * step)
+                    if (abs(rate) <= minRate) break
+                    phi -= value / rate
+                }
+                stepIndex++
+            }
+            return found
         }
     }
 

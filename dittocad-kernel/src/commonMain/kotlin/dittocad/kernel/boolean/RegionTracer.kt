@@ -16,6 +16,8 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
@@ -97,13 +99,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             is Outcome.Failed -> return null
         }
         val regions = bands + outers.map { listOf(it) }
-        val probes = regions.map { region -> cached { Face(surface, forward, region.map(Traced::loop), PROBE_NAME) } }
-        val homes = LinkedHashMap<Int, MutableList<Traced>>()
-        for (hole in holes) {
-            val may = regions.indices.filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
-            val home = may.filter { holeLiesIn(hole.loop, probes[it].value) }.minByOrNull { regions[it].sumOf(Traced::area) }
-            if (home == null) open += hole else homes.getOrPut(home) { ArrayList() } += hole
-        }
+        val (homes, orphan) = assignHoles(regions, bands.size, outers, holes, failOnMissing = false)
+        open += orphan
         return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) } to open.map(Traced::loop)
     }
 
@@ -120,14 +117,6 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return Traced(loop, outline.windings * sign, outline.area * sign, outline.low, outline.high, stands)
     }
 
-    /** Interior edges with a free end separate nothing: repeatedly drop those meeting no other edge at an end. */
-    private tailrec fun withoutDanglingEdges(boundary: List<Coedge>, cuts: List<Edge>): List<Edge> {
-        if (cuts.isEmpty()) return cuts
-        val degree = (boundary.map(Coedge::edge) + cuts).flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount()
-        val kept = cuts.filter { degree.getValue(it.startVertex) > 1 && degree.getValue(it.endVertex) > 1 }
-        return if (kept.size == cuts.size) cuts else withoutDanglingEdges(boundary, kept)
-    }
-
     /** The loops the uses close into, each use in exactly one, found from the uses in order. */
     private fun walk(uses: List<Coedge>): List<Loop> {
         val inUse = uses.toCollection(LinkedHashSet())
@@ -138,25 +127,43 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         val next = uses.associateWith { nextUse(it, fans.getValue(it.endVertex), inUse) }
         // Taken from in place: a face a pattern of holes splits closes thousands of loops.
         val unvisited = LinkedHashSet(uses)
-        return generateSequence { unvisited.firstOrNull() }
-            .map { start -> loopFrom(start, next, unvisited).also { unvisited.removeAll(it.coedges.toSet()) } }
-            .toList()
+        val loops = ArrayList<Loop>()
+        while (unvisited.isNotEmpty()) {
+            val loop = loopFrom(unvisited.first(), next, unvisited)
+            for (use in loop.coedges) unvisited.remove(use)
+            loops.add(loop)
+        }
+        return loops
     }
 
     /** The loop [next] closes from [start]; every use on it must be one no other loop took. */
     private fun loopFrom(start: Coedge, next: Map<Coedge, Coedge>, unvisited: Set<Coedge>): Loop {
-        val following = generateSequence(next.getValue(start)) { next.getValue(it) }.take(unvisited.size).takeWhile { it != start }
-        val coedges = listOf(start) + following
-        val stray = coedges.firstOrNull { it !in unvisited } ?: coedges.last().takeIf { next.getValue(it) != start }
-        if (stray != null) fail(FailureKind.OPEN_BOUNDARY, "a split face's boundary does not close", at = listOf(stray.endVertex.position))
-        return Loop(coedges)
+        val coedges = ArrayList<Coedge>()
+        val limit = unvisited.size
+        var current = start
+        var steps = 0
+        while (steps < limit) {
+            if (current !in unvisited) {
+                fail(FailureKind.OPEN_BOUNDARY, "a split face's boundary does not close", at = listOf(current.endVertex.position))
+            }
+            coedges.add(current)
+            current = next.getValue(current)
+            steps++
+            if (current == start) return Loop(coedges)
+        }
+        val stray = coedges.last()
+        fail(FailureKind.OPEN_BOUNDARY, "a split face's boundary does not close", at = listOf(stray.endVertex.position))
     }
 
     /** The use leaving where [arriving] ends that keeps the region on the left: the first clockwise from coming back. */
     private fun nextUse(arriving: Coedge, fan: List<Coedge>, inUse: Set<Coedge>): Coedge {
         val back = fan.indexOf(arriving.reversed())
-        return (1..fan.size).asSequence().map { fan[(back - it).mod(fan.size)] }.firstOrNull { it in inUse }
-            ?: fail(FailureKind.OPEN_BOUNDARY, "no edge continues a split face's boundary", at = listOf(arriving.endVertex.position))
+        val size = fan.size
+        for (step in 1..size) {
+            val candidate = fan[(back - step).mod(size)]
+            if (candidate in inUse) return candidate
+        }
+        fail(FailureKind.OPEN_BOUNDARY, "no edge continues a split face's boundary", at = listOf(arriving.endVertex.position))
     }
 
     /**
@@ -338,20 +345,90 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun group(traced: List<Traced>): List<List<Loop>> {
         val (rings, contractible) = traced.partition { it.windings != 0 }
         val (outers, holes) = contractible.partition { it.area > 0.0 }
-        val regions = pairRings(rings) + outers.map { listOf(it) }
+        val bands = pairRings(rings)
+        val regions = bands + outers.map { listOf(it) }
+        val (homes, _) = assignHoles(regions, bands.size, outers, holes, failOnMissing = true)
+        return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) }
+    }
+
+    /**
+     * Assigns each hole in [holes] to its smallest containing region using a [BoxTree] over the single-loop [outers]'
+     * widened parameter boxes so matching scales as O((H + R) log R) rather than O(H * R).
+     */
+    private fun assignHoles(
+        regions: List<List<Traced>>,
+        bandCount: Int,
+        outers: List<Traced>,
+        holes: List<Traced>,
+        failOnMissing: Boolean,
+    ): Pair<Map<Int, MutableList<Traced>>, List<Traced>> {
+        if (holes.isEmpty()) return emptyMap<Int, MutableList<Traced>>() to emptyList()
         val probes = regions.map { region -> cached { Face(surface, forward, region.map(Traced::loop), PROBE_NAME) } }
-        val homes = holes.groupBy { hole ->
-            val may = regions.indices.filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
-            // A hole the region had lies in it still, in one of its faces: where one alone may hold it, in that one.
-            may.singleOrNull()?.takeIf { hole.stands }
-                ?: may.filter { holeLiesIn(hole.loop, probes[it].value) }.minByOrNull { regions[it].sumOf(Traced::area) }
-                ?: fail(
+        val probeEdges = Array(regions.size) { i -> cached { probes[i].value.edges.toCollection(LinkedHashSet()) } }
+        val areas = DoubleArray(regions.size) { i -> regions[i].sumOf(Traced::area) }
+        val periodic = surface.periodU != null
+        val outerTree = outerBoxTree(outers, periodic)
+        val homes = LinkedHashMap<Int, MutableList<Traced>>()
+        val orphans = ArrayList<Traced>()
+        val candidates = ArrayList<Int>()
+        for (hole in holes) {
+            fillHoleCandidates(hole, bandCount, outers, outerTree, candidates)
+            val home = pickHome(hole, candidates, probes, probeEdges, areas)
+            if (home != null) {
+                homes.getOrPut(home) { ArrayList() }.add(hole)
+            } else if (failOnMissing) {
+                fail(
                     FailureKind.OPEN_BOUNDARY,
                     "a hole of a split face lies in no region",
                     at = listOf(hole.loop.coedges.first().startVertex.position),
                 )
+            } else {
+                orphans.add(hole)
+            }
         }
-        return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) }
+        return homes to orphans
+    }
+
+    private fun outerBoxTree(outers: List<Traced>, periodic: Boolean): BoxTree? {
+        if (outers.size <= 1) return null
+        return BoxTree(
+            outers.map { outer ->
+                val margin = maxOf(outer.high.x - outer.low.x, outer.high.y - outer.low.y) * HALF + tolerance.linear
+                val minX = if (periodic) 0.0 else outer.low.x - margin
+                val maxX = if (periodic) 0.0 else outer.high.x + margin
+                Aabb(minX, outer.low.y - margin, 0.0, maxX, outer.high.y + margin, 0.0)
+            },
+        )
+    }
+
+    private fun fillHoleCandidates(hole: Traced, bandCount: Int, outers: List<Traced>, outerTree: BoxTree?, candidates: MutableList<Int>) {
+        candidates.clear()
+        for (b in 0 until bandCount) candidates.add(b)
+        if (outerTree == null) {
+            for (i in outers.indices) if (mayHold(outers[i], hole)) candidates.add(bandCount + i)
+            return
+        }
+        val query = Vec3(if (surface.periodU != null) 0.0 else hole.low.x, hole.low.y, 0.0)
+        for (i in outerTree.holding(query, 0.0)) if (mayHold(outers[i], hole)) candidates.add(bandCount + i)
+    }
+
+    private fun pickHome(
+        hole: Traced,
+        candidates: List<Int>,
+        probes: List<Lazy<Face>>,
+        probeEdges: Array<out Lazy<Set<Edge>>>,
+        areas: DoubleArray,
+    ): Int? {
+        if (candidates.size == 1 && hole.stands) return candidates[0]
+        var bestIndex = -1
+        var bestArea = Double.POSITIVE_INFINITY
+        for (idx in candidates) {
+            if (holeLiesIn(hole.loop, probes[idx].value, probeEdges[idx].value) && areas[idx] < bestArea) {
+                bestArea = areas[idx]
+                bestIndex = idx
+            }
+        }
+        return bestIndex.takeIf { it >= 0 }
     }
 
     /**
@@ -466,9 +543,8 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      * through its corners. A hole may touch the region's outline where no edge ends, as a ball's rim cut on a plane
      * touches the rim of the channel the ball lies in: its middle may be such a point.
      */
-    private fun holeLiesIn(hole: Loop, probe: Face): Boolean {
+    private fun holeLiesIn(hole: Loop, probe: Face, own: Set<Edge>): Boolean {
         BooleanWork.sought()
-        val own = probe.edges.toCollection(LinkedHashSet())
         val edges = hole.coedges.asSequence().map(Coedge::edge).filterNot { it in own }
         return (edges.map(Edge::midpoint) + edges.flatMap(::between))
             .map { probe.locate(it, tolerance) }
@@ -488,9 +564,17 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return (2 until 2 + 2 * halvings).asSequence().map { n -> edge.curve.point(edge.start + span * vanDerCorput(n)) }
     }
 
-    private fun vanDerCorput(n: Int): Double = generateSequence(n to HALF) { (v, b) -> (v ushr 1) to b * HALF }
-        .takeWhile { (v, _) -> v > 0 }
-        .sumOf { (v, b) -> if (v and 1 != 0) b else 0.0 }
+    private fun vanDerCorput(n: Int): Double {
+        var v = n
+        var b = HALF
+        var sum = 0.0
+        while (v > 0) {
+            if (v and 1 != 0) sum += b
+            v = v ushr 1
+            b *= HALF
+        }
+        return sum
+    }
 
     private companion object {
         const val REACH = 0.01
@@ -524,4 +608,66 @@ private fun Loop.areaOn(plane: Plane): Double? {
 }
 
 /** `-∮ v du`, the region's area in parameter space for contractible loops and a pair of rings alike. */
-private fun parameterArea(polyline: List<Vec2>): Double = -polyline.zipWithNext { a, b -> (a.y + b.y) * (b.x - a.x) / 2 }.sum()
+private fun parameterArea(polyline: List<Vec2>): Double {
+    var sum = 0.0
+    for (i in 0 until polyline.size - 1) {
+        val a = polyline[i]
+        val b = polyline[i + 1]
+        sum += (a.y + b.y) * (b.x - a.x) / 2
+    }
+    return -sum
+}
+
+/** Interior edges with a free end separate nothing: peel vertices of degree one in linear time. */
+private fun withoutDanglingEdges(boundary: List<Coedge>, cuts: List<Edge>): List<Edge> {
+    if (cuts.isEmpty()) return cuts
+    val degree = LinkedHashMap<Vertex, Int>(boundary.size + cuts.size)
+    for (use in boundary) {
+        val edge = use.edge
+        degree[edge.startVertex] = (degree[edge.startVertex] ?: 0) + 1
+        degree[edge.endVertex] = (degree[edge.endVertex] ?: 0) + 1
+    }
+    val incident = LinkedHashMap<Vertex, MutableList<Int>>(cuts.size * 2)
+    for (i in cuts.indices) {
+        val edge = cuts[i]
+        degree[edge.startVertex] = (degree[edge.startVertex] ?: 0) + 1
+        degree[edge.endVertex] = (degree[edge.endVertex] ?: 0) + 1
+        incident.getOrPut(edge.startVertex) { ArrayList(2) }.add(i)
+        incident.getOrPut(edge.endVertex) { ArrayList(2) }.add(i)
+    }
+    val dropped = BooleanArray(cuts.size)
+    val queue = ArrayDeque<Int>()
+    for (i in cuts.indices) {
+        val edge = cuts[i]
+        if (degree.getValue(edge.startVertex) <= 1 || degree.getValue(edge.endVertex) <= 1) {
+            dropped[i] = true
+            queue.addLast(i)
+        }
+    }
+    if (queue.isEmpty()) return cuts
+    while (queue.isNotEmpty()) {
+        val edge = cuts[queue.removeFirst()]
+        peelEnd(edge.startVertex, degree, incident, dropped, queue)
+        peelEnd(edge.endVertex, degree, incident, dropped, queue)
+    }
+    return cuts.indices.mapNotNull { i -> if (dropped[i]) null else cuts[i] }
+}
+
+private fun peelEnd(
+    vertex: Vertex,
+    degree: MutableMap<Vertex, Int>,
+    incident: Map<Vertex, List<Int>>,
+    dropped: BooleanArray,
+    queue: ArrayDeque<Int>,
+) {
+    val left = (degree[vertex] ?: 0) - 1
+    degree[vertex] = left
+    if (left == 1) {
+        for (k in incident[vertex].orEmpty()) {
+            if (!dropped[k]) {
+                dropped[k] = true
+                queue.addLast(k)
+            }
+        }
+    }
+}

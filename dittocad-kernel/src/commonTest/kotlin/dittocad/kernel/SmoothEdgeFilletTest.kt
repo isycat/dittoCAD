@@ -58,9 +58,9 @@ class SmoothEdgeFilletTest {
     }
 
     /**
-     * No ball is rolled along the smooth line to look for strips it would pass over: none rests in a corner that is not
-     * there. The balls counted are those making the round anew and laying the floor's round back round it; a ball rolled
-     * along a smooth edge's nearly flush faces walked their meeting for tens of seconds in a file's part.
+     * No ball is rolled along the smooth line or its remade floor edges to look for strips they would pass over: none
+     * rests in a corner that is not there, and none of the remade edges borders a smooth far rim. A ball rolled along a
+     * smooth edge's nearly flush faces walked their meeting for tens of seconds in a file's part.
      */
     @Test
     fun aFilletOnTheLineRollsNoBallAlongIt() {
@@ -82,7 +82,7 @@ class SmoothEdgeFilletTest {
         const val RADIUS = 2.0
         const val HEIGHT = 15.0
 
-        // The balls rolled making the corner's round anew at the fillet's radius and the floor's round back round it.
-        const val REMADE_BALLS = 5L
+        // Neither the smooth seam nor the remade round's floor edges pass over a smooth far rim, so no ball is rolled.
+        const val REMADE_BALLS = 0L
     }
 }

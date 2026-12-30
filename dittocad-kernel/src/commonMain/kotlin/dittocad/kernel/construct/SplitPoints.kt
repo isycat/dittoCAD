@@ -2,9 +2,11 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.closedBand
 import kotlin.math.abs
 
 /**
@@ -19,18 +21,44 @@ internal class SplitPoints(
     private val surfaceOf: (Face) -> Surface,
     private val tolerance: Tolerance,
 ) {
+    internal class Spread(val vertices: Map<Vertex, Vertex>, private val moved: Set<Vertex>, private val tolerance: Tolerance) {
+        internal val movedVertices: Set<Vertex> get() = moved
+
+        /** Whether the moved [from] and [to] have passed each other, or met. */
+        fun passed(from: Vertex, to: Vertex): Boolean {
+            val was = to.position - from.position
+            val now = vertices.getValue(to).position - vertices.getValue(from).position
+            return (now dot was) <= tolerance.linear * was.length
+        }
+
+        // Only a band whose ends already meet can close without a moved corner.
+        fun faces(body: Body): List<Face> {
+            val candidates = moved.flatMapTo(LinkedHashSet()) { body.facesAt.getValue(it) }
+            if (!body.ranksHeld.isInitialized()) return body.faces.filter { it in candidates || it.closedBand }
+            body.ranksHeld.value.runs?.bandsWithin(tolerance.linear)?.let { candidates += it }
+            return candidates.sortedWith(body.inBodyOrder)
+        }
+
+        // Every face of a changed edge touches a moved corner, including the first face in body order.
+        fun edges(faces: List<Face>): List<Edge> = faces.asSequence().flatMap { it.edges.asSequence() }
+            .filter { it.startVertex in moved || it.endVertex in moved }.distinct().toList()
+    }
+
     /** The corners as moved in [placed], the points of each run one of whose corners has passed the next laid between its ends. */
-    fun spread(placed: Map<Vertex, Vertex>): Map<Vertex, Vertex> {
+    fun spread(placed: Map<Vertex, Vertex>): Spread {
+        val moved = LinkedHashSet<Vertex>()
         val again = LinkedHashMap<Vertex, Vertex>()
         val seen = LinkedHashSet<Vertex>()
-        placed.keys.forEach { vertex ->
+        placed.forEach { (vertex, at) ->
+            if (at !== vertex) moved += vertex
             if (vertex !in seen && splits(vertex)) {
                 val run = runThrough(vertex)
                 seen += run
                 if (run.first() !== run.last() && run.zipWithNext().any { (a, b) -> passed(a, b, placed) }) again += between(run, placed)
             }
         }
-        return if (again.isEmpty()) placed else placed + again
+        moved += again.keys
+        return Spread(if (again.isEmpty()) placed else placed + again, moved, tolerance)
     }
 
     private fun splits(vertex: Vertex): Boolean {

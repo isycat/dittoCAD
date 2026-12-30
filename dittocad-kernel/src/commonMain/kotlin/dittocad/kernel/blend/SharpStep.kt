@@ -288,7 +288,7 @@ internal class SharpStep(private val body: Body, private val between: Face, priv
         } else {
             listOfNotNull(flatEnd(sides.first(), true)) + corners + listOfNotNull(flatEnd(sides.last(), false))
         }
-        return if (found && all.size == sides.size + 1) Body(faces(sides, all), body.motion) else null
+        return if (found && all.size == sides.size + 1) built(sides, all) else null
     }
 
     /** The end of the step at [side], the first one if it [starts] there, on the flat face it runs to; null where it ends on no such face. */
@@ -302,8 +302,8 @@ internal class SharpStep(private val body: Body, private val between: Face, priv
         return end.takeIf { found }
     }
 
-    /** The body's faces with the rounds of [sides], corner i of [corners] before side i, its other edges changed for [swaps]. */
-    private fun faces(sides: List<Side>, corners: List<Corner>): List<Face> {
+    /** The body with the rounds of [sides], corner i of [corners] before side i, its other edges changed for [swaps]. */
+    private fun built(sides: List<Side>, corners: List<Corner>): Body {
         val rounds = mutableListOf<Face>()
         val floor = mutableListOf<Coedge>()
         sides.forEachIndexed { i, side ->
@@ -322,23 +322,19 @@ internal class SharpStep(private val body: Body, private val between: Face, priv
             val outer = back(Part.OUTER) + lines.last() + down(Part.OUTER)
             swaps[side.piece.rim] = inSense(outer, along(side.piece.rim))
         }
-        val kept = body.faces.filter { it !== between }.map { face ->
-            if (face.edges.none { it in swaps }) {
-                face
-            } else {
+        val left = loopsOf(floor).takeIf { it.isNotEmpty() }?.let { parted(it) }.orEmpty()
+        val replaced = mapOf(between to left) +
+            swaps.keys.flatMapTo(LinkedHashSet(), body::facesOn).filter { it !== between }.associateWith { face ->
                 val loops = face.loops.map { loop ->
                     Loop(
                         loop.coedges.flatMap { use ->
-                            swaps[use.edge]?.let { inSense(it, use.forward).map { made -> use(made, true) } }
-                                ?: listOf(use)
+                            swaps[use.edge]?.let { inSense(it, use.forward).map { made -> use(made, true) } } ?: listOf(use)
                         },
                     )
                 }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
+                listOf(Face(face.surface, face.forward, loops, face.name, face.origins))
             }
-        }
-        val left = loopsOf(floor).takeIf { it.isNotEmpty() }?.let { parted(it) }.orEmpty()
-        return kept + left + rounds
+        return body.replacingFaces(replaced, rounds)
     }
 
     /** What is left of the step's face: one face to each of [loops], or the ring between two of them where they run all round it. */

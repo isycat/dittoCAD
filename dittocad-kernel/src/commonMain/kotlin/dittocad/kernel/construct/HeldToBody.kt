@@ -9,7 +9,10 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 
 /**
  * [made], [face] of [body] carried [by] with the fillets beside it taken off, it moved sharp, and they put back round
@@ -37,15 +40,17 @@ internal fun heldToBody(made: Body, body: Body, face: FaceName, by: Vec3, tolera
  * or out cannot reach: outside it where the move went in, inside it where it came out.
  */
 private fun pastBody(made: Body, body: Body, inward: Boolean, tolerance: Tolerance): Boolean {
-    val was = body.faces.groupBy { it.name }
     val wrong = if (inward) Containment.OUTSIDE else Containment.INSIDE
-    return made.faces.asSequence().filter { anew(it, was) }.any { face ->
+    return made.facesSince(body).asSequence().filter { face ->
+        HeldToBodyWork.facesChecked++
+        anew(face, body)
+    }.any { face ->
         face.interior.any { point -> body.locate(point, tolerance) == wrong }
     }
 }
 
-private fun anew(face: Face, was: Map<FaceName, List<Face>>): Boolean = face.origins.plus(face.name).none { name ->
-    was[name].orEmpty().any { it.surface == face.surface }
+private fun anew(face: Face, body: Body): Boolean = (face.origins + face.name).none { name ->
+    body.facesCalled(name).any { it.surface == face.surface }
 }
 
 /**
@@ -53,16 +58,23 @@ private fun anew(face: Face, was: Map<FaceName, List<Face>>): Boolean = face.ori
  * all but one of which were cut back away, is that fillet again, not the piece it was numbered.
  */
 private fun wholeAgain(made: Body, body: Body): Body {
-    val names = body.faces.mapTo(LinkedHashSet()) { it.name }
-    val pieces = made.faces.groupBy { face -> FaceName(face.name.value.substringBeforeLast(PIECE)) }
-    return Body(
-        made.faces.map { face ->
-            val whole = FaceName(face.name.value.substringBeforeLast(PIECE))
-            val alone = whole != face.name && whole in names && pieces.getValue(whole).size == 1
-            if (alone) Face(face.surface, face.forward, face.loops, whole, face.origins + whole) else face
-        },
-    )
+    val split = made.facesSince(body).filter { PIECE in it.name.value }
+    if (split.isEmpty()) return made
+    val counts = split.groupingBy { FaceName(it.name.value.substringBeforeLast(PIECE)) }.eachCount()
+    val replaced = LinkedHashMap<Face, List<Face>>()
+    for (face in split) {
+        val whole = FaceName(face.name.value.substringBeforeLast(PIECE))
+        if (counts.getValue(whole) == 1 && body.faceCalled(whole) != null && made.facesCalled(whole).isEmpty()) {
+            replaced[face] = listOf(Face(face.surface, face.forward, face.loops, whole, face.origins + whole))
+        }
+    }
+    return if (replaced.isEmpty()) made else carriedBody(made, replaced, emptyList())
 }
 
 // What a Boolean numbers the pieces of one face after ([disambiguated]).
 private const val PIECE = '#'
+
+internal object HeldToBodyWork {
+    @Volatile
+    var facesChecked = 0L
+}

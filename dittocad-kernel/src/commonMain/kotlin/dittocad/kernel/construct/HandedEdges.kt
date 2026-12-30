@@ -8,8 +8,18 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.withLoops
+import kotlin.concurrent.Volatile
+
+internal object HandedEdgesWork {
+    @Volatile
+    var coedgeScans = 0L
+
+    @Volatile
+    var walkChecks = 0L
+}
 
 /**
  * [body] with each of [chains] handed over: a run of edges between faces that move and a face that stays, [Chain.kept],
@@ -35,7 +45,9 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
      */
     class Chain(val edges: List<Edge>, val corners: List<Vertex>, val kept: Face, val onto: Face)
 
-    private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
+    private val chainByEdge: Map<Edge, Chain> = LinkedHashMap<Edge, Chain>().also { map ->
+        chains.forEach { chain -> chain.edges.forEach { map[it] = chain } }
+    }
 
     /** The new end of an edge at one of its old ends: keyed by the edge and the vertex it ended at. */
     private val endsAt = LinkedHashMap<Pair<Edge, Vertex>, Vertex>()
@@ -49,27 +61,37 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
     /** The edges made: the new ones beside each run, and those between a moving face and a run's third face that end at a new corner. */
     val made: Set<Edge>
         get() = beside.values.toSet() + rebuilt.filter { (edge, now) ->
-            val faces = facesOf.getValue(edge)
+            val faces = body.facesOn(edge)
             now !== edge && !faces.all(stays) && chains.any { it.onto in faces }
         }.values
 
     /** The body with every run handed over; null where a run does not part its third face's loop as it should. */
     fun result(): Body? {
         chains.forEach(::plan)
-        val faces = body.faces.map { face ->
-            val runs = chains.filter { it.onto === face }
+        val runsByOnto = chains.groupBy { it.onto }
+        val affected = LinkedHashSet<Face>()
+        chains.forEach { chain ->
+            affected += chain.onto
+            chain.edges.forEach { affected += body.facesOn(it) }
+        }
+        endsAt.keys.forEach { (edge, _) -> affected += body.facesOn(edge) }
+        if (affected.isEmpty()) return body
+        val replaced = LinkedHashMap<Face, List<Face>>(affected.size)
+        for (face in affected) {
+            val runs = runsByOnto[face].orEmpty()
             val loops = face.loops.flatMap { loop ->
-                val run = runs.firstOrNull { run -> run.corners.first() in loop.vertices() && run.corners.last() in loop.vertices() }
+                val run = runs.firstOrNull { loopHasBoth(loop, it.corners.first(), it.corners.last()) }
                 if (run == null) listOf(Loop(loop.coedges.mapNotNull { coedge(face, it) })) else parted(loop, run) ?: return null
             }
-            face.withLoops(loops)
+            replaced[face] = listOf(face.withLoops(loops))
         }
-        return Body(faces)
+        return carriedBody(body, replaced, emptyList())
     }
 
     /** Where the run's new corners and edges go, and which edges end at them. */
     private fun plan(chain: Chain) {
         val (edges, corners) = chain.edges to chain.corners
+        val edgeSet = edges.toSet()
         val last = edges.size
         val fans = listOf(0 to edges.first(), last to edges.last()).associate { (i, edge) -> i to fan(corners[i], edge, chain.onto) }
         // An end where a moving face already meets the third face folds: that edge runs on to the next new corner.
@@ -79,7 +101,7 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
             fan.forEach { edge -> endsAt[edge to corners[i]] = to }
         }
         for (i in 1 until last) {
-            body.edgesAtEnds.getValue(corners[i]).filter { it !in edges }.forEach { edge -> endsAt[edge to corners[i]] = fresh[i]!! }
+            body.edgesEnding(corners[i]).filter { it !in edgeSet }.forEach { edge -> endsAt[edge to corners[i]] = fresh[i]!! }
         }
         edges.forEachIndexed { i, edge ->
             val ends = listOf(corners[i] to fresh[i], corners[i + 1] to fresh[i + 1]).toMap()
@@ -93,20 +115,25 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
      * the first that [onto] holds.
      */
     private fun fan(corner: Vertex, edge: Edge, onto: Face): List<Edge> {
-        val first = facesOf.getValue(edge).first { !stays(it) } to edge
-        // Each step takes the face's other edge at the corner and the face across it, until an edge the third face holds.
-        val steps = generateSequence(first) { (face, from) ->
-            val next = face.edges.firstOrNull { it !== from && (it.startVertex === corner || it.endVertex === corner) }
-            next?.takeIf { from === edge || onto !in facesOf.getValue(from) }
-                ?.let { e -> (facesOf.getValue(e).firstOrNull { it !== face } ?: face) to e }
+        val incident = body.edgesEnding(corner)
+        val out = ArrayList<Edge>()
+        val seen = LinkedHashSet<Edge>()
+        var face = body.facesOn(edge).first { !stays(it) }
+        var from = edge
+        while (seen.add(from)) {
+            if (from !== edge && onto in body.facesOn(from)) break
+            val next = incident.firstOrNull { it !== from && face in body.facesOn(it) } ?: break
+            out.add(next)
+            face = body.facesOn(next).firstOrNull { it !== face } ?: face
+            from = next
         }
-        return steps.drop(1).take(body.faces.size).map { it.second }.toList()
+        return out
     }
 
     /** [coedge] of [face] with its edge given its new ends, or on the new edge beside it where [face] leaves the run; none where that folds. */
     private fun coedge(face: Face, coedge: Coedge): Coedge? {
         val edge = coedge.edge
-        val run = chains.firstOrNull { edge in it.edges }
+        val run = chainByEdge[edge]
         if (run != null && face !== run.kept && face !== run.onto) return beside[edge]?.let { Coedge(it, coedge.forward) }
         return Coedge(renewed(edge), coedge.forward)
     }
@@ -156,10 +183,19 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
         return if (forward) steps else steps.reversed().map { Coedge(it.edge, !it.forward) }
     }
 
-    private fun Loop.vertices(): Set<Vertex> = coedges.mapTo(LinkedHashSet()) { it.startVertex }
+    private fun loopHasBoth(loop: Loop, first: Vertex, last: Vertex): Boolean {
+        var hasFirst = false
+        var hasLast = false
+        for (c in loop.coedges) {
+            if (c.startVertex === first) hasFirst = true
+            if (c.startVertex === last) hasLast = true
+            if (hasFirst && hasLast) return true
+        }
+        return false
+    }
 
     /**
-     * The runs of [body]'s edges to hand over: each edge between a face that moves and one that stays, [stays], lying
+     * The runs of [movedFaces] faces' edges to hand over: each edge between a face that moves and one that stays, [stays], lying
      * along a third face that stays and holds a corner at one of its ends, which the moving face moves off by [gap], more
      * than the tolerance, and which the face that stays, run on past the edge that far, stands out of: what the moving
      * face leaves is closed by the third face, not by the one that stays carried on;
@@ -167,23 +203,39 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
      * whose moving face meets the third face at both its ends already is none.
      */
     class Finder(
-        private val body: Body,
+        private val movedFaces: List<Face>,
         private val facesOf: Map<Edge, List<Face>>,
         private val facesAt: Map<Vertex, List<Face>>,
         private val stays: (Face) -> Boolean,
         private val gap: (Face, Vec3) -> Double,
         private val tolerance: Tolerance,
     ) {
+        private val coedgesByFace = LinkedHashMap<Face, Map<Edge, Coedge>>()
+
         /** Each edge to hand over, with the face that stays beside it and the third face it lies along. */
         private val handed: Map<Edge, Pair<Face, Face>> by lazy {
-            body.faces.filterNot(stays).flatMap { it.edges }.distinct().mapNotNull { edge ->
-                val faces = facesOf.getValue(edge).takeIf { it.size == 2 && it.count(stays) == 1 }
-                val kept = faces?.first(stays)
-                val moving = faces?.first { !stays(it) }
-                val off = moving?.let { gap(it, edge.midpoint) } ?: 0.0
-                val onto = if (kept == null || off <= tolerance.linear) null else ontoOf(edge, kept, off)
-                onto?.let { edge to (kept!! to it) }
-            }.toMap()
+            MoveWork.movingFacesAsked += movedFaces.size
+            val seen = LinkedHashSet<Edge>()
+            val out = LinkedHashMap<Edge, Pair<Face, Face>>()
+            for (face in movedFaces) {
+                for (edge in face.edges) {
+                    if (!seen.add(edge)) continue
+                    val match = matchEdge(edge)
+                    if (match != null) out[edge] = match
+                }
+            }
+            out
+        }
+
+        private val handedByVertex: Map<Vertex, List<Edge>> by lazy {
+            LinkedHashMap<Vertex, MutableList<Edge>>().also { map ->
+                for (edge in handed.keys) {
+                    map.getOrPut(edge.startVertex) { ArrayList(2) }.add(edge)
+                    if (edge.endVertex !== edge.startVertex) {
+                        map.getOrPut(edge.endVertex) { ArrayList(2) }.add(edge)
+                    }
+                }
+            }
         }
 
         fun runs(): List<Chain> {
@@ -191,13 +243,29 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
             return handed.keys.mapNotNull { edge -> if (edge in used) null else runThrough(edge)?.also { used += it.edges } }
         }
 
+        private fun matchEdge(edge: Edge): Pair<Face, Face>? {
+            val faces = facesOf.getValue(edge)
+            if (faces.size != 2 || faces.count(stays) != 1) return null
+            val kept = faces.first(stays)
+            if (!hasThirdKept(edge, kept)) return null
+            val moving = faces.first { !stays(it) }
+            val off = gap(moving, edge.midpoint)
+            return if (off <= tolerance.linear) null else ontoOf(edge, kept, off)?.let { kept to it }
+        }
+
+        private fun hasThirdKept(edge: Edge, kept: Face): Boolean = facesAt.getValue(edge.startVertex).any { it !== kept && stays(it) } ||
+            facesAt.getValue(edge.endVertex).any { it !== kept && stays(it) }
+
         /**
          * The face that stays at an end of [edge], lies along it and crosses [kept] there, [kept] run on [off] past the
          * edge standing out of it; none where there is none.
          */
         private fun ontoOf(edge: Edge, kept: Face, off: Double): Face? {
             val past = pastEdge(edge, kept, off) ?: return null
-            return (facesAt.getValue(edge.startVertex) + facesAt.getValue(edge.endVertex)).distinct().firstOrNull { face ->
+            val candidates = LinkedHashSet<Face>()
+            candidates.addAll(facesAt.getValue(edge.startVertex))
+            candidates.addAll(facesAt.getValue(edge.endVertex))
+            return candidates.firstOrNull { face ->
                 face !== kept && stays(face) && outside(face, past) && liesOn(edge, face) && !smoothAlong(edge, kept, face, tolerance)
             }
         }
@@ -208,10 +276,22 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
          */
         private fun pastEdge(edge: Edge, kept: Face, off: Double): Vec3? {
             val middle = edge.midpoint
-            val use = kept.loops.flatMap { it.coedges }.firstOrNull { it.edge === edge } ?: return null
+            val use = coedgeOn(kept, edge) ?: return null
             val along = edge.curve.derivative((edge.start + edge.end) / 2) * if (use.forward) 1.0 else -1.0
             val away = (along cross kept.normalAt(middle)).takeIf { it.length > 0.0 }?.normalized() ?: return null
             return middle + away * off
+        }
+
+        private fun coedgeOn(face: Face, edge: Edge): Coedge? {
+            val map = coedgesByFace.getOrPut(face) {
+                LinkedHashMap<Edge, Coedge>().also { byEdge ->
+                    for (loop in face.loops) {
+                        HandedEdgesWork.coedgeScans += loop.coedges.size
+                        for (c in loop.coedges) if (c.edge !in byEdge) byEdge[c.edge] = c
+                    }
+                }
+            }
+            return map[edge]
         }
 
         private fun outside(face: Face, p: Vec3): Boolean =
@@ -230,7 +310,10 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
             val corners = listOf(back.second) + walked.map { it.second }
             // A moving face that meets the third face at both ends of its one edge already has nothing to hand over to.
             val moving = facesOf.getValue(run.first()).first { !stays(it) }
-            val meets = { v: Vertex -> moving.edges.any { (it.startVertex === v || it.endVertex === v) && onto in facesOf.getValue(it) } }
+            val meets = { v: Vertex ->
+                onto in facesAt.getValue(v) &&
+                    moving.edges.any { (it.startVertex === v || it.endVertex === v) && onto in facesOf.getValue(it) }
+            }
             return if (run.size == 1 && meets(corners.first()) && meets(corners.last())) null else Chain(run, corners, pair.first, onto)
         }
 
@@ -240,7 +323,9 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
         /** From [start], an edge and the end it was walked to, each next edge of the run of [pair] and its far end, to an end the third face holds. */
         private fun walked(start: Pair<Edge, Vertex>, pair: Pair<Face, Face>): List<Pair<Edge, Vertex>> =
             generateSequence(start) { (at, end) ->
-                val next = handed.keys.singleOrNull { it !== at && handed[it] == pair && (it.startVertex === end || it.endVertex === end) }
+                val incident = handedByVertex[end].orEmpty()
+                HandedEdgesWork.walkChecks += incident.size
+                val next = incident.singleOrNull { it !== at && handed[it] == pair }
                 next?.takeIf { inner(end, pair.second) }?.let { more -> more to other(more, end) }
             }.take(handed.size + 1).toList()
 

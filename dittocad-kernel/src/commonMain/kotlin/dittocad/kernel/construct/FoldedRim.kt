@@ -677,7 +677,8 @@ private class PolygonEnds(private val axis: Frame, private val name: String, pri
 
         fun trimmed(mask: Face, lower: Boolean): Face {
             val loop = if (lower) Loop(uses).reversed() else Loop(uses)
-            return face.withLoops(face.loops.map { old -> if (old.coedges.any { it.edge in mask.edges }) loop else old })
+            val maskEdges = mask.edges.toCollection(LinkedHashSet())
+            return face.withLoops(face.loops.map { old -> if (old.coedges.any { it.edge in maskEdges }) loop else old })
         }
     }
 

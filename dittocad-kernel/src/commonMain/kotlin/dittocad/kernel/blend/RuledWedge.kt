@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.concurrent.Volatile
 import kotlin.math.max
 import kotlin.math.min
 
@@ -23,6 +24,7 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
     private val fit = ctx.fit
     private val half = 0.5
     private val linearKnots = listOf(0.0, 0.0, 1.0, 1.0)
+    private var lastUnfolded: Triple<BSplineCurve, BSplineCurve, BSplineCurve>? = null
 
     /** The closed ring between the rails [railsA] from [from] to [mid] and [railsB] on to [to], not yet asked whether it [isWhole]. */
     fun ring(from: Double, mid: Double, to: Double, railsA: List<BSplineCurve>, railsB: List<BSplineCurve>): Body {
@@ -80,11 +82,56 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
 
     /** Whether a side of the wedge between [rails] runs back while another runs on, as inside a round tighter than the wedge is deep. */
     fun foldsOver(rails: List<BSplineCurve>): Boolean {
+        if (rails.lastIndex == 2) {
+            val (r0, r1, r2) = rails
+            if (lastUnfolded?.let { it.first === r0 && it.second === r1 && it.third === r2 } == true) return false
+            RuledWedgeWork.foldChecks++
+            val folds = foldsOverThree(r0, r1, r2)
+            if (!folds) lastUnfolded = Triple(r0, r1, r2)
+            return folds
+        }
+        RuledWedgeWork.foldChecks++
         val stations = rails.flatMap(BSplineCurve::knots).distinct().sorted()
         return (stations + stations.zipWithNext { a, b -> (a + b) * half }).any { t ->
+            RuledWedgeWork.foldStations++
             val runs = rails.map { it.derivative(t) }
             runs.indices.any { (runs[it] dot runs[(it + 1) % runs.size]) <= 0.0 }
         }
+    }
+
+    private fun foldsOverThree(r0: BSplineCurve, r1: BSplineCurve, r2: BSplineCurve): Boolean =
+        if (r0.knots == r1.knots && r0.knots == r2.knots) {
+            foldsOverSharedKnots(r0, r1, r2)
+        } else {
+            foldsOverStations(r0, r1, r2, (r0.knots + r1.knots + r2.knots).distinct().sorted())
+        }
+
+    private fun foldsOverSharedKnots(r0: BSplineCurve, r1: BSplineCurve, r2: BSplineCurve): Boolean {
+        var hasPrev = false
+        var prev = 0.0
+        for (k in r0.knots) {
+            if (hasPrev && k == prev) continue
+            val bad = foldsAt(r0, r1, r2, k) || (hasPrev && foldsAt(r0, r1, r2, (prev + k) * half))
+            if (bad) return true
+            prev = k
+            hasPrev = true
+        }
+        return false
+    }
+
+    private fun foldsOverStations(r0: BSplineCurve, r1: BSplineCurve, r2: BSplineCurve, stations: List<Double>): Boolean =
+        stations.indices.any { i ->
+            foldsAt(r0, r1, r2, stations[i]) ||
+                (i + 1 < stations.size && foldsAt(r0, r1, r2, (stations[i] + stations[i + 1]) * half))
+        }
+
+    private fun foldsAt(r0: BSplineCurve, r1: BSplineCurve, r2: BSplineCurve, t: Double): Boolean {
+        RuledWedgeWork.foldStations++
+        val d0 = r0.derivative(t)
+        val d1 = r1.derivative(t)
+        if ((d0 dot d1) <= 0.0) return true
+        val d2 = r2.derivative(t)
+        return (d1 dot d2) <= 0.0 || (d2 dot d0) <= 0.0
     }
 
     /** The wedge between [rails] from [low] to [high], flat at both ends; null where it is no whole solid. */
@@ -137,4 +184,13 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
         val faceName = FaceName("${ctx.name}.chamfer.$tag")
         return Face(Plane(Frame.fromZ(origin, normal)), true, listOf(loop), faceName, setOf(faceName))
     }
+}
+
+/** Counted work done by [RuledWedge], deterministic on every machine. */
+internal object RuledWedgeWork {
+    @Volatile
+    var foldChecks: Long = 0L
+
+    @Volatile
+    var foldStations: Long = 0L
 }

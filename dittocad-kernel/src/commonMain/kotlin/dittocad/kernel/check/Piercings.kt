@@ -1,9 +1,12 @@
 package dittocad.kernel.check
 
 import dittocad.kernel.boolean.overlapping
+import dittocad.kernel.construct.ambientRoundTries
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -15,6 +18,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -27,6 +31,7 @@ import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.facesReached
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -46,6 +51,18 @@ import kotlin.math.sqrt
  */
 internal class Piercings(private val tolerance: Tolerance) {
 
+    data class LineSpan(
+        val line: Line,
+        val from: Double,
+        val to: Double,
+        val surface: Surface,
+        val tolerance: Tolerance,
+        val firstCorner: Boolean,
+        val lastCorner: Boolean,
+    )
+
+    class Searches(val tolerance: Tolerance, val faces: Set<Face>, val edges: Set<Edge>)
+
     /** An edge, [edge], passing through [face] at [at], and the faces beside the edge. */
     class Piercing(val at: Vec3, val edge: Edge, val face: Face, val beside: List<Face>, val sameShell: Boolean)
 
@@ -56,9 +73,12 @@ internal class Piercings(private val tolerance: Tolerance) {
     fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Piercing? {
         val shellOf = shellsOf(body, fresh)
         val across = body.facesOf
-        val inward = mutableMapOf<Int, Boolean>()
-        fun void(face: Face) = inward.getOrPut(shellOf(face)) { body.inwardShell(face, tolerance) }
-        return pairs(body, fresh, before).asSequence()
+        val inward = shellOf?.let { LinkedHashMap<Int, Boolean>() }
+        val faceVertices = LinkedHashMap<Face, LinkedHashSet<Vertex>>()
+        fun void(face: Face) = checkNotNull(inward).getOrPut(checkNotNull(shellOf)(face)) { body.inwardShell(face, tolerance) }
+        val local = fresh?.let { selected(body, it, before) }
+        var verified = local?.takeIf { before.size == 2 }
+        val found = pairs(body, local).asSequence()
             .onEach { CheckWork.piercingPairs++ }
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
@@ -67,33 +87,40 @@ internal class Piercings(private val tolerance: Tolerance) {
             .firstNotNullOfOrNull { (edge, face) ->
                 CheckWork.pierced++
                 val beside = across.getValue(edge)
-                val own = beside.all { shellOf(it) == shellOf(face) }
-                val at = outcomeOf { through(edge, face, own) }.orNull() ?: return@firstNotNullOfOrNull null
+                val own = shellOf == null || beside.all { shellOf(it) == shellOf(face) }
+                val crossing = outcomeOf { through(edge, face, own, faceVertices) }
+                // A failed search or a crossing excused by the operands proves nothing for a later check.
+                if (crossing !is Outcome.Done || crossing.value != null) verified = null
+                val at = crossing.orNull() ?: return@firstNotNullOfOrNull null
                 if (!own && !beside.any(::void) && !void(face)) return@firstNotNullOfOrNull null
                 Piercing(at, edge, face, beside, own)
                     .takeUnless { before.any { solid -> passedThroughIn(solid, it) } }
             }
+        verified?.let { body.clearPiercings = it }
+        return found
     }
 
-    /**
-     * The pairs of [body]'s edges and its faces not on a searched surface whose boxes meet, in the order testing every
-     * pair gives, of those holding a face of [fresh] or an edge beside one that none of [before] holds where the shells
-     * were carried from it ([dittocad.kernel.topology.Shelled.carried]), or all where none is given: those edges are looked up among the boxes of the faces along them ([Body.facesReached]), and the fresh faces among
-     * the boxes of the edges its surface passes through, so only the boxes near what is fresh are asked.
-     */
-    private fun pairs(body: Body, fresh: List<Face>?, before: List<Body>): List<Pair<Edge, Face>> {
+    private fun selected(body: Body, fresh: List<Face>, before: List<Body>): Searches {
+        val carried = body.shelledHeld.value.carried
+        val prior = body.clearPiercings?.takeIf { before.size == 1 && it.tolerance == tolerance }
+        val edges = fresh.flatMapTo(LinkedHashSet()) { it.edges }
+        if (prior != null) edges.removeAll(prior.edges)
+        if (carried) edges.removeAll { edge -> before.any { it.holds(edge) } }
+        val faces = fresh.filterNotTo(LinkedHashSet()) { it.surface.isSearched }
+        if (prior != null) faces.removeAll(prior.faces)
+        return Searches(tolerance, faces, edges)
+    }
+
+    // Each search depends only on the edge or face, the result body and the tolerance.
+    private fun pairs(body: Body, local: Searches?): List<Pair<Edge, Face>> {
         val margin = tolerance.linear
-        if (fresh == null) {
+        if (local == null) {
             return overlapping(body.facesOf.keys.toList(), body.faces.filterNot { it.surface.isSearched }, margin, Edge::box, Face::box)
         }
-        // An edge kept as it was passes through a face kept as it was, in a shell carried as it was, as it did before:
-        // only the fresh faces ask it.
-        val carried = body.shelledHeld.value.carried
-        val besideFresh = fresh.flatMap { it.edges }.distinct().filter { edge -> !carried || before.none { it.holds(edge) } }
-        val near = besideFresh.flatMap { edge ->
+        val near = local.edges.flatMap { edge ->
             body.facesReached(edge, margin).filterNot { it.surface.isSearched }.map { edge to it }
-        } + fresh.filterNot { it.surface.isSearched }.flatMap { face ->
-            body.edgesWhere { it.overlaps(face.box, margin) && !misses(face.surface, it, it, margin) }.map { it to face }
+        } + local.faces.flatMap { face ->
+            body.edgesWhere { it.overlaps(face.box, margin) && it.canPierce(face.surface, margin) }.map { it to face }
         }
         val edges = body.inEdgeOrder
         val faces = body.inBodyOrder
@@ -112,25 +139,57 @@ internal class Piercings(private val tolerance: Tolerance) {
      * a corner it ends on past it meets the face at the corner, as it does one on it. An edge passing through and back
      * between two points is not found.
      */
-    private fun through(edge: Edge, face: Face, sameShell: Boolean): Vec3? {
+    private fun through(edge: Edge, face: Face, sameShell: Boolean, faceVertices: MutableMap<Face, LinkedHashSet<Vertex>>): Vec3? {
         val surface = face.surface
         return when {
             oneSide(edge, face) -> null
             !sameShell && edge.curve is Line && surface is Plane -> throughPlane(edge, face, surface)
-            else -> sampledCrossing(edge, face)
+            else -> sampledCrossing(edge, face, faceVertices)
         }
     }
 
-    private fun sampledCrossing(edge: Edge, face: Face): Vec3? {
+    private fun verticesOf(face: Face, cache: MutableMap<Face, LinkedHashSet<Vertex>>): LinkedHashSet<Vertex> = cache.getOrPut(face) {
+        LinkedHashSet<Vertex>(face.edges.size * 2).also { set ->
+            for (edge in face.edges) {
+                PiercingWork.faceEdgeScanned()
+                set.add(edge.startVertex)
+                set.add(edge.endVertex)
+            }
+        }
+    }
+
+    private fun sampledCrossing(edge: Edge, face: Face, faceVertices: MutableMap<Face, LinkedHashSet<Vertex>>): Vec3? {
+        val corners = verticesOf(face, faceVertices)
+        val first = edge.startVertex in corners
+        val last = edge.endVertex in corners
+        val line = edge.curve as? Line
+        val surface = face.surface
+        val tries = ambientRoundTries()
+        val analytic = surface is Cone || surface is Torus
+        if (tries == null || line == null || !analytic) {
+            return scan(edge, face, first, last) {}
+        }
+        val key = LineSpan(line, edge.start, edge.end, surface, tolerance, first, last)
+        if (tries.clearLines[key] != null) return null
+        // A change of sign outside this trim may lie inside another trim of the same surface.
+        var clear = true
+        val result = scan(edge, face, first, last) { clear = false }
+        if (clear) tries.clearLines[key] = Unit
+        return result
+    }
+
+    private inline fun scan(edge: Edge, face: Face, first: Boolean, last: Boolean, onChange: () -> Unit): Vec3? {
         val clear = tolerance.linear
         val point = doubleArrayOf(0.0, 0.0, 0.0)
-        val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
         // Each sample's side worked out as it is reached, the one before kept: no array of sides made.
-        var low = if (corner(edge.startVertex)) 0.0 else side(edge, face, sample(edge, 0), point)
+        var low = if (first) 0.0 else side(edge, face, sample(edge, 0), point)
         for (i in 1..SAMPLES) {
-            val high = if (i == SAMPLES && corner(edge.endVertex)) 0.0 else side(edge, face, sample(edge, i), point)
+            val high = if (i == SAMPLES && last) 0.0 else side(edge, face, sample(edge, i), point)
             val crosses = abs(low) > clear && abs(high) > clear && (low < 0.0) != (high < 0.0)
-            if (crosses) crossing(edge, face, sample(edge, i - 1), sample(edge, i), low < 0.0)?.let { return it }
+            if (crosses) {
+                onChange()
+                crossing(edge, face, sample(edge, i - 1), sample(edge, i), low < 0.0)?.let { return it }
+            }
             low = high
         }
         return null
@@ -147,7 +206,7 @@ internal class Piercings(private val tolerance: Tolerance) {
         val surface = face.surface
         val curve = edge.curve
         if (curve is IntersectionCurve && (curve.first === surface || curve.second === surface)) return true
-        if (boxOneSide(edge.box, surface)) return true
+        if (boxOneSide(edge.box, surface) || (curve is Circle && roundOnOneSide(curve, surface))) return true
         return when (surface) {
             is Plane -> oneSideOfPlane(edge, surface)
             is Cylinder -> curve is Line && oneSideOfCylinder(curve, edge.start, edge.end, surface)
@@ -166,72 +225,152 @@ internal class Piercings(private val tolerance: Tolerance) {
         return point.takeIf { face.locate(it, tolerance) == Containment.INSIDE }
     }
 
-    private fun boxOneSide(box: Aabb, surface: Surface): Boolean = when (surface) {
-        is Plane -> {
-            val n = surface.frame.z
-            val reach = (abs(n.x) * (box.maxX - box.minX) + abs(n.y) * (box.maxY - box.minY) + abs(n.z) * (box.maxZ - box.minZ)) / 2
-            abs(surface.signedDistance(box.center)) >= reach - tolerance.linear
+    private fun boxOneSide(box: Aabb, surface: Surface): Boolean {
+        val cx = (box.minX + box.maxX) / 2.0
+        val cy = (box.minY + box.maxY) / 2.0
+        val cz = (box.minZ + box.maxZ) / 2.0
+        val dx = box.maxX - box.minX
+        val dy = box.maxY - box.minY
+        val dz = box.maxZ - box.minZ
+        return when (surface) {
+            is Plane -> {
+                val n = surface.frame.z
+                val reach = (abs(n.x) * dx + abs(n.y) * dy + abs(n.z) * dz) / 2.0
+                abs(surface.signedDistance(cx, cy, cz)) >= reach - tolerance.linear
+            }
+            is Cylinder, is Sphere, is Torus ->
+                abs(surface.signedDistance(cx, cy, cz)) >= sqrt(dx * dx + dy * dy + dz * dz) / 2.0 - tolerance.linear
+            else -> false
         }
-        is Cylinder, is Sphere, is Torus -> abs(surface.signedDistance(box.center)) >= box.size.length / 2 - tolerance.linear
-        else -> false
     }
 
     private fun oneSideOfPlane(edge: Edge, plane: Plane): Boolean {
-        val (least, most) = when (val curve = edge.curve) {
+        val linear = tolerance.linear
+        return when (val curve = edge.curve) {
             is Line -> {
-                val start = plane.signedDistance(curve.point(edge.start))
-                val end = plane.signedDistance(curve.point(edge.end))
-                minOf(start, end) to maxOf(start, end)
+                val ox = curve.origin.x
+                val oy = curve.origin.y
+                val oz = curve.origin.z
+                val dx = curve.direction.x
+                val dy = curve.direction.y
+                val dz = curve.direction.z
+                val s = edge.start
+                val e = edge.end
+                val start = plane.signedDistance(ox + dx * s, oy + dy * s, oz + dz * s)
+                val end = plane.signedDistance(ox + dx * e, oy + dy * e, oz + dz * e)
+                minOf(start, end) >= -linear || maxOf(start, end) <= linear
             }
             is Circle -> {
                 val centre = curve.frame.origin
-                val middle = plane.signedDistance(centre)
+                val fx = curve.frame.x
+                val fy = curve.frame.y
+                val middle = plane.signedDistance(centre.x, centre.y, centre.z)
                 val swing = curve.radius * hypot(
-                    plane.signedDistance(centre + curve.frame.x) - middle,
-                    plane.signedDistance(centre + curve.frame.y) - middle,
+                    plane.signedDistance(centre.x + fx.x, centre.y + fx.y, centre.z + fx.z) - middle,
+                    plane.signedDistance(centre.x + fy.x, centre.y + fy.y, centre.z + fy.z) - middle,
                 )
-                middle - swing to middle + swing
+                middle - swing >= -linear || middle + swing <= linear
             }
             // A spline lies within the hull of its control points where its weights are all positive: its distance from
             // the plane lies between theirs.
-            is BSplineCurve -> {
-                if (curve.weights?.any { it <= 0.0 } == true) return false
-                var lo = Double.POSITIVE_INFINITY
-                var hi = Double.NEGATIVE_INFINITY
-                for (p in curve.points) {
-                    val d = plane.signedDistance(p)
-                    if (d < lo) lo = d
-                    if (d > hi) hi = d
-                }
-                lo to hi
-            }
-            else -> return false
+            is BSplineCurve -> oneSideOfSpline(curve, plane, linear)
+            else -> false
         }
-        return least >= -tolerance.linear || most <= tolerance.linear
+    }
+
+    private fun oneSideOfSpline(curve: BSplineCurve, plane: Plane, linear: Double): Boolean {
+        if (curve.weights?.any { it <= 0.0 } == true) return false
+        var lo = Double.POSITIVE_INFINITY
+        var hi = Double.NEGATIVE_INFINITY
+        for (p in curve.points) {
+            val d = plane.signedDistance(p.x, p.y, p.z)
+            if (d < lo) lo = d
+            if (d > hi) hi = d
+        }
+        return lo >= -linear || hi <= linear
+    }
+
+    private fun roundOnOneSide(circle: Circle, wall: Surface): Boolean = when (wall) {
+        is Cylinder -> RoundSpan(circle, wall.frame).beside(wall.radius, tolerance.linear)
+        is Cone -> RoundSpan(circle, wall.frame).beside(wall, tolerance.linear)
+        is Torus -> RoundSpan(circle, wall.frame).beside(wall, tolerance.linear)
+        else -> false
+    }
+
+    // Projected across the axis, the circle is an ellipse with semiaxes r and r times the cosine of the tilt.
+    private class RoundSpan(private val circle: Circle, private val frame: Frame) {
+        private val rim = abs(circle.radius)
+        private val offset = circle.frame.origin - frame.origin
+        private val level = offset dot frame.z
+        private val distance = (offset - frame.z * level).length
+        private val least = maxOf(0.0, distance - rim, rim * abs(frame.z dot circle.frame.z) - distance)
+        private val most = distance + rim
+        private val rise get() = rim * (frame.z cross circle.frame.z).length
+
+        fun beside(radius: Double, margin: Double): Boolean = least >= radius - margin || most <= radius + margin
+
+        fun beside(cone: Cone, margin: Double): Boolean {
+            val radius = cone.radius + cone.slope * level
+            val span = abs(cone.slope) * rise
+            return beside(radius, margin * hypot(cone.slope, 1.0) - span)
+        }
+
+        fun beside(torus: Torus, margin: Double): Boolean {
+            val span = rise
+            val near = hypot(maxOf(0.0, torus.major - most, least - torus.major), maxOf(0.0, abs(level) - span))
+            val far = hypot(maxOf(abs(torus.major - least), abs(torus.major - most)), abs(level) + span)
+            return near >= torus.minor - margin || far <= torus.minor + margin
+        }
     }
 
     private fun oneSideOfCylinder(line: Line, start: Double, end: Double, cylinder: Cylinder): Boolean {
         val axis = cylinder.frame.z
         val origin = cylinder.frame.origin
-        val a = line.point(start) - origin
-        val b = line.point(end) - origin
-        val pa = a - axis * (a dot axis)
-        val pb = b - axis * (b dot axis)
-        return segmentRadiusOneSide(pa, pb, cylinder.radius)
+        val ax = line.origin.x + line.direction.x * start - origin.x
+        val ay = line.origin.y + line.direction.y * start - origin.y
+        val az = line.origin.z + line.direction.z * start - origin.z
+        val bx = line.origin.x + line.direction.x * end - origin.x
+        val by = line.origin.y + line.direction.y * end - origin.y
+        val bz = line.origin.z + line.direction.z * end - origin.z
+        val aDot = ax * axis.x + ay * axis.y + az * axis.z
+        val bDot = bx * axis.x + by * axis.y + bz * axis.z
+        val pax = ax - axis.x * aDot
+        val pay = ay - axis.y * aDot
+        val paz = az - axis.z * aDot
+        val dx = bx - axis.x * bDot - pax
+        val dy = by - axis.y * bDot - pay
+        val dz = bz - axis.z * bDot - paz
+        val dd = dx * dx + dy * dy + dz * dz
+        val t = if (dd > 0.0) (-(pax * dx + pay * dy + paz * dz) / dd).coerceIn(0.0, 1.0) else 0.0
+        val cx = pax + dx * t
+        val cy = pay + dy * t
+        val cz = paz + dz * t
+        val pbx = pax + dx
+        val pby = pay + dy
+        val pbz = paz + dz
+        val least = sqrt(cx * cx + cy * cy + cz * cz) - cylinder.radius
+        val most = sqrt(maxOf(pax * pax + pay * pay + paz * paz, pbx * pbx + pby * pby + pbz * pbz)) - cylinder.radius
+        return least >= -tolerance.linear || most <= tolerance.linear
     }
 
     private fun oneSideOfSphere(line: Line, start: Double, end: Double, sphere: Sphere): Boolean {
         val origin = sphere.frame.origin
-        return segmentRadiusOneSide(line.point(start) - origin, line.point(end) - origin, sphere.radius)
-    }
-
-    private fun segmentRadiusOneSide(pa: Vec3, pb: Vec3, radius: Double): Boolean {
-        val d = pb - pa
-        val dd = d dot d
-        val t = if (dd > 0.0) (-(pa dot d) / dd).coerceIn(0.0, 1.0) else 0.0
-        val closest = pa + d * t
-        val least = sqrt(closest dot closest) - radius
-        val most = sqrt(maxOf(pa dot pa, pb dot pb)) - radius
+        val pax = line.origin.x + line.direction.x * start - origin.x
+        val pay = line.origin.y + line.direction.y * start - origin.y
+        val paz = line.origin.z + line.direction.z * start - origin.z
+        val pbx = line.origin.x + line.direction.x * end - origin.x
+        val pby = line.origin.y + line.direction.y * end - origin.y
+        val pbz = line.origin.z + line.direction.z * end - origin.z
+        val dx = pbx - pax
+        val dy = pby - pay
+        val dz = pbz - paz
+        val dd = dx * dx + dy * dy + dz * dz
+        val t = if (dd > 0.0) (-(pax * dx + pay * dy + paz * dz) / dd).coerceIn(0.0, 1.0) else 0.0
+        val cx = pax + dx * t
+        val cy = pay + dy * t
+        val cz = paz + dz * t
+        val least = sqrt(cx * cx + cy * cy + cz * cz) - sphere.radius
+        val most = sqrt(maxOf(pax * pax + pay * pay + paz * paz, pbx * pbx + pby * pby + pbz * pbz)) - sphere.radius
         return least >= -tolerance.linear || most <= tolerance.linear
     }
 
@@ -278,12 +417,41 @@ internal class Piercings(private val tolerance: Tolerance) {
     }
 }
 
+/** Counted work inside [Piercings]: never timed. */
+internal object PiercingWork {
+    @Volatile
+    var faceEdgeScans = 0L
+        private set
+
+    fun faceEdgeScanned() {
+        faceEdgeScans++
+    }
+}
+
 /**
  * Which shell each face of [body] lies in, by number: the body's own numbering ([dittocad.kernel.topology.Shelled]),
- * carried from the body it was made from, where only the faces near [fresh] ones are asked; numbered here otherwise.
+ * carried where only the faces near [fresh] ones are asked. A single shell needs no lookup.
  */
-internal fun shellsOf(body: Body, fresh: Collection<Face>?): (Face) -> Int = if (fresh != null) {
-    body.shelledHeld.value::shellOf
-} else {
-    LinkedHashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }::getValue
+internal fun shellsOf(body: Body, fresh: Collection<Face>?): ((Face) -> Int)? {
+    if (fresh != null) {
+        val shells = body.shelledHeld.value
+        return if (shells.count <= 1) null else shells::shellOf
+    }
+    val shells = body.shells
+    if (shells.size <= 1) return null
+    val of = LinkedHashMap<Face, Int>()
+    shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } }
+    return of::getValue
+}
+
+// Plane distance is monotone in each coordinate. Both extremes must pass the same clearance as a crossing.
+private fun Aabb.canPierce(surface: Surface, margin: Double): Boolean {
+    if (surface !is Plane) return !misses(surface, this, this, margin)
+    val n = surface.frame.z
+    fun extreme(high: Boolean) = surface.signedDistance(
+        if (high == (n.x >= 0.0)) maxX else minX,
+        if (high == (n.y >= 0.0)) maxY else minY,
+        if (high == (n.z >= 0.0)) maxZ else minZ,
+    )
+    return !(extreme(true) <= margin || extreme(false) >= -margin)
 }

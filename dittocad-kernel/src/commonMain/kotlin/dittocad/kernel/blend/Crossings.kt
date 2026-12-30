@@ -24,15 +24,30 @@ import dittocad.kernel.topology.Face
  */
 internal fun crossingNear(first: Curve, second: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
     if (first is Line && second is Line) return meet(first, second, tolerance)
-    val start = first.parameter(near) to second.parameter(near)
-    val (t, u) = (0 until CROSSING_STEPS).fold(start) { (t, u), _ ->
+    var t = first.parameter(near)
+    var u = second.parameter(near)
+    var step = 0
+    var advancing = true
+    while (advancing && step < CROSSING_STEPS) {
         val miss = first.point(t) - second.point(u)
-        val (da, db) = first.derivative(t) to second.derivative(u) * -1.0
-        val (p, q, r) = Triple(da dot da, da dot db, db dot db)
+        val da = first.derivative(t)
+        val db = second.derivative(u) * -1.0
+        val p = da dot da
+        val q = da dot db
+        val r = db dot db
         val determinant = p * r - q * q
-        if (determinant <= 0.0) return@fold t to u
-        val (e, f) = (miss dot da) to (miss dot db)
-        (t - (r * e - q * f) / determinant) to (u - (p * f - q * e) / determinant)
+        if (determinant <= 0.0) {
+            advancing = false
+        } else {
+            val e = miss dot da
+            val f = miss dot db
+            val nextT = t - (r * e - q * f) / determinant
+            val nextU = u - (p * f - q * e) / determinant
+            advancing = nextT != t || nextU != u
+            t = nextT
+            u = nextU
+        }
+        step++
     }
     val point = first.point(t)
     if (point.distanceTo(second.point(u)) > tolerance.linear) {
@@ -77,9 +92,22 @@ internal fun between(first: Surface, second: Surface, from: Vec3, to: Vec3, tole
         Vec3(minOf(from.x, to.x), minOf(from.y, to.y), minOf(from.z, to.z)) - margin,
         Vec3(maxOf(from.x, to.x), maxOf(from.y, to.y), maxOf(from.z, to.z)) + margin,
     )
-    val off = { curve: Curve -> listOf(from, to).maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
-    return (intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off)
-        ?.takeIf { off(it) <= tolerance.linear }
+    val curves = (intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves)?.curves
+    var best: Curve? = null
+    var bestOff = Double.POSITIVE_INFINITY
+    if (curves != null) {
+        for (curve in curves) {
+            val off = maxOf(
+                curve.point(curve.parameter(from)).distanceTo(from),
+                curve.point(curve.parameter(to)).distanceTo(to),
+            )
+            if (off < bestOff) {
+                bestOff = off
+                best = curve
+            }
+        }
+    }
+    return best?.takeIf { bestOff <= tolerance.linear }
         ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "two blends at a corner do not meet along one curve between their ends", listOf(from, to))
 }
 

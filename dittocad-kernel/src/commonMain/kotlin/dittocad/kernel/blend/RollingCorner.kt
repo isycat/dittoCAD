@@ -41,13 +41,35 @@ internal class RollingCorner(
     private fun beyond(p: Vec3, index: Int): Double = -inward * planes[index].signedDistance(p)
 
     /** The cap's corners: points where three moved planes meet inside every other, each with the faces whose planes pass through it. */
-    val centres: List<Pair<Vec3, List<Int>>> = faces.indices.flatMap { i ->
-        (i + 1 until faces.size).flatMap { j -> (j + 1 until faces.size).map { k -> Triple(i, j, k) } }
-    }.filter { (i, j, k) -> abs(normals[i] dot (normals[j] cross normals[k])) > tolerance.angular }
-        .map { (i, j, k) -> meet(planes[i], planes[j], planes[k]) }
-        .filter { p -> faces.indices.all { beyond(p, it) <= tolerance.linear } }
-        .fold(emptyList<Vec3>()) { kept, p -> if (kept.any { it.distanceTo(p) <= tolerance.linear }) kept else kept + p }
-        .map { p -> p to faces.indices.filter { abs(beyond(p, it)) <= tolerance.linear } }
+    val centres: List<Pair<Vec3, List<Int>>> = collectCentres().map { p ->
+        p to faces.indices.filter { abs(beyond(p, it)) <= tolerance.linear }
+    }
+
+    private fun collectCentres(): List<Vec3> {
+        val kept = ArrayList<Vec3>()
+        for (i in faces.indices) {
+            for (j in i + 1 until faces.size) {
+                addCentresFor(i, j, kept)
+            }
+        }
+        return kept
+    }
+
+    private fun addCentresFor(i: Int, j: Int, kept: MutableList<Vec3>) {
+        val cross = normals[i] cross normals[j]
+        for (k in j + 1 until faces.size) {
+            if (abs(cross dot normals[k]) <= tolerance.angular) continue
+            val p = meet(planes[i], planes[j], planes[k])
+            if (insideCap(p) && kept.none { it.distanceTo(p) <= tolerance.linear }) kept.add(p)
+        }
+    }
+
+    private fun insideCap(p: Vec3): Boolean {
+        for (m in faces.indices) {
+            if (beyond(p, m) > tolerance.linear) return false
+        }
+        return true
+    }
 
     /** Where the ball at corner [c] touches face [i]. */
     private val feet: Map<Pair<Int, Int>, Vertex> by lazy {

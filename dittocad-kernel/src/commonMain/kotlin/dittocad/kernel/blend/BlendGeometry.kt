@@ -44,7 +44,9 @@ internal fun crossing(line: Line, plane: Plane, tolerance: Tolerance): Vec3 {
 
 /** The point three planes share, by Cramer's rule. */
 internal fun meet(a: Plane, b: Plane, c: Plane): Vec3 {
-    val (na, nb, nc) = listOf(a, b, c).map { it.frame.z }
+    val na = a.frame.z
+    val nb = b.frame.z
+    val nc = c.frame.z
     val denominator = na dot (nb cross nc)
     return ((nb cross nc) * (na dot a.frame.origin) + (nc cross na) * (nb dot b.frame.origin) + (na cross nb) * (nc dot c.frame.origin)) /
         denominator
@@ -107,11 +109,36 @@ internal fun segment(from: Vertex, to: Vertex): Edge {
 }
 
 /** [edges] taken in turn from [start], each joined at the vertex the one before it ends at. */
-internal fun walk(start: Vertex, edges: List<Edge>): List<Coedge> = edges.fold(emptyList<Coedge>()) { walked, _ ->
-    val at = walked.lastOrNull()?.endVertex ?: start
-    val next = edges.firstOrNull { edge -> walked.none { it.edge === edge } && (edge.startVertex === at || edge.endVertex === at) }
-        ?: fail(FailureKind.INVALID_RESULT, "a blend's boundary does not close", listOf(at.position))
-    walked + Coedge(next, next.startVertex === at)
+internal fun walk(start: Vertex, edges: List<Edge>): List<Coedge> {
+    val count = edges.size
+    val byVertex = LinkedHashMap<Vertex, ArrayList<Int>>(count * 2)
+    for (i in 0 until count) {
+        val edge = edges[i]
+        byVertex.getOrPut(edge.startVertex) { ArrayList(2) }.add(i)
+        if (edge.endVertex !== edge.startVertex) byVertex.getOrPut(edge.endVertex) { ArrayList(2) }.add(i)
+    }
+    val used = BooleanArray(count)
+    val walked = ArrayList<Coedge>(count)
+    var at = start
+    repeat(count) {
+        val nextIdx = firstUnused(byVertex[at], used)
+        if (nextIdx < 0) fail(FailureKind.INVALID_RESULT, "a blend's boundary does not close", listOf(at.position))
+        used[nextIdx] = true
+        val next = edges[nextIdx]
+        val forward = next.startVertex === at
+        walked.add(Coedge(next, forward))
+        at = if (forward) next.endVertex else next.startVertex
+    }
+    return walked
+}
+
+private fun firstUnused(candidates: List<Int>?, used: BooleanArray): Int {
+    if (candidates == null) return -1
+    for (k in candidates.indices) {
+        val idx = candidates[k]
+        if (!used[idx]) return idx
+    }
+    return -1
 }
 
 /** [edges] closed into a loop with the face's interior on its left about its outward normal. */
@@ -121,12 +148,17 @@ internal fun closedLoop(edges: List<Edge>, surface: Surface, forward: Boolean): 
         fail(FailureKind.INVALID_RESULT, "a blend face's boundary does not close", listOf(coedges.last().endVertex.position))
     }
     val loop = Loop(coedges)
+
     // A loop through a point the surface closes to, as a cone's apex, runs along the closing the way that keeps the
     // face on its left: drawn the wrong way round it winds round the surface instead of closing on itself.
-    val drawn = { way: Loop -> way.parameterPolyline(surface, forward) }
-    val fits = { way: Loop -> drawn(way).let { (it.signedArea() > 0.0) == forward && it.windings(surface.periodU) == 0 } }
-    return listOf(loop, loop.reversed()).firstOrNull(fits)
-        ?: if ((loop.parameterPolyline(surface).signedArea() > 0.0) == forward) loop else loop.reversed()
+    fun fits(way: Loop): Boolean {
+        val poly = way.parameterPolyline(surface, forward)
+        return (poly.signedArea() > 0.0) == forward && poly.windings(surface.periodU) == 0
+    }
+    if (fits(loop)) return loop
+    val reversed = loop.reversed()
+    if (fits(reversed)) return reversed
+    return if ((loop.parameterPolyline(surface).signedArea() > 0.0) == forward) loop else reversed
 }
 
 internal fun lineOf(edge: Edge): Line = edge.curve as Line

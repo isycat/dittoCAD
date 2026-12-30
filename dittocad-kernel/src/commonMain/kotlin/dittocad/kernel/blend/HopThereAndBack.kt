@@ -67,8 +67,12 @@ private class ThereAndBack(private val whole: Hop, private val plain: RollingBal
         val seam = middle(from, to)
         val start = Vertex(edge.curve.point(seam))
         val turned = Edge(edge.curve, seam, seam + round, start, start)
-        val anew = body.with(turned)
-        val now = { face: Face -> anew.faces[body.faces.indexOf(face)] }
+        val over = { use: Coedge -> if (use.edge === edge) Coedge(turned, use.forward) else use }
+        val replaced = body.facesOn(edge).associateWith { face ->
+            listOf(face.withLoops(face.loops.map { Loop(it.coedges.map(over)) }))
+        }
+        val anew = body.replacingFaces(replaced)
+        val now = { face: Face -> replaced[face]?.single() ?: face }
         val same = Hop(turned, now(whole.wall), now(whole.left), now(whole.onto), whole.valley)
         return HopThereAndBack(anew, turned, listOf(same.at(from, true), same.at(to, false)))
     }
@@ -89,17 +93,4 @@ private class ThereAndBack(private val whole: Hop, private val plain: RollingBal
     }
 
     private fun Crossing.placedAt(from: Double, ahead: Boolean = this.ahead) = Crossing(from, ahead, section, foot, centre, convex)
-
-    /** This body with [turned] in the edge's place, which it runs along from another start. */
-    private fun Body.with(turned: Edge): Body = Body(
-        faces.map { face ->
-            if (edge !in face.edges) {
-                face
-            } else {
-                val over = { use: Coedge -> if (use.edge === edge) Coedge(turned, use.forward) else use }
-                face.withLoops(face.loops.map { Loop(it.coedges.map(over)) })
-            }
-        },
-        motion,
-    )
 }

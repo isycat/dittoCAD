@@ -186,33 +186,69 @@ internal fun hermitesThrough(
     breaks: List<Double> = emptyList(),
 ): List<BSplineCurve> {
     val range = to - from
-    fun piece(curve: Pair<(Double) -> Vec3, (Double) -> Vec3>, a: Double, b: Double): List<Vec3> {
-        val (point, derivative) = curve
-        val third = (b - a) / 3
-        return listOf(point(a) + derivative(a) * third, point(b) - derivative(b) * third, point(b))
+    val cached = curves.map { (point, derivative) ->
+        val pts = LinkedHashMap<Double, Vec3>()
+        val derivs = LinkedHashMap<Double, Vec3>()
+        ({ t: Double -> pts.getOrPut(t) { point(t) } }) to ({ t: Double -> derivs.getOrPut(t) { derivative(t) } })
     }
-
-    // A cubic's point a share [s] along, by its Bernstein weights: its degree is its inner points' binomial.
-    fun along(curve: Pair<(Double) -> Vec3, (Double) -> Vec3>, a: Double, b: Double, s: Double): Vec3 =
-        piece(curve, a, b).let { (c1, c2, end) ->
-            val r = 1 - s
-            curve.first(a) * (r * r * r) + c1 * (CUBIC * r * r * s) + c2 * (CUBIC * r * s * s) + end * (s * s * s)
-        }
 
     // Checked at its quarters too: a curve that eases symmetrically, as a smootherstep does, meets the cubic at its middle.
-    fun strays(a: Double, b: Double): Boolean = curves.any { curve ->
-        CHECKED.any { s -> along(curve, a, b, s).distanceTo(curve.first(a + (b - a) * s)) > tolerance }
+    fun strays(a: Double, b: Double): Boolean {
+        val third = (b - a) / CUBIC
+        return cached.any { (point, derivative) ->
+            val pA = point(a)
+            val pB = point(b)
+            val c1 = pA + derivative(a) * third
+            val c2 = pB - derivative(b) * third
+            CHECKED.any { s ->
+                val r = 1.0 - s
+                val fit = pA * (r * r * r) + c1 * (CUBIC * r * r * s) + c2 * (CUBIC * r * s * s) + pB * (s * s * s)
+                fit.distanceTo(point(a + (b - a) * s)) > tolerance
+            }
+        }
     }
-    val cuts = (listOf(from, to) + breaks.filter { it > from && it < to }).sorted().distinct().toMutableList()
-    var i = 0
-    while (i < cuts.size - 1) {
-        val (a, b) = cuts[i] to cuts[i + 1]
-        if (b - a > range * SMALLEST_SPAN && strays(a, b)) cuts.add(i + 1, (a + b) / 2) else i++
+    val initial = (listOf(from, to) + breaks.filter { it > from && it < to }).sorted().distinct()
+    val pending = ArrayDeque<Pair<Double, Double>>(initial.size)
+    for (j in initial.lastIndex - 1 downTo 0) pending.addLast(initial[j] to initial[j + 1])
+    val cuts = ArrayList<Double>(initial.size)
+    cuts += initial.first()
+    while (pending.isNotEmpty()) {
+        val (a, b) = pending.removeLast()
+        if (b - a > range * SMALLEST_SPAN && strays(a, b)) {
+            val mid = (a + b) / 2.0
+            pending.addLast(mid to b)
+            pending.addLast(a to mid)
+        } else {
+            cuts += b
+        }
     }
-    val knots = listOf(from) + cuts.flatMap { listOf(it, it, it) } + to
-    return curves.map { curve ->
-        BSplineCurve(CUBIC, knots, listOf(curve.first(from)) + cuts.zipWithNext { a, b -> piece(curve, a, b) }.flatten())
+    val knots = ArrayList<Double>(cuts.size * CUBIC + 2)
+    knots += from
+    for (t in cuts) {
+        knots += t
+        knots += t
+        knots += t
     }
+    knots += to
+    return cached.map { (point, derivative) -> hermiteCurve(cuts, knots, point, derivative) }
+}
+
+private fun hermiteCurve(cuts: List<Double>, knots: List<Double>, point: (Double) -> Vec3, derivative: (Double) -> Vec3): BSplineCurve {
+    val controlPoints = ArrayList<Vec3>(1 + (cuts.size - 1) * CUBIC)
+    var pA = point(cuts[0])
+    var dA = derivative(cuts[0])
+    controlPoints += pA
+    for (k in 0 until cuts.lastIndex) {
+        val pB = point(cuts[k + 1])
+        val dB = derivative(cuts[k + 1])
+        val third = (cuts[k + 1] - cuts[k]) / CUBIC
+        controlPoints += pA + dA * third
+        controlPoints += pB - dB * third
+        controlPoints += pB
+        pA = pB
+        dA = dB
+    }
+    return BSplineCurve(CUBIC, knots, controlPoints)
 }
 
 // The weighed coordinates of a control point, and where its weight is among them.

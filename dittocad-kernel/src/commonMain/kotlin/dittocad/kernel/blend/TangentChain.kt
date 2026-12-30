@@ -4,11 +4,11 @@ import dittocad.kernel.boolean.oneSurface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
-import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.edgesAround
 import dittocad.kernel.topology.over
@@ -61,10 +61,19 @@ private fun Body.endsInNotch(edge: Edge, end: Vertex): Boolean {
 internal fun Body.turnsOut(edge: Edge): Boolean? {
     val (one, other) = facesOn(edge).takeIf { it.size == 2 } ?: return null
     val at = edge.midpoint
-    val use = one.loops.flatMap(Loop::coedges).first { it.edge === edge }
+    val use = coedgeOf(one, edge)
     val along = edge.curve.derivative((edge.start + edge.end) / 2).normalized() * (if (use.forward) 1.0 else -1.0)
     val turn = (one.normalAt(at) cross other.normalAt(at)) dot along
     return if (abs(turn) <= SMOOTH) null else turn > 0.0
+}
+
+private fun coedgeOf(face: Face, edge: Edge): Coedge {
+    for (loop in face.loops) {
+        for (coedge in loop.coedges) {
+            if (coedge.edge === edge) return coedge
+        }
+    }
+    error("edge not found in face")
 }
 
 internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean, smooth: Double): List<Edge> =
@@ -83,9 +92,8 @@ private fun tangentChains(
     val waiting = ArrayDeque(edges.filterNot(Edge::isClosed))
     while (waiting.isNotEmpty()) {
         val edge = waiting.removeFirst()
-        listOf(edge.startVertex, edge.endVertex).mapNotNull { body.continuation(edge, it, picking, smooth) }
-            .filter { joins(it) && chained.add(it) }
-            .forEach(waiting::add)
+        body.continuation(edge, edge.startVertex, picking, smooth)?.let { if (joins(it) && chained.add(it)) waiting.add(it) }
+        body.continuation(edge, edge.endVertex, picking, smooth)?.let { if (joins(it) && chained.add(it)) waiting.add(it) }
     }
     return chained.toList()
 }

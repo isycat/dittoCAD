@@ -14,7 +14,7 @@ import kotlin.math.max
 internal fun CarriedChamferContext.nextPastTurn(end: Vertex): Edge? {
     if (end in joints) return null
     val out = -edge.awayFrom(end)
-    return body.edges.filter { it !== edge && !it.isClosed && (it.startVertex === end || it.endVertex === end) }
+    return body.edgesEnding(end).filter { it !== edge && !it.isClosed }
         .singleOrNull { (it.awayFrom(end) - out).length <= max(smoothWithin(size, fit), body.fit / size) }
         ?.takeIf { next -> body.facesOn(next).none { it === first || it === second } }
 }

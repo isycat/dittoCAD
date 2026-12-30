@@ -63,7 +63,7 @@ internal class ProfilePiece(
     val leastX: Double
         get() {
             val ends = minOf(from.x, to.x)
-            curve?.let { return minOf(ends, samples(it).minOf(Vec2::x)) }
+            curve?.let { return minOf(ends, leastXOf(it)) }
             val centre = centre ?: return ends
             val turn = sweep
             val toNear = wrapped(PI - beginRound(centre), if (turn > 0.0) 0.0 else -TWO_PI, TWO_PI)
@@ -141,9 +141,21 @@ internal fun curveEdge(curve: BSplineCurve, place: (Vec2) -> Vec3): BSplineCurve
 
 private fun flat(p: Vec3) = Vec2(p.x, p.y)
 
-/** Points along [curve], [CURVE_SAMPLES] to each of its pieces, ends included: to find how near an axis it comes. */
-private fun samples(curve: BSplineCurve): List<Vec2> = curve.knots.distinct().zipWithNext().flatMap { (a, b) ->
-    (0..CURVE_SAMPLES).map { flat(curve.point(a + (b - a) * it / CURVE_SAMPLES)) }
+/** The least x along [curve], read at [CURVE_SAMPLES] steps per span, ends included: to find how near an axis it comes. */
+private fun leastXOf(curve: BSplineCurve): Double {
+    val knots = curve.knots
+    var least = Double.POSITIVE_INFINITY
+    for (i in 0 until knots.lastIndex) {
+        val a = knots[i]
+        val b = knots[i + 1]
+        if (b <= a) continue
+        val step = (b - a) / CURVE_SAMPLES
+        for (k in 0..CURVE_SAMPLES) {
+            val x = curve.point(a + step * k).x
+            if (x < least) least = x
+        }
+    }
+    return least
 }
 
 private const val CURVE_SAMPLES = 16

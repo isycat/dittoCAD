@@ -7,6 +7,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /** The rim [gone] leaves in [body] when it is taken off, and the body closed anew round it. */
@@ -42,18 +43,18 @@ internal class GapRim(private val body: Body, private val gone: Face, tolerance:
     /** The body without the face, its edges as [ran] and those [added] to each face closing the gap; each of [laid] on its new surface. */
     fun rebuilt(ran: Map<Edge, Edge>, added: Map<Face, List<Edge>>, laid: Map<Face, Surface> = emptyMap()): Body {
         val dropped = rim.mapTo(LinkedHashSet()) { it.edge }
-        return Body(
-            body.faces.filter { it !== gone }.map { face ->
-                val spare = added[face].orEmpty().toMutableList()
-                if (face.edges.none { it in ran || it in dropped }) return@map face
-                val loops = face.loops.map { loop ->
-                    if (loop.coedges.none { it.edge in ran || it.edge in dropped }) return@map loop
-                    val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
-                    runs.joined(uses, spare) ?: unmet()
-                }
-                laid[face]?.let { Face(it, face.forward, loops, face.name, face.origins) } ?: face.withLoops(loops)
-            },
-            null,
-        )
+        val touched = (ran.keys + dropped).flatMap(body::facesOn).distinct().filter { it !== gone }
+        val replaced = LinkedHashMap<Face, List<Face>>(touched.size + 1).apply { put(gone, emptyList()) }
+        touched.forEach { face ->
+            val spare = added[face].orEmpty().toMutableList()
+            val loops = face.loops.map { loop ->
+                if (loop.coedges.none { it.edge in ran || it.edge in dropped }) return@map loop
+                val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
+                runs.joined(uses, spare) ?: unmet()
+            }
+            val remade = laid[face]?.let { Face(it, face.forward, loops, face.name, face.origins) } ?: face.withLoops(loops)
+            replaced[face] = listOf(remade)
+        }
+        return carriedBody(body, replaced, emptyList())
     }
 }

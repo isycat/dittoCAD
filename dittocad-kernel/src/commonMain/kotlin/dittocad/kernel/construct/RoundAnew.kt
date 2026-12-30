@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.bending
+import dittocad.kernel.geometry.checkOffsetFits
 import dittocad.kernel.geometry.eitherWay
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
@@ -267,6 +268,7 @@ internal class RolledRound(
     private val exact: Boolean = size != null,
     private val passing: Vec3? = null,
     private val rolls: Double? = null,
+    private val followOnly: Boolean = false,
 ) : RoundAnew {
     override val face: FaceName get() = round.name
 
@@ -359,6 +361,15 @@ internal class RolledRound(
 
     override fun touches(face: Face): Boolean = face.name in between
 
+    /** Fails in O(1) before resurfacing if the resized ball cannot fit inside an unmoved analytic curved support. */
+    internal fun checkStaticWallsFit(moving: Set<FaceName>) {
+        val pairs = listOf(sides.first to apart.first, sides.second to apart.second)
+        for ((side, far) in pairs) {
+            val support = side.first()
+            if (support.name !in moving) support.surface.checkOffsetFits(reached(far))
+        }
+    }
+
     override fun made(placing: RoundAnew.Placing): RoundAnew.Made = Rolled(placing)
 
     /**
@@ -375,7 +386,8 @@ internal class RolledRound(
             if (level(first, second, near)) {
                 notBuilt("a round whose two faces lie level where its ball touches them has none to roll between and is not made anew yet")
             }
-            val met = intersect(first, second, tolerance, regionNear(near)) as? SurfaceIntersection.Curves
+            val region = if (followOnly) null else regionNear(near)
+            val met = intersect(first, second, tolerance, region) as? SurfaceIntersection.Curves
                 ?: notBuilt("a round between two faces whose offsets meet in no line or circle is not made anew yet")
             met.curves.minByOrNull { it.point(it.parameter(near)).distanceTo(near) }?.let { alongRound(it, near) }
                 ?: notBuilt("the faces a round runs between leave no room for it at its radius where the move takes one of them")

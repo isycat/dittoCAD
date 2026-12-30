@@ -161,10 +161,11 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         val hits = ArrayList<Long>()
         val ranks = ArrayList<SnapSpot>()
         nearBodies(aim, pixel, reach) { order, run, body ->
+            val places = body.snaps.places
             near(body.snaps.placeTree, body.screen(screenOf(run, aim)), pixel, reach) { at ->
-                val (point, on) = body.snaps.places[at]
+                val on = places.kind(at)
                 hits += (on.ordinal.toLong() shl KIND_SHIFT) or (order.toLong() shl ORDER_SHIFT) or ranks.size.toLong()
-                ranks += SnapSpot(body.id, drawnAt(run, body.at(point)), on)
+                ranks += SnapSpot(body.id, drawnAt(run, body.at(places.point(at))), on)
             }
         }
         // In the order the scene's places always came in, of a kind together, so of two drawn as near the first wins.
@@ -256,7 +257,7 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     /** One volume's places and pieces in its own frame, and their trees, found when first asked; counted in [found]. */
     private class BodySnaps(val body: Body, val mesh: BodyMesh, private val found: Work) {
         /** Its corners, then the middles of its straight edges, then the centres of its round edges and flat faces, each once. */
-        val places: List<Pair<Vec3, Snapped>> by lazy {
+        val places: SnapPlaces by lazy {
             found.add()
             val corners = body.vertices.map { it.position }.distinct()
             val straight = body.edges.filter { it.curve is Line }
@@ -264,27 +265,26 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
             val round = body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
             val flat = mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
             val centres = (round + flat).distinct()
-            corners.map { it to Snapped.VERTEX } + middles.map { it to Snapped.MIDPOINT } + centres.map { it to Snapped.CENTRE }
+            SnapPlaces.of(corners, middles, centres)
         }
 
         /** The pieces of its edges as drawn. */
         val segments: EdgeRuns by lazy { EdgeRuns(mesh.edges.map { it.points }) }
 
-        val placeTree by lazy { SightTree.ofPoints(places.map { it.first }) }
-        val segmentTree by lazy { SightTree.ofPieces(List(segments.size) { listOf(segments.from(it), segments.to(it)) }) }
+        val placeTree by lazy { SightTree(places.coords, places.coords) }
+        val segmentTree by lazy { SightTree.ofPieces(mesh.edges.map { it.points }) }
 
         /** A box holding its places and pieces, lowest x, y, z then highest; null with none. */
         val box: DoubleArray? by lazy {
-            val points = places.map { it.first } + (0 until segments.size).flatMap { listOf(segments.from(it), segments.to(it)) }
-            if (points.isEmpty()) return@lazy null
+            if (places.size == 0 && segments.size == 0) return@lazy null
             val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
-            for (point in points) {
-                box[0] = min(box[0], point.x)
-                box[1] = min(box[1], point.y)
-                box[2] = min(box[2], point.z)
-                box[3] = max(box[3], point.x)
-                box[4] = max(box[4], point.y)
-                box[5] = max(box[5], point.z)
+            for (i in 0 until places.size) {
+                val at = i * AXES
+                widenBox(box, places.coords[at], places.coords[at + 1], places.coords[at + 2])
+            }
+            for (edge in mesh.edges) {
+                if (edge.points.size < 2) continue
+                for (point in edge.points) widenBox(box, point.x, point.y, point.z)
             }
             box
         }
@@ -296,6 +296,49 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         const val ORDER_SHIFT = 28
         const val INDEX_MASK = (1L shl ORDER_SHIFT) - 1
         val NOTHING = IntArray(0)
+
+        private fun widenBox(box: DoubleArray, x: Double, y: Double, z: Double) {
+            box[0] = min(box[0], x)
+            box[1] = min(box[1], y)
+            box[2] = min(box[2], z)
+            box[AXES] = max(box[AXES], x)
+            box[AXES + 1] = max(box[AXES + 1], y)
+            box[AXES + 2] = max(box[AXES + 2], z)
+        }
+    }
+}
+
+/** Snap places packed as three coordinates and one kind byte each, never a [Pair] and [Vec3] object per place. */
+internal class SnapPlaces private constructor(val coords: DoubleArray, private val kinds: ByteArray) {
+    val size: Int get() = kinds.size
+
+    fun point(at: Int): Vec3 = Vec3(coords[at * AXES], coords[at * AXES + 1], coords[at * AXES + 2])
+
+    fun kind(at: Int): Snapped = Snapped.entries[kinds[at].toInt()]
+
+    companion object {
+        private const val AXES = 3
+
+        fun of(corners: List<Vec3>, middles: List<Vec3>, centres: List<Vec3>): SnapPlaces {
+            val total = corners.size + middles.size + centres.size
+            val coords = DoubleArray(total * AXES)
+            val kinds = ByteArray(total)
+            var index = 0
+            fun write(points: List<Vec3>, kind: Snapped) {
+                val code = kind.ordinal.toByte()
+                for (point in points) {
+                    val at = index * AXES
+                    coords[at] = point.x
+                    coords[at + 1] = point.y
+                    coords[at + 2] = point.z
+                    kinds[index++] = code
+                }
+            }
+            write(corners, Snapped.VERTEX)
+            write(middles, Snapped.MIDPOINT)
+            write(centres, Snapped.CENTRE)
+            return SnapPlaces(coords, kinds)
+        }
     }
 }
 

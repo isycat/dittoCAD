@@ -26,6 +26,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -47,7 +48,6 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
     private val tolerance = asked.over(body)
     private val normal = face.normalAt(face.edges.first().midpoint)
     private val out = (by dot normal) > 0.0
-    private val users = facesOfEdges(body)
     private val shift = Transform.translation(by)
     private val vertices = LinkedHashMap<Vertex, Vertex>()
     private val risers = LinkedHashMap<Vertex, Edge>()
@@ -103,7 +103,7 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
         // An edge the file left loose lies as loose where it went.
         val loose = swept.loose + edges.mapNotNull { (edge, went) -> body.strayBy[edge]?.let { went to it } }
         val sound = { left: Body -> BodyCheck.newFindings(left, listOf(body), tolerance, carried = loose).isEmpty() }
-        return made?.let(::named)?.takeIf { it.faceNamed(face.name) != null && sound(it) }
+        return made?.let { named(it, body) }?.takeIf { it.faceNamed(face.name) != null && sound(it) }
     }
 
     /** What the faces [carried] sweep, each round made anew where the move leaves it, and the sides at the walls [laid] on them. */
@@ -136,9 +136,9 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
 
     /** The edges round the faces carried, each as they run it. */
     private fun rims(whole: Set<Face>): List<Coedge> = whole.flatMap { carried -> carried.loops.flatMap { it.coedges } }
-        .filter { use -> users.getValue(use.edge).any { it !in whole } }
+        .filter { use -> body.facesOn(use.edge).any { it !in whole } }
 
-    private fun wall(use: Coedge, whole: Set<Face>): Face = users.getValue(use.edge).first { it !in whole }
+    private fun wall(use: Coedge, whole: Set<Face>): Face = body.facesOn(use.edge).first { it !in whole }
 
     /** Whether [carried] nowhere turns away from the way the face looks. */
     private fun facesTheMove(carried: Face): Boolean {
@@ -203,29 +203,61 @@ internal class RiddenSweep(private val body: Body, private val face: Face, priva
         Edge(Line(vertex.position, by.normalized()), 0.0, by.length, vertex, gone(vertex))
     }
 
+    private fun localSideGroup(made: Body, before: Body, side: (Face) -> Boolean): Set<Face> {
+        val fresh = made.facesSince(before)
+        val local = LinkedHashSet<Face>(fresh)
+        val queue = ArrayDeque<Face>()
+        fresh.filter(side).forEach(queue::addLast)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (neighbour in made.facesBeside(current)) {
+                if ((side(neighbour) || neighbour.surface == current.surface) && local.add(neighbour)) queue.addLast(neighbour)
+            }
+        }
+        return local
+    }
+
     /**
      * [made] with each side joined to the wall it carries on, which a Boolean that cuts neither leaves apart, and each
      * face carried under its own name where it went.
      */
-    private fun named(made: Body): Body {
+    private fun named(made: Body, before: Body): Body {
         val side = { piece: Face -> piece.name.value.startsWith(SIDE) }
-        val joined = Simplifier(tolerance, across = { a, b -> side(a) || side(b) }, bySurface = true).run(made.faces)
-        val (swept, others) = joined.partition { piece -> (piece.origins + piece.name).any { it.value.startsWith(VOLUME) } }
-        val taken = others.mapTo(LinkedHashSet()) { it.name }
-        val renamed = swept.associateWith { piece ->
-            val own = piece.origins.filterNot { it.value.startsWith(VOLUME) }.toSet()
-            val went = piece.origins.firstOrNull { it.value.startsWith(FAR) }?.let { FaceName(it.value.removePrefix(FAR)) }
-            val name = went ?: piece.name.takeIf(own::contains) ?: own.minOrNull() ?: FaceName("${face.name.value}~step")
-            val called = generateSequence(1) { it + 1 }.map { if (it == 1) name else FaceName("${name.value}#$it") }.first(taken::add)
-            // The new step has its own face name, but the moved rim still answers to the original pair of faces.
-            val sources = if (own.isEmpty() && went == null) {
-                piece.origins.mapNotNull(adjoining::get).flatMap { it.origins }
-            } else {
-                emptyList()
-            }
-            Face(piece.surface, piece.forward, piece.loops, called, own + sources + name + called)
+        val local = localSideGroup(made, before, side)
+        val joined = Simplifier(tolerance, across = { a, b -> side(a) || side(b) }, bySurface = true).run(local.toList())
+        val (swept, kept) = joined.partition { piece -> (piece.origins + piece.name).any { it.value.startsWith(VOLUME) } }
+        val taken = kept.mapTo(LinkedHashSet()) { it.name }
+        val renamed = swept.associateWith { piece -> renamePiece(piece) { name -> claimName(name, made, local, taken) } }
+        val finalLocal = joined.map { renamed[it] ?: it }
+        val unchanged = finalLocal.filterTo(LinkedHashSet()) { it in local }
+        val removed = local.filter { it !in unchanged }
+        val added = finalLocal.filter { it !in unchanged }
+        if (removed.isEmpty() && added.isEmpty()) return made
+        val replaced = removed.associateWith { emptyList<Face>() }
+        return if (made.motion == null) {
+            carriedBody(made, replaced, added)
+        } else {
+            Body(made.faces.filter { it !in replaced } + added, made.motion)
         }
-        return Body(joined.map { renamed[it] ?: it })
+    }
+
+    private fun claimName(name: FaceName, made: Body, local: Set<Face>, taken: MutableSet<FaceName>): FaceName =
+        generateSequence(1) { it + 1 }
+            .map { if (it == 1) name else FaceName("${name.value}#$it") }
+            .first { cand -> cand !in taken && made.facesCalled(cand).all { it in local } && taken.add(cand) }
+
+    private fun renamePiece(piece: Face, claim: (FaceName) -> FaceName): Face {
+        val own = piece.origins.filterNot { it.value.startsWith(VOLUME) }.toSet()
+        val went = piece.origins.firstOrNull { it.value.startsWith(FAR) }?.let { FaceName(it.value.removePrefix(FAR)) }
+        val name = went ?: piece.name.takeIf(own::contains) ?: own.minOrNull() ?: FaceName("${face.name.value}~step")
+        val called = claim(name)
+        // The new step has its own face name, but the moved rim still answers to the original pair of faces.
+        val sources = if (own.isEmpty() && went == null) {
+            piece.origins.mapNotNull(adjoining::get).flatMap { it.origins }
+        } else {
+            emptyList()
+        }
+        return Face(piece.surface, piece.forward, piece.loops, called, own + sources + name + called)
     }
 
     private fun called(part: String, carried: Face) = FaceName("$part${carried.name.value}")

@@ -9,6 +9,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.min
@@ -37,7 +38,8 @@ private fun Body.hollowBevelled(edge: Edge, section: Section.Flat, name: String,
     return outcomeOf {
         hollowAt(edge, asked, fit)?.let { HollowBevel(ctx, it, wedges).filling() }?.let { Booleans.union(this, it, fit).orFail() }
     }.orNull()?.takeIf {
-        it.faces.none(ask::isWall) && BodyCheck.wholeSince(it, listOf(this), fit) && it.creasesSince(this).size <= creasesSince(it).size
+        it.facesSince(this).none(ask::isWall) && BodyCheck.wholeSince(it, listOf(this), fit) &&
+            it.creasesSince(this).size <= creasesSince(it).size
     }
 }
 
@@ -46,6 +48,8 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
     /** The [part] of the hollow a wedge fills that goes on so far past the edge's ends, [gap] left to go on between them. */
     private inner class Filled(private val past: List<Double>, private val gap: Double, private val part: Body) {
         private val standing = ENDS.map { ctx.keepsEnd(part, it) }
+        private var nextStep: Filled? = null
+        private var nextComputed = false
 
         /** The part, where no end of the wedge stands in the hollow. */
         val whole: Body? get() = part.takeIf { true !in standing }
@@ -53,7 +57,11 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
         /** This with the ends that stand in the hollow gone on over half the gap, between them. */
         fun further(): Filled? {
             if (whole != null || gap <= ctx.fit.linear) return null
-            return filled(goneOn(gap / 2), gap / 2)
+            if (!nextComputed) {
+                nextComputed = true
+                nextStep = filled(goneOn(gap / 2), gap / 2)
+            }
+            return nextStep
         }
 
         /**
@@ -63,10 +71,48 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
         fun standsThroughout(): Boolean {
             if (whole != null) return false
             val gaps = generateSequence(gap) { left -> (left / 2).takeIf { left > ctx.fit.linear } }.drop(1).toList()
-            return gaps.asReversed().firstNotNullOfOrNull { left ->
-                outcomeOf { filled(goneOn(gap - left), left) }.orNull()
-            }?.standing == standing
+            return gaps.isNotEmpty() && longestStanding(gaps)?.standing == standing
         }
+
+        private fun longestStanding(gaps: List<Double>): Filled? {
+            val (left, wedge, index) = longestWedge(gaps) ?: return null
+            return filledWith(left, wedge) ?: gaps.subList(0, index).asReversed().firstNotNullOfOrNull(::probeAt)
+        }
+
+        private fun longestWedge(gaps: List<Double>): Triple<Double, Body, Int>? {
+            wedgeAt(gaps.last())?.let { return Triple(gaps.last(), it, gaps.lastIndex) }
+            var lo = 0
+            var hi = gaps.lastIndex - 1
+            var best: Triple<Double, Body, Int>? = null
+            while (lo <= hi) {
+                val mid = (lo + hi) / 2
+                val wedge = wedgeAt(gaps[mid])
+                if (wedge != null) {
+                    best = Triple(gaps[mid], wedge, mid)
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            return best
+        }
+
+        private fun wedgeAt(left: Double): Body? {
+            HollowWork.probes++
+            val at = goneOn(gap - left)
+            return outcomeOf { wedges.wedge(at.first(), at.last()) }.orNull()
+        }
+
+        private fun filledWith(left: Double, wedge: Body): Filled? {
+            val got = outcomeOf { intersected(goneOn(gap - left), left, wedge) }.orNull()
+            if (left == gap / 2) {
+                nextComputed = true
+                nextStep = got
+            }
+            return got
+        }
+
+        private fun probeAt(left: Double): Filled? = wedgeAt(left)?.let { filledWith(left, it) }
 
         /** How far past the edge's ends the wedge goes with those that stand in the hollow gone on by [over] between them. */
         private fun goneOn(over: Double): List<Double> = past.zip(standing) { at, on -> if (on) at + over / standing.count { it } else at }
@@ -79,9 +125,12 @@ private class HollowBevel(private val ctx: CarriedChamferContext, private val ho
         return if (first?.standsThroughout() != false) null else generateSequence(first) { it.further() }.last().whole
     }
 
-    private fun filled(past: List<Double>, gap: Double): Filled? = wedges.wedge(past.first(), past.last())
-        ?.let { ctx.atEdge(Booleans.intersect(hollow, it, ctx.fit).orFail().shells.map { shell -> Body(shell) }) }
-        ?.singleOrNull()?.let { Filled(past, gap, it) }
+    private fun filled(past: List<Double>, gap: Double): Filled? =
+        wedges.wedge(past.first(), past.last())?.let { intersected(past, gap, it) }
+
+    private fun intersected(past: List<Double>, gap: Double, wedge: Body): Filled? =
+        ctx.atEdge(Booleans.intersect(hollow, wedge, ctx.fit).orFail().shells.map { shell -> Body(shell) })
+            ?.singleOrNull()?.let { Filled(past, gap, it) }
 
     private companion object {
         /** The names of a wedge's flat ends. */

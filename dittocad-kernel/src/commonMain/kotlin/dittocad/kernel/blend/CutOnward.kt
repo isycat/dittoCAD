@@ -9,6 +9,8 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 
 /**
@@ -56,17 +58,33 @@ internal val Wedge.goesOn: Boolean get() = edge.curve is Line || edge.curve is C
 private val ENDS = setOf("bottom", "top", "start", "end")
 
 /** Each of [wedges] with the end of its edge its cutter's own end is left standing at in [cut], its faces named after [blendName]. */
-internal fun endsLeftBy(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName): List<Pair<Wedge, Vertex>> =
-    wedges.flatMap { wedge ->
-        val blend = "${blendName(wedge).value}."
-        cut.faces.filter { it.name.value.startsWith(blend) && it.name.value.removePrefix(blend).substringBefore('~') in ENDS }
-            .map { face -> listOf(wedge.edge.startVertex, wedge.edge.endVertex).minBy { face.bounds.center.distanceTo(it.position) } }
-            .map { end -> wedge to end }
+internal fun endsLeftBy(
+    cut: Body,
+    wedges: List<Wedge>,
+    blendName: (Wedge) -> FaceName,
+    faces: List<Face> = cut.faces,
+): List<Pair<Wedge, Vertex>> {
+    if (wedges.isEmpty() || faces.isEmpty()) return emptyList()
+    val prefixes = wedges.map { it to "${blendName(it).value}." }
+    return faces.flatMap { face ->
+        CutOnwardWork.faceChecks++
+        val name = face.name.value
+        prefixes.mapNotNull { (wedge, blend) ->
+            name.removePrefix(blend)
+                .takeIf { it !== name && it.substringBefore('~') in ENDS }
+                ?.let {
+                    val end = listOf(wedge.edge.startVertex, wedge.edge.endVertex).minBy { face.bounds.center.distanceTo(it.position) }
+                    wedge to end
+                }
+        }
     }.distinct()
+}
 
 /** The ends of [endsLeftBy] but for those at the split of an edge drawn in pieces, where a blend of one piece ends. */
 internal fun Body.endsStanding(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName, tolerance: Tolerance) =
-    endsLeftBy(cut, wedges.filterNot { it.concave }, blendName).filterNot { (piece, end) -> splitsAt(piece, end, tolerance) }
+    endsLeftBy(cut, wedges.filterNot { it.concave }, blendName, cut.facesSince(this)).filterNot { (piece, end) ->
+        splitsAt(piece, end, tolerance)
+    }
 
 /** Whether the edge of [piece] is one piece of an edge drawn in several, the next of them starting at [end] ([splitAt]). */
 internal fun Body.splitsAt(piece: Wedge, end: Vertex, tolerance: Tolerance): Boolean =
@@ -91,3 +109,9 @@ internal fun Body.takesNext(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -
 /** Whether [a] and [b] share an edge of this body, or a round lies between them. */
 private fun Body.meetAlong(a: Face, b: Face): Boolean =
     facesBeside(a).let { round -> b in round || facesBeside(b).any { it.surface !is Plane && it in round } }
+
+/** Counted face checks in [endsLeftBy], deterministic on every machine. */
+internal object CutOnwardWork {
+    @Volatile
+    var faceChecks = 0L
+}

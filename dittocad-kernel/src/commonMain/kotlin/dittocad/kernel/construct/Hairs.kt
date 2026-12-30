@@ -8,6 +8,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /** Edges and faces of a body no longer or wider than the tolerance, as another program's rounding leaves between two walls. */
@@ -33,13 +34,20 @@ internal object Hairs {
 
     /** [body] less its face [name] of two edges between the same two corners, the faces beside it sharing the first; null where it is no such face. */
     fun zipped(body: Body, name: FaceName): Body? {
-        val uses = body.faceCalled(name)?.loops?.singleOrNull()?.coedges?.takeIf { it.size == 2 } ?: return null
+        val sliver = body.faceCalled(name) ?: return null
+        val uses = sliver.loops.singleOrNull()?.coedges?.takeIf { it.size == 2 } ?: return null
         val (kept, gone) = uses[0].edge to uses[1].edge
         if (kept.isClosed || setOf(kept.startVertex, kept.endVertex) != setOf(gone.startVertex, gone.endVertex)) return null
         val onto = { use: Coedge ->
             if (use.edge !== gone) use else Coedge(kept, (use.startVertex === kept.startVertex))
         }
-        val sides = body.faces.filter { it.name != name }
-        return Body(sides.map { face -> face.withLoops(face.loops.map { Loop(it.coedges.map(onto)) }) })
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        replaced[sliver] = emptyList()
+        for (face in body.facesOn(gone)) {
+            if (face !== sliver && face.name != name) {
+                replaced[face] = listOf(face.withLoops(face.loops.map { Loop(it.coedges.map(onto)) }))
+            }
+        }
+        return carriedBody(body, replaced, emptyList())
     }
 }

@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -21,7 +22,11 @@ import kotlin.math.abs
  */
 internal fun metAgain(body: Body, wedge: Wedge, end: Vertex, tolerance: Tolerance): Double? {
     val circle = wedge.edge.curve as? Circle ?: return null
-    val near = body.faces.filter { it.bounds.grown(wedge.size).contains(end.position) }
+    // A trace's box encloses its own ends. A file's vertices can be out by the body's fit.
+    val gap = maxOf(body.fit, tolerance.linear)
+    val candidates = body.faceLevelsHeld.value.where({ it.grown(gap).contains(end.position, wedge.size) }, body::holds)
+    BlendWork.nearGroove(candidates.size)
+    val near = candidates.filter { it.bounds.contains(end.position, wedge.size) }.sortedWith(body.inBodyOrder)
     val passes = { along: Circle -> body.passes(along, wedge, end, near, tolerance) }
     val again = passes(circle).firstOrNull { (_, _, inside) -> inside }?.let { (from) -> from / 2 }
     val contacts = listOf(wedge.onFirst, wedge.onSecond).mapNotNull { on ->

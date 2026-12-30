@@ -17,9 +17,11 @@ import kotlin.math.ulp
  */
 internal fun Meeting.sharpestOrAlong(from: OnSheets, to: OnSheets, sharpest: () -> Double?): Double? {
     val chord = from.point.distanceTo(to.point)
-    if (first is Cylinder || second is Cylinder) {
+    val hasCylinder = first is Cylinder || second is Cylinder
+    if (hasCylinder && !first.followedOver && !second.followedOver) {
         return along(from, to, chord)?.let { viaAlong -> sharpest()?.let { min(it, viaAlong) } ?: viaAlong } ?: sharpest()
     }
+    if (hasCylinder) return sharpest() ?: along(from, to, chord)
     val flush = bendsAlong && minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING
     return sharpest() ?: if (flush) along(from, to, chord) else null
 }

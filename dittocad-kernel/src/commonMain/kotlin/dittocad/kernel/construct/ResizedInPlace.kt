@@ -11,6 +11,8 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.checkOffsetFits
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -59,7 +61,7 @@ internal object ResizedInPlace {
         val probe = TryProbe()
         val mode = RoundTries.InPlaceMode(crossed, runsOut, refilling, filling, emptyMap())
         val made = outcomeOf { compute(given, faces, radius, tolerance, Triple(mode, known, probe to key)) }
-        if (key != null) tries.inPlacePut(key, RoundTries.InPlaceResult(made, probe.couldRunOut))
+        if (key != null) tries.inPlacePut(key, RoundTries.InPlaceResult(made, probe.couldRunOut, probe.staticWallMiss))
         return made
     }
 
@@ -84,6 +86,7 @@ internal object ResizedInPlace {
         val asked = (faces - balls.mapTo(LinkedHashSet()) { it.name } - patches.mapTo(LinkedHashSet()) { it.name }).map { name ->
             body.facesCalled(name).lastOrNull()?.let(roundOf) ?: notBuilt(name, "a face resized that is no fillet")
         }
+        checkAskedStaticWallsFit(body, asked, radius, worked, Triple(faces to known, roundOf, probe))
         val continued = if (asked.size > 1) RoundSections(body, asked.associateBy { it.face }, radius, worked).continued() else body
         val corners = if (mode.crossed) PartedBalls.of(continued, asked, radius, roundOf, worked) else null
         if (corners != null && (corners.body !== continued || corners.rolled.isNotEmpty())) probe.crossedChanged = true
@@ -116,10 +119,43 @@ internal object ResizedInPlace {
         return balls to patches
     }
 
-    /** Tracks whether [crossed] changed the move built or [runsOut] false hit a branch where [runsOut] true could differ. */
+    /** Tracks whether [crossed] changed the move built, [runsOut] could differ, or a static curved wall failed to fit. */
     private class TryProbe {
         var crossedChanged: Boolean = false
         var couldRunOut: Boolean = false
+        var staticWallMiss: Boolean = false
+    }
+
+    /**
+     * Fails in O(asked) before section continuations, parted balls, and resurfacing when an asked round's new [radius]
+     * cannot fit inside an unmoved non-round analytic curved wall (preserving torus [PinnedResize] at its minor radius).
+     */
+    private fun checkAskedStaticWallsFit(
+        body: Body,
+        asked: List<Round>,
+        radius: Double,
+        worked: Tolerance,
+        context: Triple<Pair<Set<FaceName>, Map<FaceName, Round>>, (Face) -> Round?, TryProbe>,
+    ) {
+        val (selection, roundOf, probe) = context
+        val (faces, known) = selection
+        asked.filter { it.face !in known && radius > it.radius }.forEach { round ->
+            val roundFace = body.facesCalled(round.face).lastOrNull() ?: return@forEach
+            val mid = (round.rails.firstOrNull() ?: roundFace.edges.firstOrNull())?.midpoint ?: return@forEach
+            val centre = mid - roundFace.normalAt(mid) * (if (round.arc.convex) round.radius else -round.radius)
+            listOf(round.sides.first, round.sides.second).mapNotNull { side ->
+                side.firstOrNull()?.let { body.facesCalled(it).lastOrNull() }
+            }.filter { support ->
+                support.name !in faces && roundOf(support) == null &&
+                    (support.surface as? Torus)?.let { abs(it.minor - radius) <= worked.linear } != true
+            }.forEach { support ->
+                if (support.surface.signedDistance(centre) <= -round.radius / 2.0) {
+                    probe.staticWallMiss = true
+                    support.surface.checkOffsetFits(-radius)
+                    probe.staticWallMiss = false
+                }
+            }
+        }
     }
 
     /** The fillets of [body] as read; [parted] where one is crossed by others, which are rolled along it and are no sides of it. */
@@ -198,6 +234,8 @@ internal object ResizedInPlace {
             ballAnew(ball, facesOf, remadeNames, worked, radius)
         } + keptBalls.map { it.second }
         val crossedRounds = remade.filter(crosses)
+        val moving = anew.mapTo(LinkedHashSet()) { it.face } + crossedRounds.map { it.face }
+        anew.forEach { if (it is RolledRound) it.checkStaticWallsFit(moving) }
         val result = resurface(body, requested, radius, tolerance, Triple(anew, crossedRounds to pinned, selection to roundOf))
         val neighbours = (remadeFaces + patches + selection.refilled + balls + atCorners + keptBalls.map { it.first })
             .flatMapTo(LinkedHashSet()) { beside(it).map { face -> face.name } }

@@ -282,7 +282,7 @@ internal class ChainCut(
         }
         return candidates.firstOrNull(::leavesAll) ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
-            "the faces beside the edges turn so far towards each other that the $kind's section cannot be carried along them",
+            "the faces beside the edges turn so far towards each other that the $kind's $CANNOT_CARRY_SECTION",
             pieces.map { it.edge.midpoint },
             pieces.flatMap { listOf(it.first.name, it.second.name) }.distinct(),
         )

@@ -21,6 +21,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.withLoops
 
@@ -56,9 +57,25 @@ internal class RimClosing(
             roll.paths.zip(rolled) { path, piece -> path.top to trimmed(path.top, piece.over) } +
             rim.sides.associate { it.wall to walled(it.wall, foot) } +
             (rim.fillet to upright(foot))
-        val kept = body.faces.filter { it !== rim.round }.map { changed[it] ?: foot[it.name] ?: it }
-        val names = kept.mapTo(LinkedHashSet()) { it.name }
-        return Body(kept + foot.values.filter { it.name !in names } + rolled.map { it.face }, null)
+        val replaced = LinkedHashMap<Face, List<Face>>().apply {
+            put(rim.round, emptyList())
+            changed.forEach { (old, now) -> if (old !== rim.round) put(old, listOf(now)) }
+        }
+        val extraFoot = applyFootReplacements(replaced, foot)
+        return carriedBody(body, replaced, extraFoot + rolled.map { it.face })
+    }
+
+    private fun applyFootReplacements(replaced: MutableMap<Face, List<Face>>, foot: Map<FaceName, Face>): List<Face> {
+        val extra = ArrayList<Face>()
+        for ((name, replacement) in foot) {
+            val present = body.facesCalled(name).filter { it !== rim.round }
+            if (present.isEmpty()) {
+                extra += replacement
+                continue
+            }
+            for (old in present) if (old !in replaced) replaced[old] = listOf(replacement)
+        }
+        return extra
     }
 
     private fun unmet(): Nothing = rimUnmet(rim.fillet)

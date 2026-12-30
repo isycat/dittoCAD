@@ -15,9 +15,17 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withFaces
+
+/** Faces scanned and renamed after cutting off a fillet or chamfer run: work, counted and never timed. */
+internal object CutRunsWork {
+    var facesScanned = 0L
+    var facesRenamed = 0L
+}
 
 /**
  * A fillet a later face cut along its side: a run of its pieces rounds one face along one rail, the face it rounded on
@@ -56,10 +64,11 @@ internal object CutRuns {
 
     /** [body] with [cutter] taken off, and what is left of [closing] and of the run to close with it. */
     private fun cut(body: Body, run: Run, cutter: Body, closing: Set<FaceName>, tolerance: Tolerance): Cut? {
-        val cut = Booleans.subtract(body.withoutPointEdges(run.worked.linear), cutter, tolerance).orNull() ?: return null
-        val named = named(cut, body)
+        val base = body.withoutPointEdges(run.worked.linear)
+        val cut = Booleans.subtract(base, cutter, tolerance).orNull() ?: return null
+        val named = named(cut, base, body)
         // What is left of the run, as a file's fitted fillet strays past the faces it rounded, closes with the rest.
-        val left = closing + named.faces.map { it.name }.filter { it.value.startsWith(PREFIX) }
+        val left = closing + named.facesSince(base).map { it.name }.filter { it.value.startsWith(PREFIX) }
         return Cut(named, left.filterTo(LinkedHashSet()) { name -> named.facesCalled(name).isNotEmpty() })
     }
 
@@ -310,14 +319,24 @@ internal object CutRuns {
      * a face, carrying it on, the two are one face under that face's name. Those of the cut's own faces that lie on no
      * face of [body] keep its name: the ends it leaves.
      */
-    private fun named(cut: Body, body: Body): Body {
-        val known = body.faces.mapTo(LinkedHashSet()) { it.name }
+    internal fun named(cut: Body, base: Body, body: Body): Body {
+        val changed = cut.facesSince(base)
+        CutRunsWork.facesScanned += changed.size
+        val changedSet = changed.toCollection(LinkedHashSet())
+        val known = { name: FaceName -> body.facesCalled(name).isNotEmpty() }
         val taken = LinkedHashSet<FaceName>()
-        val faces = cut.faces.sortedBy { face -> if (face.name in known) 0 else 1 }.map { face ->
-            val wanted = listOf(face.name).filter { it in known } + face.origins.filter { it in known }.sortedBy { it.value }
-            wanted.firstOrNull(taken::add)?.let { Face(face.surface, face.forward, face.loops, it, face.origins + it) } ?: face
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        for (face in changed.sortedBy { if (known(it.name)) 0 else 1 }) {
+            val wanted = listOf(face.name).filter(known) + face.origins.filter(known).sortedBy { it.value }
+            val chosen = wanted.firstOrNull { candidate ->
+                cut.facesCalled(candidate).all { it in changedSet } && taken.add(candidate)
+            }
+            if (chosen != null && chosen != face.name) {
+                CutRunsWork.facesRenamed++
+                replaced[face] = listOf(Face(face.surface, face.forward, face.loops, chosen, face.origins + chosen))
+            }
         }
-        return Body(faces, null)
+        return if (replaced.isEmpty()) cut else carriedBody(cut, replaced, emptyList())
     }
 
     /** How far back from a run's rail its cut starts, as a share of the fillet's radius. */

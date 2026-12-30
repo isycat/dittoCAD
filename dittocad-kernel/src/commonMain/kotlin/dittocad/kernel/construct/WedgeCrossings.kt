@@ -522,11 +522,9 @@ private fun sideName(face: Face) = "${face.name}$SIDE_MARK"
  * halves, and of the pieces that carry them on through a wedge: Booleans keep each apart from the others.
  */
 internal fun wallPieces(body: Body, tolerance: Tolerance): Set<FaceName> {
-    val neighbours = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-    val pieces = neighbours.filterValues { it.size == 2 }.filter { (edge, faces) ->
-        val (a, b) = faces
-        a !== b && a.surface.coincidesWith(b.surface, tolerance, edge.midpoint)
-    }.values.flatten().distinct()
+    val pieces = body.facesOf.entries.filter { (edge, faces) ->
+        faces.size == 2 && faces[0] !== faces[1] && faces[0].surface.coincidesWith(faces[1].surface, tolerance, edge.midpoint)
+    }.flatMap { it.value }.distinct()
     return pieces.flatMapTo(LinkedHashSet()) { listOf(it.name, FaceName(sideName(it))) }
 }
 

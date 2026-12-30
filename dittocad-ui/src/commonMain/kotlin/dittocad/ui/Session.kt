@@ -1184,6 +1184,7 @@ class Session(
             }
         }
         rested = RestedUse(open.scene.found, open.evaluation.bodies, open.evaluation.tools, open.evaluation.featureBodies)
+        view.picks.unloadIdle(keepOpen = view.inPart)
         handBackAtRest()
     }
 

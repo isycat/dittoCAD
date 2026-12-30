@@ -16,6 +16,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.heldOn
+import dittocad.kernel.topology.localUses
 import dittocad.kernel.topology.reachable
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
@@ -89,7 +90,7 @@ internal class FoldedRounds(
         val replaced = reduced.facesCalledAny(affected).mapNotNull { face ->
             val loops = face.loops.filterNot { loop ->
                 val uses = loop.coedges
-                uses.size == 2 && uses.first() == uses.last().reversed() && reduced.usesOf[uses.first().edge]?.size == 2
+                uses.size == 2 && uses.first() == uses.last().reversed() && reduced.localUses(uses.first().edge).size == 2
             }
             if (loops.size == face.loops.size) null else face to listOf(face.withLoops(loops))
         }.toMap()

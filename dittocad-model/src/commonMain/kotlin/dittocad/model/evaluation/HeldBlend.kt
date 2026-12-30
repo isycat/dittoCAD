@@ -258,8 +258,8 @@ private fun BlendFeature.ownAmong(chains: List<ChainPieces>, edge: EdgeReference
 
 /**
  * The blends [definition] holds on [filed], a file's solid, between the two faces its [edge] names, as the file states
- * them: of the one reading of the solid's blends made when the file was opened ([blendsOf]), kept with the solid by the
- * faces each lies beside, those of the row's shape between the two. No face is measured again for it.
+ * them: read locally from those two faces and their neighbours alone ([blendsBetween]), kept with the solid by the pair
+ * of faces asked. No unrelated face of the solid is read.
  */
 private fun statedBlendsOf(
     definition: BlendFeature,
@@ -268,27 +268,20 @@ private fun statedBlendsOf(
     tolerance: Tolerance,
     rows: SizedRows,
 ): List<HeldBlend> {
-    val beside = filed.keptOrCarried(BlendsStated(tolerance)) {
-        val blends = blendsOf(filed, tolerance.over(filed)).first
-        val bySide = LinkedHashMap<FaceName, MutableList<Blend>>()
-        blends.forEach { blend -> blend.sideFaces.forEach { bySide.getOrPut(it) { ArrayList() } += blend } }
-        StatedBlends(bySide) to filed.faces.toSet()
-    }
     val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
-    val lies = { blend: Blend -> blend.sides.any { (first, second) -> (a in first && b in second) || (b in first && a in second) } }
-    val between = beside.bySide[a].orEmpty().filter { it.shape == definition.shape && lies(it) }
-        .map { blend ->
-            val sides = blend.sides.flatMapTo(LinkedHashSet()) { it.first } to blend.sides.flatMapTo(LinkedHashSet()) { it.second }
-            ChainPieces(HeldBlend(blend.faces, blend.size, blend.second, sides, corner = blend.corner), filed) { blend.pieces }
-        }
+    val pair = if (a.value <= b.value) a to b else b to a
+    val found = filed.keptOrCarried(StatedBetween(definition.shape, pair.first, pair.second, tolerance)) {
+        blendsBetween(filed, definition.shape, a, b, tolerance.over(filed))
+    }
+    val between = found.map { blend ->
+        val sides = blend.sides.flatMapTo(LinkedHashSet()) { it.first } to blend.sides.flatMapTo(LinkedHashSet()) { it.second }
+        ChainPieces(HeldBlend(blend.faces, blend.size, blend.second, sides, corner = blend.corner), filed) { blend.pieces }
+    }
     return definition.ownAmong(between, edge, maxOf(TOUCHING, filed.fit), rows)
 }
 
-/** The blends a file's solid states, each under every face it lies beside. */
-private class StatedBlends(val bySide: Map<FaceName, List<Blend>>)
-
-/** The key the blends a file's solid states ([statedBlendsOf]) are kept with on it by. */
-private data class BlendsStated(val tolerance: Tolerance)
+/** The key the blends a file's solid states between two faces ([statedBlendsOf]) are kept with on it by. */
+private data class StatedBetween(val shape: BlendShape, val first: FaceName, val second: FaceName, val tolerance: Tolerance)
 
 /** Whether this edge is named by the faces [a] and [b], either way round. */
 internal fun EdgeReference.joins(a: FaceName, b: FaceName): Boolean =
@@ -320,8 +313,12 @@ private fun shared(blends: List<HeldBlend>, rows: List<SizedRow>, near: Double):
 private fun blendReader(shape: BlendShape, body: Body, tolerance: Tolerance): (Face) -> HeldBlend? {
     if (shape == BlendShape.FILLET) {
         return { face ->
-            Rounds.roundOf(body, face.name, tolerance)?.let { round ->
-                HeldBlend(round.chain + round.face, round.radius, round.radius, round.sides)
+            if (!canBeRoundFace(face)) {
+                null
+            } else {
+                Rounds.roundOf(body, face.name, tolerance)?.let { round ->
+                    HeldBlend(round.chain + round.face, round.radius, round.radius, round.sides)
+                }
             }
         }
     }
@@ -368,6 +365,12 @@ internal class HeldBlends(
     /** The faces of [body] that answer to those of the blends the row holds on its part's files, as the files state them. */
     private fun statedOn(body: Body): Set<FaceName> = files().flatMapTo(LinkedHashSet()) { file ->
         stated(file).flatMap { blend -> blend.faces.scopedBy(file.scope).flatMap { body.facesAnswering(it) } }.map { it.name }
+    }
+
+    /** A sharp edge reads its two sides. A file's held blend may survive with neither side still named. */
+    fun facesRead(): Set<FaceName> {
+        val sides = definition.edgesNamed.flatMapTo(LinkedHashSet()) { listOf(FaceName(it.first.value), FaceName(it.second.value)) }
+        return files().flatMapTo(sides) { file -> stated(file).flatMap { it.faces.scopedBy(file.scope) } }
     }
 
     /** What tells the run of each fillet the row holds of a file's solid. */
@@ -842,9 +845,10 @@ internal fun Part.standAsFiled(rows: Set<FeatureId>, scope: String, body: Body):
     }
 
 /** This part's blend rows, each at its size as [length] reads it; a row whose size reads as none is left out. */
-internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = features.mapNotNull { feature ->
-    val row = feature.definition as? BlendFeature
-    row?.let { runCatching { length(it.size) }.getOrNull() }?.let { size -> SizedRow(row, size, applied = !feature.suppressed) }
+internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = blendPlaces.mapNotNull { place ->
+    val feature = features[place]
+    val row = feature.definition as BlendFeature
+    runCatching { length(row.size) }.getOrNull()?.let { size -> SizedRow(row, size, applied = !feature.suppressed) }
 }
 
 /**

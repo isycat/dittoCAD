@@ -12,9 +12,19 @@ import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.max
 
+/**
+ * Work counted by [Setback], read between two points of one thread's work.
+ */
+internal object SetbackWork {
+    /** How many times a B-spline face was extended past its borders to solve a setback contact. */
+    var extensions: Long = 0L
+        internal set
+}
+
 /** Where a chamfer's sides lie on the faces beside its edge, found within [fit]. */
 internal class Setback(private val fit: Tolerance) {
     private val newtonSteps = 8
+    private val extended = LinkedHashMap<Pair<Face, Double>, Surface>()
 
     /**
      * Point on [face]'s surface, run on past its borders ([ranOn]), at exact distance [dist] from [p] along [into] in the
@@ -45,8 +55,13 @@ internal class Setback(private val fit: Tolerance) {
      * on, as at every other point along the edge, and not on a straight line from the edge, a step between the two that the
      * rails' fit would follow down to the smallest spans.
      */
-    private fun ranOn(face: Face, dist: Double): Surface =
-        (face.surface as? BSplineSurface)?.runOnPastBorders(dist * 2, fit) ?: face.surface
+    private fun ranOn(face: Face, dist: Double): Surface {
+        val bspline = face.surface as? BSplineSurface ?: return face.surface
+        return extended.getOrPut(face to dist) {
+            SetbackWork.extensions += 1
+            bspline.runOnPastBorders(dist * 2, fit)
+        }
+    }
 
     private fun iterateNewtonOffset(surface: Surface, seed: Vec3, p: Vec3, travel: Vec3, dist: Double): Vec3? {
         var q = seed
@@ -81,7 +96,6 @@ internal class Setback(private val fit: Tolerance) {
 /** Whether both the chamfer's sides lie on the solid's skin, their whole distance from its edge, all along it, or past one of [stops]. */
 internal fun CarriedChamferContext.liesOnTheSkin(stops: List<Face> = emptyList()): Boolean {
     val within = fit.copy(linear = max(fit.linear, body.fit))
-    val setback = Setback(fit)
     val steps = listOf(0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0)
     return steps.all { step ->
         val t = edge.start + (edge.end - edge.start) * step
@@ -92,7 +106,11 @@ internal fun CarriedChamferContext.liesOnTheSkin(stops: List<Face> = emptyList()
             val foot = into.takeIf { it.length > fit.angular }?.let { way ->
                 setback.at(face, p, travel, way.normalized(), distance, onward.getValue(face))
             }
-            foot != null && (stops.any { it.isPassedBy(foot, within.linear) } || body.locate(foot, within) == Containment.BOUNDARY)
+            foot != null && (
+                stops.any { it.isPassedBy(foot, within.linear) } ||
+                    (abs(face.surface.signedDistance(foot)) <= within.linear && face.locate(foot, within) != Containment.OUTSIDE) ||
+                    body.locate(foot, within) == Containment.BOUNDARY
+                )
         }
     }
 }

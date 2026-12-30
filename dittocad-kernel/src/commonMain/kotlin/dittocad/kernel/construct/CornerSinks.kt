@@ -79,7 +79,7 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
 
     /** The edge at [vertex] between [one] and [other]. */
     private fun between(vertex: Vertex, one: Face, other: Face): Edge =
-        body.edges.single { (it.startVertex === vertex || it.endVertex === vertex) && facesOf.getValue(it).toSet() == setOf(one, other) }
+        body.edgesEnding(vertex).single { facesOf.getValue(it).toSet() == setOf(one, other) }
 
     private val fA = between(column.v1, column.f, column.a)
     private val tA = between(column.v3, column.t1, column.a)
@@ -176,8 +176,8 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
         private val tolerance: Tolerance,
         private val turned: (Edge) -> Boolean,
     ) {
-        /** The first such column of [body]; null where there is none. */
-        fun find(body: Body): Column? = body.faces.asSequence().flatMap { face ->
+        /** The first such column on the candidate [faces] in body order. */
+        fun find(faces: List<Face>): Column? = faces.asSequence().flatMap { face ->
             face.loops.asSequence().flatMap { loop ->
                 loop.coedges.asSequence().zip((loop.coedges.drop(1) + loop.coedges.take(1)).asSequence())
             }

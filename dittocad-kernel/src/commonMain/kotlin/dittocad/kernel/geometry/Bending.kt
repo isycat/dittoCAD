@@ -24,9 +24,17 @@ internal fun Surface.bending(p: Vec3): Bending {
     val first = normal.anyPerpendicular().normalized()
     val second = normal cross first
     val shape = hessian(p)
-    val (a, b, c) = Triple(shape.form(first), (shape * second) dot first, shape.form(second))
-    val (half, spread) = (a + c) / 2.0 to sqrt(((a - c) / 2.0).let { it * it } + b * b)
-    val (most, least) = listOf(half + spread, half - spread).sortedByDescending(::abs)
+    val a = shape.form(first)
+    val b = (shape * second) dot first
+    val c = shape.form(second)
+    val half = (a + c) / 2.0
+    val diff = (a - c) / 2.0
+    val spread = sqrt(diff * diff + b * b)
+    val high = half + spread
+    val low = half - spread
+    val highLarger = abs(high) >= abs(low)
+    val most = if (highLarger) high else low
+    val least = if (highLarger) low else high
     // The way of a principal bend, from the row of the shape form less that bend.
     val way = { bend: Double -> if (abs(a - bend) >= abs(c - bend)) first * -b + second * (a - bend) else first * (c - bend) + second * -b }
     val leastWay = way(least).takeIf { it.length > 0.0 } ?: (way(most).takeIf { it.length > 0.0 }?.let { normal cross it } ?: first)

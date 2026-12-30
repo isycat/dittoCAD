@@ -211,7 +211,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   ceilings. About three minutes. The files stay out of the repo: the cut
   files are the cut bench's (CC-BY-3.0), the door stop is maintainer
   (`${DITTOCAD_DOOR_STEP}`, else `build/corpus/door-stop.step`). A ceiling moves only with a measurement
-  that says why.
+  that says why. Exception, for kernel speed work by Codex and Antigravity only: they may push it to `dev` before
+  `tools/check.sh`, the kernel gate and the face recount have run. Compiling and the tests of what was touched still come
+  before the push; the three run in the cloud right after it, and a red result is repaired or reverted at once.
 - Before every push that changes how faces move (`dittocad-kernel`), check that no face move is lost and push only on
   `FACE RECOUNT OK` (`tools/check.sh` runs it for every kernel change): `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,
   nozzle case; elsewhere name the STEP files). It makes again every move the kept counts (`tools/face-recount/`) say is

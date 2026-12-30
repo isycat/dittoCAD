@@ -245,6 +245,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
   point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
   never changes an origin (owner, 2026-11-16, 2026-11-18).
+- **stop**: where a drag goes no further: the face would run into its own volume there, or a fillet or chamfer after it
+  would no longer hold. Said with the distance, "at most": "Move it 1 mm at most". Never "limit", "clamp", "max".
 - **scale**: growing or shrinking a volume the same every way about its origin, by a factor, with the scale tool. A
   tool of its own, never part of a move: a move keeps every size. Never "resize", "stretch".
 - **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
@@ -335,8 +337,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
 - **bug report**: what went wrong, written from inside the app (Report a bug, F12), with a **screenshot** of the
   window, cropped to what matters and **marked up** (pen, highlighter, arrow, rectangle, ellipse, text, pixelate,
-  redact); each drawn thing is a **mark**. Never "annotation" or "drawing" for a mark (a drawing is a document's
-  drawing sheet). Never "ticket", "issue", "feedback", "snapshot" (a snapshot is the off-screen picture
+  redact); each drawn thing is a **mark**. **Feedback** is the host's word on the card it is written on, of any kind. Never "annotation" or "drawing" for a mark (a drawing is a document's
+  drawing sheet). Never "ticket", "issue", "snapshot" (a snapshot is the off-screen picture
   the checks draw).
 
 ## Numbers

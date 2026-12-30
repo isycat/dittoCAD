@@ -88,23 +88,25 @@ internal class ChainStep(private val body: Body, private val between: Face, priv
             val parts = pieces.map { Piece(it.root, turn[it.inner], it.rim, turn[it.outer]) }
             val reversed = How(how.sizes.reversed(), how.name, tolerance, how.refuse)
             val other = ChainStep(turn.patch, turn[between], parts, reversed)
-            turn.restored(other.panels() ?: return null)
+            val (replaced, appended) = other.changes() ?: return null
+            turn.restored(turn.patch.faces.flatMap { replaced[it] ?: listOf(it) } + appended)
         } else {
-            Body(panels() ?: return null, body.motion)
+            val (replaced, appended) = changes() ?: return null
+            body.replacingFaces(replaced, appended)
         }
         if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) how.refuse()
         return made
     }
 
-    private fun panels(): List<Face>? {
+    private fun changes(): Pair<Map<Face, List<Face>>, List<Face>>? {
         val roots = loopOf(pieces.map { it.root })
         val rims = loopOf(pieces.map { it.rim })
         val ringed = between.loops.size == 2
         if (roots == null || rims == null || !ringed) return null
-        return panels(roots, rims)
+        return changes(roots, rims)
     }
 
-    private fun panels(roots: List<Coedge>, rims: List<Coedge>): List<Face>? {
+    private fun changes(roots: List<Coedge>, rims: List<Coedge>): Pair<Map<Face, List<Face>>, List<Face>>? {
         // The convex edges in the order and the sense the concave ones run in: the two loops of a ring run opposite ways.
         val beside = roots.first().edge.midpoint.let { at ->
             rims.minBy { it.edge.distanceTo(at) }.let {

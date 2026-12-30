@@ -71,7 +71,21 @@ private class SpineStretch(
  * gradient vanishes, where that lies in the box and it rises every way there, or else on an edge, along which it is a
  * quadratic in one variable, least at an end or where its slope vanishes.
  */
-private class Quadratic(val g1: Double, val g2: Double, val h11: Double, val h12: Double, val h22: Double) {
+private class Quadratic {
+    private var g1 = 0.0
+    private var g2 = 0.0
+    private var h11 = 0.0
+    private var h12 = 0.0
+    private var h22 = 0.0
+
+    fun set(g1: Double, g2: Double, h11: Double, h12: Double, h22: Double) {
+        this.g1 = g1
+        this.g2 = g2
+        this.h11 = h11
+        this.h12 = h12
+        this.h22 = h22
+    }
+
     private fun at(x: Double, y: Double): Double = g1 * x + g2 * y + (h11 * x * x + 2.0 * h12 * x * y + h22 * y * y) * HALF
 
     /** Its least where x lies within [w1] of nothing and y within [w2]. */
@@ -84,16 +98,25 @@ private class Quadratic(val g1: Double, val g2: Double, val h11: Double, val h12
         } else {
             Double.POSITIVE_INFINITY
         }
-        val acrossX = listOf(-w1, w1).map { x -> along(g2 + h12 * x, h22, w2) { y -> at(x, y) } }
-        val acrossY = listOf(-w2, w2).map { y -> along(g1 + h12 * y, h11, w1) { x -> at(x, y) } }
-        return minOf(inside, (acrossX + acrossY).min())
+        val lowX = alongX(-w1, w2)
+        val highX = alongX(w1, w2)
+        val lowY = alongY(-w2, w1)
+        val highY = alongY(w2, w1)
+        return minOf(inside, minOf(lowX, highX), minOf(lowY, highY))
     }
 
-    /** The least of [value] along an edge, where it runs as slope·s + bend·s²/2 and a constant, s within [width] of nothing. */
-    private fun along(slope: Double, bend: Double, width: Double, value: (Double) -> Double): Double {
-        val ends = minOf(value(-width), value(width))
-        val turning = (-slope / bend).takeIf { bend > 0.0 && abs(it) <= width }
-        return turning?.let { minOf(ends, value(it)) } ?: ends
+    private fun alongX(x: Double, w2: Double): Double {
+        val ends = minOf(at(x, -w2), at(x, w2))
+        if (h22 <= 0.0) return ends
+        val y = -(g2 + h12 * x) / h22
+        return if (abs(y) <= w2) minOf(ends, at(x, y)) else ends
+    }
+
+    private fun alongY(y: Double, w1: Double): Double {
+        val ends = minOf(at(-w1, y), at(w1, y))
+        if (h11 <= 0.0) return ends
+        val x = -(g1 + h12 * y) / h11
+        return if (abs(x) <= w1) minOf(ends, at(x, y)) else ends
     }
 }
 
@@ -106,67 +129,106 @@ private class TouchBoxes(
     private val r1 = one.tube.radius
     private val r2 = other.tube.radius
     private val reach = r1 + r2
-
-    /** A box of the two spines' parameters: [t] along the first, [tau] along the second. */
-    private class Box(val t: ClosedFloatingPointRange<Double>, val tau: ClosedFloatingPointRange<Double>) {
-        val h1: Double get() = (t.endInclusive - t.start) * HALF
-        val h2: Double get() = (tau.endInclusive - tau.start) * HALF
-        val middleT: Double get() = t.start + h1
-        val middleTau: Double get() = tau.start + h2
-    }
+    private val taylor = Quadratic()
+    private var curMidT = 0.0
+    private var curMidTau = 0.0
+    private var curH1 = 0.0
+    private var curH2 = 0.0
 
     fun allClear(): Boolean {
-        val pending = ArrayDeque(listOf(Box(one.stretch, other.stretch)))
+        val stack = BoxStack()
+        stack.push(one.stretch.start, one.stretch.endInclusive, other.stretch.start, other.stretch.endInclusive)
         var boxes = 0
-        while (pending.isNotEmpty()) {
-            val box = pending.removeLast()
+        while (stack.size > 0) {
+            val i = --stack.size
+            val t0 = stack.t0s[i]
+            val t1 = stack.t1s[i]
+            val tau0 = stack.tau0s[i]
+            val tau1 = stack.tau1s[i]
             if (++boxes > MOST_BOXES) return false
             TracingWork.touchBoxes += 1
-            if (holdsNoneApart(box)) continue
-            val (t, tau) = box.t to box.tau
-            if (one.fastest * box.h1 >= other.fastest * box.h2) {
-                pending.addLast(Box(t.start..box.middleT, tau))
-                pending.addLast(Box(box.middleT..t.endInclusive, tau))
+            val h1 = (t1 - t0) * HALF
+            val h2 = (tau1 - tau0) * HALF
+            curH1 = h1
+            curH2 = h2
+            curMidT = t0 + h1
+            curMidTau = tau0 + h2
+            if (holdsNoneApart()) continue
+            if (one.fastest * h1 >= other.fastest * h2) {
+                val mid = t0 + h1
+                stack.push(t0, mid, tau0, tau1)
+                stack.push(mid, t1, tau0, tau1)
             } else {
-                pending.addLast(Box(t, tau.start..box.middleTau))
-                pending.addLast(Box(t, box.middleTau..tau.endInclusive))
+                val mid = tau0 + h2
+                stack.push(t0, t1, tau0, mid)
+                stack.push(t0, t1, mid, tau1)
             }
         }
         return true
     }
 
-    /** Whether [box] holds no shared point, or none further than [fine] from a touching point. */
-    private fun holdsNoneApart(box: Box): Boolean {
-        val p = one.point(box.middleT)
-        val step = other.point(box.middleTau) - p
+    private class BoxStack {
+        private val initial = 64
+        var t0s = DoubleArray(initial)
+        var t1s = DoubleArray(initial)
+        var tau0s = DoubleArray(initial)
+        var tau1s = DoubleArray(initial)
+        var size = 0
+
+        fun push(t0: Double, t1: Double, tau0: Double, tau1: Double) {
+            if (size == t0s.size) {
+                val grown = size * 2
+                t0s = t0s.copyOf(grown)
+                t1s = t1s.copyOf(grown)
+                tau0s = tau0s.copyOf(grown)
+                tau1s = tau1s.copyOf(grown)
+            }
+            val i = size++
+            t0s[i] = t0
+            t1s[i] = t1
+            tau0s[i] = tau0
+            tau1s[i] = tau1
+        }
+    }
+
+    /** Whether the current box holds no shared point, or none further than [fine] from a touching point. */
+    private fun holdsNoneApart(): Boolean {
+        val p = one.point(curMidT)
+        val q = other.point(curMidTau)
+        val step = q - p
         val apart = step.length
         // How far either spine point runs from the box's middle, at most, along their arcs together.
-        val arcs = one.fastest * box.h1 + other.fastest * box.h2
+        val arcs = one.fastest * curH1 + other.fastest * curH2
         if (apart - arcs > reach) return true
-        val least = phiAbove(box, p, step, apart + arcs)
+        val least = phiAbove(p, q, step, apart + arcs)
         if (least > 0.0) return true
-        return apart > 0.0 && withinFine(p, step, one.fastest * box.h1, arcs, least)
+        return apart > 0.0 && withinFine(p, step, one.fastest * curH1, arcs, least)
     }
 
     /**
-     * A bound below Φ over [box]: its Taylor polynomial of second order about the middle, least over the box, less what
-     * its third derivatives allow there, with d = s₂ − s₁ the [step] from the first spine's point [p], no longer than
-     * [far] anywhere in the box. Φ_t = −2 d·s₁′, Φ_τ = 2 d·s₂′, Φ_tt = 2(|s₁′|² − d·s₁″), Φ_ττ = 2(|s₂′|² + d·s₂″),
+     * A bound below Φ over the current box: its Taylor polynomial of second order about the middle, least over the box,
+     * less what its third derivatives allow there, with d = s₂ − s₁ the [step] from [p] to [q], no longer than [far]
+     * anywhere in the box. Φ_t = −2 d·s₁′, Φ_τ = 2 d·s₂′, Φ_tt = 2(|s₁′|² − d·s₁″), Φ_ττ = 2(|s₂′|² + d·s₂″),
      * Φ_tτ = −2 s₁′·s₂′; Φ_ttt = 6 s₁′·s₁″ − 2 d·s₁‴, Φ_ttτ = −2 s₂′·s₁″, Φ_tττ = −2 s₁′·s₂″, Φ_τττ = 6 s₂′·s₂″ + 2 d·s₂‴.
      */
-    private fun phiAbove(box: Box, p: Vec3, step: Vec3, far: Double): Double {
-        val (h1, h2) = box.h1 to box.h2
-        val (v1, v2) = one.derivative(box.middleT) to other.derivative(box.middleTau)
-        val (a1, a2) = one.second(p) to other.second(p + step)
-        val taylor = Quadratic(
-            -2.0 * (step dot v1),
+    private fun phiAbove(p: Vec3, q: Vec3, step: Vec3, far: Double): Double {
+        val h1 = curH1
+        val h2 = curH2
+        val v1 = one.derivative(curMidT)
+        val v2 = other.derivative(curMidTau)
+        val a1 = one.second(p)
+        val a2 = other.second(q)
+        taylor.set(
+            -(2.0 * (step dot v1)),
             2.0 * (step dot v2),
             2.0 * ((v1 dot v1) - (step dot a1)),
-            -2.0 * (v1 dot v2),
+            -(2.0 * (v1 dot v2)),
             2.0 * ((v2 dot v2) + (step dot a2)),
         )
-        val (s1, s2) = one.fastest to other.fastest
-        val (b1, b2) = one.bend to other.bend
+        val s1 = one.fastest
+        val s2 = other.fastest
+        val b1 = one.bend
+        val b2 = other.bend
         val third = (6.0 * s1 * b1 + 2.0 * far * b1) * h1 * h1 * h1 + 3.0 * (2.0 * s2 * b1) * h1 * h1 * h2 +
             3.0 * (2.0 * s1 * b2) * h1 * h2 * h2 + (6.0 * s2 * b2 + 2.0 * far * b2) * h2 * h2 * h2
         return (step dot step) - reach * reach + taylor.leastOver(h1, h2) - third / SIX

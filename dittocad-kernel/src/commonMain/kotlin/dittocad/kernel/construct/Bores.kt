@@ -6,6 +6,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -13,10 +14,27 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.cylinderBox
+import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.withFaces
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
+
+/** Work done locating and re-boring holes in [Bores]: counted, never timed. */
+internal object BoreWork {
+    @Volatile
+    var wallsScanned = 0L
+        internal set
+
+    @Volatile
+    var facesChecked = 0L
+        internal set
+}
 
 /**
  * A flat face moved past the round holes it cuts into: the holes are filled, the face moved on the body without them,
@@ -83,13 +101,17 @@ internal object Bores {
         val (opening, across) = bores.partition { it.mouth != null }
         val taken = across.flatMapTo(LinkedHashSet()) { bore -> bore.faces.map { it.name } }
         val emptied = if (taken.isEmpty()) body else Heals.deleteFaces(body, taken, tolerance).orNull()
-        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val had = { name: FaceName -> body.facesCalled(name).isNotEmpty() }
         val filled = emptied?.let { plugged(it, opening, had, tolerance) }?.takeIf { alone(it, face, tolerance.over(body)) }
         val again = filled?.let { bored(it, bores, tolerance) } ?: return null
-        val volume = MassProperties.of(body).volume
-        val named = again.faces.mapTo(LinkedHashSet()) { it.name } == had && again.faces.size == body.faces.size
+        val named = again.faces.size == body.faces.size &&
+            again.facesSince(body).all { had(it.name) } &&
+            body.facesSince(again).all { again.facesCalled(it.name).isNotEmpty() }
         val filling = emptied.faces.size == body.faces.size - taken.size
-        val same = named && filling && abs(MassProperties.of(again).volume - volume) <= SAME * volume
+        if (!named || !filling) return null
+        val volume = MassProperties.of(body).volume
+        val near = bores.map { it.tool.bounds }.reduce(Aabb::union)
+        val same = abs(MassProperties.taken(body, again, near)) <= SAME * volume
         return if (same) Filled(filled, bores) else null
     }
 
@@ -97,32 +119,36 @@ internal object Bores {
      * [body] with the hole of each of [opening] plugged by its tool, each face under the name of the body's, [had], it
      * joined; null where one does not join.
      */
-    private fun plugged(body: Body, opening: List<Bore>, had: Set<FaceName>, tolerance: Tolerance): Body? =
-        opening.fold(body) { made, bore -> Booleans.union(made, bore.tool, tolerance).orNull()?.let { keptNames(it, had) } ?: return null }
+    private fun plugged(body: Body, opening: List<Bore>, had: (FaceName) -> Boolean, tolerance: Tolerance): Body? =
+        opening.fold(body) { made, bore ->
+            Booleans.union(made, bore.tool, tolerance).orNull()?.let { keptNames(made, it, had) } ?: return null
+        }
 
     /**
      * [plugged] with each face a plug's piece merged into named after the face of the body, [had], it joined, and
      * answering to none of the plug's names: boring the hole again tells the tool's pieces by those.
      */
-    private fun keptNames(plugged: Body, had: Set<FaceName>): Body = Body(
-        plugged.faces.map { face ->
-            val own = face.origins.filter { it in had }.minOrNull()
+    private fun keptNames(before: Body, plugged: Body, had: (FaceName) -> Boolean): Body {
+        val changed = LinkedHashMap<Face, List<Face>>()
+        for (face in plugged.facesSince(before)) {
+            val own = face.origins.filter(had).minOrNull() ?: continue
             val origins = face.origins.filterTo(LinkedHashSet()) { !it.value.startsWith(BORE) }
-            val kept = own == null || (face.name in had && origins.size == face.origins.size)
-            if (kept || own == null) face else Face(face.surface, face.forward, face.loops, own, origins)
-        },
-        null,
-    )
+            if (!had(face.name) || origins.size != face.origins.size) {
+                changed[face] = listOf(Face(face.surface, face.forward, face.loops, own, origins))
+            }
+        }
+        return plugged.withFaces(changed)
+    }
 
     /**
      * [body] with [face] moved as [move] moves it on the body with the holes beside it [filled], the holes bored again;
      * null where they are not filled or [move] makes nothing.
      */
     fun moved(body: Body, filled: Filled?, tolerance: Tolerance, move: (Body) -> Body?): Body? {
-        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val had = { name: FaceName -> body.facesCalled(name).isNotEmpty() }
         val made = filled?.let { move(it.body) }?.let { filled.bored(it, tolerance) }
         // A face that answers to no name the body had was made up where the filled holes left the faces round them to meet.
-        val known = made?.takeIf { all -> all.faces.all { it.origins.any(had::contains) } }
+        val known = made?.takeIf { all -> all.facesSince(body).all { it.origins.any(had) } }
         return known?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.over(body)) }
     }
 
@@ -141,23 +167,30 @@ internal object Bores {
             ?.takeIf { it.faces.size == body.faces.size - taken.size }
         val sent = bore?.let { Bore(it.walls, it.floors, it.tool.transformed(Transform.translation(by)), it.prefix, by) }
         val made = filled?.let { bored(it, listOfNotNull(sent), tolerance) } ?: return null
-        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val had = { name: FaceName -> body.facesCalled(name).isNotEmpty() }
         val walls = bore?.walls.orEmpty().mapTo(LinkedHashSet()) { it.name }
-        val known = made.faces.all { it.origins.any(had::contains) } && made.faces.any { it.origins.any(walls::contains) }
+        val changed = made.facesSince(body)
+        BoreWork.facesChecked += changed.size
+        val known = changed.all { it.origins.any(had) } && walls.any { made.facesAnswering(it).isNotEmpty() }
         return made.takeIf { known && BodyCheck.soundSince(it, listOf(body), worked) }
     }
 
     /** The hole [face] is the wall or the floor of, where it is one hole, every face of it reached from that one. */
     private fun holeOf(body: Body, face: Face, tolerance: Tolerance): Bore? {
-        val users = facesOfEdges(body)
-        val beside = { of: Face -> of.edges.flatMap(users::getValue) }
+        val beside = { of: Face -> of.edges.flatMap(body::facesOn) }
         val cylinder = (listOf(face) + beside(face)).firstNotNullOfOrNull { wall ->
             (wall.surface as? Cylinder)?.takeIf { hollow(wall, it) && (wall === face || floors(face, it, tolerance)) }
         }
         val bore = cylinder?.let { boreOf(body, it, "${BORE}0", tolerance, toMouths = true) } ?: return null
-        val reached = generateSequence(setOf(face)) { found ->
-            (found + found.flatMap(beside).filter { it in bore.faces }).takeIf { it.size > found.size }
-        }.last()
+        val boreFaces = bore.faces.toSet()
+        val reached = linkedSetOf(face)
+        val queue = ArrayDeque<Face>()
+        queue.add(face)
+        while (queue.isNotEmpty()) {
+            for (edge in queue.removeFirst().edges) {
+                for (next in body.facesOn(edge)) if (next in boreFaces && reached.add(next)) queue.add(next)
+            }
+        }
         return bore.takeIf { reached.size == bore.faces.size }
     }
 
@@ -167,8 +200,8 @@ internal object Bores {
      */
     private fun alone(filled: Body, face: FaceName, tolerance: Tolerance): Boolean {
         val moved = filled.facesCalled(face).singleOrNull() ?: return false
-        val (plane, users) = (moved.surface as Plane) to facesOfEdges(filled)
-        return moved.edges.flatMap(users::getValue).none { other ->
+        val plane = moved.surface as Plane
+        return moved.edges.flatMap(filled::facesOn).none { other ->
             val beside = (other.surface as? Plane)?.takeIf { other !== moved }
             beside != null && (beside.frame.z cross plane.frame.z).length <= tolerance.angular &&
                 abs((beside.frame.origin - plane.frame.origin) dot plane.frame.z) <= tolerance.linear
@@ -178,10 +211,9 @@ internal object Bores {
     /** The holes whose walls, or floors with the walls round them, stand beside [moved] with their axes square to its normal. */
     private fun besides(body: Body, moved: Face, tolerance: Tolerance): List<Bore> {
         val normal = moved.normalAt(moved.edges.first().midpoint)
-        val users = facesOfEdges(body)
-        val beside = moved.edges.flatMap(users::getValue).distinct()
+        val beside = moved.edges.flatMap(body::facesOn).distinct()
         val round = beside.filter { it.surface is Plane && it !== moved }.flatMap { floor ->
-            val walls = floor.edges.flatMap(users::getValue)
+            val walls = floor.edges.flatMap(body::facesOn)
             walls.filter { wall -> (wall.surface as? Cylinder)?.let { floors(floor, it, tolerance) } ?: false }
         }
         val across = (beside + round).mapNotNull { wall ->
@@ -243,9 +275,11 @@ internal object Bores {
      * somewhere else it comes out through them whole, where one is not flat or a round has cut its rim.
      */
     private fun boreOf(body: Body, cylinder: Cylinder, name: String, tolerance: Tolerance, toMouths: Boolean = false): Bore? {
-        val users = facesOfEdges(body)
-        val walls = body.faces.filter { it.surface == cylinder }
-        val beside = walls.flatMap { wall -> wall.edges.flatMap(users::getValue) }.distinct()
+        if (body.isEmpty) return null
+        val candidates = body.facesMeeting(body.cylinderBox(cylinder), tolerance.linear)
+        BoreWork.wallsScanned += candidates.size
+        val walls = candidates.filter { it.surface == cylinder }
+        val beside = walls.flatMap { wall -> wall.edges.flatMap(body::facesOn) }.distinct()
         val floors = beside.filter { floors(it, cylinder, tolerance) }
         val corners = { part: Face -> part.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
         val own = (walls + floors).flatMap(corners).map { along(cylinder, it) }
@@ -267,7 +301,10 @@ internal object Bores {
     /** [body] with each of [bores] cut from it, each tool's faces left under the names of the hole's own; null where one does not cut. */
     private fun bored(body: Body, bores: List<Bore>, tolerance: Tolerance): Body? = bores.fold(body) { left, bore ->
         val cut = Booleans.subtract(left, bore.tool, tolerance).orNull() ?: return null
-        val (made, rest) = cut.faces.partition { piece -> piece.origins.any { it.value.startsWith(bore.prefix) } }
+        val since = cut.facesSince(left)
+        BoreWork.facesChecked += since.size
+        val made = since.filter { piece -> piece.origins.any { it.value.startsWith(bore.prefix) } }
+        if (made.isEmpty()) return@fold cut
         val named = made.map { piece -> piece to (ownerOf(piece, bore) ?: return null) }
         val counts = named.groupingBy { it.second }.eachCount()
         val pieces = named.groupBy({ it.second }, { it.first }).flatMap { (owner, pieces) ->
@@ -276,7 +313,7 @@ internal object Bores {
                 Face(piece.surface, piece.forward, piece.loops, name, setOf(name, owner))
             }
         }
-        Body(rest + pieces, null)
+        carriedBody(cut, made.associateWith { emptyList() }, pieces, passing = true)
     }
 
     /**

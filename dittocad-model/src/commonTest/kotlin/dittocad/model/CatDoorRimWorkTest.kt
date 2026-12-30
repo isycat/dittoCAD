@@ -50,6 +50,9 @@ class CatDoorRimWorkTest {
     @Test
     fun bothRimsFilletedPastHalfTheWallSearchNoCells() = assertNoCellsSearched(BlendShape.FILLET)
 
+    @Test
+    fun bothRimsChamferedJustPastHalfTheWallFollowTheirShallowCrossings() = assertNoCellsSearched(BlendShape.CHAMFER, "1.01 mm")
+
     /** Both rims chamfered past half the wall: the chamfers' faces and the cutters' sides cross the faces they start on. */
     @Test
     fun bothRimsChamferedPastHalfTheWallSearchNoCells() = assertNoCellsSearched(BlendShape.CHAMFER)
@@ -88,9 +91,9 @@ class CatDoorRimWorkTest {
         assertTrue(asked <= MOST_CONTACT_DISTANCES, "both rims' chamfers asked $asked points their distances from faces they may meet")
     }
 
-    private fun assertNoCellsSearched(shape: BlendShape) {
+    private fun assertNoCellsSearched(shape: BlendShape, size: String = "1.6 mm") {
         val blend = part.feature(RIM).definition as BlendFeature
-        val chosen = blend.copy(size = "1.6 mm", shape = shape)
+        val chosen = blend.copy(size = size, shape = shape)
         val features = part.features.map { if (it.id == RIM) it.copy(definition = chosen) else it }
         val before = TracingWork.cells
         val unfollowedBefore = TracingWork.unfollowed

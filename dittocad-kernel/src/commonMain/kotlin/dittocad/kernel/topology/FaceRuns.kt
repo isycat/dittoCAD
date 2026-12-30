@@ -2,6 +2,17 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.math.Aabb
 import kotlin.concurrent.Volatile
+import kotlin.math.sqrt
+
+internal val Face.closedBand: Boolean
+    get() = loops.size == 2 && loops.all { it.coedges.size == 1 && it.coedges.single().edge.isClosed }
+
+private fun Face.separationSquare(): Double {
+    val delta = loops.last().coedges.single().startVertex.position - loops.first().coedges.single().startVertex.position
+    return delta dot delta
+}
+
+private fun Face.metAtRest(linear: Double): Boolean = separationSquare().let { it <= linear * sqrt(it) }
 
 /**
  * A body's faces in its order, held in a tree of short runs that is never changed, only made again where faces are
@@ -10,7 +21,22 @@ import kotlin.concurrent.Volatile
  * face, so a face is found by its own rank; within its run, by itself.
  */
 internal sealed class Runs {
+    abstract val shortestSquare: Double
+    abstract val longest: Double
+
+    // A band passes at rest only if its squared separation is at most the tolerance times its length.
+    fun bandsWithin(linear: Double): Sequence<Face> = if (shortestSquare > linear * longest) {
+        emptySequence()
+    } else {
+        when (this) {
+            is Run -> faces.asSequence().filter { it.closedBand && it.metAtRest(linear) }
+            is Fork -> runs.asSequence().flatMap { it.bandsWithin(linear) }
+        }
+    }
+
     abstract val size: Int
+
+    abstract val eulerFaces: Int
 
     abstract val first: Rank
 
@@ -23,6 +49,15 @@ internal sealed class Runs {
     /** A box holding each of its faces whole ([Face.extent]): made once for a node, which every tree holding it shares. */
     val extent: Aabb by lazy {
         parts.map { part -> if (part is Runs) part.extent else (part as Face).extent }.reduce(Aabb::union)
+    }
+
+    val bounds: Aabb by lazy {
+        parts.map { part -> if (part is Runs) part.bounds else (part as Face).bounds }.reduce(Aabb::union)
+    }
+
+    /** Whether every face in this node has at least one loop: made once for a node, shared across carried bodies. */
+    val bounded: Boolean by lazy {
+        parts.all { part -> if (part is Runs) part.bounded else (part as Face).loops.isNotEmpty() }
     }
 
     @Volatile
@@ -70,11 +105,17 @@ internal sealed class Runs {
         }
 
     class Run(val faces: Array<Face>, override val first: Rank) : Runs() {
+        override val shortestSquare: Double = faces.minOf { if (it.closedBand) it.separationSquare() else Double.POSITIVE_INFINITY }
+        override val longest: Double = sqrt(faces.maxOf { if (it.closedBand) it.separationSquare() else 0.0 })
         override val size: Int get() = faces.size
+        override val eulerFaces: Int = faces.sumOf { 2 - it.loops.size }
     }
 
     class Fork(val runs: Array<Runs>) : Runs() {
+        override val shortestSquare: Double = runs.minOf(Runs::shortestSquare)
+        override val longest: Double = runs.maxOf(Runs::longest)
         override val size: Int = runs.sumOf { it.size }
+        override val eulerFaces: Int = runs.sumOf { it.eulerFaces }
         override val first: Rank get() = runs[0].first
     }
 
@@ -195,3 +236,6 @@ internal fun Body.facesSince(before: Body): List<Face> {
     val was = before.ranksHeld.value.runs
     return Runs.since(tree, was).flatMap { it.faces.asSequence() }.filterNot(before::holds).toList().also { FaceReads.faces += it.size }
 }
+
+/** Whether [facesSince] in both directions between this body and [other] diffs shared run trees rather than walking every face. */
+internal fun Body.tracksFacesSince(other: Body): Boolean = faces is RunFaces && (other.faces is RunFaces || other.ranksHeld.isInitialized())

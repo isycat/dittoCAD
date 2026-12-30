@@ -68,7 +68,12 @@ internal class SplineSheets(
 
     private fun regular(sheet: BSplineSurface): Boolean {
         val degree = sheet.degreeU
-        val spans = sheet.knotsU.distinct().size - 1
+        val knots = sheet.knotsU
+        var distinct = 0
+        for (i in knots.indices) {
+            if (i == 0 || knots[i] != knots[i - 1]) distinct++
+        }
+        val spans = distinct - 1
         if (sheet.weights != null || sheet.net.size != spans * degree + 1) return false
         return (0 until spans).all { i ->
             val rows = sheet.net.subList(i * degree, (i + 1) * degree + 1)
@@ -78,22 +83,31 @@ internal class SplineSheets(
 
     // All rulings and all tangents are convex combinations of these vectors, up to a positive scale.
     private fun regular(start: List<Vec3>, end: List<Vec3>): Boolean {
-        val displacements = start.zip(end) { a, b -> b - a }
-        val tangents = differences(start) + differences(end)
+        val displacements = List(start.size) { i -> end[i] - start[i] }
+        val startDiffs = differences(start)
+        val endDiffs = differences(end)
         val axis = ((start.last() - start.first()) + (end.last() - end.first())) cross (displacements.first() + displacements.last())
-        return boundedTurn(start) && boundedTurn(end) &&
-            tangents.all { t -> displacements.all { d -> ((t cross d) dot axis) > 0.0 } }
+        val turns = boundedTurn(start, startDiffs) && boundedTurn(end, endDiffs)
+        return turns && allCrossPositive(startDiffs, displacements, axis) && allCrossPositive(endDiffs, displacements, axis)
     }
 
-    private fun differences(points: List<Vec3>) = points.zipWithNext { a, b -> b - a }
+    private fun allCrossPositive(tangents: List<Vec3>, displacements: List<Vec3>, axis: Vec3): Boolean =
+        tangents.all { t -> displacements.all { d -> ((t cross d) dot axis) > 0.0 } }
+
+    private fun differences(points: List<Vec3>): List<Vec3> = List(points.size - 1) { i -> points[i + 1] - points[i] }
 
     // The variation of the derivative divided by its least speed bounds total tangent turn.
-    private fun boundedTurn(points: List<Vec3>): Boolean {
+    private fun boundedTurn(points: List<Vec3>, rates: List<Vec3>): Boolean {
         val chord = points.last() - points.first()
         if (chord.length == 0.0) return false
         val axis = chord.normalized()
-        val rates = differences(points)
-        val slowest = rates.minOf { it dot axis }
-        return slowest > 0.0 && (differences(rates).sumOf { it.length } / slowest).isFinite()
+        var slowest = Double.POSITIVE_INFINITY
+        var variation = 0.0
+        for (i in rates.indices) {
+            val speed = rates[i] dot axis
+            if (speed < slowest) slowest = speed
+            if (i > 0) variation += (rates[i] - rates[i - 1]).length
+        }
+        return slowest > 0.0 && (variation / slowest).isFinite()
     }
 }

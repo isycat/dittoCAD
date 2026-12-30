@@ -3,32 +3,32 @@ package dittocad.kernel.exact
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Rational
 
-/** A quadric `pᵀMp + 2 bᵀp + c = 0` exactly, [m] symmetric by its rows. */
-internal class ExactQuadric(private val m: List<List<Rational>>, private val b: ExactVec, private val c: Rational) {
-    private fun apply(v: ExactVec) = ExactVec(row(0) dot v, row(1) dot v, row(2) dot v)
-
-    private fun row(i: Int) = ExactVec(m[i][0], m[i][1], m[i][2])
-
+/** A quadric `pᵀMp + 2 bᵀp + c = 0` exactly, symmetric `M` held by its three rows. */
+internal class ExactQuadric(
+    private val r0: ExactVec,
+    private val r1: ExactVec,
+    private val r2: ExactVec,
+    private val b: ExactVec,
+    val constant: Rational,
+) {
     /** `uᵀ M v`. */
-    fun form(u: ExactVec, v: ExactVec): Rational = u dot apply(v)
+    fun form(u: ExactVec, v: ExactVec): Rational = u.x * (r0 dot v) + u.y * (r1 dot v) + u.z * (r2 dot v)
 
     /** `bᵀ v`. */
     fun linear(v: ExactVec): Rational = b dot v
-
-    val constant: Rational get() = c
 }
 
 /** The sphere as an exact quadric: `|p − c|² − r²`. */
-internal fun ExactSphere.quadric() = ExactQuadric(IDENTITY, centre * -Rational.ONE, (centre dot centre) - radiusSquared)
+internal fun ExactSphere.quadric() = ExactQuadric(UNIT_X, UNIT_Y, UNIT_Z, centre * -Rational.ONE, (centre dot centre) - radiusSquared)
 
 /** The cylinder as an exact quadric: `|p − q|² |w|² − ((p − q) · w)² − r² |w|²`, so M = |w|² I − w wᵀ. */
 internal fun ExactCylinder.quadric(): ExactQuadric {
     val length = axis dot axis
-    val w = listOf(axis.x, axis.y, axis.z)
-    val m = (0..2).map { i -> (0..2).map { j -> (if (i == j) length else Rational.ZERO) - w[i] * w[j] } }
-    val rows = m.map { ExactVec(it[0], it[1], it[2]) }
-    val mq = ExactVec(rows[0] dot point, rows[1] dot point, rows[2] dot point)
-    return ExactQuadric(m, mq * -Rational.ONE, (point dot mq) - radiusSquared * length)
+    val r0 = ExactVec(length - axis.x * axis.x, -(axis.x * axis.y), -(axis.x * axis.z))
+    val r1 = ExactVec(-(axis.y * axis.x), length - axis.y * axis.y, -(axis.y * axis.z))
+    val r2 = ExactVec(-(axis.z * axis.x), -(axis.z * axis.y), length - axis.z * axis.z)
+    val mq = ExactVec(r0 dot point, r1 dot point, r2 dot point)
+    return ExactQuadric(r0, r1, r2, mq * -Rational.ONE, (point dot mq) - radiusSquared * length)
 }
 
 /** Where the lines of a cylinder turn about another quadric with multiplicity: the points where the two surfaces touch. */
@@ -60,9 +60,10 @@ internal fun rulingContact(cylinder: ExactCylinder, other: ExactQuadric): Ruling
     val cubic = pencilCubic(section.discriminant, section.circle)
     if (cubicDiscriminant(cubic).signum != 0) return RulingContact.Crossing
     val degenerate = section.discriminant + section.circle * repeatedRoot(cubic)
-    return when (rank(degenerate.rows)) {
-        2 -> section.atCrossingOf(kernelOfRankTwo(degenerate.rows))
-        1 -> degenerate.rows.first { row -> row.any { it.signum != 0 } }.let { (l0, l1, l2) -> section.onLine(l0, l1, l2) }
+    val rows = degenerate.rows
+    return when (rank(rows)) {
+        2 -> section.atCrossingOf(kernelOfRankTwo(rows))
+        1 -> rows.first { row -> row.any { it.signum != 0 } }.let { (l0, l1, l2) -> section.onLine(l0, l1, l2) }
         else -> RulingContact.Undecided("the discriminant vanishes along the whole section")
     }
 }
@@ -174,14 +175,19 @@ private fun halfBend(c: Conic, dx: Surd, dy: Surd): Surd = dx * dx * c.xx + dx *
 
 /** The unit axis least aligned with [w], so its cross product with w is far from zero. */
 private fun leastAligned(w: ExactVec): ExactVec {
-    val sizes = listOf(w.x.abs(), w.y.abs(), w.z.abs())
-    val least = sizes.indices.minBy { sizes[it] }
-    return ExactVec(unit(least == 0), unit(least == 1), unit(least == 2))
+    val ax = w.x.abs()
+    val ay = w.y.abs()
+    val az = w.z.abs()
+    return when {
+        ax <= ay && ax <= az -> UNIT_X
+        ay <= az -> UNIT_Y
+        else -> UNIT_Z
+    }
 }
-
-private fun unit(on: Boolean) = if (on) Rational.ONE else Rational.ZERO
 
 private val TWO = Rational.of(2)
 private val FOUR = Rational.of(4)
 
-private val IDENTITY = (0..2).map { i -> (0..2).map { j -> if (i == j) Rational.ONE else Rational.ZERO } }
+private val UNIT_X = ExactVec(Rational.ONE, Rational.ZERO, Rational.ZERO)
+private val UNIT_Y = ExactVec(Rational.ZERO, Rational.ONE, Rational.ZERO)
+private val UNIT_Z = ExactVec(Rational.ZERO, Rational.ZERO, Rational.ONE)

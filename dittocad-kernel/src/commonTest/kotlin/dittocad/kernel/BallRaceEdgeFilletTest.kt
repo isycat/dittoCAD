@@ -1,10 +1,13 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.FilletRefit
 import dittocad.kernel.blend.Section
 import dittocad.kernel.blend.stoppedFlat
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.CheckWork
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -16,6 +19,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.circleThrough
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -23,12 +27,16 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.withEdges
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val TRACK = 6.0
@@ -128,5 +136,66 @@ class BallRaceEdgeFilletTest {
             assertEquals(emptyList(), rolled.flatEnds(body).map { it.name })
             assertNear(swept, checkedProperties(rolled).volume - checkedProperties(body).volume, SAME)
         }
+    }
+
+    // A file can give the edge by the circle through its ends and middle.
+    private fun Body.circular(edge: Edge): Pair<Body, Edge> {
+        val a = edge.startVertex
+        val b = edge.endVertex
+        val arc = circleThrough(a.position, edge.midpoint, b.position)
+        val start = arc.parameter(a.position)
+        val end = start + (arc.parameter(b.position) - start).mod(arc.period)
+        val replacement = Edge(arc, start, end, a, b)
+        val changed = mapOf(edge to (replacement to false))
+        return Body(faces.map { if (edge in it.edges) it.withEdges(changed) else it }) to replacement
+    }
+
+    private fun Body.rolled(edge: Edge, radius: Double) = Blends.filletMade(this, listOf(edge), radius, "round").orThrow()
+
+    @Test
+    fun bothFlatEndsTurnWithTheRoll() {
+        val race = race(-1.0)
+        val choices = race.ballEdges<Torus>()
+        assertEquals(2, choices.size)
+        choices.forEach { picked ->
+            val (stock, edge) = race.circular(picked)
+            val first = stock.rolled(edge, FILLET)
+            val proof = stock.rolled(edge, 0.505)
+            val expected = stock.rolled(edge, 0.51)
+            val step = assertNotNull(FilletRefit(edge, "round").prepare(stock, first, FILLET, Tolerance.DEFAULT))
+            assertTrue(step.agrees(0.505, proof))
+            assertFalse(step.agrees(0.505, expected))
+            val shown = assertNotNull(step.at(0.51))
+            assertEquals(expected.faces.map { it.name to it.origins }, shown.faces.map { it.name to it.origins })
+            assertEquals(expected.properties.area, shown.properties.area, SAME)
+            assertEquals(expected.properties.volume, checkedProperties(shown).volume, SAME)
+            assertNull(step.at(0.75))
+        }
+    }
+
+    private fun work() = listOf(MoveWork.surfacesRead, MoveWork.edgesRead, MoveWork.cornersRead, CheckWork.faces, Booleans.runs)
+
+    @Test
+    fun turningTheEndsReadsOnlyTheFacesAroundTheRound() {
+        val race = race(-1.0)
+        val (stock, edge) = race.circular(race.ballEdges<Torus>().first())
+        fun count(size: Int): List<Long> {
+            val others = List(size) { box(1.0, 1.0, 1.0, Vec3.X * (20.0 + it * 2.0), "box$it") }
+            val body = Body(stock.faces + others.flatMap { it.faces })
+            val first = body.rolled(edge, FILLET)
+            val proof = body.rolled(edge, 0.505)
+            val before = work()
+            val step = assertNotNull(FilletRefit(edge, "round").prepare(body, first, FILLET, Tolerance.DEFAULT))
+            assertTrue(step.agrees(0.505, proof))
+            val shown = assertNotNull(step.at(0.51))
+            val delta = work().zip(before, Long::minus)
+            assertTrue(delta.dropLast(1).all { it > 0L })
+            assertEquals(0L, delta.last())
+            val last = others.last().faces.last()
+            assertSame(last, shown.faceCalled(last.name))
+            return delta
+        }
+
+        assertEquals(count(10), count(1_000))
     }
 }

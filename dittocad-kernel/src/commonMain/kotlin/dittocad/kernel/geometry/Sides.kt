@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.hasOverlapping
 import kotlin.math.abs
 
 /**
@@ -20,8 +21,8 @@ internal fun Surface.level(p: Vec3): Double = when (this) {
  * offset's base's grown by its distance. Always true for a surface told in closed form.
  */
 internal fun Surface.mayMeet(box: Aabb, margin: Double): Boolean = when (this) {
-    is BSplineSurface -> pieceTree.overlapping(box, margin).isNotEmpty()
-    is OffsetSurface -> base.pieceTree.overlapping(box, margin + abs(distance)).isNotEmpty()
+    is BSplineSurface -> pieceTree.hasOverlapping(box, margin)
+    is OffsetSurface -> base.pieceTree.hasOverlapping(box, margin + abs(distance))
     else -> true
 }
 

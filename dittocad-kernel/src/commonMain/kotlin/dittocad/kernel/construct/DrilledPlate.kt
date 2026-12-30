@@ -302,7 +302,7 @@ private class PlateOpening(
     }
 
     private fun smooth(slot: Face, edge: Edge): Boolean {
-        val flank = neighbours(slot).singleOrNull { it.surface is Plane && edge in it.edges } ?: return false
+        val flank = neighbours(slot).singleOrNull { it.surface is Plane && it.hasEdge(edge) } ?: return false
         val at = edge.midpoint
         return (slot.normalAt(at) - flank.normalAt(at)).length <= fit.angular
     }
@@ -312,7 +312,7 @@ private class PlateOpening(
         val rolls = neighbours(slot).filter { it.surface is Torus }
         val lip = rolls.singleOrNull { it.forward }?.surface as? Torus ?: return null
         val inner = rolls.singleOrNull { !it.forward } ?: return null
-        return slot.edges.singleOrNull { it in inner.edges }?.let { throughLip(hole, lip, inner.surface as Torus, it) }
+        return slot.edges.singleOrNull { inner.hasEdge(it) }?.let { throughLip(hole, lip, inner.surface as Torus, it) }
     }
 
     // The shifted mouth plane and the start of the floor round bound the open length of the wall.
@@ -337,7 +337,7 @@ private class PlateOpening(
 
     private fun bevelSector(slot: Face): Body? {
         val face = neighbours(slot).singleOrNull { it.surface is Cylinder && !it.forward } ?: return null
-        val arc = slot.edges.singleOrNull { it in face.edges } ?: return null
+        val arc = slot.edges.singleOrNull { face.hasEdge(it) } ?: return null
         val top = neighbours(slot).singleOrNull { it.surface is Plane && it.loops.size > 1 }
         return top?.let { pastBevel(slot, arc, face.surface as Cylinder, it) }
     }
@@ -345,7 +345,7 @@ private class PlateOpening(
     // At a bevel as deep as the wall, the displaced end plane reaches the bevel's original inner edge.
     private fun pastBevel(slot: Face, arc: Edge, cylinder: Cylinder, top: Face): Body? {
         val c = arc.curve as? Circle ?: return null
-        val rim = slot.edges.singleOrNull { it in top.edges }?.curve as? Circle ?: return null
+        val rim = slot.edges.singleOrNull { top.hasEdge(it) }?.curve as? Circle ?: return null
         val plane = top.surface as Plane
         val inward = -top.normalAt(plane.frame.origin)
         val cap = plane.frame.origin + inward * wall
@@ -354,6 +354,8 @@ private class PlateOpening(
         val even = abs(rim.radius - cylinder.radius - wall) <= fit.linear
         return if (flush && square && even) sector(arc, cylinder.radius + wall, cylinder.radius + wall + wall, inward * wall) else null
     }
+
+    private fun Face.hasEdge(edge: Edge): Boolean = loops.any { loop -> loop.coedges.any { it.edge == edge } }
 
     private fun sector(arc: Edge, inner: Double, outer: Double, by: Vec3): Body? {
         val c = arc.curve as Circle

@@ -9,6 +9,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.ulp
 
 /**
@@ -30,13 +31,19 @@ internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double, w
 }
 
 private fun Torus.torusAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong? {
-    val tangent = frame.z cross (p - frame.origin)
-    val distance = tangent.length
+    val ox = p.x - frame.origin.x
+    val oy = p.y - frame.origin.y
+    val oz = p.z - frame.origin.z
+    val fz = frame.z
+    val tx = fz.y * oz - fz.z * oy
+    val ty = fz.z * ox - fz.x * oz
+    val tz = fz.x * oy - fz.y * ox
+    val distance = sqrt(tx * tx + ty * ty + tz * tz)
     if (major <= minor || distance <= reach) return null
     val near = maxOf(major - minor, distance - reach)
     val far = minOf(major + minor, distance + reach)
     if (near > far) return null
-    val angle = directions.maxOf { atan2((it cross tangent).length, abs(it dot tangent)) } + asin(reach / distance)
+    val angle = maxAngleOff(directions, tx, ty, tz) + asin(reach / distance)
     // The azimuthal curvature (R/ρ - 1)/r decreases with distance ρ from the axis.
     val around = maxOf(abs(major - near) / near, abs(major - far) / far) / minor
     return BendAlong.Ring(angle, around, 1.0 / minor)
@@ -47,18 +54,38 @@ private fun lineAngle(direction: Vec3, line: Vec3): Double = acos(min(1.0, abs(d
 
 // The chord between unit generators is the chord between their radial directions scaled by the radial share.
 private fun Cone.coneAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong? {
-    val offset = p - frame.origin
-    val x = offset dot frame.x
-    val y = offset dot frame.y
+    val ox = p.x - frame.origin.x
+    val oy = p.y - frame.origin.y
+    val oz = p.z - frame.origin.z
+    val fx = frame.x
+    val fy = frame.y
+    val fz = frame.z
+    val x = ox * fx.x + oy * fx.y + oz * fx.z
+    val y = ox * fy.x + oy * fy.y + oz * fy.z
     val out = hypot(x, y)
     val nearest = out - reach
     if (!(nearest > 0.0)) return null
-    val around = (frame.x * x + frame.y * y) / out
-    val line = around * slope + frame.z
+    val scale = slope / out
+    val lx = (fx.x * x + fy.x * y) * scale + fz.x
+    val ly = (fx.y * x + fy.y * y) * scale + fz.y
+    val lz = (fx.z * x + fy.z * y) * scale + fz.z
     val length = hypot(1.0, slope)
     val turned = 2 * asin(abs(slope) / length * sin(asin(reach / out) / 2))
-    val offLine = directions.maxOf { atan2((it cross line).length, abs(it dot line)) }
+    val offLine = maxAngleOff(directions, lx, ly, lz)
     return BendAlong.Lined(offLine + turned, 1.0 / (nearest * length))
+}
+
+private fun maxAngleOff(directions: List<Vec3>, lx: Double, ly: Double, lz: Double): Double {
+    var most = Double.NEGATIVE_INFINITY
+    for (i in directions.indices) {
+        val d = directions[i]
+        val cx = d.y * lz - d.z * ly
+        val cy = d.z * lx - d.x * lz
+        val cz = d.x * ly - d.y * lx
+        val a = atan2(sqrt(cx * cx + cy * cy + cz * cz), abs(d.x * lx + d.y * ly + d.z * lz))
+        if (a > most) most = a
+    }
+    return most
 }
 
 /**

@@ -69,12 +69,32 @@ data class Vec3(val x: Double, val y: Double, val z: Double) {
 
     /** A unit vector square to this one, chosen from the axis this one leans on least. */
     fun anyPerpendicular(): Vec3 {
-        val axis = when {
-            abs(x) <= abs(y) && abs(x) <= abs(z) -> X
-            abs(y) <= abs(z) -> Y
-            else -> Z
+        val ax = abs(x)
+        val ay = abs(y)
+        val az = abs(z)
+        val rx: Double
+        val ry: Double
+        val rz: Double
+        when {
+            ax <= ay && ax <= az -> {
+                rx = 0.0
+                ry = z
+                rz = -y
+            }
+            ay <= az -> {
+                rx = -z
+                ry = 0.0
+                rz = x
+            }
+            else -> {
+                rx = y
+                ry = -x
+                rz = 0.0
+            }
         }
-        return (this cross axis).normalized()
+        val length = sqrt(rx * rx + ry * ry + rz * rz)
+        require(length > 0.0) { "a zero vector has no direction" }
+        return Vec3(rx / length, ry / length, rz / length)
     }
 
     val largestComponent: Double get() = max(abs(x), max(abs(y), abs(z)))

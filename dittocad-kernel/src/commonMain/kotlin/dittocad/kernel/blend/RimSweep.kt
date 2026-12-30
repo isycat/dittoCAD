@@ -40,8 +40,13 @@ internal class RimSweep(private val body: Body, wedges: List<Wedge>, private val
      * loop that a section can be carried round.
      */
     fun loops(): List<List<Coedge>>? {
-        val taken = LinkedHashSet<Edge>()
-        val whole = body.faces.flatMap { it.loops }.map(Loop::coedges).filter { uses -> uses.all { it.edge in chosen } }
+        val taken = LinkedHashSet<Edge>(chosen.size)
+        val candidateFaces = LinkedHashSet<Face>()
+        for (edge in chosen.keys) candidateFaces.addAll(body.facesOn(edge))
+        val whole = candidateFaces.sortedWith(body.inBodyOrder)
+            .flatMap { it.loops }
+            .map(Loop::coedges)
+            .filter { uses -> uses.all { it.edge in chosen } }
         val loops = whole.filter { uses -> uses.none { it.edge in taken } && taken.addAll(uses.map { it.edge }) }
         return loops.takeIf { taken.size == chosen.size && it.all(::carries) }
     }
@@ -101,25 +106,44 @@ internal class RimSweep(private val body: Body, wedges: List<Wedge>, private val
             is Outcome.Done -> made.value
             is Outcome.Failed -> throw FailureException(made.failure)
         }
-        val named = round.foldIndexed(swept) { leg, cutter, use -> named(cutter, chosen.getValue(use.edge), leg) }
+        val renamed = renameLegs(swept, round)
         // Where a blend's two strips were joined, the edge either end of them is left in two pieces: each is made one.
-        return Body(Simplifier(tolerance).run(named.faces))
+        return Body(Simplifier(tolerance).run(renamed))
     }
 
     /**
-     * [cutter] with the face [wedge]'s blend made along leg [leg] of the loop under the blend's name: the leg's faces
-     * that lie on the blend's own surface. Where an arc of the loop is as tight as the fillet is wide, the fillet's
-     * arc is carried in two pieces, split where a ball's cap round the axis ends, so each leg makes the blend in two
-     * faces side by side; they are joined into the one face the blend has there.
+     * [cutter]'s faces with every leg's blend faces renamed in a single pass, joining two-strip legs where a ball's
+     * cap and band sit side by side.
      */
-    private fun named(cutter: Body, wedge: Wedge, leg: Int): Body {
-        val blend = FaceName(listOf(wedge.first.name.value, wedge.second.name.value).sorted().joinToString("|", "$name[", "]"))
-        val middle = wedge.centre?.let { it + (wedge.start - it).normalized() * wedge.size } ?: ((wedge.onFirst + wedge.onSecond) / 2.0)
-        val (made, rest) = cutter.faces.partition { face ->
-            face.name.value.endsWith(".leg$leg") && abs(face.surface.signedDistance(middle)) <= tolerance.linear
+    private fun renameLegs(cutter: Body, round: List<Coedge>): List<Face> {
+        val middles = round.map { use ->
+            val w = chosen.getValue(use.edge)
+            w.centre?.let { it + (w.start - it).normalized() * w.size } ?: ((w.onFirst + w.onSecond) / 2.0)
         }
-        val faces = if (made.size == 2) listOf(joined(made, wedge)) else made
-        return Body(rest + faces.map { Face(it.surface, it.forward, it.loops, blend) })
+        val byLeg = LinkedHashMap<Int, ArrayList<Face>>()
+        val out = ArrayList<Face>(cutter.faces.size)
+        for (face in cutter.faces) {
+            val leg = legNumber(face.name.value)
+            if (leg != null && leg in round.indices && abs(face.surface.signedDistance(middles[leg])) <= tolerance.linear) {
+                byLeg.getOrPut(leg) { ArrayList(2) }.add(face)
+            } else {
+                out.add(face)
+            }
+        }
+        for (leg in round.indices) {
+            val made = byLeg[leg] ?: continue
+            val wedge = chosen.getValue(round[leg].edge)
+            val blend = FaceName(listOf(wedge.first.name.value, wedge.second.name.value).sorted().joinToString("|", "$name[", "]"))
+            val joinedFaces = if (made.size == 2) listOf(joined(made, wedge)) else made
+            for (face in joinedFaces) out.add(Face(face.surface, face.forward, face.loops, blend))
+        }
+        return out
+    }
+
+    private fun legNumber(faceName: String): Int? {
+        val idx = faceName.lastIndexOf(".leg")
+        if (idx < 0) return null
+        return faceName.substring(idx + LEG_PREFIX_LEN).toIntOrNull()
     }
 
     /**
@@ -161,3 +185,5 @@ internal class RimSweep(private val body: Body, wedges: List<Wedge>, private val
         const val JOINED = 1e-6
     }
 }
+
+private val LEG_PREFIX_LEN = ".leg".length

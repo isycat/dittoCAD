@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.geometry.BALL_DOES_NOT_FIT
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -78,11 +79,10 @@ internal fun restsBeyond(body: Body, edge: Edge, face: Face, setback: Double): B
  * chamfer of two distances by the planes of the chamfers at each corner, each face cut back by its own distance.
  */
 internal fun amongPlanes(body: Body, edges: List<Edge>): Boolean {
-    val picked = edges.toCollection(LinkedHashSet())
+    if (edges.any { it.curve !is Line }) return false
     val ends = edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-    return edges.all { it.curve is Line } && body.faces.all { face ->
-        face.surface is Plane || face.edges.none { edge -> edge in picked || edge.startVertex in ends || edge.endVertex in ends }
-    }
+    return edges.all { edge -> body.facesOn(edge).all { it.surface is Plane } } &&
+        ends.all { vertex -> body.facesAt[vertex].orEmpty().all { it.surface is Plane } }
 }
 
 /** What a blend is refused with whose edge runs on smoothly into one that is not blended. */
@@ -91,13 +91,24 @@ internal const val RUNS_ON_UNBLENDED = "a blend ending where its edge runs on sm
 /** How the refusal of a blend ends whose cutter runs on past the edge's end into the solid. */
 internal const val NOTCHES = "runs on past the edge's end into the solid there, and would cut a notch into it"
 
+/** How the refusal of a blend ends whose faces turn so far towards each other that no section can be carried along them. */
+internal const val CANNOT_CARRY_SECTION = "section cannot be carried along them"
+
+/** What a refusal says when a blend's section cannot turn round an arc between its two faces. */
+internal const val CANNOT_TURN_ARC = "cannot be carried round the arc between"
+
+private val SHAPE_REFUSALS = setOf(RUNS_ON_UNBLENDED, UNEQUAL_CORNER, MORE_THAN_ONE_RIM, CUTTER_FOLD_MESSAGE)
+private val SHAPE_SUFFIXES = listOf(NOTCHES, CANNOT_CARRY_SECTION)
+
 /**
  * Whether this refusal of a blend may come of edges a file keeps loosely, as where faces meant to meet at a corner miss
- * each other there: not one of a size no solid has room for, nor one of the way the solid runs on past the edge's ends.
+ * each other there: not one of a size no solid has room for, nor one of the way the solid runs on past the edge's ends,
+ * nor one whose section cannot turn along its faces.
  */
-internal fun Failure.isOfLooseEdges(): Boolean =
-    kind != FailureKind.INVALID_INPUT && message != RUNS_ON_UNBLENDED && message != UNEQUAL_CORNER &&
-        message != MORE_THAN_ONE_RIM && !message.endsWith(NOTCHES)
+internal fun Failure.isOfLooseEdges(): Boolean = kind != FailureKind.INVALID_INPUT && !isShapeRefusal(message)
+
+private fun isShapeRefusal(message: String): Boolean =
+    message in SHAPE_REFUSALS || SHAPE_SUFFIXES.any(message::endsWith) || CANNOT_TURN_ARC in message
 
 /**
  * Why the blend of [edges] is too large, where one of them is convex with a face its blend's edge would lie past the
@@ -156,3 +167,25 @@ private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, beyo
         )
     }
 }
+
+/**
+ * Whether joining split edges outside the picked ones ([Body.withSidesJoined]) can lift this refusal: not where a ball
+ * cannot fit inside a curved face's radius, the requested size is non-positive, or the picked edge's ends already rule
+ * out the blend.
+ */
+internal fun Failure.isLiftableBySideJoin(): Boolean = message != BALL_DOES_NOT_FIT &&
+    !message.endsWith(LEAVES_NOTHING_INSIDE) &&
+    !message.endsWith(TIGHT_CORNER) &&
+    message != RUNS_ON_UNBLENDED &&
+    message != UNEQUAL_CORNER &&
+    message != MORE_THAN_ONE_RIM &&
+    message != ZERO_FILLET &&
+    message != ZERO_CHAMFER
+
+internal const val LEAVES_NOTHING_INSIDE = ": it leaves nothing of the face inside that edge"
+
+internal const val TIGHT_CORNER = "turns round, and the blend could not be carried past that corner"
+
+internal const val ZERO_FILLET = "a fillet of no radius removes nothing"
+
+internal const val ZERO_CHAMFER = "a chamfer of no distance removes nothing"

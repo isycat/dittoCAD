@@ -83,7 +83,8 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
 
     private fun worked(piece: Piece): Boolean {
         val seen = piece.seen ?: return false
-        var (least, most) = Double.POSITIVE_INFINITY to 0.0
+        var least = Double.POSITIVE_INFINITY
+        var most = 0.0
         for (k in 0 until seen.size / 2) {
             val sharper = max(abs(offsetBy(distance, seen[2 * k])), abs(offsetBy(distance, seen[2 * k + 1])))
             least = min(least, sharper)
@@ -103,14 +104,19 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
  * there, as its bound says, however finely it is halved. An offset of a 3 mm round by 2.9998 mm was halved on about its
  * centres until memory gave out (cup, 2.4 million pieces in one face move).
  */
-private fun Offset.reachesCentre(seen: DoubleArray): Boolean = (0..1).any { side ->
-    var (under, over) = false to false
-    for (k in 0 until seen.size / 2) {
-        val left = 1.0 - distance * seen[2 * k + side]
-        under = under || left <= 0.0
-        over = over || left >= 0.0
+private fun Offset.reachesCentre(seen: DoubleArray): Boolean {
+    val count = seen.size / 2
+    for (side in 0..1) {
+        var under = false
+        var over = false
+        for (k in 0 until count) {
+            val left = 1.0 - distance * seen[2 * k + side]
+            if (left <= 0.0) under = true
+            if (left >= 0.0) over = true
+            if (under && over) return true
+        }
     }
-    under && over
+    return false
 }
 
 /** A principal curvature κ, signed along the normal, as on a surface offset by [distance] along it: κ / (1 − d κ), without bound where d κ comes to one. */
@@ -158,16 +164,21 @@ internal class Piece(
     val fixed: Boolean
     val box: Aabb
 
+    /** The surface parameters this piece covers, in the surface's own u and v. */
+    val span: ParameterSpan
+
     /** How wide [box] is: its diagonal. */
     val size: Double
 
     init {
         TracingWork.pieces++
         // Worked on copies, so that what is worked of the patch is not kept with the piece.
-        val (own, left) = patch.fresh() to rest?.fresh()
+        val own = patch.fresh()
+        val left = rest?.fresh()
         val touches = left != null && (own.span.fromV == pole || own.span.toV == pole)
         // A piece of a patch turned u for v, about a side across u that closes, has the other normal.
         val turned = closings.size == 1 && closings.single().acrossU
+        span = if (turned) ParameterSpan(patch.span.fromV, patch.span.toV, patch.span.fromU, patch.span.toU) else patch.span
         val plain = if (closings.size > 1 || touches) null else plainBend(own) { patches().patch }
         val factored = if (left == null || touches) null else factoredBend(own, left, pole)
         val both = if (plain != null && factored != null) plain.within(factored) else plain ?: factored
@@ -180,12 +191,20 @@ internal class Piece(
         fixed = spent(own) || (found.isInfinite() && left == null && width(own) <= piecing.precision)
         // The patch lies within its net's hull and within its reach of its middle: within both boxes, the tighter where they cross.
         val hull = own.hull()
-        val reach = own.quotientBounds().let { b -> Aabb(b.middle, b.middle).grown(b.of(0, 0)) }
-        box = Aabb(
-            Vec3(max(hull.minX, reach.minX), max(hull.minY, reach.minY), max(hull.minZ, reach.minZ)),
-            Vec3(min(hull.maxX, reach.maxX), min(hull.maxY, reach.maxY), min(hull.maxZ, reach.maxZ)),
-        )
-        size = (box.max - box.min).length
+        val num = own.numerators
+        val mid = num.middle
+        val rad = num.off(null)[0]
+        val minX = max(hull.minX, mid.x - rad)
+        val minY = max(hull.minY, mid.y - rad)
+        val minZ = max(hull.minZ, mid.z - rad)
+        val maxX = min(hull.maxX, mid.x + rad)
+        val maxY = min(hull.maxY, mid.y + rad)
+        val maxZ = min(hull.maxZ, mid.z + rad)
+        box = Aabb(minX, minY, minZ, maxX, maxY, maxZ)
+        val dx = maxX - minX
+        val dy = maxY - minY
+        val dz = maxZ - minZ
+        size = sqrt(dx * dx + dy * dy + dz * dz)
     }
 
     @kotlin.concurrent.Volatile
@@ -267,20 +286,52 @@ internal fun SpanPatch.closingPoints(): List<Vec3> = closingSides().map { it.poi
  * begins with spans narrower than the file's 0.01 mm, and taken to close, each was factored as though it did and given
  * no bound, and a search beside it halved its cells to a ten-millionth of the region (hex drive O-rings).
  */
-private fun SpanPatch.closingSides(): List<ClosingSide> = Tolerance.DEFAULT.linear.let { precision ->
-    listOfNotNull(
-        closingAlongV(false, precision)?.let { ClosingSide(false, false, it) },
-        closingAlongV(true, precision)?.let { ClosingSide(false, true, it) },
-        transposed().closingAlongV(false, precision)?.let { ClosingSide(true, false, it) },
-        transposed().closingAlongV(true, precision)?.let { ClosingSide(true, true, it) },
-    )
+private fun SpanPatch.closingSides(): List<ClosingSide> {
+    val precision = Tolerance.DEFAULT.linear
+    val vStart = closingAlongV(false, precision)
+    val vEnd = closingAlongV(true, precision)
+    val uStart = closingAlongU(false, precision)
+    val uEnd = closingAlongU(true, precision)
+    val hasV = vStart != null || vEnd != null
+    val hasU = uStart != null || uEnd != null
+    if (!hasV && !hasU) return emptyList()
+    val sides = ArrayList<ClosingSide>()
+    if (vStart != null) sides.add(ClosingSide(false, false, vStart))
+    if (vEnd != null) sides.add(ClosingSide(false, true, vEnd))
+    if (uStart != null) sides.add(ClosingSide(true, false, uStart))
+    if (uEnd != null) sides.add(ClosingSide(true, true, uEnd))
+    return sides
+}
+
+/** Whether the side of the patch where u is its span's end ([atEnd]) or start closes to a point, without transposing. */
+private fun SpanPatch.closingAlongU(atEnd: Boolean, within: Double): Vec3? {
+    if (degreeU <= 0) return null
+    val across = degreeV + 1
+    val rowBase = (if (atEnd) degreeU else 0) * across
+    val pole = patchPointAt(rowBase)
+    for (j in 0..degreeV) {
+        if (!(patchPointAt(rowBase + j).distanceTo(pole) <= within)) return null
+    }
+    return pole
+}
+
+private fun SpanPatch.patchPointAt(k: Int): Vec3 {
+    val at = k * PATCH_STRIDE
+    val w = weighted[at + PATCH_AXES]
+    return Vec3(weighted[at] / w, weighted[at + 1] / w, weighted[at + 2] / w)
 }
 
 /** A side of a patch that closes to [point]: where u ([acrossU]) or v is its span's end ([atEnd]) or start. */
 internal class ClosingSide(val acrossU: Boolean, val atEnd: Boolean, val point: Vec3)
 
 /** How wide [patch] is: its hull's diagonal. */
-private fun width(patch: SpanPatch): Double = patch.hull().let { it.max - it.min }.length
+private fun width(patch: SpanPatch): Double {
+    val h = patch.hull()
+    val dx = h.maxX - h.minX
+    val dy = h.maxY - h.minY
+    val dz = h.maxZ - h.minZ
+    return sqrt(dx * dx + dy * dy + dz * dz)
+}
 
 /** Whether [patch] is longer along u than along v: by its net's longest line each way, which each halving that way halves. */
 private fun longerAlongU(patch: SpanPatch): Boolean = patch.netLengths().let { (u, v) -> u >= v }
@@ -295,21 +346,27 @@ private fun spent(patch: SpanPatch): Boolean = with(patch.span) {
  * where [turned]: nothing where its derivatives cross to nothing. A corner [known] already, a number there and not NaN,
  * is not worked again.
  */
-private fun seen(patch: SpanPatch, turned: Boolean, known: DoubleArray?): DoubleArray = with(patch.span) {
+private fun seen(patch: SpanPatch, turned: Boolean, known: DoubleArray?): DoubleArray {
+    val span = patch.span
     val sign = if (turned) -1.0 else 1.0
-    val points = listOf(middleU to middleV, fromU to fromV, fromU to toV, toU to fromV, toU to toV)
-    val out = known?.copyOf() ?: DoubleArray(2 * points.size) { Double.NaN }
-    points.forEachIndexed { k, (u, v) ->
-        if (k == 0 || out[2 * k].isNaN()) {
-            out[2 * k] = 0.0
-            out[2 * k + 1] = 0.0
-            principal(if (k == 0) patch.numerators.atMiddle else patch.derivatives(u, v))?.let { (low, high) ->
-                out[2 * k] = sign * low
-                out[2 * k + 1] = sign * high
-            }
-        }
-    }
-    out
+    val out = known?.copyOf() ?: DoubleArray(SEEN_VALUES) { Double.NaN }
+    out[0] = 0.0
+    out[1] = 0.0
+    writePrincipal(patch.numerators.atMiddle, sign, out, 0)
+    patch.recordCorner(span.fromU, span.fromV, sign, out, 2)
+    patch.recordCorner(span.fromU, span.toV, sign, out, 2 * 2)
+    patch.recordCorner(span.toU, span.fromV, sign, out, 2 * PATCH_AXES)
+    patch.recordCorner(span.toU, span.toV, sign, out, 2 * PATCH_STRIDE)
+    return out
+}
+
+private fun SpanPatch.recordCorner(u: Double, v: Double, sign: Double, out: DoubleArray, at: Int) {
+    if (!out[at].isNaN()) return
+    out[at] = 0.0
+    out[at + 1] = 0.0
+    val buf = seenDerivScratch.get()
+    derivativesInto(u, v, buf)
+    writePrincipalFlat(buf, sign, out, at)
 }
 
 /**
@@ -329,11 +386,12 @@ private fun kept(seen: DoubleArray?, alongU: Boolean, high: Boolean): DoubleArra
     out
 }
 
-/** The two principal curvatures of a surface whose derivatives are [d], by its two forms: none where its derivatives cross to nothing. */
-private fun principal(d: Array<Array<Vec3>>): Pair<Double, Double>? {
-    val (su, sv) = d[1][0] to d[0][1]
+/** Writes the two principal curvatures from [d] scaled by [sign] into [out] at [at], leaving zeros where singular. */
+private fun writePrincipal(d: Array<Array<Vec3>>, sign: Double, out: DoubleArray, at: Int) {
+    val su = d[1][0]
+    val sv = d[0][1]
     val cross = su cross sv
-    if (cross.length == 0.0) return null
+    if (cross.length == 0.0) return
     val n = cross.normalized()
     val e = su dot su
     val f = su dot sv
@@ -345,7 +403,50 @@ private fun principal(d: Array<Array<Vec3>>): Pair<Double, Double>? {
     val mean = (e * nn - 2 * f * m + g * l) / (2 * area)
     val gauss = (l * nn - m * m) / area
     val apart = sqrt(max(0.0, mean * mean - gauss))
-    return (mean - apart to mean + apart).takeIf { it.first.isFinite() && it.second.isFinite() }
+    val low = mean - apart
+    val high = mean + apart
+    if (low.isFinite() && high.isFinite()) {
+        out[at] = sign * low
+        out[at + 1] = sign * high
+    }
+}
+
+/** Writes the two principal curvatures from flat derivatives [buf] scaled by [sign] into [out] at [at]. */
+private fun writePrincipalFlat(buf: DoubleArray, sign: Double, out: DoubleArray, at: Int) {
+    val suX = buf[PATCH_AXES]
+    val suY = buf[PATCH_AXES + 1]
+    val suZ = buf[PATCH_AXES + 2]
+    val svBase = 2 * PATCH_AXES
+    val svX = buf[svBase]
+    val svY = buf[svBase + 1]
+    val svZ = buf[svBase + 2]
+    val cx = suY * svZ - suZ * svY
+    val cy = suZ * svX - suX * svZ
+    val cz = suX * svY - suY * svX
+    val crossLen = sqrt(cx * cx + cy * cy + cz * cz)
+    if (crossLen == 0.0) return
+    val nx = cx / crossLen
+    val ny = cy / crossLen
+    val nz = cz / crossLen
+    val e = suX * suX + suY * suY + suZ * suZ
+    val f = suX * svX + suY * svY + suZ * svZ
+    val g = svX * svX + svY * svY + svZ * svZ
+    val uuBase = PATCH_AXES * PATCH_AXES
+    val uvBase = PATCH_STRIDE * PATCH_AXES
+    val vvBase = (PATCH_STRIDE + 1) * PATCH_AXES
+    val l = buf[uuBase] * nx + buf[uuBase + 1] * ny + buf[uuBase + 2] * nz
+    val m = buf[uvBase] * nx + buf[uvBase + 1] * ny + buf[uvBase + 2] * nz
+    val nn = buf[vvBase] * nx + buf[vvBase + 1] * ny + buf[vvBase + 2] * nz
+    val area = e * g - f * f
+    val mean = (e * nn - 2 * f * m + g * l) / (2 * area)
+    val gauss = (l * nn - m * m) / area
+    val apart = sqrt(max(0.0, mean * mean - gauss))
+    val low = mean - apart
+    val high = mean + apart
+    if (low.isFinite() && high.isFinite()) {
+        out[at] = sign * low
+        out[at + 1] = sign * high
+    }
 }
 
 /**
@@ -355,53 +456,64 @@ private fun principal(d: Array<Array<Vec3>>): Pair<Double, Double>? {
  */
 private fun plainBend(patch: SpanPatch, kept: () -> SpanPatch): Curvatures? {
     val span = patch.span
-    val d = patch.numerators.atMiddle
-    val normal = (d[1][0] cross d[0][1]).takeIf { it.length > 0.0 }?.normalized() ?: return null
-    val m = patch.quotientBounds()
-    val off = patch.quotientBounds(normal)
-    val (hu, hv) = half(span)
+    val num = patch.numerators
+    val d = num.atMiddle
+    val su = d[1][0]
+    val sv = d[0][1]
+    val normal = (su cross sv).takeIf { it.length > 0.0 }?.normalized() ?: return null
+    val lenOff = num.off(null)
+    val normOff = num.off(normal)
+    val m10 = su.length + lenOff[index(1, 0)]
+    val m01 = sv.length + lenOff[index(0, 1)]
+    val m20 = d[2][0].length + lenOff[index(2, 0)]
+    val m11 = d[1][1].length + lenOff[index(1, 1)]
+    val m02 = d[0][2].length + lenOff[index(0, 2)]
+    val off10 = abs(su dot normal) + normOff[index(1, 0)]
+    val off01 = abs(sv dot normal) + normOff[index(0, 1)]
+    val hu = (span.toU - span.fromU) * HALF
+    val hv = (span.toV - span.fromV) * HALF
     // Asked of few pieces, if ever: read then on a copy of the piece's own patch, [kept], so that the piece keeps its
     // numbers alone and no copy of them. Keeping this patch, with all its derivatives worked out, held the RC buggy's
     // collision search at 2.7 GB live, its curvature pieces over a gigabyte of it (2026-12-01).
-    val across = d[1][0].normalized()
+    val across = su.normalized()
     val stretch = Stretch(
-        d[1][0],
-        d[0][1],
-        m.of(2, 0) * hu + m.of(1, 1) * hv,
-        m.of(1, 1) * hu + m.of(0, 2) * hv,
-        m.of(0, 1),
-        Rise(off.of(1, 0), off.of(0, 1), m.of(1, 0)),
+        su,
+        sv,
+        m20 * hu + m11 * hv,
+        m11 * hu + m02 * hv,
+        m01,
+        Rise(off10, off01, m10),
     ) {
         // The second derivatives' parts within the middle's tangent plane, by their parts along two ways across it.
         val bare = kept().fresh()
-        val within = listOf(across, normal cross across).map { bare.quotientBounds(it) }
-        val most = { a: Int, b: Int -> hypot(within[0].of(a, b), within[1].of(a, b)) }
-        most(2, 0) * hu + most(1, 1) * hv to most(1, 1) * hu + most(0, 2) * hv
+        val w0 = bare.quotientBounds(across)
+        val w1 = bare.quotientBounds(normal cross across)
+        val h20 = hypot(w0.of(2, 0), w1.of(2, 0))
+        val h11 = hypot(w0.of(1, 1), w1.of(1, 1))
+        val h02 = hypot(w0.of(0, 2), w1.of(0, 2))
+        h20 * hu + h11 * hv to h11 * hu + h02 * hv
     }
-    val centre = Triple(d[2][0] dot normal, d[1][1] dot normal, d[0][2] dot normal)
-    val spread by lazy {
-        Triple(
-            patch.secondOff(2, normal, centre.first),
-            patch.secondOff(1, normal, centre.second),
-            patch.secondOff(0, normal, centre.third),
-        )
-    }
+    val c20 = d[2][0] dot normal
+    val c11 = d[1][1] dot normal
+    val c02 = d[0][2] dot normal
+    val centre = Triple(c20, c11, c02)
     // Of one weight, the form's change is bounded whole, the normal's turning with it; else each part alone.
-    val whole = patch.formSpread()
-    // The normal n turning by t changes n · S_ab by (n − n₀) · s_ab and (n − n₀) · (S_ab − s_ab): the first no more than
-    // t times s_ab's part across n₀, and its part along n₀ times t² / 2, (n − n₀) · n₀ being −|n − n₀|² / 2.
-    val turning = { a: Int, b: Int, along: Double, turn: Double ->
-        val s = d[a][b]
-        min(m.of(a, b), (s - normal * along).length + abs(along) * turn * HALF + (m.of(a, b) - s.length)) * turn
-    }
-    return stretch.bend(centre, whole?.first ?: patch.numerators.firstOff()) { turn ->
-        whole?.second ?: Triple(
-            spread.first + turning(2, 0, centre.first, turn),
-            spread.second + turning(1, 1, centre.second, turn),
-            spread.third + turning(0, 2, centre.third, turn),
+    val whole = num.plainForm()
+    val metric = whole?.first ?: num.firstOff()
+    if (whole != null) return stretch.bend(centre, metric) { whole.second }
+    return stretch.bend(centre, metric) { turn ->
+        Triple(
+            patch.secondOff(2, normal, c20) + turnOff(d[2][0], m20, normal, c20, turn),
+            patch.secondOff(1, normal, c11) + turnOff(d[1][1], m11, normal, c11, turn),
+            patch.secondOff(0, normal, c02) + turnOff(d[0][2], m02, normal, c02, turn),
         )
     }
 }
+
+// The normal n turning by t changes n · S_ab by (n − n₀) · s_ab and (n − n₀) · (S_ab − s_ab): the first no more than
+// t times s_ab's part across n₀, and its part along n₀ times t² / 2, (n − n₀) · n₀ being −|n − n₀|² / 2.
+private fun turnOff(s: Vec3, bound: Double, normal: Vec3, along: Double, turn: Double): Double =
+    min(bound, (s - normal * along).length + abs(along) * turn * HALF + (bound - s.length)) * turn
 
 /**
  * The bend of a piece of a patch whose side at v₀ = [pole] closes to a point, S − P = (v − v₀) T, T being [rest]: along
@@ -414,14 +526,18 @@ private fun factoredBend(patch: SpanPatch, rest: SpanPatch, pole: Double): Curva
     val span = rest.span
     val d = rest.numerators.atMiddle
     val own = patch.numerators.atMiddle
-    val (nearest, farthest) = abs(span.fromV - pole).let { a -> abs(span.toV - pole).let { b -> min(a, b) to max(a, b) } }
+    val distFrom = abs(span.fromV - pole)
+    val distTo = abs(span.toV - pole)
+    val nearest = min(distFrom, distTo)
+    val farthest = max(distFrom, distTo)
     val away = span.middleV - pole
     val across = d[0][0] + d[0][1] * away
     val normal = (d[1][0] cross across).takeIf { it.length > 0.0 }?.normalized() ?: return null
     val m = rest.quotientBounds()
     val off = rest.quotientBounds(normal)
     val ownBounds = patch.quotientBounds()
-    val (hu, hv) = half(span)
+    val hu = (span.toU - span.fromU) * HALF
+    val hv = (span.toV - span.fromV) * HALF
     val stretch = Stretch(
         d[1][0],
         across,
@@ -433,14 +549,12 @@ private fun factoredBend(patch: SpanPatch, rest: SpanPatch, pole: Double): Curva
     val tuu = d[2][0] dot normal
     val centre = Triple(tuu / away, d[1][1] dot normal, own[0][2] dot normal)
     // 1 / (v − v₀) differs from its middle's by no more than half the span over the least and the middle's distances.
-    val spread = Triple(
-        rest.secondOff(2, normal, tuu) / nearest + abs(tuu) * hv / (nearest * abs(away)),
-        rest.secondOff(1, normal, centre.second),
-        patch.secondOff(0, normal, centre.third),
-    )
+    val spread0 = rest.secondOff(2, normal, tuu) / nearest + abs(tuu) * hv / (nearest * abs(away))
+    val spread1 = rest.secondOff(1, normal, centre.second)
+    val spread2 = patch.secondOff(0, normal, centre.third)
     // S_u × S_v is (v − v₀) T_u × (T + (v − v₀) T_v): the surface's own normal is this one on the far side of v₀ from its start.
     return stretch.bend(centre) { turn ->
-        Triple(spread.first + m.of(2, 0) * turn / nearest, spread.second + m.of(1, 1) * turn, spread.third + ownBounds.of(0, 2) * turn)
+        Triple(spread0 + m.of(2, 0) * turn / nearest, spread1 + m.of(1, 1) * turn, spread2 + ownBounds.of(0, 2) * turn)
     }?.let { if (away > 0.0) it else it.flipped() }
 }
 
@@ -505,7 +619,8 @@ internal class Curvatures(
 
 /** The most κ / (1 − d κ) comes to in size for κ from [low] to [high], d being [distance]: none where 1 − d κ comes to nothing. */
 private fun offsetOf(distance: Double, low: Double, high: Double): Double {
-    val (from, to) = 1.0 - distance * low to 1.0 - distance * high
+    val from = 1.0 - distance * low
+    val to = 1.0 - distance * high
     // Both of one sign, their product positive: 1 − d κ keeps clear of nothing between them, being linear in κ.
     if (!(from * to > 0.0)) return Double.POSITIVE_INFINITY
     return max(abs(low / from), abs(high / to))
@@ -642,9 +757,6 @@ internal class AlongForm(
  */
 private class Shape(val off: Double, val least: Double, val most: Double, val r11: Double, val r12: Double, val r22: Double)
 
-/** Half a span's width along u and along v: the most a point of it lies from its middle each way. */
-private fun half(span: ParameterSpan): Pair<Double, Double> = (span.toU - span.fromU) * HALF to (span.toV - span.fromV) * HALF
-
 /**
  * The most the two columns of a piece's Jacobian rise off its middle's tangent plane anywhere on it, [first] and
  * [second], and the most the first is long, [mostFirst].
@@ -667,145 +779,125 @@ private class Stretch(
     /**
      * The bounds on the principal curvatures over the piece, signed along the middle's normal, given [centre], the second
      * form's three numbers at the middle, and [spread], bounds on how far they differ from those anywhere on the piece
-     * for a most turn of the normal off its middle's; none where its derivatives cross to nothing. With J at the middle written R's columns' lengths and angle (its
-     * metric's Cholesky factor R, so |J w| = |R w|), the first form anywhere on the piece is at least |R w|² (1 − r)²,
-     * r the most J differs from its middle's over the least stretch there, and at most |R w|² (1 + r)²; and the second,
-     * in y = R w, differs from the middle's by numbers no more than R⁻¹'s sizes carry the bounds to. Its eigenvalues,
-     * so far apart, over those bound each principal curvature: as near the true
-     * as the bounds are, however unlike the two columns' lengths, where a bound over the least stretch squared alone
-     * was as many times looser as their lengths' ratio squared.
+     * for a most turn of the normal off its middle's; none where its derivatives cross to nothing.
      */
     fun bend(
         centre: Triple<Double, Double, Double>,
         metric: Triple<Double, Double, Double>? = null,
         spread: (Double) -> Triple<Double, Double, Double>,
     ): Curvatures? {
-        val (e, f, g) = Triple(first dot first, first dot second, second dot second)
+        val e = first dot first
+        val f = first dot second
+        val g = second dot second
         val r11 = sqrt(e)
         val r12 = f / r11
         val r22 = sqrt(max(0.0, g - r12 * r12))
-        val cross = (first cross second).length
+        val crossVec = first cross second
+        val cross = crossVec.length
         if (!(r11 > 0.0 && r22 > 0.0 && cross > 0.0)) return null
         // R⁻¹ = [[a, ±b], [0, c]]: w_u = a y_u ± b y_v, w_v = c y_v; J's change over the piece carries y by no more than off.
-        val inverse = Inverse(1.0 / r11, abs(r12 / (r11 * r22)), 1.0 / r22)
-        val (a, c) = inverse.a to inverse.c
-        val off = hypot(firstOff * a, firstOff * inverse.b + secondOff * c)
+        val a = 1.0 / r11
+        val beta = -r12 / (r11 * r22)
+        val c = 1.0 / r22
+        val b = abs(beta)
+        val off = hypot(firstOff * a, firstOff * b + secondOff * c)
         // The first form anywhere, in y, lies between (1 ± off)² and, given [metric], one less and one more than it carried: the tighter.
-        val by = metric?.let { inverse.carried(it) } ?: Double.POSITIVE_INFINITY
+        val by = if (metric != null) carriedForm(a, b, c, metric) else Double.POSITIVE_INFINITY
         val shrunk = if (off < 1.0) (1.0 - off) * (1.0 - off) else 0.0
-        val (least, most) = (max(shrunk, 1.0 - by) to min((1.0 + off) * (1.0 + off), 1.0 + by)).takeIf { it.first > 0.0 } ?: return null
+        val least = max(shrunk, 1.0 - by)
+        if (!(least > 0.0)) return null
+        val most = min((1.0 + off) * (1.0 + off), 1.0 + by)
         val turned = turn(off, cross)
         val spreads = spread(turned)
-        val apart = inverse.carried(spreads)
+        val apart = carriedForm(a, b, c, spreads)
         // The middle's second form in y, signed, R⁻¹ = [[a, β], [0, c]]: its two eigenvalues, exact.
-        val beta = -r12 / (r11 * r22)
-        val (l, mm, n) = centre
+        val l = centre.first
+        val mm = centre.second
+        val n = centre.third
         val cuu = a * a * l
         val cuv = a * (beta * l + c * mm)
         val cvv = beta * beta * l + 2 * beta * c * mm + c * c * n
-        val (mean, radius) = (cuu + cvv) * HALF to hypot((cuu - cvv) * HALF, cuv)
-        // What the form differs from the middle's by, carried by R⁻¹'s sizes ([apart]): its larger eigenvalue bounds the rest (Weyl).
-        // Each principal curvature, the form over the first form, lies as far off its eigenvalue as that (Courant–Fischer),
-        // over the first form's least where it is positive and its most where it is negative, or the other way.
-        val low = { x: Double -> (if (x < 0.0) x / least else x / most) * (if (x < 0.0) ROUNDED else 1.0 / ROUNDED) }
-        val high = { x: Double -> (if (x > 0.0) x / least else x / most) * (if (x > 0.0) ROUNDED else 1.0 / ROUNDED) }
-        val (lower, upper) = mean - radius to mean + radius
-        val (upperLeast, upperMost, lowerLeast, lowerMost) =
-            Eigenframe(cuu, cuv, cvv, upper).bounds(Triple(a, beta, c), spreads, apart, lower)
+        val mean = (cuu + cvv) * HALF
+        val radius = hypot((cuu - cvv) * HALF, cuv)
+        val lower = mean - radius
+        val upper = mean + radius
+        val shape = Shape(off, least, most, r11, r12, r22)
+        val formY = SecondFormY(cuu, cuv, cvv, lower, upper)
+        val eb = Eigenframe(cuu, cuv, cvv, upper).bounds(shape, spreads, apart, lower)
         return Curvatures(
-            low(lowerLeast),
-            high(lowerMost),
-            low(upperLeast),
-            high(upperMost),
-            (first cross second) / cross,
+            lowBound(eb.lowerLeast, least, most),
+            highBound(eb.lowerMost, least, most),
+            lowBound(eb.upperLeast, least, most),
+            highBound(eb.upperMost, least, most),
+            crossVec / cross,
             turned,
-            along(Triple(cuu, cuv, cvv), lower to upper, spreads to apart, Shape(off, least, most, r11, r12, r22)),
-            doubleArrayOf(low(lower - apart), high(lower + apart), low(upper - apart), high(upper + apart)),
+            along(formY, spreads, apart, shape),
+            doubleArrayOf(
+                lowBound(lower - apart, least, most),
+                highBound(lower + apart, least, most),
+                lowBound(upper - apart, least, most),
+                highBound(upper + apart, least, most),
+            ),
         )
     }
 
-    /**
-     * How the piece bends along a direction ([Along]). In y the middle's form is C, of eigenvalues [lower] and [upper],
-     * and anywhere on the piece C + Δ, Δ no more than [apart]; the first form there lies between [least] and [most] times
-     * y's own. A unit tangent t is J w, and so Q y and J's change over the piece, no more than [off] times |y|: it lies
-     * within asin [off] of Q y's direction, Q the middle's tangent plane's unit columns. At ψ off the eigenvector e of
-     * the eigenvalue g least in size, s the other, the normal curvature is ŷ·(C + Δ)ŷ over the first form, at most
-     * (|g| + |s| sin²ψ + apart) / least, and the normal's turn along t, |J G⁻¹ (C + Δ) y|, at most
-     * (|g| + |s| sin ψ + apart) √most / least^(3/2): both within one factor k of (|g| + apart) + |s| ψ² and + |s| ψ.
-     */
-    private fun along(
-        form: Triple<Double, Double, Double>,
-        eigenvalues: Pair<Double, Double>,
-        spread: Pair<Triple<Double, Double, Double>, Double>,
-        shape: Shape,
-    ): Along? {
-        val (off, least, most) = Triple(shape.off, shape.least, shape.most)
+    private fun along(form: SecondFormY, spreads: Triple<Double, Double, Double>, apart: Double, shape: Shape): Along? {
+        val off = shape.off
         if (!(off < 1.0)) return null
-        val (cuu, cuv, cvv) = form
-        val (lower, upper) = eigenvalues
-        val (spreads, apart) = spread
-        val (r11, r12, r22) = Triple(shape.r11, shape.r12, shape.r22)
-        val (gentle, sharp) = if (abs(lower) <= abs(upper)) lower to upper else upper to lower
+        val lowerSmaller = abs(form.lower) <= abs(form.upper)
+        val gentle = if (lowerSmaller) form.lower else form.upper
+        val sharp = if (lowerSmaller) form.upper else form.lower
         // An eigenvector of [[cuu, cuv], [cuv, cvv]] for the gentle one: the larger of its two forms, the other nought.
-        val (ex, ey) = (cuv to gentle - cuu).let { one ->
-            (gentle - cvv to cuv).let { other -> if (hypot(one.first, one.second) >= hypot(other.first, other.second)) one else other }
-        }.let { (x, y) -> hypot(x, y).let { size -> if (size > 0.0) x / size to y / size else 1.0 to 0.0 } }
-        // Δ in that eigenvector's frame: each entry (R⁻¹ e_i)ᵀ δ (R⁻¹ e_j) no more than the spreads of δ's three numbers
-        // carry the sizes of those columns to, nor than Δ's own bound.
-        val (a, beta, c) = Triple(1.0 / r11, -r12 / (r11 * r22), 1.0 / r22)
+        val n1 = hypot(form.cuv, gentle - form.cuu)
+        val n2 = hypot(gentle - form.cvv, form.cuv)
+        val rx = if (n1 >= n2) form.cuv else gentle - form.cvv
+        val ry = if (n1 >= n2) gentle - form.cuu else form.cuv
+        val rn = max(n1, n2)
+        val ex = if (rn > 0.0) rx / rn else 1.0
+        val ey = if (rn > 0.0) ry / rn else 0.0
+        val a = 1.0 / shape.r11
+        val beta = -shape.r12 / (shape.r11 * shape.r22)
+        val c = 1.0 / shape.r22
         val g1 = abs(a * ex + beta * ey)
         val g2 = abs(c * ey)
         val s1 = abs(-a * ey + beta * ex)
         val s2 = abs(c * ex)
-        val (su, suv, sv) = spreads
-        val entry = { p1: Double, p2: Double, q1: Double, q2: Double ->
-            min(
-                apart,
-                (p1 * q1 * su + (p1 * q2 + p2 * q1) * suv + p2 * q2 * sv) * ROUNDED,
-            )
-        }
-        val q1 = first / r11
-        val q2 = (second - q1 * r12) / r22
+        val su = spreads.first
+        val suv = spreads.second
+        val sv = spreads.third
+        val q1 = first / shape.r11
+        val q2 = (second - q1 * shape.r12) / shape.r22
         val axis = (q1 * ex + q2 * ey).takeIf { it.length > 0.0 }?.normalized() ?: q1
-        // Read into the wobble's work alone, so that the piece keeps not this stretch it was worked from.
-        val inPlane = inPlane
-        val (firstOff, secondOff) = firstOff to secondOff
+        val inPlaneFn = inPlane
+        val fOff = firstOff
+        val sOff = secondOff
         return Along(
             axis,
             lazy {
-                // Within the middle's tangent plane J changes by no more than [inPlane] says: a tangent there, projected
-                // on that plane, lies no further off the axis than it does, so its parameters' direction lies within
-                // that change of it. A fold's columns turn out of the plane across it, hardly within it; and of the
-                // two, a tangent along its axis takes the column across it hardly at all.
-                val (firstIn, secondIn) = inPlane?.invoke() ?: (firstOff to secondOff)
+                val (firstIn, secondIn) = inPlaneFn?.invoke() ?: (fOff to sOff)
                 val within = hypot(firstIn * a, firstIn * abs(beta) + secondIn * c)
                 Wobble(asin(min(off, within)), firstIn * g1 + secondIn * g2, firstIn * s1 + secondIn * s2)
             },
             AlongForm(
                 gentle,
                 sharp,
-                entry(g1, g2, g1, g2),
-                entry(g1, g2, s1, s2),
-                entry(s1, s2, s1, s2),
+                min(apart, (g1 * g1 * su + 2 * g1 * g2 * suv + g2 * g2 * sv) * ROUNDED),
+                min(apart, (g1 * s1 * su + (g1 * s2 + g2 * s1) * suv + g2 * s2 * sv) * ROUNDED),
+                min(apart, (s1 * s1 * su + 2 * s1 * s2 * suv + s2 * s2 * sv) * ROUNDED),
                 apart,
             ),
-            least,
-            most,
-            sqrt(most) / (least * sqrt(least)),
+            shape.least,
+            shape.most,
+            sqrt(shape.most) / (shape.least * sqrt(shape.least)),
         )
     }
 
     /**
      * The most the normal turns over the piece, given [off], how far J differs from its middle's carried by R⁻¹, and
-     * [cross], the columns' cross's length at the middle: no more than twice the most that cross differs over its
-     * length; nor, the cross's part along the middle's normal being at least its length there times (1 − off)² and its
-     * part across no more than each column's rise times the other's length, by more than √2 times their ratio, under
-     * 90°. Round a point a side closes to the columns turn round it a long way while the normal keeps still.
+     * [cross], the columns' cross's length at the middle.
      */
     private fun turn(off: Double, cross: Double): Double {
-        val sideways = if (off <
-            1.0
-        ) {
+        val sideways = if (off < 1.0) {
             (rise.first * mostSecond + rise.second * rise.mostFirst) / (cross * (1.0 - off) * (1.0 - off))
         } else {
             2.0
@@ -815,13 +907,19 @@ private class Stretch(
     }
 }
 
+private fun lowBound(x: Double, least: Double, most: Double): Double =
+    (if (x < 0.0) x / least else x / most) * (if (x < 0.0) ROUNDED else 1.0 / ROUNDED)
+
+private fun highBound(x: Double, least: Double, most: Double): Double =
+    (if (x > 0.0) x / least else x / most) * (if (x > 0.0) ROUNDED else 1.0 / ROUNDED)
+
+private class SecondFormY(val cuu: Double, val cuv: Double, val cvv: Double, val lower: Double, val upper: Double)
+
+private class EigenBounds(val upperLeast: Double, val upperMost: Double, val lowerLeast: Double, val lowerMost: Double)
+
 /**
  * The middle's second form in y, [cuu], [cuv] and [cvv], in the frame of unit vectors along the eigenvector of its larger
- * eigenvalue [upper] and square to it: each eigenvalue of that form changed anywhere on the piece lies no further than its
- * own diagonal entry's spread inside it, and, the two diagonal entries kept apart by a gap, no further outside it than
- * the entry between them squared over that gap; nor further either way than the change's whole size (Weyl). Where the
- * piece bends sharply one way and hardly the other, the gentle one is bounded nearly as tightly as it is seen, not by
- * the whole change of the sharp one: a round of 0.002 mm, its gentle bend seen nought, was bounded within 20 per mm of it.
+ * eigenvalue [upper] and square to it.
  */
 private class Eigenframe(cuu: Double, cuv: Double, cvv: Double, private val upper: Double) {
     private val ex: Double
@@ -831,9 +929,13 @@ private class Eigenframe(cuu: Double, cuv: Double, cvv: Double, private val uppe
     private val alongLower: Double
 
     init {
-        val (x, y) = (cuv to upper - cuu).let { one ->
-            (upper - cvv to cuv).let { other -> if (hypot(one.first, one.second) >= hypot(other.first, other.second)) one else other }
-        }.let { (x, y) -> hypot(x, y).let { size -> if (size > 0.0) x / size to y / size else 1.0 to 0.0 } }
+        val n1 = hypot(cuv, upper - cuu)
+        val n2 = hypot(upper - cvv, cuv)
+        val rx = if (n1 >= n2) cuv else upper - cvv
+        val ry = if (n1 >= n2) upper - cuu else cuv
+        val rn = max(n1, n2)
+        val x = if (rn > 0.0) rx / rn else 1.0
+        val y = if (rn > 0.0) ry / rn else 0.0
         ex = x
         ey = y
         alongUpper = x * x * cuu + 2 * x * y * cuv + y * y * cvv
@@ -841,29 +943,25 @@ private class Eigenframe(cuu: Double, cuv: Double, cvv: Double, private val uppe
         alongLower = y * y * cuu - 2 * x * y * cuv + x * x * cvv
     }
 
-    /**
-     * The least and most the larger eigenvalue comes to, then the smaller's, where R⁻¹ = [[a, β], [0, c]] is [inverse],
-     * the change's three numbers in w are no more than [spreads], and its whole size in y no more than [apart]; [lower]
-     * the middle's smaller eigenvalue.
-     */
-    fun bounds(
-        inverse: Triple<Double, Double, Double>,
-        spreads: Triple<Double, Double, Double>,
-        apart: Double,
-        lower: Double,
-    ): List<Double> {
-        val (a, beta, c) = inverse
-        val (su, suv, sv) = spreads
-        val (p1, p2) = abs(a * ex + beta * ey) to abs(c * ey)
-        val (q1, q2) = abs(-a * ey + beta * ex) to abs(c * ex)
-        val entry = { m1: Double, m2: Double, n1: Double, n2: Double ->
-            min(apart, (m1 * n1 * su + (m1 * n2 + m2 * n1) * suv + m2 * n2 * sv) * ROUNDED)
-        }
-        val (spreadUpper, spreadBetween, spreadLower) = Triple(entry(p1, p2, p1, p2), entry(p1, p2, q1, q2), entry(q1, q2, q1, q2))
+    /** The least and most the larger eigenvalue comes to, then the smaller's. */
+    fun bounds(shape: Shape, spreads: Triple<Double, Double, Double>, apart: Double, lower: Double): EigenBounds {
+        val a = 1.0 / shape.r11
+        val beta = -shape.r12 / (shape.r11 * shape.r22)
+        val c = 1.0 / shape.r22
+        val su = spreads.first
+        val suv = spreads.second
+        val sv = spreads.third
+        val p1 = abs(a * ex + beta * ey)
+        val p2 = abs(c * ey)
+        val q1 = abs(-a * ey + beta * ex)
+        val q2 = abs(c * ex)
+        val spreadUpper = min(apart, (p1 * p1 * su + 2 * p1 * p2 * suv + p2 * p2 * sv) * ROUNDED)
+        val spreadBetween = min(apart, (p1 * q1 * su + (p1 * q2 + p2 * q1) * suv + p2 * q2 * sv) * ROUNDED)
+        val spreadLower = min(apart, (q1 * q1 * su + 2 * q1 * q2 * suv + q2 * q2 * sv) * ROUNDED)
         val gap = (alongUpper - spreadUpper) - (alongLower + spreadLower)
         val off = abs(between) + spreadBetween
         val pushed = if (gap > 0.0) off * off / gap * ROUNDED else Double.POSITIVE_INFINITY
-        return listOf(
+        return EigenBounds(
             max(alongUpper - spreadUpper, upper - apart),
             min(alongUpper + spreadUpper + pushed, upper + apart),
             max(alongLower - spreadLower - pushed, lower - apart),
@@ -872,19 +970,15 @@ private class Eigenframe(cuu: Double, cuv: Double, cvv: Double, private val uppe
     }
 }
 
-/** R⁻¹ = [[a, ±b], [0, c]] of a piece's metric at its middle, by the sizes [a], [b] and [c] of its numbers. */
-private class Inverse(val a: Double, val b: Double, val c: Double) {
-    /**
-     * The most a form whose three numbers, uu, uv and vv, are no more than [form]'s comes to in y = R w: the larger
-     * eigenvalue of the numbers so carried, which bounds the form's (Weyl).
-     */
-    fun carried(form: Triple<Double, Double, Double>): Double {
-        val (uu, uv, vv) = form
-        val yuu = a * a * uu
-        val yuv = a * (b * uu + c * uv)
-        val yvv = b * b * uu + 2 * b * c * uv + c * c * vv
-        return (yuu + yvv) * HALF + hypot((yuu - yvv) * HALF, yuv)
-    }
+/** The most a form whose three numbers, uu, uv and vv, are no more than [form]'s comes to in y = R w, R⁻¹ = [[a, ±b], [0, c]]. */
+private fun carriedForm(a: Double, b: Double, c: Double, form: Triple<Double, Double, Double>): Double {
+    val uu = form.first
+    val uv = form.second
+    val vv = form.third
+    val yuu = a * a * uu
+    val yuv = a * (b * uu + c * uv)
+    val yvv = b * b * uu + 2 * b * c * uv + c * c * vv
+    return (yuu + yvv) * HALF + hypot((yuu - yvv) * HALF, yuv)
 }
 
 private const val HALF = 0.5
@@ -899,3 +993,7 @@ private val SQRT2 = sqrt(2.0)
 
 /** How much a bound worked in floating point is taken larger, for the rounding of the sums it was worked from. */
 private val ROUNDED = 1.0 + 64 * 1.0.ulp
+private val PATCH_AXES get() = 3
+private val PATCH_STRIDE get() = 4
+private val SEEN_VALUES get() = 10
+private val seenDerivScratch = perThread { DoubleArray(6 * PATCH_AXES) }

@@ -5,12 +5,15 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.RimChanges
 import dittocad.kernel.topology.holds
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 // A radial change of coordinates preserves a closed shell if the wall sweeps past no other face.
 internal class RimSweep(private val before: Body, private val moved: Body, private val tolerance: Tolerance) {
@@ -83,13 +86,40 @@ internal class RimSweep(private val before: Body, private val moved: Body, priva
     }
 
     // The distance from the axis is convex, and changes by at most the distance walked.
-    private fun within(box: Aabb, sweep: Aabb, start: Cylinder, end: Cylinder): Boolean {
-        if (!box.overlaps(sweep, margin)) return false
-        val outer = maxOf(start.radius, end.radius)
-        val inner = minOf(start.radius, end.radius)
-        val centre = box.center
-        val corners = box.corners
-        return start.frame.offAxis(centre) <= outer + margin + corners.maxOf { it.distanceTo(centre) } &&
-            corners.any { start.frame.offAxis(it) >= inner - margin }
+    private fun within(box: Aabb, sweep: Aabb, start: Cylinder, end: Cylinder): Boolean = rimSweepWithin(box, sweep, start, end, margin)
+}
+
+internal fun rimSweepWithin(box: Aabb, sweep: Aabb, start: Cylinder, end: Cylinder, margin: Double): Boolean {
+    if (!box.overlaps(sweep, margin)) return false
+    val outer = maxOf(start.radius, end.radius)
+    val inner = minOf(start.radius, end.radius)
+    val half = 0.5
+    val cx = (box.minX + box.maxX) * half
+    val cy = (box.minY + box.maxY) * half
+    val cz = (box.minZ + box.maxZ) * half
+    val hx = (box.maxX - box.minX) * half
+    val hy = (box.maxY - box.minY) * half
+    val hz = (box.maxZ - box.minZ) * half
+    val frame = start.frame
+    val halfDiag = sqrt(hx * hx + hy * hy + hz * hz)
+    if (offAxisAt(frame, cx, cy, cz) > outer + margin + halfDiag) return false
+    val floor = inner - margin
+    val corners = 8
+    val xBit = 1
+    val yBit = 2
+    val zBit = 4
+    for (mask in 0 until corners) {
+        val px = if (mask and xBit == 0) box.minX else box.maxX
+        val py = if (mask and yBit == 0) box.minY else box.maxY
+        val pz = if (mask and zBit == 0) box.minZ else box.maxZ
+        if (offAxisAt(frame, px, py, pz) >= floor) return true
     }
+    return false
+}
+
+private fun offAxisAt(frame: Frame, px: Double, py: Double, pz: Double): Double {
+    val ox = px - frame.origin.x
+    val oy = py - frame.origin.y
+    val oz = pz - frame.origin.z
+    return hypot(ox * frame.x.x + oy * frame.x.y + oz * frame.x.z, ox * frame.y.x + oy * frame.y.y + oz * frame.y.z)
 }

@@ -8,8 +8,8 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.wrapped
-import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.bounds
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -41,9 +41,9 @@ internal fun tubeSpan(face: Face): TubeSpan {
         val drawn = Unwrapped(torus)
         for (use in loop.coedges) for (step in 0 until EDGE_STEPS) drawn.add(sampleOf(use, step))
         drawn.close()
-        if (abs(drawn.last.y - drawn.first.y) > PI) return TubeSpan.Whole
+        if (abs(drawn.lastY - drawn.firstY) > PI) return TubeSpan.Whole
         jumps = jumps || drawn.crossesSeam
-        holes = holes && abs(drawn.last.x - drawn.first.x) < PI && sign * drawn.turned < 0.0
+        holes = holes && abs(drawn.lastX - drawn.firstX) < PI && sign * drawn.turned < 0.0
     }
     return when {
         holes -> TubeSpan.Whole
@@ -54,7 +54,7 @@ internal fun tubeSpan(face: Face): TubeSpan {
 
 // One clear meridian puts the opposite side outside the patch. A clear parallel meets it and is outside too.
 private fun cutAwayFrom(face: Face, torus: Torus): TubeSpan {
-    val rim = face.edgeTree.root?.box ?: return TubeSpan.Plain
+    val rim = face.edgeTree.bounds ?: return TubeSpan.Plain
     val axis = torus.frame.z
     val origin = torus.frame.origin
     val offset = rim.center - origin
@@ -74,9 +74,13 @@ private fun cutAwayFrom(face: Face, torus: Torus): TubeSpan {
  * number for number, with no list made (1.9 GB of the RC buggy's collision search).
  */
 private class Unwrapped(private val torus: Torus) {
-    var first: Vec2 = Vec2(0.0, 0.0)
+    var firstX = 0.0
         private set
-    var last: Vec2 = Vec2(0.0, 0.0)
+    var firstY = 0.0
+        private set
+    var lastX = 0.0
+        private set
+    var lastY = 0.0
         private set
 
     var crossesSeam = false
@@ -92,14 +96,18 @@ private class Unwrapped(private val torus: Torus) {
         val uv = torus.parameters(point)
         if (start == null) {
             start = point
-            first = uv
-            last = uv
+            firstX = uv.x
+            firstY = uv.y
+            lastX = uv.x
+            lastY = uv.y
             return
         }
-        val next = Vec2(wrapped(uv.x, last.x - PI, TWO_PI), wrapped(uv.y, last.y - PI, TWO_PI))
-        if (abs(uv.y - next.y) > PI) crossesSeam = true
-        turned += last cross next
-        last = next
+        val nextX = wrapped(uv.x, lastX - PI, TWO_PI)
+        val nextY = wrapped(uv.y, lastY - PI, TWO_PI)
+        if (abs(uv.y - nextY) > PI) crossesSeam = true
+        turned += lastX * nextY - lastY * nextX
+        lastX = nextX
+        lastY = nextY
     }
 
     fun close() {
@@ -185,26 +193,56 @@ internal fun partedAt(edge: Edge, cuts: List<Double>): List<Edge> {
  * ends and the heights they turn back at, so the plane crosses each edge cleanly or not at all.
  */
 private fun levelClearOf(edges: List<Edge>, heightOf: (Vec3) -> Double, minor: Double): Double {
-    val heights = edges.flatMap { edge ->
-        val along = (0..EDGE_STEPS).map { heightOf(edge.curve.point(edge.start + (edge.end - edge.start) * it / EDGE_STEPS)) }
-        val turns = (1 until EDGE_STEPS).filter { (along[it] - along[it - 1]) * (along[it + 1] - along[it]) <= 0.0 }.map { along[it] }
-        listOf(heightOf(edge.startVertex.position), heightOf(edge.endVertex.position)) + turns
+    if (edges.isEmpty()) return LEVELS[0] * minor
+    val clearance = DoubleArray(LEVELS.size) { Double.POSITIVE_INFINITY }
+    for (edge in edges) {
+        recordHeight(clearance, minor, heightOf(edge.startVertex.position))
+        recordHeight(clearance, minor, heightOf(edge.endVertex.position))
+        recordEdgeTurns(edge, heightOf, clearance, minor)
     }
-    return LEVELS.map { it * minor }.maxBy { level -> heights.minOfOrNull { abs(it - level) } ?: minor }
+    var best = 0
+    for (k in 1 until LEVELS.size) if (clearance[k] > clearance[best]) best = k
+    return LEVELS[best] * minor
+}
+
+private fun recordHeight(clearance: DoubleArray, minor: Double, height: Double) {
+    for (k in LEVELS.indices) {
+        val gap = abs(height - LEVELS[k] * minor)
+        if (gap < clearance[k]) clearance[k] = gap
+    }
+}
+
+private fun recordEdgeTurns(edge: Edge, heightOf: (Vec3) -> Double, clearance: DoubleArray, minor: Double) {
+    val span = edge.end - edge.start
+    var prev = heightOf(edge.curve.point(edge.start))
+    var curr = heightOf(edge.curve.point(edge.start + span / EDGE_STEPS))
+    for (step in 2..EDGE_STEPS) {
+        val next = heightOf(edge.curve.point(edge.start + span * step / EDGE_STEPS))
+        if ((curr - prev) * (next - curr) <= 0.0) recordHeight(clearance, minor, curr)
+        prev = curr
+        curr = next
+    }
 }
 
 /** Where along [edge] [offset] changes sign, in order. */
 internal fun crossingsOf(edge: Edge, offset: (Vec3) -> Double): List<Double> {
-    val at = OfNumber { t -> offset(edge.curve.point(t)) }
-    val ts = (0..EDGE_STEPS).map { edge.start + (edge.end - edge.start) * it / EDGE_STEPS }
-    val values = ts.mapIndexed { index, t ->
-        when (index) {
-            0 -> offset(edge.startVertex.position)
-            ts.lastIndex -> offset(edge.endVertex.position)
-            else -> at(t)
+    var at: OfNumber? = null
+    val span = edge.end - edge.start
+    var prevT = edge.start
+    var prevV = offset(edge.startVertex.position)
+    var found: MutableList<Double>? = null
+    for (step in 1..EDGE_STEPS) {
+        val t = edge.start + span * step / EDGE_STEPS
+        val v = if (step == EDGE_STEPS) offset(edge.endVertex.position) else offset(edge.curve.point(t))
+        if ((prevV > 0.0) != (v > 0.0)) {
+            val f = at ?: OfNumber { u -> offset(edge.curve.point(u)) }.also { at = it }
+            val out = found ?: ArrayList<Double>().also { found = it }
+            out.add(monotoneRoot(f, prevT, t))
         }
+        prevT = t
+        prevV = v
     }
-    return (1..ts.lastIndex).filter { (values[it - 1] > 0.0) != (values[it] > 0.0) }.map { monotoneRoot(at, ts[it - 1], ts[it]) }
+    return found ?: emptyList()
 }
 
 /**
@@ -231,7 +269,7 @@ private fun sampleOf(use: Coedge, step: Int): Vec3 =
 private const val EDGE_STEPS = 64
 
 /** The heights a face round a tube may be parted at, as shares of the tube's radius. */
-private val LEVELS = listOf(0.0, 0.17, -0.17, 0.33, -0.33, 0.5, -0.5, 0.67, -0.67)
+private val LEVELS = doubleArrayOf(0.0, 0.17, -0.17, 0.33, -0.33, 0.5, -0.5, 0.67, -0.67)
 
 /** An arc from a crossing round to itself, shorter than this, is the whole circle. */
 private const val SMALL_TURN = 1e-12

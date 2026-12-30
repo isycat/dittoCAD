@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.CheckWork
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -56,8 +57,15 @@ class ChamferCornerEditTest {
             return BlendCorner.entries.flatMap { corner ->
                 val before = FaceReads.faces
                 val checks = CheckWork.faces
+                val corners = MoveWork.cornersRead
+                val edges = MoveWork.edgesRead
                 val cut = blend(stock, corner)
-                val reads = listOf(FaceReads.faces - before, CheckWork.faces - checks)
+                val reads = listOf(
+                    FaceReads.faces - before,
+                    CheckWork.faces - checks,
+                    MoveWork.cornersRead - corners,
+                    MoveWork.edgesRead - edges,
+                )
                 assertEquals(blend(column, corner).faces.size + others.size, cut.faces.size)
                 reads
             }

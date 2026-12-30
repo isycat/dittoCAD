@@ -1,5 +1,7 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
+
 /** What [camera] shows in a [width] by [height] image. */
 data class Framing(val camera: Camera, val width: Int, val height: Int)
 
@@ -48,4 +50,5 @@ class ModelFrame(
     val owner: Any? = null,
     val gizmo: Gizmo? = null,
     val bloom: Boolean = false,
+    val viewFrame: Transform = Transform.IDENTITY,
 )

@@ -165,7 +165,7 @@ internal fun Body.valleysOf(
     // A smooth edge from one of the edge's own ends is the corner's there, where the ball runs on along the next edge.
     valley !== edge && if (among == null) !valley.meets(edge) else among(edge, valley)
 }.mapNotNull { valley ->
-    val onto = usesOf[valley]?.map { it.first }?.singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
+    val onto = facesOn(valley).singleOrNull { it !== left }?.takeIf { it !== wall } ?: return@mapNotNull null
     (valley to onto).takeIf { smoothAlong(valley, left, onto, tolerance) }
 }
 
@@ -184,21 +184,19 @@ internal fun stationsAlong(edge: Edge): List<Vec3> = (0..STATIONS).map {
 /** [whole] where its ball, [rolled] onto the next face, does so along the whole edge or from one crossing on; else null. */
 private fun hopOf(whole: Hop, plain: RollingBall?, rolled: RollingBall, size: Double, tolerance: Tolerance): Hop? {
     val edge = whole.edge
-    val at = { i: Int -> edge.curve.point(edge.start + (edge.end - edge.start) * i / STATIONS) }
-    val rolls = (0..STATIONS).map { i -> rollsOnto(rolled, at(i), whole, size, tolerance) }
-    val touches = (0..STATIONS).map { i -> plain?.let { ball -> touchesWithin(ball, at(i), whole.left, tolerance) } == true }
+    val stations = stationsAlong(edge)
+    val rolls = BooleanArray(STATIONS + 1) { i -> rollsOnto(rolled, stations[i], whole, size, tolerance) }
+    // A ball that never touches the face it leaves rolls on the next face all along: its corners see to its ends.
+    if (rolls[STATIONS / 2] && (plain == null || stations.none { touchesWithin(plain, it, whole.left, tolerance) })) return whole
     // The ball's contact crosses the valley once: where the centre over the valley is the radius from the wall. A valley from
     // one of the edge's ends is crossed beside that end, whatever another from the other end does.
-    val turns = (0 until STATIONS).count { rolls[it] != rolls[it + 1] }
-    val ahead = if (whole.valley.meets(edge)) whole.valley.meets(edge.endVertex) else rolls.last()
+    var turns = 0
+    for (i in 0 until STATIONS) if (rolls[i] != rolls[i + 1]) turns++
+    val ahead = if (whole.valley.meets(edge)) whole.valley.meets(edge.endVertex) else rolls[STATIONS]
     val crosses = if (whole.valley.meets(edge)) rolls[if (ahead) STATIONS else 0] && turns > 0 else turns == 1
-    return when {
-        // A ball that never touches the face it leaves rolls on the next face all along: its corners see to its ends.
-        touches.none { it } && rolls[STATIONS / 2] -> whole
-        !crosses -> null
-        else -> whole.crossings(size, rolled.convex).minByOrNull { (foot, _) -> edge.distanceTo(foot) }?.let { (foot, centre) ->
-            whole.crossingAt(foot, centre, rolled.convex, ahead)?.let { Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, it) }
-        }
+    if (!crosses) return null
+    return whole.crossings(size, rolled.convex).minByOrNull { (foot, _) -> edge.distanceTo(foot) }?.let { (foot, centre) ->
+        whole.crossingAt(foot, centre, rolled.convex, ahead)?.let { Hop(edge, whole.wall, whole.left, whole.onto, whole.valley, it) }
     }
 }
 
@@ -257,7 +255,8 @@ private fun rootsOn(edge: Edge, low: Double, high: Double, f: (Vec3) -> Double):
     val ts = (0..samples).map { low + (high - low) * it / samples }
     val values = ts.map { f(edge.curve.point(it)) }
     return (0 until samples).filter { values[it] == 0.0 || values[it] * values[it + 1] < 0.0 }.map { i ->
-        var (a, b) = ts[i] to ts[i + 1]
+        var a = ts[i]
+        var b = ts[i + 1]
         var fa = values[i]
         repeat(BISECTIONS) {
             val m = (a + b) / 2

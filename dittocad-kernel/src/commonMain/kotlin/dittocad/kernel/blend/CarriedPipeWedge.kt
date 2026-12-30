@@ -235,28 +235,13 @@ internal class CarriedPipeWedge(
         val (a, b) = (onFirst - centre) / size to (onSecond - centre) / size
         val denom = 1.0 + (a dot b)
         val start = if (denom > tolerance.angular) centre + (a + b) * (size / denom) else (onFirst + onSecond) * half
-        val surfaces = listOf(ball.first.surface, ball.second.surface)
-        val gap = { p: Vec3 -> surfaces.maxOf { abs(it.signedDistance(p)) } }
-        val err = { p: Vec3 -> maxOf(gap(p), abs((p - centre) dot along)) }
-        val nearer = { p: Vec3 ->
-            val gaps = surfaces.map { it.signedDistance(p) } + ((p - centre) dot along)
-            val (n1, n2, n3) = surfaces.map { it.normal(it.parameters(p)) } + along
-            val det = n1 dot (n2 cross n3)
-            val step = ((n2 cross n3) * gaps[0] + (n3 cross n1) * gaps[1] + (n1 cross n2) * gaps[2]) / det
-            (p - step).takeIf { abs(det) > tolerance.angular }
-        }
+        val surfaces = ball.first.surface to ball.second.surface
+        val plane = centre to along
         val settled = tolerance.linear * stepMax
-        val settle = { seed: Vec3 ->
-            generateSequence(seed) { p ->
-                stillWanted()
-                val cur = err(p)
-                if (cur <= settled) null else nearer(p)?.takeIf { err(it) < cur - settled }
-            }.take(Double.SIZE_BITS).last()
-        }
-        val firstTry = settle(start)
-        if (gap(firstTry) <= tolerance.linear) return firstTry
-        val secondTry = settle(edge.curve.point(edge.curve.parameter(centre)))
-        if (gap(secondTry) <= tolerance.linear) return secondTry
+        val (firstTry, firstGap) = settleApex(start, surfaces, plane, tolerance, settled)
+        if (firstGap <= tolerance.linear) return firstTry
+        val (secondTry, secondGap) = settleApex(edge.curve.point(edge.curve.parameter(centre)), surfaces, plane, tolerance, settled)
+        if (secondGap <= tolerance.linear) return secondTry
         fail(
             FailureKind.INVALID_INPUT,
             "the fillet's ball does not fit between ${ball.first.name} and ${ball.second.name} all along the edge",
@@ -270,10 +255,9 @@ internal class CarriedPipeWedge(
      * else, the wedge carried past the edge's ends, their meeting followed on out there.
      */
     private fun meetingThrough(from: Double, to: Double, fromPt: Vec3, toPt: Vec3): Curve {
-        val off = { curve: Curve, p: Vec3 -> curve.point(curve.parameter(p)).distanceTo(p) }
         val t0 = edge.curve.parameter(fromPt)
         val t1 = edge.curve.parameter(toPt)
-        val tightEdge = off(edge.curve, fromPt) + off(edge.curve, toPt) <= tolerance.linear * two &&
+        val tightEdge = edge.curve.point(t0).distanceTo(fromPt) + edge.curve.point(t1).distanceTo(toPt) <= tolerance.linear * two &&
             innerChecks.all { frac ->
                 val p = edge.curve.point(t0 + (t1 - t0) * frac)
                 abs(ball.first.surface.signedDistance(p)) <= tolerance.linear &&
@@ -283,8 +267,7 @@ internal class CarriedPipeWedge(
         val region = Aabb(fromPt, fromPt).including(toPt).including(edge.midpoint).grown(size)
         val meeting = intersect(ball.first.surface, ball.second.surface, tolerance, region)
         val curves = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty()
-        return curves.minByOrNull { off(it, fromPt) + off(it, toPt) }
-            ?.takeIf { off(it, fromPt) + off(it, toPt) <= tolerance.linear * two }
+        return bestCurveThrough(curves, fromPt, toPt, tolerance.linear * two)
             ?: fittedMeeting(from, to, fromPt, toPt)
             ?: noSection(fromPt)
     }
@@ -343,9 +326,7 @@ internal class CarriedPipeWedge(
         if (surface is Plane) return Line(from, (to - from).normalized())
         val region = Aabb(from, from).including(to).grown(size)
         val curves = (intersect(surface, plane, tolerance, region) as? SurfaceIntersection.Curves)?.curves.orEmpty()
-        val off = { curve: Curve, p: Vec3 -> curve.point(curve.parameter(p)).distanceTo(p) }
-        return curves.minByOrNull { off(it, from) + off(it, to) }
-            ?.takeIf { off(it, from) + off(it, to) <= tolerance.linear * two }
+        return bestCurveThrough(curves, from, to, tolerance.linear * two)
             ?: fittedSection(surface, plane, from, to)
             ?: noSection(from)
     }
@@ -629,4 +610,54 @@ internal class CarriedPipeWedge(
         }
         return built.takeIf { nonDegenerate && BodyCheck.findings(it, tolerance).isEmpty() }
     }
+}
+
+private fun settleApex(
+    seed: Vec3,
+    surfaces: Pair<Surface, Surface>,
+    plane: Pair<Vec3, Vec3>,
+    tolerance: Tolerance,
+    settled: Double,
+): Pair<Vec3, Double> {
+    val (s1, s2) = surfaces
+    val (centre, along) = plane
+    var p = seed
+    var g1 = s1.signedDistance(p)
+    var g2 = s2.signedDistance(p)
+    var g3 = (p - centre) dot along
+    var cur = maxOf(abs(g1), abs(g2), abs(g3))
+    var stepCount = 0
+    while (cur > settled && stepCount++ < Double.SIZE_BITS - 1) {
+        stillWanted()
+        val n1 = s1.normal(s1.parameters(p))
+        val n2 = s2.normal(s2.parameters(p))
+        val n2x3 = n2 cross along
+        val det = n1 dot n2x3
+        if (abs(det) <= tolerance.angular) break
+        val next = p - (n2x3 * g1 + (along cross n1) * g2 + (n1 cross n2) * g3) / det
+        val ng1 = s1.signedDistance(next)
+        val ng2 = s2.signedDistance(next)
+        val ng3 = (next - centre) dot along
+        val nextErr = maxOf(abs(ng1), abs(ng2), abs(ng3))
+        if (nextErr >= cur - settled) break
+        p = next
+        g1 = ng1
+        g2 = ng2
+        g3 = ng3
+        cur = nextErr
+    }
+    return p to max(abs(g1), abs(g2))
+}
+
+private fun bestCurveThrough(curves: List<Curve>, from: Vec3, to: Vec3, limit: Double): Curve? {
+    var best: Curve? = null
+    var bestMiss = Double.POSITIVE_INFINITY
+    for (curve in curves) {
+        val miss = curve.point(curve.parameter(from)).distanceTo(from) + curve.point(curve.parameter(to)).distanceTo(to)
+        if (miss < bestMiss) {
+            bestMiss = miss
+            best = curve
+        }
+    }
+    return best?.takeIf { bestMiss <= limit }
 }

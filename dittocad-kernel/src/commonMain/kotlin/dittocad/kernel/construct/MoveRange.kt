@@ -6,14 +6,24 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.extentOf
+import dittocad.kernel.topology.facesHoldingWhere
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.signedDistanceRange
 import dittocad.kernel.topology.turnsAlong
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.round
+
+/** Work done searching for turning faces along a move range: counted, never timed. */
+internal object MoveRangeWork {
+    @Volatile
+    var turnFacesChecked = 0L
+        internal set
+}
 
 /**
  * How far [face] of [body] moves along its outward normal, in and out, as [Shells.moveFace] moves it, found with a
@@ -221,11 +231,19 @@ internal class MoveRange(
      */
     private fun turnsBetween(sign: Double, low: Double, high: Double): List<Double> {
         val moved = body.faceNamed(face)?.takeIf { it.surface is Plane } ?: return emptyList()
-        val normal = (moved.surface as Plane).frame.z
-        val passing = { p: Vec3 -> sign * (if (moved.forward) 1.0 else -1.0) * moved.surface.signedDistance(p) }
-        return body.faces.filter { other ->
-            extentOf(other).corners.map(passing).let { heights -> heights.max() > low && heights.min() < high }
-        }.flatMap { it.turnsAlong(normal, RESOLUTION / 2, tolerance.over(body)) }.map(passing).filter { it > low && it < high }
+        val plane = moved.surface as Plane
+        val normal = plane.frame.z
+        val dir = normal * (sign * if (moved.forward) 1.0 else -1.0)
+        val passing = { p: Vec3 -> sign * (if (moved.forward) 1.0 else -1.0) * plane.signedDistance(p) }
+        val near = body.facesHoldingWhere { box ->
+            val (lo, hi) = box.signedDistanceRange(plane.frame.origin, dir)
+            hi > low && lo < high
+        }
+        MoveRangeWork.turnFacesChecked += near.size
+        return near.filter { it.surface !is Plane }
+            .flatMap { it.turnsAlong(normal, RESOLUTION / 2, tolerance.over(body)) }
+            .map(passing)
+            .filter { it > low && it < high }
     }
 
     /** The last of the stretches after [gone], which the face goes to the middle of, and before [refused], that it [goes] to. */

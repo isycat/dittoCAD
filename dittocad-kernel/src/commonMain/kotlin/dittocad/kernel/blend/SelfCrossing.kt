@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -49,12 +50,30 @@ internal class SelfCrossing private constructor(private val line: BevelLine, val
         }
 
         private fun crossed(line: BevelLine, inner: Int): Pair<Double, Double>? {
+            if (!line.canTurnBack(inner)) return null
+            SelfCrossingWork.fits++
             val side = line.curves(listOf { line.foot(inner, it) }, line.from, line.to).single()
             val stations = side.knots.distinct()
             val back = stations.filter { (side.derivative(it) dot line.at(it).second) <= 0.0 }.ifEmpty { return null }
-            val (before, after) = stations.filter { it < back.first() } to stations.filter { it > back.last() }
-            val nearest = before.flatMap { a -> after.map { a to it } }.minByOrNull { (a, b) -> side.point(a).distanceTo(side.point(b)) }
+            val beforePts = stations.filter { it < back.first() }.map { it to side.point(it) }
+            val afterPts = stations.filter { it > back.last() }.map { it to side.point(it) }
+            val nearest = nearestPair(beforePts, afterPts)
             return nearest?.let { met(side, it) }
+        }
+
+        private fun nearestPair(before: List<Pair<Double, Vec3>>, after: List<Pair<Double, Vec3>>): Pair<Double, Double>? {
+            var best: Pair<Double, Double>? = null
+            var bestDist = Double.POSITIVE_INFINITY
+            before.forEach { (a, pA) ->
+                after.forEach { (b, pB) ->
+                    val d = pA.distanceTo(pB)
+                    if (d < bestDist) {
+                        bestDist = d
+                        best = a to b
+                    }
+                }
+            }
+            return best
         }
 
         /** Where [side] comes back through one point, from [near]: Newton's steps for as long as each halves the gap. */
@@ -72,4 +91,10 @@ internal class SelfCrossing private constructor(private val line: BevelLine, val
             }
         }
     }
+}
+
+/** Counted Hermite curve fits in [SelfCrossing], deterministic on every machine. */
+internal object SelfCrossingWork {
+    @Volatile
+    var fits = 0L
 }

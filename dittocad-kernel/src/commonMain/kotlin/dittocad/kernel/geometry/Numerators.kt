@@ -26,9 +26,8 @@ internal class Numerators(patch: SpanPatch) {
     private val weights = DoubleArray(ORDERS)
     val least: Double
 
-    /** Where the weight is one throughout, it, and N's derivatives to the second order: u, v, uu, uv and vv. */
+    /** Where the weight is one throughout, it. */
     private val single: Double?
-    private val plain: List<BernsteinPatch>?
 
     init {
         val span = patch.span
@@ -42,54 +41,32 @@ internal class Numerators(patch: SpanPatch) {
         val my = middle.y
         val mz = middle.z
         val pw = patch.weighted
+        val first = pw[AXES]
+        var sameWeight = true
         for (k in 0 until count) {
             val src = k * HOMOGENEOUS
             val dst = k * AXES
             val wk = pw[src + AXES]
+            if (wk != first) sameWeight = false
             shifted[dst] = pw[src] - mx * wk
             shifted[dst + 1] = pw[src + 1] - my * wk
             shifted[dst + 2] = pw[src + 2] - mz * wk
         }
         val n = BernsteinPatch(patch.degreeU, patch.degreeV, AXES, shifted)
-        val first = patch.weighted[AXES]
-        // One weight throughout, as most surfaces' are, is a polynomial of no degree: its derivatives nothing.
-        var sameWeight = true
-        for (k in 1 until count) {
-            if (pw[k * HOMOGENEOUS + AXES] != first) {
-                sameWeight = false
-                break
-            }
-        }
-        val w = if (sameWeight) {
-            BernsteinPatch(0, 0, 1, doubleArrayOf(first))
-        } else {
-            BernsteinPatch(patch.degreeU, patch.degreeV, 1, DoubleArray(count) { pw[it * HOMOGENEOUS + AXES] })
-        }
-        least = w.least()
-        single = first.takeIf { w.p == 0 && w.q == 0 }
-        check(least > 0.0) { "a span's weights are positive" }
         val nu = n.derivative(true, du)
         val nv = n.derivative(false, dv)
-        val wu = w.derivative(true, du)
-        val wv = w.derivative(false, dv)
-        val wuu = wu.derivative(true, du)
-        val wuv = wu.derivative(false, dv)
-        val wvv = wv.derivative(false, dv)
-        weights[index(1, 0)] = wu.most()
-        weights[index(0, 1)] = wv.most()
-        weights[index(2, 0)] = wuu.most()
-        weights[index(1, 1)] = wuv.most()
-        weights[index(0, 2)] = wvv.most()
         // Each second derivative worked once, for the plain form and the polynomials less alike.
         val nuu = nu.derivative(true, du)
         val nuv = nu.derivative(false, dv)
         val nvv = nv.derivative(false, dv)
-        plain = single?.let { listOf(nu, nv, nuu, nuv, nvv) }
         less = arrayOfNulls(ORDERS)
         less[index(0, 0)] = n
-        if (single != null) {
-            // One weight throughout, W's derivatives nothing: each polynomial less is its own less its middle's times the
-            // weight, read so as asked ([most]) and never made, 3.6 GB of the RC buggy's collision search.
+        if (sameWeight) {
+            // One weight throughout, as most surfaces' are: W's derivatives are nothing, and each polynomial less is
+            // read against its middle as asked ([most]) and never made.
+            least = first
+            single = first
+            check(least > 0.0) { "a span's weights are positive" }
             less[index(1, 0)] = nu
             less[index(0, 1)] = nv
             less[index(2, 0)] = nuu
@@ -101,6 +78,20 @@ internal class Numerators(patch: SpanPatch) {
             shifts[index(1, 1)] = atMiddle[1][1]
             shifts[index(0, 2)] = atMiddle[0][2]
         } else {
+            val w = BernsteinPatch(patch.degreeU, patch.degreeV, 1, DoubleArray(count) { pw[it * HOMOGENEOUS + AXES] })
+            least = w.least()
+            single = null
+            check(least > 0.0) { "a span's weights are positive" }
+            val wu = w.derivative(true, du)
+            val wv = w.derivative(false, dv)
+            val wuu = wu.derivative(true, du)
+            val wuv = wu.derivative(false, dv)
+            val wvv = wv.derivative(false, dv)
+            weights[index(1, 0)] = wu.most()
+            weights[index(0, 1)] = wv.most()
+            weights[index(2, 0)] = wuu.most()
+            weights[index(1, 1)] = wuv.most()
+            weights[index(0, 2)] = wvv.most()
             less[index(1, 0)] = nu.less(atMiddle[1][0], w)
             less[index(0, 1)] = nv.less(atMiddle[0][1], w)
             less[index(2, 0)] = nuu.less(atMiddle[2][0], w).less(atMiddle[1][0] * TWO.toDouble(), wu)
@@ -116,10 +107,13 @@ internal class Numerators(patch: SpanPatch) {
      * order.
      */
     fun firstOff(): Triple<Double, Double, Double> {
-        val (su, sv) = atMiddle[1][0] to atMiddle[0][1]
-        val (u, v) = index(1, 0) to index(0, 1)
+        val su = atMiddle[1][0]
+        val sv = atMiddle[0][1]
+        val u = index(1, 0)
+        val v = index(0, 1)
         val lengths = off(null)
-        val (eu, ev) = lengths[u] to lengths[v]
+        val eu = lengths[u]
+        val ev = lengths[v]
         val alongU = off(su.normalized())
         val alongV = off(sv.normalized())
         return Triple(
@@ -131,61 +125,44 @@ internal class Numerators(patch: SpanPatch) {
 
     /** [SpanPatch.formSpread]. */
     fun plainForm(): PlainForm? {
-        // Named one by one, not taken apart from pairs, which a patch's bend made one of each time it was asked.
         val w = single ?: return null
-        val polys = plain!!
-        val nu = polys[0]
-        val nv = polys[1]
-        // Each product's coefficients worked into one array, read and worked over again by the next: one made for all
-        // six, as long as the longest, a second derivative's with the cross product's parts, whose degrees are nu's and nv's.
+        val nu = checkNotNull(less[index(1, 0)])
+        val nv = checkNotNull(less[index(0, 1)])
+        val nuu = checkNotNull(less[index(2, 0)])
+        val nuv = checkNotNull(less[index(1, 1)])
+        val nvv = checkNotNull(less[index(0, 2)])
         val crossP = nu.p + nv.p
         val crossQ = nu.q + nv.q
-        var scratchSize = 0
-        for (i in polys.indices) {
-            val poly = polys[i]
-            val needed = (poly.p + maxOf(crossP, poly.p) + 1) * (poly.q + maxOf(crossQ, poly.q) + 1)
-            if (needed > scratchSize) scratchSize = needed
-        }
-        val scratch = DoubleArray(scratchSize)
-        fun dot(x: BernsteinPatch, y: BernsteinPatch): Int = x.dotInto(y, scratch)
-
-        // How far a polynomial of one part, its first [size] coefficients of the array worked, over W to [power], lies
-        // from [middle] anywhere: by its coefficients.
-        fun from(size: Int, power: Int, middle: Double): Double {
-            var scale = 1.0
-            repeat(power) { scale /= w }
-            var most = Double.NEGATIVE_INFINITY
-            for (k in 0 until size) most = maxOf(most, abs(scratch[k] * scale - middle))
-            return most * ROUNDED
-        }
+        val scratchSize = maxOf(
+            dotSize(nu, crossP, crossQ),
+            dotSize(nv, crossP, crossQ),
+            dotSize(nuu, crossP, crossQ),
+            dotSize(nuv, crossP, crossQ),
+            dotSize(nvv, crossP, crossQ),
+        )
+        val buf = plainFormScratch.get()
+        val scratch = buf.dotBuffer(scratchSize)
         val su = atMiddle[1][0]
         val sv = atMiddle[0][1]
-        val first = Triple(from(dot(nu, nu), TWO, su dot su), from(dot(nu, nv), TWO, su dot sv), from(dot(nv, nv), TWO, sv dot sv))
-        // S_u × S_v, times W².
-        val cross = nu.crossPatch(nv)
-        val c0 = su cross sv
-        val scaled = c0 * (w * w)
-        val size = c0.length
-        var off = 0.0
-        val cc = cross.c
-        var k = 0
-        while (k < cc.size) {
-            val x = cc[k] - scaled.x
-            val y = cc[k + 1] - scaled.y
-            val z = cc[k + 2] - scaled.z
-            off = maxOf(off, sqrt(x * x + y * y + z * z))
-            k += AXES
-        }
-        off = off / (w * w) * ROUNDED
-        if (!(off < size)) return null
-        fun spread(second: BernsteinPatch, middle: Vec3): Double {
-            val d0 = middle dot c0
-            return (from(second.dotInto(cross, scratch), TWO + 1, d0) / (size - off) + abs(d0) * off / (size * (size - off))) * ROUNDED
-        }
-        return PlainForm(
-            first,
-            Triple(spread(polys[TWO], atMiddle[2][0]), spread(polys[TWO + 1], atMiddle[1][1]), spread(polys[TWO + TWO], atMiddle[0][2])),
+        val first = Triple(
+            boundFrom(scratch, nu.dotInto(nu, scratch), w, TWO, su dot su),
+            boundFrom(scratch, nu.dotInto(nv, scratch), w, TWO, su dot sv),
+            boundFrom(scratch, nv.dotInto(nv, scratch), w, TWO, sv dot sv),
         )
+        // S_u × S_v, times W², worked into the thread's reusable buffer.
+        val crossBuf = buf.crossBuffer((crossP + 1) * (crossQ + 1) * AXES)
+        val crossSize = nu.crossPatchInto(nv, crossBuf)
+        val cross = BernsteinPatch(crossP, crossQ, AXES, crossBuf)
+        val c0 = su cross sv
+        val off = crossDeviation(crossBuf, crossSize, c0, w)
+        val size = c0.length
+        if (!(off < size)) return null
+        fun spread(second: BernsteinPatch, mid: Vec3): Double {
+            val d0 = mid dot c0
+            val bound = boundFrom(scratch, second.dotInto(cross, scratch), w, TWO + 1, d0)
+            return (bound / (size - off) + abs(d0) * off / (size * (size - off))) * ROUNDED
+        }
+        return PlainForm(first, Triple(spread(nuu, atMiddle[2][0]), spread(nuv, atMiddle[1][1]), spread(nvv, atMiddle[0][2])))
     }
 
     /**
@@ -200,8 +177,12 @@ internal class Numerators(patch: SpanPatch) {
     private var lengths: DoubleArray? = null
     private var alongLast: Pair<Vec3, DoubleArray>? = null
 
-    private fun most(a: Int, b: Int, along: Vec3?): Double = index(a, b).let { k ->
-        shifts[k]?.let { less[k]!!.mostLess(it, single!!, along) } ?: less[k]!!.most(along)
+    private fun most(a: Int, b: Int, along: Vec3?): Double {
+        val k = index(a, b)
+        val poly = checkNotNull(less[k])
+        val shift = shifts[k]
+        val w = single
+        return if (shift != null && w != null) poly.mostLess(shift, w, along) else poly.most(along)
     }
 
     private fun over(x: Double): Double = x / least * ROUNDED
@@ -280,3 +261,48 @@ private val ORDERS = index(0, TWO) + 1
 
 /** How much a bound worked in floating point is taken larger, for the rounding of the sums it was worked from. */
 private val ROUNDED = 1.0 + 64 * 1.0.ulp
+
+private fun dotSize(poly: BernsteinPatch, crossP: Int, crossQ: Int): Int =
+    (poly.p + maxOf(crossP, poly.p) + 1) * (poly.q + maxOf(crossQ, poly.q) + 1)
+
+private fun boundFrom(scratch: DoubleArray, size: Int, w: Double, power: Int, middle: Double): Double {
+    var scale = 1.0
+    repeat(power) { scale /= w }
+    var most = Double.NEGATIVE_INFINITY
+    for (k in 0 until size) most = maxOf(most, abs(scratch[k] * scale - middle))
+    return most * ROUNDED
+}
+
+private fun crossDeviation(cc: DoubleArray, crossSize: Int, c0: Vec3, w: Double): Double {
+    val w2 = w * w
+    val sx = c0.x * w2
+    val sy = c0.y * w2
+    val sz = c0.z * w2
+    var off = 0.0
+    var k = 0
+    while (k < crossSize) {
+        val x = cc[k] - sx
+        val y = cc[k + 1] - sy
+        val z = cc[k + 2] - sz
+        off = maxOf(off, sqrt(x * x + y * y + z * z))
+        k += AXES
+    }
+    return off / w2 * ROUNDED
+}
+
+private class PlainFormScratch {
+    var dot = DoubleArray(0)
+    var cross = DoubleArray(0)
+
+    fun dotBuffer(size: Int): DoubleArray {
+        if (dot.size < size) dot = DoubleArray(size)
+        return dot
+    }
+
+    fun crossBuffer(size: Int): DoubleArray {
+        if (cross.size < size) cross = DoubleArray(size)
+        return cross
+    }
+}
+
+private val plainFormScratch = perThread { PlainFormScratch() }

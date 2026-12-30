@@ -26,19 +26,38 @@ class ChordSide internal constructor(
 
     private val sense: Double get() = if (poleInside) 1.0 else -1.0
 
-    /** From the pole to the chord's middle, turned out of the body: not of unit length. */
-    private fun away(t: Double): Vec3 = ((contact.point(t) + other.point(t)) * HALF - pole.point(t)) * sense
+    private class EvaluatedPoint(val t: Double, val away: Vec3, val point: Vec3)
 
-    override fun point(t: Double): Vec3 = contact.point(t) + away(t).normalized() * lift
+    private class EvaluatedRate(val t: Double, val derivative: Vec3)
 
-    /** The contact's rate, and the unit direction's: the rate of [away] less its share along the direction, over its length. */
-    override fun derivative(t: Double): Vec3 {
-        val away = away(t)
-        val way = away.normalized()
-        val moving = contact.derivative(t)
-        val rate = ((moving + other.derivative(t)) * HALF - pole.derivative(t)) * sense
-        return moving + (rate - way * (way dot rate)) * (lift / away.length)
+    private var lastPoint: EvaluatedPoint? = null
+    private var lastRate: EvaluatedRate? = null
+
+    /** From the pole to the chord's middle, turned out of the body, and the lifted point at [t], kept for the last [t]. */
+    private fun evaluatedAt(t: Double, atContact: Vec3? = null): EvaluatedPoint = lastPoint?.takeIf { it.t == t } ?: run {
+        val contactPoint = atContact ?: contact.point(t)
+        val away = ((contactPoint + other.point(t)) * HALF - pole.point(t)) * sense
+        EvaluatedPoint(t, away, contactPoint + away.normalized() * lift).also { lastPoint = it }
     }
+
+    /** [point] when the caller has already evaluated [contact] at [t] as [atContact]. */
+    internal fun pointWithContact(t: Double, atContact: Vec3): Vec3 = evaluatedAt(t, atContact).point
+
+    override fun point(t: Double): Vec3 = evaluatedAt(t).point
+
+    /** [derivative] when the caller has already evaluated [contact]'s derivative at [t] as [contactDerivative]. */
+    internal fun derivativeWithContact(t: Double, contactDerivative: Vec3): Vec3 = lastRate?.takeIf { it.t == t }?.derivative ?: run {
+        val away = evaluatedAt(t).away
+        val way = away.normalized()
+        val rate = ((contactDerivative + other.derivative(t)) * HALF - pole.derivative(t)) * sense
+        val value = contactDerivative + (rate - way * (way dot rate)) * (lift / away.length)
+        lastRate = EvaluatedRate(t, value)
+        value
+    }
+
+    /** The contact's rate, and the unit direction's: the rate of away less its share along the direction, over its length. */
+    override fun derivative(t: Double): Vec3 = lastRate?.takeIf { it.t == t }?.derivative
+        ?: derivativeWithContact(t, contact.derivative(t))
 
     /**
      * From the pole's nearest parameter, steps on the distance to [p] along the tangent, held to its stretch and a
@@ -50,19 +69,49 @@ class ChordSide internal constructor(
      */
     override fun parameter(p: Vec3): Double {
         var t = roughParameter(p)
-        var last: Pair<Double, Double>? = null
+        var hasLast = false
+        var lastT = 0.0
+        var lastShare = 0.0
         var steps = 0
+        val settled = SETTLED * (1.0 + p.largestComponent)
         while (steps++ < STEPS) {
-            val tangent = derivative(t)
-            val speed = tangent dot tangent
+            val c = contact.point(t)
+            val o = other.point(t)
+            val polePt = pole.point(t)
+            val ax = ((c.x + o.x) * HALF - polePt.x) * sense
+            val ay = ((c.y + o.y) * HALF - polePt.y) * sense
+            val az = ((c.z + o.z) * HALF - polePt.z) * sense
+            val len = sqrt(ax * ax + ay * ay + az * az)
+            require(len > 0.0) { "a zero vector has no direction" }
+            val wx = ax / len
+            val wy = ay / len
+            val wz = az / len
+            val moving = contact.derivative(t)
+            val dOther = other.derivative(t)
+            val dp = pole.derivative(t)
+            val rx = ((moving.x + dOther.x) * HALF - dp.x) * sense
+            val ry = ((moving.y + dOther.y) * HALF - dp.y) * sense
+            val rz = ((moving.z + dOther.z) * HALF - dp.z) * sense
+            val along = wx * rx + wy * ry + wz * rz
+            val scale = lift / len
+            val tx = moving.x + (rx - wx * along) * scale
+            val ty = moving.y + (ry - wy * along) * scale
+            val tz = moving.z + (rz - wz * along) * scale
+            val speed = tx * tx + ty * ty + tz * tz
             if (speed == 0.0) break
-            val share = (p - point(t)) dot tangent
-            val slope = last?.let { (before, was) -> (was - share) / (t - before) }?.takeIf { it.isFinite() && it > 0.0 } ?: speed
+            val px = c.x + wx * lift
+            val py = c.y + wy * lift
+            val pz = c.z + wz * lift
+            val share = (p.x - px) * tx + (p.y - py) * ty + (p.z - pz) * tz
+            val secant = if (hasLast) (lastShare - share) / (t - lastT) else Double.NaN
+            val slope = if (secant.isFinite() && secant > 0.0) secant else speed
             val next = held(t + share / slope)
             val moved = abs(next - t) * sqrt(speed)
-            last = t to share
+            hasLast = true
+            lastT = t
+            lastShare = share
             t = next
-            if (moved <= SETTLED * (1.0 + p.largestComponent)) break
+            if (moved <= settled) break
         }
         return period?.let { wrapped(t, 0.0, it) } ?: t
     }
@@ -142,6 +191,7 @@ class ChordSide internal constructor(
  */
 internal fun ChordSide.plainest(): Curve {
     val direction = (contact as? Line)?.direction ?: return this
-    val parallel = listOf(other, pole).all { it is Line && it.direction == direction }
-    return if (parallel) Line(point(0.0), direction) else this
+    val otherLine = other is Line && other.direction == direction
+    val poleLine = pole is Line && pole.direction == direction
+    return if (otherLine && poleLine) Line(point(0.0), direction) else this
 }

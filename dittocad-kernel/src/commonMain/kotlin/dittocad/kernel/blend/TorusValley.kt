@@ -104,7 +104,7 @@ internal class TorusValley(
         return first.indices.any { i ->
             val tip = first[i]
             val pole = walls[i].all { it.end == null }
-            pole && abs(plane.signedDistance(tip.position)) <= epsilon && body.edgesAt[tip].orEmpty().any { face in body.facesOn(it) }
+            pole && abs(plane.signedDistance(tip.position)) <= epsilon && body.edgesEnding(tip).any { face in body.facesOn(it) }
         }
     }
 

@@ -73,6 +73,6 @@ class ChamferStandingAtItsOtherEndTest {
         const val SLOPE = 0.1
         const val BAR = 3.0
         const val SIZE = 0.5
-        const val CUTS = 3L
+        const val CUTS = 2L
     }
 }

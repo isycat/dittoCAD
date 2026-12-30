@@ -4,11 +4,18 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.spanAlong
+import kotlin.concurrent.Volatile
+
+internal object CutStartWork {
+    @Volatile
+    var targetFacesChecked = 0L
+        internal set
+}
 
 /** Where a cut begins on a hollow face it touches: a bore's wall, from the plane tangent to it. */
 object CutStart {
@@ -36,7 +43,8 @@ private class Hollow(private val target: Body, start: Frame, private val toleran
     fun starts(cap: Face): Boolean = cap.surface is Plane && cap.spanAlong(along)?.let(::isFlat) == true
 
     /** Whether some curved face near [cap] lies behind the plane and reaches it, as the wall of a hollow it touches does. */
-    fun mayCover(cap: Face): Boolean = target.faces.any { face ->
+    fun mayCover(cap: Face): Boolean = target.facesMeeting(cap.bounds, within).any { face ->
+        CutStartWork.targetFacesChecked += 1L
         face.surface !is Plane && face.bounds.overlaps(cap.bounds, within) && face.spanAlong(along)?.let(::reaches) == true
     }
 

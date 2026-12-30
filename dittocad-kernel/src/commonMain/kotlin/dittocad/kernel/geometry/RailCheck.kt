@@ -4,14 +4,28 @@ import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 // A straight path in surface parameters witnesses both fits, split at every knot it crosses.
 internal class RailCheck(private val landing: OffsetSurface, private val fit: Double) {
     private val base = landing.base
-    private val u = base.knotsU.filter { it in base.spanU }.distinct()
-    private val v = base.knotsV.filter { it in base.spanV }.distinct()
+    private val u = uniqueKnotsIn(base.knotsU, base.spanU)
+    private val v = uniqueKnotsIn(base.knotsV, base.spanV)
     private val charts = base.spans.associate { (it.span.fromU to it.span.fromV) to Chart(it) }
     private val frameBuf = DoubleArray(Framed.SIZE)
+
+    private fun uniqueKnotsIn(knots: List<Double>, span: ClosedFloatingPointRange<Double>): List<Double> {
+        val out = mutableListOf<Double>()
+        var prev = Double.NaN
+        for (i in knots.indices) {
+            val k = knots[i]
+            if (k in span && k != prev) {
+                out.add(k)
+                prev = k
+            }
+        }
+        return out
+    }
 
     private fun List<Double>.spanAt(x: Double): Double {
         val i = binarySearch(x)
@@ -30,13 +44,27 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
 
     private fun framedGap(uv: Vec2, low: Vec3, high: Vec3): Gap {
         base.framed(uv.x, uv.y, frameBuf, keep = false, secondOrder = false)
-        val point = Vec3(frameBuf[Framed.POINT], frameBuf[Framed.POINT + 1], frameBuf[Framed.POINT + 2])
-        val du = Vec3(frameBuf[Framed.ALONG_U], frameBuf[Framed.ALONG_U + 1], frameBuf[Framed.ALONG_U + 2])
-        val dv = Vec3(frameBuf[Framed.ALONG_V], frameBuf[Framed.ALONG_V + 1], frameBuf[Framed.ALONG_V + 2])
-        val normal = du cross dv
-        val cross = normal.length
-        val top = point + normal * (landing.distance / cross)
-        return Gap(low.distanceTo(point), high.distanceTo(top), cross)
+        val px = frameBuf[Framed.POINT]
+        val py = frameBuf[Framed.POINT + 1]
+        val pz = frameBuf[Framed.POINT + 2]
+        val ux = frameBuf[Framed.ALONG_U]
+        val uy = frameBuf[Framed.ALONG_U + 1]
+        val uz = frameBuf[Framed.ALONG_U + 2]
+        val vx = frameBuf[Framed.ALONG_V]
+        val vy = frameBuf[Framed.ALONG_V + 1]
+        val vz = frameBuf[Framed.ALONG_V + 2]
+        val nx = uy * vz - uz * vy
+        val ny = uz * vx - ux * vz
+        val nz = ux * vy - uy * vx
+        val cross = sqrt(nx * nx + ny * ny + nz * nz)
+        val scale = landing.distance / cross
+        val dlx = low.x - px
+        val dly = low.y - py
+        val dlz = low.z - pz
+        val dhx = high.x - (px + nx * scale)
+        val dhy = high.y - (py + ny * scale)
+        val dhz = high.z - (pz + nz * scale)
+        return Gap(sqrt(dlx * dlx + dly * dly + dlz * dlz), sqrt(dhx * dhx + dhy * dhy + dhz * dhz), cross)
     }
 
     private fun interiorToSpan(uv: Vec2, span: ParameterSpan): Boolean =
@@ -208,9 +236,23 @@ internal class RailCheck(private val landing: OffsetSurface, private val fit: Do
     }
 }
 
-private fun shifts(points: List<Vec3>) = points.zipWithNext { x, y -> (y - x) * points.lastIndex.toDouble() }
-
-private fun acceleration(points: List<Vec3>) = shifts(shifts(points)).maxOfOrNull { it.length } ?: 0.0
+private fun acceleration(points: List<Vec3>): Double {
+    val n = points.lastIndex
+    if (n < 2) return 0.0
+    val scale = n.toDouble() * (n - 1).toDouble()
+    var most = 0.0
+    for (i in 0 until n - 1) {
+        val a = points[i]
+        val b = points[i + 1]
+        val c = points[i + 2]
+        val dx = c.x - 2.0 * b.x + a.x
+        val dy = c.y - 2.0 * b.y + a.y
+        val dz = c.z - 2.0 * b.z + a.z
+        val len = sqrt(dx * dx + dy * dy + dz * dz) * scale
+        if (len > most) most = len
+    }
+    return most
+}
 
 private fun acceleration(curve: Curve, a: Double, b: Double): Double = when (curve) {
     is Circle -> curve.radius * (b - a) * (b - a)

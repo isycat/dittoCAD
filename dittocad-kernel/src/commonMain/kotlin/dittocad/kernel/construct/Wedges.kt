@@ -27,7 +27,10 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.withFaces
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -65,6 +68,8 @@ internal object Wedges {
      * every hole that crossed it cut through again. Each face of the chain keeps the name it had in [was].
      */
     fun rounded(sharp: Body, was: Body, rounds: List<Round>, radius: Double, tolerance: Tolerance): Body {
+        requireWedgeSides(sharp, was, rounds, ::unsupported)
+        RoundWork.wedgePutTries++
         val convex = convexOf(rounds)
         val chain = rounds.flatMap { it.chain }.toSet()
         val byName = sharp.faces.flatMap { face -> face.origins.map { it to face } }.toMap()
@@ -130,8 +135,9 @@ internal object Wedges {
         if (rounds.all { it.arc.convex }) return blended
         val fillets by lazy { Rounds.of(was, tolerance).flatMapTo(LinkedHashSet()) { it.chain } }
         // Only a hole a face of the new fillet goes into holds any of it: the faces [sharp] has no name for.
-        val had = sharp.faces.mapTo(LinkedHashSet()) { it.name }
-        val laid = blended.faces.filter { it.name !in had }.flatMap { it.edges }.distinct().flatMap(::samples)
+        val laid by lazy(LazyThreadSafetyMode.NONE) {
+            blended.newNamesSince(sharp).flatMap { it.edges }.distinct().flatMap(::samples)
+        }
         val walls = crossing(was, rounds, strict = false).filter { (_, hole) -> hole }.map { it.first }
             .filter { wall -> laid.any { insideWall(wall, it, tolerance) } && wall.name !in fillets }
         // Each hole's solid runs on past the ends of its wall as far as the wall lies from its axis, clear of its ends.
@@ -146,12 +152,12 @@ internal object Wedges {
         val names = rounds.mapTo(LinkedHashSet()) { it.face }
         val old = was.facesCalledAny(names + PinchedPieces.of(was, rounds, tolerance))
             .filter { cut.faceOfName(it.name) == null }
-        val renamed = nearestOf(cut.faces.filter { it.name !in had && it.name !in names }, old)
-        return Body(
-            cut.faces.map { face -> renamed[face]?.let { face.named(it) } ?: face },
-            null,
-        )
+        val renamed = nearestOf(cut.newNamesSince(sharp).filter { it.name !in names }, old)
+        val result = cut.withFaces(renamed.mapValues { (face, name) -> listOf(face.named(name)) })
+        return if (result.motion == null) result else Body(result.faces)
     }
+
+    private fun Body.newNamesSince(sharp: Body): List<Face> = facesSince(sharp).filter { sharp.faceCalled(it.name) == null }
 
     /**
      * The material [round] adds in an inside corner, or takes off round an outside edge, at [radius] along its sharp edges,
@@ -508,7 +514,7 @@ internal object Wedges {
     }
 
     /** The solid a fillet goes back on, its faces by every name they answer to. */
-    private class Sharp(
+    internal class Sharp(
         val body: Body,
         val byName: Map<FaceName, Face>,
         val tolerance: Tolerance,
@@ -523,8 +529,9 @@ internal object Wedges {
          * it cuts an outside edge; into one of [holes] it runs a radius further, the hole cut through it again.
          */
         fun runOn(at: Vertex, way: Vec3, lines: List<Vec3>, round: Round, radius: Double): Double {
-            val meeting = body.faces.filter { face ->
-                face.origins.none { it in laid } && face.edges.any { it.startVertex === at || it.endVertex === at }
+            val meeting = body.facesAt[at].orEmpty().filter { face ->
+                WedgesWork.runOnFacesChecked++
+                face.origins.none { it in laid }
             }
             return meeting.maxOfOrNull { face ->
                 val normal = face.normalAt(at.position)
@@ -924,4 +931,20 @@ internal object Wedges {
 
     private const val CORNER = 3
     private val UPRIGHT = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+}
+
+/** Counted face checks in [Wedges] vertex-incident queries. */
+internal object WedgesWork {
+    @Volatile
+    var runOnFacesChecked = 0L
+}
+
+private fun requireWedgeSides(sharp: Body, was: Body, rounds: List<Round>, failWith: (List<Round>, String) -> Nothing) {
+    rounds.forEach { round ->
+        if (was.facesCalled(round.face).lastOrNull()?.surface is Torus) return@forEach
+        val planar = listOf(round.sides.first, round.sides.second).all { side ->
+            side.any { name -> sharp.facesAnswering(name).any { it.surface is Plane } }
+        }
+        if (!planar) failWith(listOf(round), "a fillet between faces that are not flat")
+    }
 }

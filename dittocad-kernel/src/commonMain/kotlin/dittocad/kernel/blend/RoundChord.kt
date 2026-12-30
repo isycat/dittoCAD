@@ -54,8 +54,11 @@ private fun circlesApart(a: RoundChord, b: RoundChord, plane: Plane, tolerance: 
     }
 }
 
-private fun sharedVertex(a: Edge, b: Edge) = listOf(a.startVertex, a.endVertex).singleOrNull {
-    it === b.startVertex || it === b.endVertex
+private fun sharedVertex(a: Edge, b: Edge) = when {
+    a.startVertex === b.startVertex || a.startVertex === b.endVertex ->
+        a.startVertex.takeUnless { a.endVertex === b.startVertex || a.endVertex === b.endVertex }
+    a.endVertex === b.startVertex || a.endVertex === b.endVertex -> a.endVertex
+    else -> null
 }
 
 private data class ChordPiece(val u0: Double, val u1: Double, val p0: Vec2, val p1: Vec2)
@@ -71,35 +74,55 @@ private fun curvedChordsApart(a: RoundChord, b: RoundChord, plane: Plane, tolera
     if ((tangentA cross tangentB).length > SMOOTH) return false
     val start = ChordPiece(a.span.first, a.span.second, a.ends.first, a.ends.second) to
         ChordPiece(b.span.first, b.span.second, b.ends.first, b.ends.second)
-    return refineApart(a.edge, b.edge, plane, tolerance.linear, listOf(start))
+    return refineApart(a.edge, b.edge, plane, tolerance.linear, start)
 }
 
-private fun refineApart(edgeA: Edge, edgeB: Edge, plane: Plane, limit: Double, initial: List<Pair<ChordPiece, ChordPiece>>): Boolean {
-    var active = initial
+private fun refineApart(edgeA: Edge, edgeB: Edge, plane: Plane, limit: Double, start: Pair<ChordPiece, ChordPiece>): Boolean {
+    val curvedA = edgeA.curve !is Line
+    val curvedB = edgeB.curve !is Line
+    var active = ArrayList<Pair<ChordPiece, ChordPiece>>(2).apply { add(start) }
+    var next = ArrayList<Pair<ChordPiece, ChordPiece>>(2)
     while (active.isNotEmpty()) {
         val refinable = active.any { (x, y) ->
-            (edgeA.curve !is Line && x.p0.distanceTo(x.p1) > limit) ||
-                (edgeB.curve !is Line && y.p0.distanceTo(y.p1) > limit)
+            val aSplit = curvedA && x.p0.distanceTo(x.p1) > limit
+            val bSplit = curvedB && y.p0.distanceTo(y.p1) > limit
+            aSplit || bSplit
         }
         if (!refinable) return false
-        active = active.flatMap { (x, y) ->
-            val xs = splitPiece(edgeA, x, plane, limit)
-            val ys = splitPiece(edgeB, y, plane, limit)
-            xs.flatMap { sx -> ys.mapNotNull { sy -> (sx to sy).takeIf { piecesCross(sx, sy) } } }
+        next.clear()
+        for ((x, y) in active) {
+            val xSecond = splitSecond(edgeA, curvedA, x, plane, limit)
+            val xFirst = if (xSecond == null) x else ChordPiece(x.u0, xSecond.u0, x.p0, xSecond.p0)
+            val ySecond = splitSecond(edgeB, curvedB, y, plane, limit)
+            val yFirst = if (ySecond == null) y else ChordPiece(y.u0, ySecond.u0, y.p0, ySecond.p0)
+            addCrossings(xFirst, xSecond, yFirst, ySecond, next)
         }
+        val swap = active
+        active = next
+        next = swap
     }
     return true
 }
 
-private fun splitPiece(edge: Edge, piece: ChordPiece, plane: Plane, limit: Double): List<ChordPiece> {
+private fun addCrossings(
+    xFirst: ChordPiece,
+    xSecond: ChordPiece?,
+    yFirst: ChordPiece,
+    ySecond: ChordPiece?,
+    out: MutableList<Pair<ChordPiece, ChordPiece>>,
+) {
+    if (piecesCross(xFirst, yFirst)) out.add(xFirst to yFirst)
+    if (ySecond != null && piecesCross(xFirst, ySecond)) out.add(xFirst to ySecond)
+    if (xSecond != null && piecesCross(xSecond, yFirst)) out.add(xSecond to yFirst)
+    if (xSecond != null && ySecond != null && piecesCross(xSecond, ySecond)) out.add(xSecond to ySecond)
+}
+
+private fun splitSecond(edge: Edge, curved: Boolean, piece: ChordPiece, plane: Plane, limit: Double): ChordPiece? {
+    if (!curved || piece.p0.distanceTo(piece.p1) <= limit) return null
     val mid = (piece.u0 + piece.u1) * 0.5
-    val split = edge.curve !is Line && piece.p0.distanceTo(piece.p1) > limit && mid != piece.u0 && mid != piece.u1
-    return if (!split) {
-        listOf(piece)
-    } else {
-        val pm = plane.parameters(edge.curve.point(mid))
-        listOf(ChordPiece(piece.u0, mid, piece.p0, pm), ChordPiece(mid, piece.u1, pm, piece.p1))
-    }
+    if (mid == piece.u0 || mid == piece.u1) return null
+    val pm = plane.parameters(edge.curve.point(mid))
+    return ChordPiece(mid, piece.u1, pm, piece.p1)
 }
 
 private fun piecesCross(a: ChordPiece, b: ChordPiece): Boolean =

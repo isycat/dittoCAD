@@ -606,7 +606,9 @@ private inline fun stretchesAcross(
 ): List<Pair<ArcEnd, ArcEnd>>? {
     val low = DoubleArray(c.size) { c[it][0] }
     val high = DoubleArray(c.size) { c[it][c[it].lastIndex] }
-    val step = if (listOf(low, high).any { abs(it.first()) <= r || abs(it.last()) <= r }) cornerStep() else shortest
+    val lowCorner = abs(low.first()) <= r || abs(low.last()) <= r
+    val highCorner = abs(high.first()) <= r || abs(high.last()) <= r
+    val step = if (lowCorner || highCorner) cornerStep() else shortest
     val (lows, highs) = roots(low, r, step, 0.0, 1.0) to roots(high, r, step, 0.0, 1.0)
     if (lows == null || highs == null) return null
     val ends =
@@ -664,8 +666,19 @@ private class Joined(private val arcs: List<Arc>, private val spline: BSplineSur
     }
 
     /** Each coordinate of a knot is measured against its own parameter interval. */
-    private fun near(at: Vec2): List<End> = (lowerBound(at.x - alongU) until byU.size).asSequence().map { byU[it] }
-        .takeWhile { knotOf(it).uv.x <= at.x + alongU }.filter { abs(knotOf(it).uv.y - at.y) <= alongV }.toList()
+    private fun near(at: Vec2): List<End> {
+        val result = ArrayList<End>()
+        val maxU = at.x + alongU
+        var i = lowerBound(at.x - alongU)
+        while (i < byU.size) {
+            val end = byU[i]
+            val uv = knotOf(end).uv
+            if (uv.x > maxU) break
+            if (abs(uv.y - at.y) <= alongV) result += end
+            i++
+        }
+        return result
+    }
 
     private fun lowerBound(u: Double): Int {
         var (low, high) = 0 to byU.size
@@ -831,8 +844,8 @@ private fun slopesAt(f: Array<DoubleArray>, x: Double, y: Double): Pair<Double, 
     val work = DoubleArray(maxOf(f.size, f.first().size))
     val alongV = DoubleArray(f.size)
     val column = DoubleArray(f.size)
+    val line = DoubleArray(f.first().size)
     for (i in f.indices) {
-        val line = DoubleArray(f[i].size)
         valueAndSlope(f[i], y, line)
         alongV[i] = line[1]
         column[i] = line[0]
@@ -871,26 +884,42 @@ private fun transposed(f: Array<DoubleArray>): Array<DoubleArray> = Array(f.firs
 private fun monotone(piece: CrossingPiece): Boolean? {
     val f = piece.f
     val r = 2 * piece.rounding
-    val keeps = { alongU: Boolean ->
-        var (positive, negative) = true to true
-        for (i in f.indices) {
-            for (j in f[i].indices) {
-                val d = when {
-                    alongU && i + 1 < f.size -> f[i + 1][j] - f[i][j]
-                    !alongU && j + 1 < f[i].size -> f[i][j + 1] - f[i][j]
-                    else -> continue
-                }
-                positive = positive && d > r
-                negative = negative && d < -r
-            }
-        }
-        positive || negative
-    }
     return when {
-        keeps(true) -> true
-        keeps(false) -> false
+        monotoneAlongU(f, r) -> true
+        monotoneAlongV(f, r) -> false
         else -> null
     }
+}
+
+private fun monotoneAlongU(f: Array<DoubleArray>, r: Double): Boolean {
+    var positive = true
+    var negative = true
+    for (i in 0 until f.lastIndex) {
+        val row = f[i]
+        val next = f[i + 1]
+        for (j in row.indices) {
+            val d = next[j] - row[j]
+            if (d <= r) positive = false
+            if (d >= -r) negative = false
+            if (!positive && !negative) return false
+        }
+    }
+    return positive || negative
+}
+
+private fun monotoneAlongV(f: Array<DoubleArray>, r: Double): Boolean {
+    var positive = true
+    var negative = true
+    for (i in f.indices) {
+        val row = f[i]
+        for (j in 0 until row.lastIndex) {
+            val d = row[j + 1] - row[j]
+            if (d <= r) positive = false
+            if (d >= -r) negative = false
+            if (!positive && !negative) return false
+        }
+    }
+    return positive || negative
 }
 
 /** [uv] brought within the spline's spans along each way it does not close round: its foot on the border, where it lies past it. */

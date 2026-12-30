@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -57,11 +58,25 @@ internal class OutlinePinches(private val body: Body, private val end: FaceName,
                 ?: listOf(Coedge(kept(use.edge), use.forward))
         }
         val outline = linked(face.loops.flatMap { it.coedges }.flatMap(onto).filter { it.edge !== facing.shared }) ?: return null
-        return Body(
-            of.faces.map { each ->
-                if (each === face) face.withLoops(outline) else each.withLoops(each.loops.map { Loop(it.coedges.flatMap(onto)) })
-            },
-        )
+        val replaced = affectedFaces(of, face, facing).associateWith { each ->
+            val updated = if (each === face) {
+                face.withLoops(outline)
+            } else {
+                each.withLoops(each.loops.map { Loop(it.coedges.flatMap(onto)) })
+            }
+            listOf(updated)
+        }
+        return if (of.motion == null) {
+            carriedBody(of, replaced, emptyList())
+        } else {
+            Body(of.faces.flatMap { replaced[it] ?: listOf(it) }, of.motion)
+        }
+    }
+
+    private fun affectedFaces(of: Body, face: Face, facing: Facing): Set<Face> = LinkedHashSet<Face>().apply {
+        add(face)
+        facing.pieces.keys.forEach { addAll(of.facesOn(it)) }
+        facing.merged.keys.forEach { addAll(of.facesAt[it].orEmpty()) }
     }
 
     /** The loops [uses] run round, one after another; null where they do not link up or a corner leaves which way open. */

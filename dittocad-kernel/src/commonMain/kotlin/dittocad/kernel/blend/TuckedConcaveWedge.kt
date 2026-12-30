@@ -25,6 +25,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.meeting
 import kotlin.math.PI
 import kotlin.math.abs
@@ -206,7 +207,7 @@ internal class TuckedConcaveWedge(
         val minCos = cos(highCreaseDeg * PI / halfTurnDeg)
         val maxCos = cos(lowCreaseDeg * PI / halfTurnDeg)
         val added = after.descent?.takeIf { it.from === body.answers }?.added
-            ?: after.faces.filter { body.faceNamed(it.name) == null }
+            ?: after.facesSince(body).filter { body.faceNamed(it.name) == null }
         return added.any { face ->
             face.edges.any { edge ->
                 if (edge in body.usesOf) return@any false

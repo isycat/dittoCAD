@@ -77,13 +77,21 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
 
     fun applyLine(on: Body, line: Line): Body? {
         val setup = buildLineSetup(line) ?: return null
+        val firstRange = lineRange(setup, stopLow = false, stopHigh = false)
         val firstTry = outcomeOf { runLineMode(on, setup, stopLow = false, stopHigh = false) }.orNull()
         val cleanFirst = cleanOf(firstTry)
-        if (cleanFirst != null) return cleanFirst
         val stopLow = firstTry?.pastLow ?: true
         val stopHigh = firstTry?.pastHigh ?: true
-        return cleanOf(outcomeOf { runLineMode(on, setup, stopLow, stopHigh) }.orNull())
+        return when {
+            cleanFirst != null -> cleanFirst
+            firstTry != null && !stopLow && !stopHigh -> null
+            firstTry == null && lineRange(setup, stopLow, stopHigh) == firstRange -> null
+            else -> cleanOf(outcomeOf { runLineMode(on, setup, stopLow, stopHigh) }.orNull())
+        }
     }
+
+    private fun lineRange(s: LineSetup, stopLow: Boolean, stopHigh: Boolean): Pair<Double, Double> =
+        (s.from - linePad(lowVertex, stopLow, s.carry)) to (s.to + linePad(highVertex, stopHigh, s.carry))
 
     private fun cleanOf(attempt: Attempt?): Body? = attempt?.takeIf { !it.pastLow && !it.pastHigh }?.made?.takeIf(ctx::leavesNoWall)
 
@@ -109,8 +117,7 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     }
 
     private fun runLineMode(on: Body, s: LineSetup, stopLow: Boolean, stopHigh: Boolean): Attempt? {
-        val low = s.from - linePad(lowVertex, stopLow, s.carry)
-        val high = s.to + linePad(highVertex, stopHigh, s.carry)
+        val (low, high) = lineRange(s, stopLow, stopHigh)
         val toolFrame = Frame(s.line.point(low), s.frame.x, s.frame.y)
         val wedge = Solids.extrude(Profile.polygon(s.poly), toolFrame, high - low, "${ctx.name}.chamfer", fit).orFail()
         val clipped = ctx.ended(wedge)
@@ -182,16 +189,36 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
         val revAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
         if (ctx.edge.isClosed) return applyClosedCircle(on, meridianFrame, poly, revAxis)
         val setup = buildCircleSetup(circle, poly, revAxis)
-        val firstTry = outcomeOf { runCircleMode(on, setup, false to false, carryConcave = false) }.orNull()
+        val failedRanges = LinkedHashSet<Pair<Double, Double>>()
+        val firstTry = tryCircleMode(on, setup, false to false, carryConcave = false, failedRanges)
         val cleanFirst = cleanOf(firstTry)
-        return cleanFirst ?: run {
-            val stops = (firstTry?.pastLow ?: true) to (firstTry?.pastHigh ?: true)
-            val second = cleanOf(outcomeOf { runCircleMode(on, setup, stops, carryConcave = false) }.orNull())
-            when {
-                second != null || ctx.convex -> second
-                else -> cleanOf(outcomeOf { runCircleMode(on, setup, false to false, carryConcave = true) }.orNull())
-            }
+        val stops = (firstTry?.pastLow ?: true) to (firstTry?.pastHigh ?: true)
+        val secondRange = circleArcRange(setup, stops, carryConcave = false)
+        val movedPast = firstTry != null && (firstTry.pastLow || firstTry.pastHigh)
+        val second = if (cleanFirst == null && (movedPast || secondRange !in failedRanges)) {
+            cleanOf(tryCircleMode(on, setup, stops, carryConcave = false, failedRanges))
+        } else {
+            null
         }
+        return when {
+            cleanFirst != null -> cleanFirst
+            second != null || ctx.convex -> second
+            circleArcRange(setup, false to false, carryConcave = true) in failedRanges -> null
+            else -> cleanOf(tryCircleMode(on, setup, false to false, carryConcave = true, failedRanges))
+        }
+    }
+
+    private fun tryCircleMode(
+        on: Body,
+        setup: CircleSetup,
+        stops: Pair<Boolean, Boolean>,
+        carryConcave: Boolean,
+        failedRanges: MutableSet<Pair<Double, Double>>,
+    ): Attempt? {
+        val range = circleArcRange(setup, stops, carryConcave)
+        val out = outcomeOf { runCircleMode(on, setup, stops, carryConcave) }.orNull()
+        if (out == null || (!out.pastLow && !out.pastHigh)) failedRanges += range
+        return out
     }
 
     private fun applyClosedCircle(on: Body, meridianFrame: Frame, poly: List<Vec2>, revAxis: Axis2): Body? =

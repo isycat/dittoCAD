@@ -32,7 +32,11 @@ internal class SizeSearch(
     private val upTo: Set<FeatureId>? = null,
     /** An evaluator that read the part's files: their solids are the search's, none read again. */
     files: Evaluator? = null,
-    val with: (Feature, Double) -> Feature,
+    /** The document as each value makes it, where the value sets something else than [feature]'s own size. */
+    private val made: ((Document, Double) -> Document)? = null,
+    /** The features that must hold at a value: [feature] alone, unless said. */
+    private val holding: Set<FeatureId> = setOf(feature),
+    val with: (Feature, Double) -> Feature = { feature, _ -> feature },
 ) {
     // Made by the search, aside, never on the window's thread as the fix is pressed; let go as it ends, as each holds a
     // copy of what the part is made of.
@@ -74,16 +78,28 @@ internal class SizeSearch(
     private fun tried(value: Double, evaluator: Evaluator = first()): Tried {
         if (dropped) return Tried(false)
         // Whether the feature holds asks nothing of what is made after it: only it, and what it is made from, are made.
-        val tried = document.updatingPart(part) { edited ->
-            edited.updating(feature) { current -> with(current, value) }
+        val tried = (made?.invoke(document, value) ?: document).updatingPart(part) { edited ->
+            (if (made == null) edited.updating(feature) { current -> with(current, value) } else edited)
                 .let { sized -> upTo?.let { kept -> sized.copy(features = sized.features.filter { it.id in kept }) } ?: sized }
         }
         val evaluation = evaluator.evaluate(tried, part)
-        val problem = evaluation.problems.firstOrNull { it.feature == feature }
-        return Tried(evaluation.outcomes[feature] !is FeatureOutcome.Failed && problem == null, problem?.short)
+        val problem = evaluation.problems.firstOrNull { it.feature in holding }
+        return Tried(holding.none { evaluation.outcomes[it] is FeatureOutcome.Failed } && problem == null, problem?.short)
     }
 
     private fun holds(value: Double, evaluator: Evaluator = first()): Boolean = tried(value, evaluator).holds
+
+    /**
+     * The value furthest from [held], where it is known to hold, towards [failing], where it is known to fail, at which it
+     * holds, on the grid from [held]: found by halving between them, each value tried alone.
+     */
+    fun between(held: Double, failing: Double): Double? = try {
+        found(held, failing, known = true)
+    } finally {
+        computations += (first?.computations ?: 0) + lent.orEmpty().sumOf { it.computations }
+        first = null
+        lent = null
+    }
 
     /** Whether the feature holds at each of [values], tried side by side. */
     private fun eachHolds(values: List<Double>): List<Boolean> = eachTried(values).map { it.holds }

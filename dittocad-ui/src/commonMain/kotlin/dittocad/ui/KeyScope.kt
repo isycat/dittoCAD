@@ -1,11 +1,11 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -21,13 +21,12 @@ enum class KeyScope(
     /** Its id in the keymap file, the host's own scope's where it is one (everywhere). */
     private val id: String? = null,
 ) {
-    BUG_REPORT({ Language.spoken.inABugReport() }, Icons.Outlined.BugReport, { it.reporting?.draft != null }),
     MOVE_TOOL({ Language.spoken.inATool() }, Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH({ Language.spoken.inASketch() }, Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
     MOVABLE_PICKED({ Language.spoken.withSomethingToMovePicked() }, Icons.Outlined.ControlCamera, {
         it.front?.movesPicked() == true
     }, ofPicks = true),
-    ROTATABLE_PICKED({ Language.spoken.withSomethingToRotateOrScale() }, Icons.Outlined.ControlCamera, {
+    ROTATABLE_PICKED({ Language.spoken.withSomethingToRotateOrScale() }, Icons.Outlined.Rotate90DegreesCcw, {
         it.front?.canRotate() == true
     }, ofPicks = true),
     ALL({ Language.spoken.everywhere() }, Icons.Outlined.Public, { true }, id = "EVERYWHERE"),

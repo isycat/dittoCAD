@@ -4,7 +4,6 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
-import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -131,7 +130,7 @@ internal class ToothRooms(private val body: Body, private val wall: Double, priv
         val opened = carriedBody(body, mapOf(opening to rim), inner)
         val rooms = wheel.withTeethAllRound()?.let { rooms(wheel, it) }
         return rooms?.flatMap(Body::faces)?.let { if (it.isEmpty()) opened else Booleans.subtract(opened, Body(it), asked).orFail() }
-            ?.takeIf { it.shells.size == made.shells.size + rooms.size }
+            ?.takeIf { it.shelledHeld.value.count == made.shelledHeld.value.count + rooms.size }
     }
 
     private fun rooms(wheel: ToothedWheel, blank: Body): List<Body> {

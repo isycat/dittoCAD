@@ -114,10 +114,9 @@ internal class CurvedEnds(private val ctx: CarriedChamferContext) {
         val inside = (exact.map(End::face) + beyond).fold(emptyList<Face>()) { kept, face ->
             if (kept.any { it.surface.coincidesWith(face.surface, fit, ctx.edge.midpoint) }) kept else kept + face
         }.fold(tool) { left, face ->
-            val whole = WholeRound.solid(face.surface, left, "${ctx.name}.past", fit)
-            (if (face.forward) Booleans.intersect(left, whole, fit) else Booleans.subtract(left, whole, fit)).orFail()
+            WholeRound.clip(left, face.surface, keepInside = face.forward, "${ctx.name}.past", fit)
         }
-        return if (drawn.isEmpty()) inside else keptBehind(drawn, inside)
+        return if (drawn.isEmpty() || inside.isEmpty) inside else keptBehind(drawn, inside)
     }
 
     /**

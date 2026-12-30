@@ -19,6 +19,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.renamed
 import kotlin.math.PI
 import kotlin.math.abs
@@ -174,7 +175,8 @@ internal class RoundsAcrossSteps(
         return Leant(made, emptyMap(), leant.names, newIn(made, on))
     }
 
-    private fun newIn(made: Body, on: Body): Set<FaceName> = made.faces.map { it.name }.toSet() - on.faces.map { it.name }.toSet()
+    private fun newIn(made: Body, on: Body): Set<FaceName> =
+        made.facesSince(on).mapNotNullTo(LinkedHashSet()) { it.name.takeIf { name -> on.faceCalled(name) == null } }
 
     /** The convex and the concave edge of each step where rounds of [radii] pass each other on its face. */
     fun passing(radii: Map<Edge, Double>): List<Pair<Edge, Edge>> = steps(radii).map { it.convex to it.concave }
@@ -409,11 +411,8 @@ internal class RoundsAcrossSteps(
         }
         val made = (filled as? Outcome.Done)?.value?.takeIf { it.facesCalled(step.between).isEmpty() }
         // The two cuts come out as one face, which stands for the face between.
-        val leant = made?.faces?.singleOrNull { on.facesCalled(it.name).isEmpty() } ?: return null
-        return Body(
-            made.faces.map { if (it === leant) Face(it.surface, it.forward, it.loops, step.between, it.origins) else it },
-            made.motion,
-        )
+        val leant = made?.facesSince(on)?.singleOrNull { on.facesCalled(it.name).isEmpty() } ?: return null
+        return made.replacingFaces(mapOf(leant to listOf(Face(leant.surface, leant.forward, leant.loops, step.between, leant.origins))))
     }
 
     /**
@@ -448,7 +447,7 @@ internal class RoundsAcrossSteps(
             inner to Face(inner.surface, inner.forward, ending(inner), inner.name, inner.origins),
             between to Face(leant, forward, ending(between), between.name, between.origins),
         )
-        return Body(on.faces.map { made[it] ?: it }, on.motion)
+        return on.replacingFaces(made.mapValues { listOf(it.value) })
     }
 
     /** The circle about [edge]'s axis on [face] [far] back from it across the face, as a closed edge running as [edge] does. */

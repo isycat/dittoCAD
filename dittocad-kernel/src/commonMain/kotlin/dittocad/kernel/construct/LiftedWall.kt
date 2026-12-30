@@ -15,7 +15,6 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -62,10 +61,13 @@ internal class LiftedWall(
         val a = sides[previous(i)]
         val b = sides[i]
         val vertex = edges[i].startVertex
-        val guide = core.edgesAt[vertex].orEmpty().singleOrNull { edge ->
-            val faces = neighbours(edge)
-            faces.any { it.surface === a } && faces.any { it.surface === b }
-        }?.curve ?: guides.between(a, b)
+        val guide = core.facesAt[vertex].orEmpty()
+            .flatMapTo(LinkedHashSet()) { it.edges }
+            .filter { it.startVertex === vertex || it.endVertex === vertex }
+            .singleOrNull { edge ->
+                val faces = neighbours(edge)
+                faces.any { it.surface === a } && faces.any { it.surface === b }
+            }?.curve ?: guides.between(a, b)
         return guides.up(guide, vertex)
     }
 

@@ -27,7 +27,6 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.bsplineBasisRow
 import dittocad.kernel.geometry.clamped
-import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.grevilleAbscissae
 import dittocad.kernel.geometry.hermiteThrough
 import dittocad.kernel.geometry.hermitesThrough
@@ -38,8 +37,10 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.anyWhere
 import dittocad.kernel.math.least
 import dittocad.kernel.math.most
+import dittocad.kernel.remembered
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
@@ -50,7 +51,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.anyFaceHoldingWhere
 import dittocad.kernel.topology.anyFaceMeeting
+import dittocad.kernel.topology.anyFaceWhere
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.facesMeeting
@@ -147,20 +150,22 @@ internal object DeMorganShell {
         return wall?.abovePlane(floor, thickness, fit)
     }
 
-    fun hollow(body: Body, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? = try {
-        outcomeOf { hollowBody(body, thickness, open, name, asked) }.orNull()
-    } catch (dropped: DroppedException) {
-        throw dropped
-    } catch (_: RuntimeException) {
-        null
+    fun hollow(body: Body, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? = withShellScope {
+        try {
+            outcomeOf { hollowBody(body, thickness, open, name, asked) }.orNull()
+        } catch (dropped: DroppedException) {
+            throw dropped
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
-    fun outward(body: Body, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? {
+    fun outward(body: Body, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? = withShellScope {
         val fit = workTolerance(body, asked)
-        if (thickness <= fit.linear) return null
+        if (thickness <= fit.linear) return@withShellScope null
         val looseScale = 0.05
         val looseFit = body.fit.takeIf { it > fit.linear && it <= thickness * looseScale }?.let { fit.copy(linear = it) }
-        return runOutward(body, thickness, open, name, fit)
+        runOutward(body, thickness, open, name, fit)
             ?: looseFit?.let { lf ->
                 runOutward(body, thickness, open, name, lf)?.takeIf { BodyCheck.wholeSince(it, listOf(body), fit) }
             }
@@ -180,18 +185,19 @@ internal object DeMorganShell {
         null
     }
 
-    fun openClosedOutside(bodies: Pair<Body, Body>, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? {
-        val (body, outside) = bodies
-        val fit = workTolerance(body, asked)
-        if (thickness <= fit.linear || open.isEmpty()) return null
-        return try {
-            outcomeOf { OutwardSession(body, thickness, open, name, fit).openExternalOutside(outside) }.orNull()
-        } catch (dropped: DroppedException) {
-            throw dropped
-        } catch (_: RuntimeException) {
-            null
+    fun openClosedOutside(bodies: Pair<Body, Body>, thickness: Double, open: Set<FaceName>, name: String, asked: Tolerance): Body? =
+        withShellScope {
+            val (body, outside) = bodies
+            val fit = workTolerance(body, asked)
+            if (thickness <= fit.linear || open.isEmpty()) return@withShellScope null
+            try {
+                outcomeOf { OutwardSession(body, thickness, open, name, fit).openExternalOutside(outside) }.orNull()
+            } catch (dropped: DroppedException) {
+                throw dropped
+            } catch (_: RuntimeException) {
+                null
+            }
         }
-    }
 
     internal fun collapsedRoundHollow(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Body? {
         val slot = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() } ?: return null
@@ -369,7 +375,7 @@ internal object DeMorganShell {
     }
 
     private fun isolateOpenedShell(body: Body, open: Set<FaceName>, fit: Tolerance): Pair<Body, List<Face>>? {
-        if (body.shells.size <= 1) return body to emptyList()
+        if (body.shelledHeld.value.count <= 1) return body to emptyList()
         val opened = body.facesCalledAny(open)
         if (opened.isEmpty()) return null
         val targetFaces = opened.flatMap { seed -> reachable(seed) { body.facesBeside(it).toList() } }.toSet()
@@ -415,6 +421,13 @@ private fun Vec3.spatialKey(face: Face): Double {
     }
 }
 
+// The standard wall under a face is fixed for one shell, even when the hollow it cuts has changed.
+internal class FaceWalls(private val make: (Face) -> Body?) {
+    private val byFace = mutableMapOf<Face, Body>()
+
+    fun of(face: Face): Body? = byFace[face] ?: make(face)?.also { byFace[face] = it }
+}
+
 internal class ShellNames(private val prefix: String) {
     private var nameId = 0
 
@@ -451,11 +464,12 @@ private class Session(
     private val stops = CylinderStops(open, fit, body::facesOn)
     private val clips = GlobalClipState(body, thickness, fit, ::compactNames, open)
     private val analytics = AnalyticWalls(thickness, fit, tapers, stops, CrossingCones(open, fit, body::facesOn), clips.rims)
+    private val standardWalls = FaceWalls { analytics.wallSolid(it) }
     private val openedFaces = body.facesCalledAny(open)
     private val bore = openedFaces.singleOrNull()?.let { BoreOpening.from(it, fit, body::facesOn) }
     private val countersink = openedFaces.singleOrNull()?.let { CountersinkWall(thickness, fit, body::facesOn).wall(it) }
     private val bodySize = body.bounds.size
-    private val cachedTools = LinkedHashMap<Face, Pair<List<Face>, Body>>()
+    private val cache = SessionWallCache(analytics, thickness, name, fit)
     private val cachedRegionSlabs = mutableListOf<Pair<Set<Face>, Body>>()
     private val finisher = CavityFinisher(body, thickness, open, openedFaces, name, fit)
     private val gapCarver = OpenedBsplineGapCarver(body, openedFaces, open, thickness, fit, ::compactNames)
@@ -563,12 +577,14 @@ private class Session(
 
     private fun trimCapByLocalWalls(start: Body, openFace: Face, handled: Set<Face>): Body {
         val cb = safeBounds(start) ?: return start
-        val nearKept = body.faces.filter { it !== openFace && it !in handled && it.bounds.overlaps(cb.grown(fit.linear)) }
+        val nearKept = body.facesMeeting(cb, fit.linear).filter {
+            it !== openFace && it !in handled && it.bounds.overlaps(cb.grown(fit.linear))
+        }
         val used = LinkedHashSet<Body>()
         val index = CoaxialIndex(nearKept)
         return nearKept.fold(start) { cur, nf ->
             whileWanted(::wantedStill)
-            val tool = (cachedTools[nf]?.second ?: primaryWallFor(nf, index)?.second)?.takeIf(used::add)
+            val tool = (cache.cachedTool(nf)?.second ?: primaryWallFor(nf, index)?.second)?.takeIf(used::add)
             tool?.let { subtractIfOverlaps(cur, it) } ?: cur
         }
     }
@@ -801,9 +817,7 @@ private class Session(
 
     private fun buildBatchItem(f: Face, hollowBounds: Aabb, usedBoxes: List<Aabb>, state: TrimState): Pair<Pair<List<Face>, Body>, Aabb>? {
         val padFactor = 4.0
-        val built = cachedTools[f] ?: primaryWallFor(f, state.index)?.also { item ->
-            for (mf in item.first) cachedTools[mf] = item
-        }
+        val built = cache.toolFor(f) { primaryWallFor(f, state.index) }
         val tb = built?.let { safeBounds(it.second) }
         return when {
             built == null -> null.also { state.deferred += f }
@@ -832,7 +846,7 @@ private class Session(
 
     private fun applySingleItem(start: Body, item: Pair<List<Face>, Body>, state: TrimState): Body {
         val (fs, tool) = item
-        val sub = whenOverlapping(start, tool) { cutCavity(start, tool, fit) }
+        val sub = whenOverlapping(start, tool) { cache.cutCavity(start, tool, fit) }
         val ok = sub != null && (!sub.isEmpty || fs.any { isNarrowConvex(it, thickness, fit) })
         return if (ok) {
             state.handled += fs
@@ -846,7 +860,7 @@ private class Session(
     private fun processSingleFirstPass(hollow: Body, f: Face, hb: Aabb, state: TrimState): Body {
         if (f in state.handled) return hollow
         if (isClearFast(hollow, f, hb, thickness, fit)) return hollow.also { state.handled += f }
-        val built = cachedTools[f] ?: primaryWallFor(f, state.index)
+        val built = cache.toolFor(f) { primaryWallFor(f, state.index) }
         return if (built != null) applySingleItem(hollow, built, state) else hollow.also { state.deferred += f }
     }
 
@@ -886,12 +900,13 @@ private class Session(
             whileWanted(::wantedStill)
             val hb = hollow.takeIf { !it.isEmpty }?.let(::safeBounds) ?: return null
             if (f !in ctx.handled) {
-                val next = retryFace(hollow, f, hb, ctx)
+                val next = if (ctx.failedOn[f] === hollow) null else retryFace(hollow, f, hb, ctx)
                 if (next != null) {
                     hollow = compactNames(next)
                     ctx.handled += f
                     progress = true
                 } else {
+                    ctx.failedOn[f] = hollow
                     nextDeferred += f
                 }
             }
@@ -904,29 +919,30 @@ private class Session(
         return if (f.surface is Plane) retryPlaneFace(hollow, f) else retryCurvedFace(hollow, f, ctx)
     }
 
-    private fun retryPlaneFace(hollow: Body, f: Face): Body? = smartPlaneWall(f)?.let { subtractIfTouching(hollow, it, fit) }
-        ?: Prisms.of(f, -thickness, "$name.wall.${f.name.value}", fit).orNull()?.let { subtractIfTouching(hollow, it, fit) }
+    private fun retryPlaneFace(hollow: Body, f: Face): Body? =
+        cache.smartPlane(f) { smartPlaneWall(f) }?.let { cache.subtractIfTouching(hollow, it, fit) }
+            ?: cache.prism(f)?.let { cache.subtractIfTouching(hollow, it, fit) }
 
     private fun retryCurvedFace(hollow: Body, f: Face, ctx: RetryContext): Body? {
         val narrow = isNarrowConvex(f, thickness, fit)
         val allowEmpty = narrow || (!f.forward && f.surface is Cylinder)
-        val fromAnalytic = analytics.wallSolid(f)?.let { subtractIfTouching(hollow, it, fit) }
+        val fromAnalytic = standardWalls.of(f)?.let { cache.subtractIfTouching(hollow, it, fit) }
             ?.takeIf { !it.isEmpty || allowEmpty }
         return fromAnalytic
             ?: retryExtendedAnalytic(hollow, f, narrow, ctx)
-            ?: if (ctx.triedHeavy.add(f)) retryHeavyCurved(hollow, f) else null
+            ?: if (ctx.triedHeavy.add(f)) cache.retryHeavyCurved(body, hollow, f, slabs) else null
     }
 
     private fun retryExtendedAnalytic(hollow: Body, f: Face, narrow: Boolean, ctx: RetryContext): Body? = when (val s = f.surface) {
         is Cylinder -> (
-            analytics.zExtendedCylinderWall(f, s)
-                ?.let { subtractIfTouching(hollow, it, fit) }
+            cache.zExtCyl(f, s)
+                ?.let { cache.subtractIfTouching(hollow, it, fit) }
                 ?.takeIf { !it.isEmpty || narrow }
-            ) ?: analytics.zExtendedCylinderWall(f, s, widenSector = true)
-            ?.let { subtractIfTouching(hollow, it, fit) }
+            ) ?: cache.zExtCyl(f, s, widenSector = true)
+            ?.let { cache.subtractIfTouching(hollow, it, fit) }
             ?.takeIf { !it.isEmpty || narrow }
-        is Cone -> zExtendedConeWall(f, s)
-            ?.let { subtractIfTouching(hollow, it, fit) }
+        is Cone -> cache.zExtCone(f) { zExtendedConeWall(f, s) }
+            ?.let { cache.subtractIfTouching(hollow, it, fit) }
             ?.takeIf { !it.isEmpty || narrow }
             ?: if (!f.forward) coaxialHoleConeFallback(hollow, f, s, ctx) else null
         is Torus -> retryTorusWall(hollow, f, s, narrow)
@@ -934,15 +950,15 @@ private class Session(
     }
 
     private fun retryTorusWall(hollow: Body, f: Face, torus: Torus, narrow: Boolean): Body? =
-        analytics.torusWallSolid(listOf(f), torus, f.forward, TorusWallOpts(widenLon = true))
-            ?.let { subtractIfTouching(hollow, it, fit) }
+        cache.torusRetry(f, torus, TorusWallOpts(widenLon = true))
+            ?.let { cache.subtractIfTouching(hollow, it, fit) }
             ?.takeIf { !it.isEmpty || narrow }
-            ?: analytics.torusWallSolid(listOf(f), torus, f.forward, TorusWallOpts(widenPhi = !f.forward))
+            ?: cache.torusRetry(f, torus, TorusWallOpts(widenPhi = !f.forward))
                 ?.takeIf { !f.forward }
-                ?.let { subtractIfTouching(hollow, it, fit) }
+                ?.let { cache.subtractIfTouching(hollow, it, fit) }
                 ?.takeIf { !it.isEmpty || narrow }
-            ?: analytics.torusWallSolid(listOf(f), torus, f.forward, TorusWallOpts(backScaleOverride = 0.0))
-                ?.let { subtractIfTouching(hollow, it, fit) }
+            ?: cache.torusRetry(f, torus, TorusWallOpts(backScaleOverride = 0.0))
+                ?.let { cache.subtractIfTouching(hollow, it, fit) }
                 ?.takeIf { !it.isEmpty || narrow }
 
     private fun coaxialHoleConeFallback(hollow: Body, f: Face, cone: Cone, ctx: RetryContext): Body? {
@@ -960,15 +976,6 @@ private class Session(
         return tool?.let { subtractIfTouching(hollow, it, fit) }?.takeIf { !it.isEmpty }?.also { ctx.handled += mates }
     }
 
-    private fun retryHeavyCurved(hollow: Body, f: Face): Body? =
-        buildSeamedClosedBsplineSlab(f, 0.0, -thickness, fit)?.let { subtractIfTouching(hollow, it, fit) }
-            ?: CurvedOffsetSlab.backShiftOf(f, -thickness, fit)
-                ?.let { CurvedOffsetSlab.slabBetween(body, f, it, -thickness, fit) }
-                ?.let { subtractIfTouching(hollow, it, fit) }
-            ?: CurvedOffsetSlab.slabBetween(body, f, 0.0, -thickness, fit)
-                ?.let { subtractIfTouching(hollow, it, fit) }
-            ?: fallbackCurvedWall(f)?.let { subtractIfTouching(hollow, it, fit) }
-
     private fun primaryWallFor(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
         if (bore != null && f === bore.side) return bore.tool(thickness, fit)?.let { listOf(f) to it }
         return tapers.slots.wall(body, f, thickness)
@@ -984,7 +991,7 @@ private class Session(
         val tool = when (val s = f.surface) {
             is Plane -> primaryPlaneWall(f)
             is Cylinder -> primaryCylinderWall(f, s)
-            is Cone, is Torus, is Sphere -> analytics.wallSolid(f)
+            is Cone, is Torus, is Sphere -> standardWalls.of(f)
             else -> curvedSlab(body, f, thickness, fit)
         }
         return tool?.let { listOf(f) to it }
@@ -992,15 +999,15 @@ private class Session(
 
     private fun primaryCylinderWall(f: Face, cyl: Cylinder): Body? {
         tapers.bores.bottom(f, cyl, thickness)?.let { return it }
-        if (!f.forward && tapers.followsCylinderSides(f)) return analytics.wallSolid(f)
+        if (!f.forward && tapers.followsCylinderSides(f)) return standardWalls.of(f)
         val concave = if (!f.forward && !hasOpenedCoaxial(openedFaces, f)) {
             shoulders.concaveHoleCylWall(body, f, tapers.bores, thickness, fit)
-                ?: if (body.fit > LOOSEST_FIT) analytics.zExtendedCylinderWall(f, cyl, widenSector = true) else null
+                ?: if (body.fit > LOOSEST_FIT) cache.zExtCyl(f, cyl, widenSector = true) else null
         } else {
             null
         }
         val floor = stops.shoulder(f, thickness)
-        return concave ?: if (floor == null) analytics.wallSolid(f) else DeMorganShell.shoulderWall(f, floor, thickness, fit)
+        return concave ?: if (floor == null) standardWalls.of(f) else DeMorganShell.shoulderWall(f, floor, thickness, fit)
     }
 
     private fun primaryPlaneWall(f: Face): Body? {
@@ -1013,10 +1020,10 @@ private class Session(
                 ?: CylinderSteps(open, thickness, fit, body::facesOn).tool(f, tag)
                 ?: clips.rims.tool(f, tag)
                 ?: OpeningPrisms(body, open, thickness, fit).extended(f, tag)
-                ?: Prisms.of(f, -thickness, tag, fit).orNull()
-                ?: smartPlaneWall(f)
+                ?: cache.prism(f)
+                ?: cache.smartPlane(f) { smartPlaneWall(f) }
         } else {
-            smartPlaneWall(f) ?: Prisms.of(f, -thickness, tag, fit).orNull()
+            cache.smartPlane(f) { smartPlaneWall(f) } ?: cache.prism(f)
         }
     }
 
@@ -1071,10 +1078,60 @@ private class Session(
             }
         }
     }
-
-    private fun fallbackCurvedWall(f: Face): Body? = outcomeOf { slabs.of(f, "$name.wall.${f.name.value}") }.orNull()
-        ?: CurvedOffsetSlab.slabOf(body, f, -thickness, fit)
 }
+
+private class SessionWallCache(private val analytics: AnalyticWalls, val thickness: Double, val name: String, val fit: Tolerance) {
+    private val tools = LinkedHashMap<Face, Pair<List<Face>, Body>>()
+    private val smartPlanes = LinkedHashMap<Face, Body?>()
+    private val prisms = LinkedHashMap<Face, Body?>()
+    private val zExtCyls = LinkedHashMap<Pair<Face, Boolean>, Body?>()
+    private val zExtCones = LinkedHashMap<Face, Body?>()
+    private val torusRetries = LinkedHashMap<Pair<Face, TorusWallOpts>, Body?>()
+    private val failedSubtracts = LinkedHashSet<Triple<Body, Body, Tolerance>>()
+
+    fun cachedTool(f: Face): Pair<List<Face>, Body>? = tools[f]
+
+    fun toolFor(f: Face, build: () -> Pair<List<Face>, Body>?): Pair<List<Face>, Body>? = tools[f] ?: build()?.also { item ->
+        for (mf in item.first) tools[mf] = item
+    }
+
+    fun subtract(hollow: Body, tool: Body, tol: Tolerance): Body? {
+        val key = Triple(hollow, tool, tol)
+        if (key in failedSubtracts) return null
+        return safeSubtract(hollow, tool, tol).also { if (it == null) failedSubtracts += key }
+    }
+
+    fun subtractIfTouching(hollow: Body, tool: Body, tol: Tolerance): Body? = whenOverlapping(hollow, tool) { subtract(hollow, tool, tol) }
+
+    fun cutCavity(hollow: Body, tool: Body, tol: Tolerance): Body? {
+        if (tol.linear > LOOSEST_FIT) {
+            subtract(hollow, tool, tol.forCavity())?.takeUnless { it.isEmpty }?.let { return it }
+        }
+        return subtract(hollow, tool, tol)
+    }
+
+    fun smartPlane(f: Face, build: () -> Body?): Body? = smartPlanes.remembered(f, build)
+
+    fun prism(f: Face): Body? = prisms.remembered(f) { Prisms.of(f, -thickness, "$name.wall.${f.name.value}", fit).orNull() }
+
+    fun zExtCyl(f: Face, s: Cylinder, widenSector: Boolean = false): Body? =
+        zExtCyls.remembered(f to widenSector) { analytics.zExtendedCylinderWall(f, s, widenSector) }
+
+    fun zExtCone(f: Face, build: () -> Body?): Body? = zExtCones.remembered(f, build)
+
+    fun torusRetry(f: Face, torus: Torus, opts: TorusWallOpts): Body? =
+        torusRetries.remembered(f to opts) { analytics.torusWallSolid(listOf(f), torus, f.forward, opts) }
+}
+
+private fun SessionWallCache.retryHeavyCurved(body: Body, hollow: Body, f: Face, slabs: FaceSlabs): Body? =
+    buildSeamedClosedBsplineSlab(f, 0.0, -thickness, fit)?.let { subtractIfTouching(hollow, it, fit) }
+        ?: CurvedOffsetSlab.backShiftOf(f, -thickness, fit)
+            ?.let { CurvedOffsetSlab.slabBetween(body, f, it, -thickness, fit) }
+            ?.let { subtractIfTouching(hollow, it, fit) }
+        ?: CurvedOffsetSlab.slabBetween(body, f, 0.0, -thickness, fit)
+            ?.let { subtractIfTouching(hollow, it, fit) }
+        ?: (outcomeOf { slabs.of(f, "$name.wall.${f.name.value}") }.orNull() ?: CurvedOffsetSlab.slabOf(body, f, -thickness, fit))
+            ?.let { subtractIfTouching(hollow, it, fit) }
 
 private fun outwardPlaneCap(face: Face, plane: Plane, thickness: Double, name: String, fit: Tolerance): Body? {
     val frame = if (face.forward) plane.frame else Frame(plane.frame.origin, plane.frame.x, -plane.frame.y)
@@ -1109,7 +1166,7 @@ private fun hasOpenedCoaxial(openedFaces: List<Face>, f: Face): Boolean = when (
 private fun curvedSlab(body: Body, face: Face, thickness: Double, fit: Tolerance): Body? {
     val surface = face.surface
     if (surface is BSplineSurface) {
-        if (surface.foldsOffset(if (face.forward) -thickness else thickness)) return null
+        if (cachedFoldsOffset(surface, if (face.forward) -thickness else thickness)) return null
         val quarter = 0.25
         val slab = buildSeamedClosedBsplineSlab(face, thickness * quarter, -thickness, fit)
             ?: buildSeamedClosedBsplineSlab(face, 0.0, -thickness, fit)
@@ -1204,7 +1261,7 @@ private class CavityFinisher(
         val cavityPrefix = "$name.c"
         val carved = made.faces.any { it.name.value.startsWith(cavityPrefix) && body.faceNamed(it.name) == null }
         val minVol = fit.linear * fit.linear * fit.linear
-        val hollowed = MassProperties.of(made).volume < MassProperties.of(body).volume - minVol
+        val hollowed = MassProperties.taken(body, made, body.bounds) > minVol
         return made.takeIf { carved && hollowed && BodyCheck.soundSince(it, listOf(body), precision) }
     }
 
@@ -1264,7 +1321,7 @@ private class CavityFinisher(
             finishWithMouthSplit(cavity)?.let { return it }
         }
         return cutCavity(body, renameAll(cavity, "$name.c"), fit)
-            ?: finishCavityPerShell(body, cavity, openedFaces, name, fit)
+            ?: finishCavityShells(body, cavity, openedFaces, name, fit)
     }
 
     fun finishClosedCavity(cavity: Body): Body? {
@@ -1509,16 +1566,22 @@ private class SmoothRegionTrimmer(
             ?.takeIf { edges.isEmpty() || BodyCheck.findings(it, fit).isEmpty() }
     }
 
-    private fun subtractRegion(hollow: Body, region: List<Face>): Body? {
+    private fun subtractRegion(hollow: Body, region: List<Face>, triedPreferred: Boolean = false): Body? {
         if (extension(region).isNotEmpty()) {
+            if (triedPreferred) return null
             return buildPreferredSlab(region)?.let { safeSubtract(hollow, it, fit) }?.takeUnless { it.isEmpty }
         }
         val back = safeRegionBack(region, thickness, fit)
+        val preferredOut = if (back > 0.0) back else 0.0
         return cutSmoothRegion(region, fit, back, hollow::holds) { outDist ->
             whileWanted(::wantedStill)
             // Move the shared trim with the region before projecting each rim onto its fitted face.
             subtractSlab(hollow, region, buildSmoothRegionSlab(region, outDist, -thickness, fit))
-                ?: subtractSlab(hollow, region, buildSmoothRegionSlab(region, outDist, -thickness, fit, exact = true))
+                ?: if (triedPreferred && outDist == preferredOut) {
+                    null
+                } else {
+                    subtractSlab(hollow, region, buildSmoothRegionSlab(region, outDist, -thickness, fit, exact = true))
+                }
         }
     }
 
@@ -1657,10 +1720,10 @@ internal fun shellBatches(boxes: List<Aabb>, conflict: (Int, Int) -> Boolean = {
     return batches
 }
 
-private class SmoothRegionBatcher(
+internal class SmoothRegionBatcher(
     private val fit: Tolerance,
     private val buildPreferred: (List<Face>) -> Body?,
-    private val subtractOne: (Body, List<Face>) -> Body?,
+    private val subtractOne: (Body, List<Face>, Boolean) -> Body?,
     private val compact: (Body) -> Body,
 ) {
     fun subtractAll(start: Body, regions: List<List<Face>>, handled: MutableSet<Face>): Body {
@@ -1684,7 +1747,7 @@ private class SmoothRegionBatcher(
         for (reg in regions) {
             whileWanted(::wantedStill)
             if (reg !in builtRegions && reg.none { it in handled }) {
-                subtractOne(hollow, reg)?.let {
+                subtractOne(hollow, reg, false)?.let {
                     handled += reg
                     hollow = compact(it)
                 }
@@ -1698,7 +1761,7 @@ private class SmoothRegionBatcher(
         if (items.size == 1) {
             val (reg, slab) = items.single()
             val direct = if (BodyCheck.findings(slab, fit).isEmpty()) safeSubtract(start, slab, fit)?.takeIf { !it.isEmpty } else null
-            return (direct ?: subtractOne(start, reg))?.let {
+            return (direct ?: subtractOne(start, reg, true))?.let {
                 handled += reg
                 compact(it)
             } ?: start
@@ -1842,7 +1905,7 @@ private class FoldingBsplineCarver(
 
 private fun isFoldingInwardBspline(face: Face, thickness: Double): Boolean {
     val surf = face.surface as? BSplineSurface ?: return false
-    return surf.foldsOffset(if (face.forward) -thickness else thickness)
+    return cachedFoldsOffset(surf, if (face.forward) -thickness else thickness)
 }
 
 private fun safeNonFoldingDepth(face: Face, thickness: Double): Double {
@@ -1855,7 +1918,7 @@ private fun safeNonFoldingDepth(face: Face, thickness: Double): Double {
     var hi = thickness
     repeat(steps) {
         val mid = (lo + hi) * half
-        if (surf.foldsOffset(sign * mid)) hi = mid else lo = mid
+        if (cachedFoldsOffset(surf, sign * mid)) hi = mid else lo = mid
     }
     return lo * margin
 }
@@ -1957,22 +2020,29 @@ private fun isCoreStrictlyInsideBody(inner: Body, outer: Body, fit: Tolerance): 
     }
 }
 
-private fun finishCavityPerShell(body: Body, cavity: Body, openedFaces: List<Face>, name: String, fit: Tolerance): Body? {
+internal object CavityShells {
+    fun finish(body: Body, cavity: Body, openedFaces: List<Face>, name: String, fit: Tolerance): Body? =
+        finishCavityShells(body, cavity, openedFaces, name, fit)
+}
+
+private fun finishCavityShells(body: Body, cavity: Body, openedFaces: List<Face>, name: String, fit: Tolerance): Body? {
     val shells = cavity.shells
     if (shells.size <= 1) return null
     val minVol = fit.linear * fit.linear * fit.linear
-    val totalVol = MassProperties.of(cavity).volume
     val sliverShare = 1e-4
     val interiorFaces = mutableListOf<Face>()
-    val touchingShells = mutableListOf<Body>()
+    val touchingShells = mutableListOf<Pair<Body, Double>>()
+    var totalVol = 0.0
     var faceIdx = 0
     for (sh in shells) {
         val shBody = Body(sh.map { f -> Face(f.surface, f.forward, f.loops, FaceName("$name.c${faceIdx++}")) })
-        if (MassProperties.of(shBody).volume <= minVol) continue
+        val shVol = MassProperties.of(shBody).volume
+        totalVol += shVol
+        if (shVol <= minVol) continue
         if (isShellStrictlyInsideBody(shBody, body, fit)) {
             interiorFaces += shBody.faces.map { f -> Face(f.surface, !f.forward, f.loops.map(Loop::reversed), f.name) }
         } else {
-            touchingShells += shBody
+            touchingShells += shBody to shVol
         }
     }
     val afterTouching = subtractTouchingShells(body, touchingShells, openedFaces, totalVol * sliverShare, fit) ?: return null
@@ -1992,9 +2062,15 @@ private fun isShellStrictlyInsideBody(shellBody: Body, body: Body, fit: Toleranc
     }
 }
 
-private fun subtractTouchingShells(body: Body, shells: List<Body>, openedFaces: List<Face>, maxSliverVol: Double, fit: Tolerance): Body? {
+private fun subtractTouchingShells(
+    body: Body,
+    shells: List<Pair<Body, Double>>,
+    openedFaces: List<Face>,
+    maxSliverVol: Double,
+    fit: Tolerance,
+): Body? {
     var cur = body
-    for (sh in shells) {
+    for ((sh, shVol) in shells) {
         whileWanted(::wantedStill)
         val sub = (
             safeSubtract(cur, sh, fit)
@@ -2004,7 +2080,7 @@ private fun subtractTouchingShells(body: Body, shells: List<Body>, openedFaces: 
             cur = sub
         } else {
             val touchesOpen = sh.faces.any { cf -> openedFaces.any { of -> cf.bounds.overlaps(of.bounds.grown(fit.linear)) } }
-            val isCornerSliver = !touchesOpen && MassProperties.of(sh).volume < maxSliverVol
+            val isCornerSliver = !touchesOpen && shVol < maxSliverVol
             if (!isCornerSliver) return null
         }
     }
@@ -2723,7 +2799,12 @@ private class BatchAccum(val hollowBounds: Aabb, val maxSpan: Double) {
         (batchBox?.let { unionAabb(it, box).size.length <= maxSpan } ?: true)
 }
 
-private class RetryContext(val index: CoaxialIndex, val handled: MutableSet<Face>, val triedHeavy: MutableSet<Face>)
+private class RetryContext(
+    val index: CoaxialIndex,
+    val handled: MutableSet<Face>,
+    val triedHeavy: MutableSet<Face>,
+    val failedOn: MutableMap<Face, Body> = LinkedHashMap(),
+)
 
 private class PolyClipAccum {
     val out = mutableListOf<Pair<List<Vec3>, Vec3>>()
@@ -3060,7 +3141,7 @@ private fun canJoinSmoothRegion(face: Face, thickness: Double, fit: Tolerance): 
     if (isNarrowConvex(face, thickness, fit)) return false
     return when (val s = face.surface) {
         is Plane -> true
-        is BSplineSurface -> !s.foldsOffset(if (face.forward) -thickness else thickness)
+        is BSplineSurface -> !cachedFoldsOffset(s, if (face.forward) -thickness else thickness)
         is Cylinder -> !face.forward || s.radius > thickness + fit.linear
         is Sphere -> !face.forward || s.radius > thickness + fit.linear
         is Torus -> !face.forward || (s.minor > thickness + fit.linear && s.major > s.minor + thickness + fit.linear)
@@ -3078,7 +3159,7 @@ private fun safeRegionBack(region: List<Face>, thickness: Double, fit: Tolerance
             is Cylinder -> if (!f.forward) back = min(back, s.radius * quarter)
             is Sphere -> if (!f.forward) back = min(back, s.radius * quarter)
             is Torus -> if (!f.forward) back = min(back, s.minor * quarter)
-            is BSplineSurface -> if (s.foldsOffset(if (f.forward) back else -back)) back = 0.0
+            is BSplineSurface -> if (cachedFoldsOffset(s, if (f.forward) back else -back)) back = 0.0
             else -> Unit
         }
     }
@@ -3410,9 +3491,9 @@ private fun offsetFaceSurface(face: Face, dist: Double, fit: Tolerance): Surface
     val signed = dist * (if (face.forward) 1.0 else -1.0)
     val surf = face.surface
     if (surf is BSplineSurface) {
-        OffsetSplineFitter(fit).fit(surf, signed)?.let { return it }
+        return fitOffsetSpline(surf, signed, fit) ?: cachedOffsetSurface(surf, signed)
     }
-    return surf.offset(signed)
+    return if (surf is OffsetSurface) cachedOffsetSurface(surf.base, surf.distance + signed) else surf.offset(signed)
 }
 
 /**
@@ -3476,7 +3557,7 @@ private fun clipRoofs(
         // The flat end only reaches beyond the plane at its shared barrel arcs. Every other edge belongs to a tested neighbour.
         val end = group.first().end
         val covered = flat !in openings && st.clipped(end) && group.all { it.end === end && it.side !in openings } &&
-            flat.boundsExcept(st.body.faceTree, st.fit, sides + end, st.body.faces::get)
+            flat.boundsExcept(st.body, st.fit, sides + end)
         if (!covered) return@fold current
         val cut = clipUnderRoofs(current, flat, group, st) ?: return@fold current
         handled += flat
@@ -3805,8 +3886,8 @@ private fun buildSeamedClosedBsplineSlab(face: Face, outDist: Double, inDist: Do
         outAdv = if (face.forward) outDist else -outDist,
         inAdv = if (face.forward) inDist else -inDist,
     )
-    val outerSurf: Surface = if (abs(outDist) <= fit.linear) surf else surf.offset(offsets.outAdv)
-    val innerSurf: Surface = if (abs(inDist) <= fit.linear) surf else surf.offset(offsets.inAdv)
+    val outerSurf: Surface = if (abs(outDist) <= fit.linear) surf else cachedOffsetSurface(surf, offsets.outAdv)
+    val innerSurf: Surface = if (abs(inDist) <= fit.linear) surf else cachedOffsetSurface(surf, offsets.inAdv)
     val panels = mutableListOf<Face>()
     val outerLoops = mutableListOf<Loop>()
     val innerLoops = mutableListOf<Loop>()
@@ -4074,31 +4155,43 @@ internal fun Body.abovePlane(flat: Face, thickness: Double, fit: Tolerance): Bod
     return safeSubtract(this, beneath, fit)?.takeUnless { it.isEmpty }
 }
 
-private fun isGlobalBoundingPlane(body: Body, face: Face, fit: Tolerance): Boolean = face.boundsHollow(body.faceTree, fit, body.faces::get)
+private fun isGlobalBoundingPlane(body: Body, face: Face, fit: Tolerance): Boolean = face.boundsExcept(body, fit, emptySet())
 
 internal fun Face.boundsHollow(tree: BoxTree, fit: Tolerance, at: (Int) -> Face): Boolean = boundsExcept(tree, fit, emptySet(), at)
+
+private fun Face.boundsExcept(body: Body, fit: Tolerance, covered: Set<Face>): Boolean {
+    val plane = surface as? Plane ?: return false
+    val out = if (forward) plane.frame.z else -plane.frame.z
+    val limit = (plane.frame.origin dot out) + fit.linear
+    val reaches = { box: Aabb -> reachesPlane(box, out, limit) }
+    return !body.anyFaceHoldingWhere(reaches) { other -> reachesBeyondPlane(other, covered, out, limit, reaches) }
+}
 
 private fun Face.boundsExcept(tree: BoxTree, fit: Tolerance, covered: Set<Face>, at: (Int) -> Face): Boolean {
     val plane = surface as? Plane ?: return false
     val out = if (forward) plane.frame.z else -plane.frame.z
     val limit = (plane.frame.origin dot out) + fit.linear
-    fun reaches(box: Aabb): Boolean {
-        val x = if (out.x < 0) box.minX else box.maxX
-        val y = if (out.y < 0) box.minY else box.maxY
-        val z = if (out.z < 0) box.minZ else box.maxZ
-        return x * out.x + y * out.y + z * out.z > limit
+    val reaches = { box: Aabb -> reachesPlane(box, out, limit) }
+    return !tree.anyWhere(reaches) { index -> reachesBeyondPlane(at(index), covered, out, limit, reaches) }
+}
+
+private fun reachesPlane(box: Aabb, out: Vec3, limit: Double): Boolean {
+    val x = if (out.x < 0) box.minX else box.maxX
+    val y = if (out.y < 0) box.minY else box.maxY
+    val z = if (out.z < 0) box.minZ else box.maxZ
+    return x * out.x + y * out.y + z * out.z > limit
+}
+
+private fun Face.reachesBeyondPlane(other: Face, covered: Set<Face>, out: Vec3, limit: Double, reaches: (Aabb) -> Boolean): Boolean {
+    val shape = other.surface
+    // A loose trim enlarges the box but cannot move the cylinder past its tangent plane.
+    val behind = shape is Cylinder && shape.behind(out, limit) && !reaches(other.bounds)
+    if (other === this || other in covered || behind) return false
+    return when (shape) {
+        // Positive weights keep even a tilted rational patch inside its control hull.
+        is BSplineSurface -> shape.net.any { row -> row.any { (it dot out) > limit } }
+        else -> (other.spanAlong(out)?.endInclusive ?: Double.POSITIVE_INFINITY) > limit
     }
-    return tree.root?.anyWhere(::reaches) { index ->
-        val other = at(index)
-        val shape = other.surface
-        // A loose trim enlarges the box but cannot move the cylinder past its tangent plane.
-        val behind = shape is Cylinder && shape.behind(out, limit) && !reaches(other.bounds)
-        other !== this && other !in covered && !behind && when (shape) {
-            // Positive weights keep even a tilted rational patch inside its control hull.
-            is BSplineSurface -> shape.net.any { row -> row.any { (it dot out) > limit } }
-            else -> (other.spanAlong(out)?.endInclusive ?: Double.POSITIVE_INFINITY) > limit
-        }
-    } != true
 }
 
 private fun Cylinder.behind(out: Vec3, limit: Double): Boolean = (frame.z dot out) == 0.0 && (frame.origin dot out) + radius <= limit
@@ -4131,7 +4224,12 @@ private fun inwardHalfSpace(face: Face, thickness: Double, box: Aabb, fit: Toler
 private fun isGlobalBoundingCylinder(body: Body, face: Face, thickness: Double, fit: Tolerance): Boolean {
     val cyl = face.surface as? Cylinder ?: return false
     if (!face.forward || cyl.radius <= thickness + fit.linear) return false
-    return body.vertices.all { v -> cyl.signedDistance(v.position) <= fit.linear }
+    val reaches = { box: Aabb -> boxCorners(box).any { cyl.signedDistance(it) > fit.linear } }
+    return !body.anyFaceWhere(reaches) { other ->
+        other.edges.any {
+            cyl.signedDistance(it.startVertex.position) > fit.linear || cyl.signedDistance(it.endVertex.position) > fit.linear
+        }
+    }
 }
 
 private fun inwardCylinder(face: Face, thickness: Double, box: Aabb, fit: Tolerance): Body? {
@@ -4570,9 +4668,14 @@ private class OutwardSession(
         return buildSmoothRegionSlab(region, thickness, inDist, fit)
     }
 
-    private fun subtractOutwardRegion(air: Body, region: List<Face>): Body? {
+    private fun subtractOutwardRegion(air: Body, region: List<Face>, triedPreferred: Boolean): Body? {
         val safeBack = safeOutwardRegionBack(region)
-        val inShifts = if (safeBack > 0.0) listOf(-safeBack, 0.0) else listOf(0.0)
+        val inShifts = when {
+            !triedPreferred && safeBack > 0.0 -> listOf(-safeBack, 0.0)
+            !triedPreferred -> listOf(0.0)
+            safeBack > 0.0 -> listOf(0.0)
+            else -> emptyList()
+        }
         for (inDist in inShifts) {
             whileWanted(::wantedStill)
             val slab = buildSmoothRegionSlab(region, thickness, inDist, fit)
@@ -4606,7 +4709,7 @@ private class OutwardSession(
                 is Cylinder -> if (f.forward) b = min(b, s.radius * quarter)
                 is Sphere -> if (f.forward) b = min(b, s.radius * quarter)
                 is Torus -> if (f.forward) b = min(b, s.minor * quarter)
-                is BSplineSurface -> if (s.foldsOffset(if (f.forward) -b else b)) b = 0.0
+                is BSplineSurface -> if (cachedFoldsOffset(s, if (f.forward) -b else b)) b = 0.0
                 else -> Unit
             }
         }
@@ -4615,7 +4718,7 @@ private class OutwardSession(
 
     private fun canJoinOutwardSmooth(face: Face): Boolean = when (val s = face.surface) {
         is Plane -> true
-        is BSplineSurface -> !s.foldsOffset(if (face.forward) thickness else -thickness)
+        is BSplineSurface -> !cachedFoldsOffset(s, if (face.forward) thickness else -thickness)
         is Cylinder -> face.forward || s.radius > thickness + fit.linear
         is Sphere -> face.forward || s.radius > thickness + fit.linear
         is Torus -> face.forward || (s.minor > thickness + fit.linear && s.major > s.minor + thickness + fit.linear)
@@ -4625,7 +4728,7 @@ private class OutwardSession(
 
     private fun isFoldingOutwardBspline(face: Face): Boolean {
         val s = face.surface as? BSplineSurface ?: return false
-        return s.foldsOffset(if (face.forward) thickness else -thickness)
+        return cachedFoldsOffset(s, if (face.forward) thickness else -thickness)
     }
 
     private fun outwardPrimaryWall(f: Face, index: CoaxialIndex): Pair<List<Face>, Body>? {
@@ -4865,7 +4968,7 @@ private class OutwardSession(
         val skin = Body(outsideFaces)
         val outside = if (offsets.isEmpty()) skin else RollingOffsets(body, fit).recover(skin, offsets)
         val minVol = fit.linear * fit.linear * fit.linear
-        return outside.takeIf { MassProperties.of(it).volume > MassProperties.of(body).volume + minVol }
+        return outside.takeIf { it.properties.volume > body.properties.volume + minVol }
     }
 
     private fun shellTouchesOuterBox(shell: List<Face>, outerBox: Aabb): Boolean {

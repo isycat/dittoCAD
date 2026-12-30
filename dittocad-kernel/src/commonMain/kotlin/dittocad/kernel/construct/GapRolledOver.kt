@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 
@@ -35,7 +36,7 @@ internal class GapRolledOver(private val body: Body, private val gone: Face, pri
         val loops = chainedLoops(uses, emptyList()) ?: unmet()
         if (!reached) unmet()
         val laid = Face(made.surface, fillet.forward != made.turned, loops, fillet.name, fillet.origins)
-        return Body(body.faces.filter { it !== gone }.map { if (it === fillet) laid else it }, null)
+        return carriedBody(body, mapOf(gone to emptyList(), fillet to listOf(laid)), emptyList())
     }
 
     private object AsTheyLie : RoundAnew.Placing {

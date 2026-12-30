@@ -9,11 +9,24 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.edgesWhere
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.furthestOff
+import kotlin.concurrent.Volatile
+
+/** Counted work inside [VanishingFaces]: nearby corner faces inspected and hollow edges sampled against a moved plane. */
+internal object VanishingWork {
+    @Volatile
+    var cornerFacesChecked: Long = 0L
+
+    @Volatile
+    var edgesChecked: Long = 0L
+}
 
 /**
  * Faces a shell's walls leave no room for, so the hollow has none of them: a round less wide than the walls are thick,
@@ -53,12 +66,19 @@ internal class VanishingFaces(private val thickness: Double, private val toleran
         }
     }
 
-    /** The faces of [body] round the corners [refused] names. */
-    private fun atCorners(body: Body, refused: Failure): List<Face> {
-        val facesAt = facesAtVertices(body)
-        return refused.at.flatMap { at ->
-            facesAt.filterKeys { it.position.distanceTo(at) <= tolerance.linear }.values.flatten()
-        }.distinct()
+    /** The faces of [body] round the corners [refused] names, looked up via `body.facesMeeting` in O(log F + k). */
+    internal fun atCorners(body: Body, refused: Failure): List<Face> {
+        val found = LinkedHashSet<Face>()
+        val tol = tolerance.linear
+        for (at in refused.at) {
+            for (face in body.facesMeeting(Aabb(at, at), tol)) {
+                VanishingWork.cornerFacesChecked++
+                if (face.edges.any { it.startVertex.position.distanceTo(at) <= tol || it.endVertex.position.distanceTo(at) <= tol }) {
+                    found += face
+                }
+            }
+        }
+        return found.toList()
     }
 
     /**
@@ -82,19 +102,30 @@ internal class VanishingFaces(private val thickness: Double, private val toleran
     private fun isSmallFlat(face: Face): Boolean = face.surface is Plane && face.bounds.size.length <= 2 * thickness
 
     /**
-     * Whether flat [face]'s plane, moved in by the walls' thickness, has all of [hollow] on its inner side: each corner,
-     * and each edge where it reaches furthest out along the face's normal, found between the points it is gauged at.
+     * Whether flat [face]'s plane, moved in by the walls' thickness, has all of [hollow] on its inner side: each edge
+     * whose box pokes past [tolerance] along [outward] is sampled via `hollow.edgesWhere` in O(log E + k).
      */
-    private fun bounds(face: Face, hollow: Body): Boolean {
+    internal fun bounds(face: Face, hollow: Body): Boolean {
+        if (hollow.faces.isEmpty()) return false
         val plane = face.surface as Plane
         val outward = face.normalAt(plane.frame.origin)
         val moved = plane.frame.origin - outward * thickness
         val out = { p: Vec3 -> (p - moved) dot outward }
-        val reach = hollow.edges.maxOfOrNull { edge ->
+        val tol = tolerance.linear
+        val crossing = hollow.edgesWhere { box -> maxAlong(box, moved, outward) > tol }
+        for (edge in crossing) {
+            VanishingWork.edgesChecked++
             val ts = List(OffsetMove.EDGE_SAMPLES + 1) { edge.start + (edge.end - edge.start) * it / OffsetMove.EDGE_SAMPLES }
-            furthestOff(ts) { out(edge.curve.point(it)) }
-        } ?: return false
-        return reach <= tolerance.linear
+            if (furthestOff(ts) { out(edge.curve.point(it)) } > tol) return false
+        }
+        return true
+    }
+
+    private fun maxAlong(box: Aabb, origin: Vec3, outward: Vec3): Double {
+        val x = if (outward.x >= 0.0) box.maxX else box.minX
+        val y = if (outward.y >= 0.0) box.maxY else box.minY
+        val z = if (outward.z >= 0.0) box.maxZ else box.minZ
+        return (x - origin.x) * outward.x + (y - origin.y) * outward.y + (z - origin.z) * outward.z
     }
 
     private companion object {

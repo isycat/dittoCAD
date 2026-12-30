@@ -1,13 +1,25 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.FaceRefit
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -25,6 +37,58 @@ class TaperedRoundMoveTest {
 
     @Test
     fun aTaperedRoundPulledFurtherSlidesAlongItsEdge() = assertMoves(FAR)
+
+    @Test
+    fun aSlidingConeUsesOnlyItsLocalPatchAfterTheProof() = assertRefit(rounded(), -2 * BY, -3 * BY)
+
+    @Test
+    fun aSlidingConeRollsItsEndAgainOnTheWayBack() {
+        val plain = rounded()
+        val picked = plain.faces.single { it.surface is Cone }
+        val cap = assertNotNull(plain.faceCalled(FaceName("box.side3")))
+        val edge = picked.edges.single { it in cap.edges }
+        val stock = Blends.fillet(plain, listOf(edge), 0.3, "end", chain = true).orThrow()
+        val end = stock.facesBeside(assertNotNull(stock.faceCalled(picked.name))).single { it.surface is Pipe }
+        assertRefit(stock, -0.045, -0.04) { recipe, preview ->
+            val remade = assertNotNull(preview.faceCalled(end.name))
+            assertTrue(remade.surface is Pipe && remade.surface != end.surface)
+            assertNull(recipe.at(-3 * BY))
+        }
+    }
+
+    private fun assertRefit(stock: Body, proof: Double, target: Double, check: (FaceRefit, Body) -> Unit = { _, _ -> }) {
+        val picked = stock.faces.single { it.surface is Cone }.name
+        val first = Shells.moveFace(stock, picked, -BY).orThrow()
+        val next = Shells.moveFace(stock, picked, proof).orThrow()
+        val expected = Shells.moveFace(stock, picked, target).orThrow()
+        fun work() = listOf(MoveWork.surfacesRead, MoveWork.edgesRead, MoveWork.cornersRead, Booleans.runs, TracingWork.cells)
+        fun counted(count: Int): List<Long> {
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (50.0 + 2.0 * it), "far$it").faces }
+            fun withOthers(body: Body) = Body(body.faces + others)
+            val recipe = assertNotNull(FaceRefit.move(withOthers(stock), withOthers(first), picked, -BY))
+            assertTrue(recipe.agrees(proof, withOthers(next)))
+            assertFalse(recipe.agrees(proof, withOthers(expected)))
+            val before = work()
+            val preview = assertNotNull(recipe.at(target))
+            val delta = work().zip(before, Long::minus)
+            assertTrue(delta.first() > 0L)
+            assertEquals(listOf(0L, 0L), delta.takeLast(2))
+            assertSame(others.last(), preview.faceCalled(others.last().name))
+            val local = Body(preview.faces - others.toSet())
+            assertEquals(expected.faces.map { it.name }, local.faces.map { it.name })
+            val fullCone = assertNotNull(expected.faceCalled(picked)?.surface as? Cone)
+            val refit = assertNotNull(local.faceCalled(picked)?.surface as? Cone)
+            assertNear(fullCone.frame.origin, refit.frame.origin, Tolerance.DEFAULT.linear)
+            assertEquals(fullCone.frame.z, refit.frame.z)
+            assertEquals(fullCone.radius, refit.radius)
+            assertEquals(fullCone.slope, refit.slope)
+            assertEquals(expected.properties.volume, checkedProperties(local).volume, Tolerance.DEFAULT.linear)
+            assertNull(recipe.at(BY))
+            check(recipe, local)
+            return delta
+        }
+        assertEquals(counted(10), counted(1_000))
+    }
 
     /** The round moved [by]: the body is sound, the round still a cone, and its middle moved [by] along its normal. */
     private fun assertMoves(by: Double) {

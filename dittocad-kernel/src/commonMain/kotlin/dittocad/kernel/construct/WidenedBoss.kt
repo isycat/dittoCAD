@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -17,11 +18,21 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.reachable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.round
+
+/** Nearby original edges inspected when checking a widened boss: work, counted and never timed. */
+internal object WidenedBossWork {
+    var edgeChecks = 0L
+}
 
 /**
  * A round boss's side pulled out: the side goes all the way round its axis, with a flat end square to the axis, and
@@ -85,8 +96,7 @@ internal object WidenedBoss {
             val heights = if (up) feet.min() - depth to top else top to feet.max() + depth
             val tool = solidOf(landing, heights).takeIf { radiusOf(landing, at) > radiusOf(side.surface, at) } ?: return null
             val joined = Booleans.union(body, tool, exact).orNull() ?: return null
-            val kept = body.faces.toCollection(LinkedHashSet())
-            return Body(Simplifier(tolerance, untouched = joined.faces.filterTo(LinkedHashSet()) { it in kept }).run(joined.faces))
+            return simplifyTouched(joined, body, tolerance)
         }
 
         /**
@@ -134,20 +144,42 @@ internal object WidenedBoss {
     }
 
     /** Corners and edge middles [made] holds that [body] did not. */
-    private fun fresh(body: Body, made: Body, tolerance: Tolerance): List<Vec3> {
-        val had = body.edges.toCollection(LinkedHashSet())
-        val hadCorners = body.vertices.toCollection(LinkedHashSet())
-        val corners = body.vertices.map { it.position }
-        val middles = body.edges.map { it.midpoint }
-        val new = { p: Vec3, old: List<Vec3> -> old.none { it.distanceTo(p) <= tolerance.linear } }
-        // An edge of the body cut short where the wider side meets it is no new edge: its middle moves along it.
-        val along = { p: Vec3 ->
-            body.edges.any { edge ->
-                edge.bounds.contains(p, tolerance.linear) && edge.curve.point(edge.parameterOf(p)).distanceTo(p) <= tolerance.linear
-            }
+    internal fun fresh(body: Body, made: Body, tolerance: Tolerance): List<Vec3> {
+        val margin = tolerance.linear
+        val newFaces = made.facesSince(body)
+        val newEdges = newFaces.flatMapTo(LinkedHashSet()) { it.edges }.filter { it !in body.facesOf }
+        val newVerts = newEdges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+            .filter { it !in body.facesAt }
+        val freshCorners = newVerts.map { it.position }.filter { p -> noOldCornerNear(body, p, margin) }
+        val freshMiddles = newEdges.map { it.midpoint }.filter { p -> noOldEdgeNear(body, p, margin) }
+        return freshCorners + freshMiddles
+    }
+
+    private fun noOldCornerNear(body: Body, p: Vec3, margin: Double): Boolean =
+        body.edgesMeeting(Aabb(p.x, p.y, p.z, p.x, p.y, p.z), margin).none { edge ->
+            WidenedBossWork.edgeChecks++
+            edge.startVertex.position.distanceTo(p) <= margin || edge.endVertex.position.distanceTo(p) <= margin
         }
-        return made.vertices.filter { it !in hadCorners }.map { it.position }.filter { new(it, corners) } +
-            made.edges.filter { it !in had }.map { it.midpoint }.filter { new(it, middles) && !along(it) }
+
+    // An edge of the body cut short where the wider side meets it is no new edge: its middle moves along it.
+    private fun noOldEdgeNear(body: Body, p: Vec3, margin: Double): Boolean =
+        body.edgesMeeting(Aabb(p.x, p.y, p.z, p.x, p.y, p.z), margin).none { edge ->
+            WidenedBossWork.edgeChecks++
+            edge.midpoint.distanceTo(p) <= margin ||
+                (edge.bounds.contains(p, margin) && edge.curve.point(edge.parameterOf(p)).distanceTo(p) <= margin)
+        }
+
+    private fun simplifyTouched(joined: Body, body: Body, tolerance: Tolerance): Body {
+        val changed = joined.facesSince(body)
+        if (changed.isEmpty()) return joined
+        val seen = LinkedHashSet<Face>()
+        changed.forEach { seed -> if (seed !in seen) seen.addAll(reachable(seed) { it.edges.flatMap(joined::facesOn) }) }
+        val shell = seen.sortedWith(joined.inBodyOrder)
+        val simplified = Simplifier(tolerance, untouched = shell.filterTo(LinkedHashSet(), body::holds)).run(shell)
+        val kept = simplified.toCollection(LinkedHashSet())
+        val removed = shell.filter { it !in kept }
+        val added = simplified.filterNot(joined::holds)
+        return if (removed.isEmpty() && added.isEmpty()) joined else carriedBody(joined, removed.associateWith { emptyList() }, added)
     }
 
     /** How far round [axis] [loop] turns in all. */

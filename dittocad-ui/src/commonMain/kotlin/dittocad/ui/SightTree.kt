@@ -25,24 +25,18 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     }
 
     private val count = lows.size / AXES
-
-    // The items in tree order ([TreeOrder]), and each node's box and its first item; a node's children follow it.
-    // Written into plain arrays as large as the nodes can be, at most two for each item: lists of boxed numbers made a
-    // box for every number of every node, most of what an edited body's trees cost (2026-11-24). A leaf holds its items
-    // up to where the node made after it starts, as the nodes are made in order: none keeps its size.
-    private var building: IntArray? = IntArray(count) { it }
-    private val order: TreeOrder
-    private val most = 2 * count + 1
-    private var nodes = 0
-    private var buildLows: DoubleArray? = DoubleArray(most * AXES)
-    private var buildHighs: DoubleArray? = DoubleArray(most * AXES)
+    private val nodes = if (count == 0) 0 else nodesFor(count, LEAF)
 
     // Each node's box kept in floats, rounded outward so it still holds what it holds: half the numbers' room of the
     // RC buggy's snap trees (2026-12-03), and a node's box only says whether to look inside it.
-    private val nodeLows: FloatArray
-    private val nodeHighs: FloatArray
-    private var firsts = IntArray(most)
-    private var seconds = IntArray(most)
+    private val nodeLows = FloatArray(nodes * AXES)
+    private val nodeHighs = FloatArray(nodes * AXES)
+
+    // The items in tree order, each node's first item, and its second child (0 where it is a leaf; its first child is
+    // node + 1). Kept in two bytes apiece where the count fits, as nearly all bodies do.
+    private val order: TreeOrder
+    private val firsts: TreeOrder
+    private val seconds: TreeOrder
 
     // How many levels below the root the tree goes.
     private var deepest = 0
@@ -51,18 +45,13 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     val stackDepth: Int get() = deepest + 2
 
     init {
-        val made = checkNotNull(building)
-        if (count > 0) Building(lows, highs, made).build(0, count, 0)
+        val made = IntArray(count) { it }
+        val builtFirsts = IntArray(nodes)
+        val builtSeconds = IntArray(nodes)
+        if (count > 0) Building(lows, highs, made, builtFirsts, builtSeconds).build(0, count, 0)
         order = TreeOrder.of(made)
-        building = null
-        // Cut to the nodes made, so a tree kept holds no more than it uses.
-        val (lows, highs) = checkNotNull(buildLows) to checkNotNull(buildHighs)
-        nodeLows = FloatArray(nodes * AXES) { floatBelow(lows[it]) }
-        nodeHighs = FloatArray(nodes * AXES) { floatAbove(highs[it]) }
-        buildLows = null
-        buildHighs = null
-        firsts = firsts.copyOf(nodes)
-        seconds = seconds.copyOf(nodes)
+        firsts = TreeOrder.ofValues(builtFirsts, count)
+        seconds = TreeOrder.ofValues(builtSeconds, nodes)
     }
 
     /** Where the items of leaf [node] end in [order]: where the node made after it starts. */
@@ -87,7 +76,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             visited++
             if (offBy(screen, pixel, node, corner) > reach) continue
             val second = seconds[node]
-            if (second < 0) {
+            if (second == 0) {
                 for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 pending[size++] = node + 1
@@ -115,7 +104,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             visited++
             if (off > within()) break
             val second = seconds[node]
-            if (second < 0) {
+            if (second == 0) {
                 for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 open.add(node + 1, offBy(screen, pixel, node + 1, corner))
@@ -198,39 +187,43 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     }
 
     /** What a tree is made from, the corners of its boxes, read only while it is made. */
-    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray, private val order: IntArray) {
+    private inner class Building(
+        private val lows: DoubleArray,
+        private val highs: DoubleArray,
+        private val order: IntArray,
+        private val builtFirsts: IntArray,
+        private val builtSeconds: IntArray,
+    ) {
         private val halving = Halving(lows, highs)
-        private val boxLows = checkNotNull(buildLows)
-        private val boxHighs = checkNotNull(buildHighs)
+        private var grown = 0
 
         /** The node for items [from] until [until] of [order], made with its children; its index. */
         fun build(from: Int, until: Int, level: Int): Int {
             deepest = max(deepest, level)
-            val node = nodes++
+            val node = grown++
             val base = node * AXES
             for (axis in 0 until AXES) {
-                boxLows[base + axis] = Double.POSITIVE_INFINITY
-                boxHighs[base + axis] = Double.NEGATIVE_INFINITY
-            }
-            for (at in from until until) {
-                val item = order[at] * AXES
-                for (axis in 0 until AXES) {
-                    boxLows[base + axis] = min(boxLows[base + axis], lows[item + axis])
-                    boxHighs[base + axis] = max(boxHighs[base + axis], highs[item + axis])
+                var low = Double.POSITIVE_INFINITY
+                var high = Double.NEGATIVE_INFINITY
+                for (at in from until until) {
+                    val item = order[at] * AXES
+                    low = min(low, lows[item + axis])
+                    high = max(high, highs[item + axis])
                 }
+                nodeLows[base + axis] = floatBelow(low)
+                nodeHighs[base + axis] = floatAbove(high)
             }
-            firsts[node] = from
-            seconds[node] = -1
+            builtFirsts[node] = from
             if (until - from > LEAF) {
                 // Halved along its longest side, by the items' middles.
                 var axis = 0
                 for (next in 1 until AXES) {
-                    if (boxHighs[base + next] - boxLows[base + next] > boxHighs[base + axis] - boxLows[base + axis]) axis = next
+                    if (nodeHighs[base + next] - nodeLows[base + next] > nodeHighs[base + axis] - nodeLows[base + axis]) axis = next
                 }
                 halving.halve(order, from, until, axis)
                 val half = (from + until) / 2
                 build(from, half, level + 1)
-                seconds[node] = build(half, until, level + 1)
+                builtSeconds[node] = build(half, until, level + 1)
             }
             return node
         }
@@ -240,6 +233,10 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
         private const val AXES = 3
         private const val LEAF = 8
         private const val CORNERS = 8
+
+        /** How many nodes a tree of [count] items has, halved as [Building] halves them. */
+        private fun nodesFor(count: Int, leaf: Int): Int =
+            if (count <= leaf) 1 else 1 + nodesFor(count / 2, leaf) + nodesFor(count - count / 2, leaf)
 
         /** Points, each a box of no size. */
         fun ofPoints(points: List<Vec3>): SightTree {

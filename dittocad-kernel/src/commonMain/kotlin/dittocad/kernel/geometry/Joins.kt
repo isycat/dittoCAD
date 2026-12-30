@@ -88,32 +88,84 @@ internal fun BSplineSurface.breaksCrossed(
     kinked: Boolean = false,
     paramsOf: (Vec3) -> Vec2 = ::parameters,
 ): List<Double> {
-    val breaks = { degree: Int, knots: List<Double> ->
-        val least = if (kinked) degree else degree - 1
-        knots.distinct().filter { k -> k > knots.first() && k < knots.last() && knots.count { it == k } >= least }
-    }
-    val lines = listOf(Triple(breaks(degreeU, knotsU), Vec2::x, spanU), Triple(breaks(degreeV, knotsV), Vec2::y, spanV))
-    if (lines.all { it.first.isEmpty() }) return emptyList()
-    val ts = (0..samples).map { from + (to - from) * it / samples }
-    val uvs = ts.map { paramsOf(curve.point(it)) }
-    return lines.flatMap { (knots, read, span) ->
-        val band = (span.endInclusive - span.start) * ON_LINE
-        knots.flatMap { k ->
+    val breaksU = internalBreaks(knotsU, if (kinked) degreeU else degreeU - 1)
+    val breaksV = internalBreaks(knotsV, if (kinked) degreeV else degreeV - 1)
+    if (breaksU.isEmpty() && breaksV.isEmpty()) return emptyList()
+    val ts = DoubleArray(samples + 1) { from + (to - from) * it / samples }
+    val sampled = BreakSamples(ts, Array(samples + 1) { paramsOf(curve.point(ts[it])) }, curve, paramsOf)
+    val found = mutableListOf<Double>()
+    if (breaksU.isNotEmpty()) sampled.collect(breaksU, spanU, found, Vec2::x)
+    if (breaksV.isNotEmpty()) sampled.collect(breaksV, spanV, found, Vec2::y)
+    found.sort()
+    return found
+}
+
+private class BreakSamples(
+    private val ts: DoubleArray,
+    private val uvs: Array<Vec2>,
+    private val curve: Curve,
+    private val paramsOf: (Vec3) -> Vec2,
+) {
+    fun collect(knots: List<Double>, span: ClosedFloatingPointRange<Double>, found: MutableList<Double>, read: (Vec2) -> Double) {
+        val width = span.endInclusive - span.start
+        val band = width * ON_LINE
+        val halfSpan = width * HALVED
+        for (k in knots) {
             // Each point's side of the line, none where it lies on it: a curve along the line, as a file's edge on it
             // wobbling a rounding either side, crosses it nowhere. A crossing has a point either side, at most one on it,
             // and not half the surface apart, as a closed surface's seam is crossed from its end to its start.
-            val sides = uvs.map { uv -> (read(uv) - k).let { if (abs(it) <= band) 0.0 else sign(it) } }
-            val off = sides.indices.filter { sides[it] != 0.0 }
-            off.zipWithNext().filter { (i, j) ->
-                sides[i] != sides[j] && j - i <= 2 && abs(read(uvs[i]) - read(uvs[j])) <= (span.endInclusive - span.start) * HALVED
-            }.map { (i, j) ->
-                generateSequence(ts[i] to ts[j]) { (a, b) ->
-                    val middle = (a + b) * HALVED
-                    if ((read(paramsOf(curve.point(middle))) - k) * sides[i] > 0.0) middle to b else a to middle
-                }.take(CROSSING_HALVINGS).last().let { (a, b) -> (a + b) * HALVED }
+            var lastOff = -1
+            var lastSide = 0.0
+            var lastVal = 0.0
+            for (i in uvs.indices) {
+                val value = read(uvs[i])
+                val diff = value - k
+                val side = if (abs(diff) <= band) 0.0 else sign(diff)
+                if (side == 0.0) continue
+                val crossed = lastOff >= 0 && lastSide != side
+                val close = i - lastOff <= 2 && abs(lastVal - value) <= halfSpan
+                if (crossed && close) found.add(halveCrossing(ts[lastOff], ts[i], lastSide, k) { read(paramsOf(curve.point(it))) })
+                lastOff = i
+                lastSide = side
+                lastVal = value
             }
         }
-    }.sorted()
+    }
+}
+
+/** Distinct interior knots of non-decreasing [knots] that appear at least [least] times, in one linear pass. */
+private fun internalBreaks(knots: List<Double>, least: Int): List<Double> {
+    if (knots.isEmpty()) return emptyList()
+    val first = knots.first()
+    val last = knots.last()
+    val found = mutableListOf<Double>()
+    var i = 0
+    while (i < knots.size) {
+        val k = knots[i]
+        var count = 0
+        while (i < knots.size && knots[i] == k) {
+            JoinsWork.knotReads++
+            count++
+            i++
+        }
+        if (k > first && k < last && count >= least) found.add(k)
+    }
+    return found
+}
+
+private inline fun halveCrossing(start: Double, end: Double, startSide: Double, k: Double, readAt: (Double) -> Double): Double {
+    var a = start
+    var b = end
+    repeat(CROSSING_HALVINGS - 1) {
+        val middle = (a + b) * HALVED
+        if ((readAt(middle) - k) * startSide > 0.0) a = middle else b = middle
+    }
+    return (a + b) * HALVED
+}
+
+/** Counted knot reads inside [BSplineSurface.breaksCrossed]. */
+internal object JoinsWork {
+    var knotReads: Long = 0L
 }
 
 /** How near a line of a surface's parameters, as a share of their span, a point lies on it. */

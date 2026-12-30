@@ -17,16 +17,66 @@ internal fun <A, B> overlapping(
     boxOfSecond: (B) -> Aabb,
     work: BoxTests? = null,
     keep: (A, B) -> Boolean = { _, _ -> true },
+): List<Pair<A, B>> = when {
+    first.isEmpty() || second.isEmpty() -> emptyList()
+    first.size == 1 -> overlappingSingleFirst(first[0], boxOfFirst(first[0]), second, margin, boxOfSecond, work, keep)
+    second.size == 1 -> overlappingSingleSecond(first, second[0], boxOfSecond(second[0]), margin, boxOfFirst, work, keep)
+    else -> overlappingTrees(first, BoxTree(first.map(boxOfFirst)), second, BoxTree(second.map(boxOfSecond)), margin, work, keep)
+}
+
+/** As [overlapping], walking prebuilt [firstTree] and [secondTree] without building either tree anew. */
+internal fun <A, B> overlappingTrees(
+    first: List<A>,
+    firstTree: BoxTree,
+    second: List<B>,
+    secondTree: BoxTree,
+    margin: Double,
+    work: BoxTests? = null,
+    keep: (A, B) -> Boolean = { _, _ -> true },
 ): List<Pair<A, B>> {
     if (first.isEmpty() || second.isEmpty()) return emptyList()
     val keys = Keys()
-    val tests = BoxTree(first.map(boxOfFirst)).overlapping(BoxTree(second.map(boxOfSecond)), margin) { a, b ->
+    val tests = firstTree.overlapping(secondTree, margin) { a, b ->
         if (keep(first[a], second[b])) keys.add(pairKey(a, b))
         false
     }
     work?.let { it.count += tests }
     val sorted = keys.sorted()
     return List(sorted.size) { first[(sorted[it] shr PAIR_SHIFT).toInt()] to second[(sorted[it] and PAIR_MASK).toInt()] }
+}
+
+private fun <A, B> overlappingSingleFirst(
+    item: A,
+    box: Aabb,
+    second: List<B>,
+    margin: Double,
+    boxOfSecond: (B) -> Aabb,
+    work: BoxTests? = null,
+    keep: (A, B) -> Boolean = { _, _ -> true },
+): List<Pair<A, B>> {
+    work?.let { it.count += second.size }
+    val out = ArrayList<Pair<A, B>>()
+    for (other in second) {
+        if (box.overlaps(boxOfSecond(other), margin) && keep(item, other)) out += item to other
+    }
+    return out
+}
+
+private fun <A, B> overlappingSingleSecond(
+    first: List<A>,
+    item: B,
+    box: Aabb,
+    margin: Double,
+    boxOfFirst: (A) -> Aabb,
+    work: BoxTests? = null,
+    keep: (A, B) -> Boolean = { _, _ -> true },
+): List<Pair<A, B>> {
+    work?.let { it.count += first.size }
+    val out = ArrayList<Pair<A, B>>()
+    for (other in first) {
+        if (boxOfFirst(other).overlaps(box, margin) && keep(other, item)) out += other to item
+    }
+    return out
 }
 
 /** The pairs' keys as they are found, kept as numbers: a list of them boxed each one. */

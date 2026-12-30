@@ -21,21 +21,53 @@ import dittocad.kernel.topology.locate
  */
 internal fun smoothChains(wedges: List<Wedge>, tolerance: Tolerance): List<List<Wedge>> {
     val linkable = wedges.filter { !it.concave && (it.varying != null || it.edge.curve is Line || it.edge.curve is Circle) }
-    val next = { from: Wedge, at: Vertex -> linkable.singleOrNull { it !== from && runOnAt(from.edge, it.edge, at) } }
-    val far = { wedge: Wedge, at: Vertex -> if (wedge.edge.startVertex === at) wedge.edge.endVertex else wedge.edge.startVertex }
-    // The edges from [seed] on past [at], each into the next, as far as the chain goes or until it comes back round.
-    val walk = { seed: Wedge, at: Vertex ->
-        generateSequence(next(seed, at)?.let { it to far(it, at) }) { (wedge, there) -> next(wedge, there)?.let { it to far(it, there) } }
-            .map { it.first }.takeWhile { it !== seed }.take(linkable.size).toList()
+    val byVertex = vertexIndex(linkable)
+    val next = { from: Wedge, at: Vertex -> byVertex[at]?.singleOrNull { it !== from && runOnAt(from.edge, it.edge, at) } }
+    val visited = LinkedHashSet<Wedge>(linkable.size)
+    val made = ArrayList<List<Wedge>>()
+    for (seed in linkable) {
+        if (seed in visited || (seed.varying == null && !turnsOn(seed, next, tolerance))) continue
+        val chain = buildChain(seed, next, linkable.size)
+        visited.addAll(chain)
+        made.add(chain)
     }
-    return linkable.filter { it.varying != null || turnsOn(it, next, tolerance) }.fold(emptyList()) { made, seed ->
-        if (made.any { seed in it }) return@fold made
-        val ahead = if (seed.edge.isClosed) emptyList() else walk(seed, seed.edge.endVertex)
-        val round = ahead.isNotEmpty() && listOf(seed.edge.startVertex).any { at -> runOnAt(ahead.last().edge, seed.edge, at) }
-        val behind = if (round || seed.edge.isClosed) emptyList() else walk(seed, seed.edge.startVertex)
-        made + listOf(behind.reversed() + seed + ahead)
-    }
+    return made
 }
+
+private fun buildChain(seed: Wedge, next: (Wedge, Vertex) -> Wedge?, limit: Int): List<Wedge> {
+    val ahead = if (seed.edge.isClosed) emptyList() else traceChain(seed, seed.edge.endVertex, next, limit)
+    val round = ahead.isNotEmpty() && runOnAt(ahead.last().edge, seed.edge, seed.edge.startVertex)
+    val behind = if (round || seed.edge.isClosed) emptyList() else traceChain(seed, seed.edge.startVertex, next, limit)
+    val chain = ArrayList<Wedge>(behind.size + 1 + ahead.size)
+    for (i in behind.lastIndex downTo 0) chain.add(behind[i])
+    chain.add(seed)
+    chain.addAll(ahead)
+    return chain
+}
+
+private fun vertexIndex(wedges: List<Wedge>): Map<Vertex, List<Wedge>> {
+    val byVertex = LinkedHashMap<Vertex, ArrayList<Wedge>>(wedges.size * 2)
+    for (w in wedges) {
+        byVertex.getOrPut(w.edge.startVertex) { ArrayList(2) }.add(w)
+        if (w.edge.endVertex !== w.edge.startVertex) byVertex.getOrPut(w.edge.endVertex) { ArrayList(2) }.add(w)
+    }
+    return byVertex
+}
+
+private fun traceChain(seed: Wedge, at: Vertex, next: (Wedge, Vertex) -> Wedge?, limit: Int): List<Wedge> {
+    val out = ArrayList<Wedge>()
+    var cur = next(seed, at)
+    var there = if (cur != null) farVertex(cur, at) else at
+    while (cur != null && cur !== seed && out.size < limit) {
+        out.add(cur)
+        cur = next(cur, there)
+        if (cur != null) there = farVertex(cur, there)
+    }
+    return out
+}
+
+private fun farVertex(wedge: Wedge, at: Vertex): Vertex =
+    if (wedge.edge.startVertex === at) wedge.edge.endVertex else wedge.edge.startVertex
 
 /** Whether [arc], an arc of a circle, runs on smoothly ([next]) into an arc of another circle at either end. */
 private fun turnsOn(arc: Wedge, next: (Wedge, Vertex) -> Wedge?, tolerance: Tolerance): Boolean =
@@ -104,15 +136,14 @@ internal fun varyingStations(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>>? = 
  * of the same kind, whose cut ends on the same plane, or [runsOut] of the body there, where its cut is carried on
  * into the open.
  */
-internal fun varyingFit(wedges: List<Wedge>, endFits: (Wedge, Vertex) -> Boolean): Boolean =
-    wedges.filter { it.varying != null }.all { wedge ->
+internal fun varyingFit(wedges: List<Wedge>, endFits: (Wedge, Vertex) -> Boolean): Boolean {
+    val byVertex = vertexIndex(wedges.filter { !it.concave && (it.edge.curve is Line || it.varying != null) })
+    return wedges.filter { it.varying != null }.all { wedge ->
         wedge.edge.isClosed || listOf(wedge.edge.startVertex, wedge.edge.endVertex).all { end ->
-            endFits(wedge, end) || wedges.any { other ->
-                other !== wedge && !other.concave && (other.edge.curve is Line || other.varying != null) &&
-                    runOnAt(wedge.edge, other.edge, end)
-            }
+            endFits(wedge, end) || byVertex[end].orEmpty().any { other -> other !== wedge && runOnAt(wedge.edge, other.edge, end) }
         }
     }
+}
 
 /** The inward-facing planar walls of [body] that [wedge]'s open edge ends against at [end], with no smooth edge continuing it. */
 internal fun endWalls(body: Body, wedge: Wedge, end: Vertex, tolerance: Tolerance): List<Face> {

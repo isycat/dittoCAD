@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
+import dittocad.model.evaluation.DragRefits
 import dittocad.model.evaluation.PreviewEdit
 import dittocad.model.evaluation.PreviewRefits
 import dittocad.model.evaluation.linksAcrossParts
@@ -16,6 +17,8 @@ internal class GestureRefits(private val provider: PreviewRefits) : PreviewRefit
         drag = current
         available = current != null && !full && !document.linksAcrossParts
     }
+
+    override val activeDrag: DragRefits? get() = if (available) provider.activeDrag else null
 
     override fun refit(edit: PreviewEdit): Body? = if (available) provider.refit(edit) else null
 

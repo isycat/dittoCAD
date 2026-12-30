@@ -25,6 +25,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
@@ -110,17 +111,11 @@ internal class SteppedPlane(
         val made = (if (distance > 0.0) Booleans.union(body, laid, tolerance) else Booleans.subtract(body, laid, tolerance)).orNull()
             ?: return null
         val endRole = FaceName("${face.name.value}.${if (distance > 0.0) ExtrusionRoles.TOP else ExtrusionRoles.BOTTOM}")
-        val named = Body(
-            made.faces.map { f ->
-                if (endRole in f.origins) {
-                    Face(f.surface, f.forward, f.loops, face.name, f.origins - endRole + face.origins + face.name)
-                } else {
-                    f
-                }
-            },
-        )
-        val had = body.faces.toCollection(LinkedHashSet())
-        val near = named.faces.filterNot(had::contains).map { it.bounds }.reduceOrNull(Aabb::union) ?: face.bounds
+        val renamed = made.facesAnswering(endRole).associateWith { f ->
+            listOf(Face(f.surface, f.forward, f.loops, face.name, f.origins - endRole + face.origins + face.name))
+        }
+        val named = if (renamed.isEmpty()) made else carriedBody(made, renamed, emptyList())
+        val near = named.facesSince(body).map { it.bounds }.reduceOrNull(Aabb::union) ?: face.bounds
         val dv = -MassProperties.taken(body, named, near)
         val minVol = tolerance.linear * tolerance.linear * tolerance.linear
         val valid = named.faceNamed(face.name) != null && dv * distance > 0.0 && abs(dv) > minVol

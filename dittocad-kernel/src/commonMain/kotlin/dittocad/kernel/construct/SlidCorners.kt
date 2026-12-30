@@ -26,7 +26,7 @@ internal class SlidCorners(
     private val body: Body,
     private val face: Face,
     asked: Tolerance,
-    private val incident: (Vertex) -> List<Edge> = body::edgesEnding,
+    private val incident: (Vertex) -> List<Edge> = { v -> body.incidentEdges(v) },
 ) {
     private val tolerance = asked.over(body)
 
@@ -127,3 +127,7 @@ internal class SlidCorners(
         }
     }
 }
+
+private fun Body.incidentEdges(v: Vertex): List<Edge> = facesAt[v].orEmpty()
+    .flatMapTo(LinkedHashSet()) { it.edges }
+    .filter { it.startVertex === v || it.endVertex === v }

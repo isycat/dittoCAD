@@ -37,8 +37,19 @@ internal class StripProjection(private val origin: Vec3, private val axis: Vec3,
     }
 
     private fun weightError(surface: Net, index: Int, row: List<Double>): Double {
-        val ratios = row.indices.map { j -> surface.ratio(index, j) }
-        return (ratios.max() / ratios.min() - 1.0) * (row.max() - row.min())
+        var minR = Double.POSITIVE_INFINITY
+        var maxR = Double.NEGATIVE_INFINITY
+        var minV = Double.POSITIVE_INFINITY
+        var maxV = Double.NEGATIVE_INFINITY
+        for (j in row.indices) {
+            val r = surface.ratio(index, j)
+            if (r < minR) minR = r
+            if (r > maxR) maxR = r
+            val v = row[j]
+            if (v < minV) minV = v
+            if (v > maxV) maxV = v
+        }
+        return (maxR / minR - 1.0) * (maxV - minV)
     }
 
     private fun estimate(surface: Net, net: List<List<Double>>, extreme: Int): List<Row> {
@@ -58,23 +69,32 @@ internal class StripProjection(private val origin: Vec3, private val axis: Vec3,
     private fun excess(surface: Net): Double? {
         if (!surface.clamped() || !regular(surface, 0) || !regular(surface, surface.rows.last)) return null
         val net = surface.rows.map { i -> surface.columns.map { j -> along(surface.point(i, j)) } }
-        val span = net.first().zip(net.last()) { a, b -> abs(a - b) }
-        val extreme = span.indices.maxBy { span[it] }
-        if (span[extreme] <= tolerance.linear) return null
+        val firstRow = net.first()
+        val lastRow = net.last()
+        var extreme = 0
+        var maxSpan = -1.0
+        for (j in firstRow.indices) {
+            val diff = abs(firstRow[j] - lastRow[j])
+            if (diff > maxSpan) {
+                maxSpan = diff
+                extreme = j
+            }
+        }
+        if (maxSpan <= tolerance.linear) return null
         val path = estimate(surface, net, extreme)
-        val ordered = path.all { it.error.isFinite() } && path.zipWithNext().all { (a, b) -> a.fraction <= b.fraction }
-        return if (ordered) 2 * path.maxOf(Row::error) + tolerance.linear else null
+        var maxError = Double.NEGATIVE_INFINITY
+        for (i in path.indices) {
+            val err = path[i].error
+            if (!err.isFinite() || (i > 0 && path[i - 1].fraction > path[i].fraction)) return null
+            if (err > maxError) maxError = err
+        }
+        return 2 * maxError + tolerance.linear
     }
 
     fun excess(surface: BSplineSurface): Double? {
         val u = if (surface.periodU == null) excess(Net(surface, false)) else null
         val v = if (surface.periodV == null) excess(Net(surface, true)) else null
         return listOfNotNull(u, v).minOrNull()
-    }
-
-    private fun extremes(edge: Edge): List<Double> {
-        val points = edge.curve.outermost(listOf(axis), edge.start, edge.end)
-        return points.map { along(edge.curve.point(it)) } + along(edge.startVertex.position) + along(edge.endVertex.position)
     }
 
     private fun span(face: Face): Pair<Double, Double> {
@@ -84,14 +104,38 @@ internal class StripProjection(private val origin: Vec3, private val axis: Vec3,
         val box = -face.extent.reachAlong(origin, -axis) to face.extent.reachAlong(origin, axis)
         val error = (face.surface as? BSplineSurface)?.let { excess(it) }
         if (error == null || face.edges.isEmpty()) return box
-        val rim = face.edges.flatMap(::extremes)
+        val (rimMin, rimMax) = rimBounds(face.edges)
         val slack = error + face.reach
-        return maxOf(box.first, rim.min() - slack) to minOf(box.second, rim.max() + slack)
+        return maxOf(box.first, rimMin - slack) to minOf(box.second, rimMax + slack)
+    }
+
+    private fun rimBounds(edges: List<Edge>): Pair<Double, Double> {
+        var minVal = Double.POSITIVE_INFINITY
+        var maxVal = Double.NEGATIVE_INFINITY
+        val axisList = listOf(axis)
+        for (edge in edges) {
+            val s = along(edge.startVertex.position)
+            val e = along(edge.endVertex.position)
+            minVal = minOf(minVal, minOf(s, e))
+            maxVal = maxOf(maxVal, maxOf(s, e))
+            for (t in edge.curve.outermost(axisList, edge.start, edge.end)) {
+                val v = along(edge.curve.point(t))
+                if (v < minVal) minVal = v
+                if (v > maxVal) maxVal = v
+            }
+        }
+        return minVal to maxVal
     }
 
     fun of(lump: Body): Pair<Double, Double> {
-        val spans = lump.faces.map(::span)
-        return spans.minOf { it.first } to spans.maxOf { it.second }
+        var low = Double.POSITIVE_INFINITY
+        var high = Double.NEGATIVE_INFINITY
+        for (face in lump.faces) {
+            val (a, b) = span(face)
+            if (a < low) low = a
+            if (b > high) high = b
+        }
+        return low to high
     }
 
     private fun refined(
@@ -100,27 +144,48 @@ internal class StripProjection(private val origin: Vec3, private val axis: Vec3,
         selected: Set<Int>,
         project: (Int) -> Pair<Double, Double>,
     ): List<Pair<Double, Double>> {
-        val before = order.runningFold(Double.NEGATIVE_INFINITY) { furthest, i -> maxOf(furthest, boxes[i].second) }
-        val behind = order.runningFold(Double.NEGATIVE_INFINITY) { far, i ->
-            if (i in selected) maxOf(far, boxes[i].second) else far
-        }
-        val ahead = order.asReversed().runningFold(Double.POSITIVE_INFINITY) { closest, i ->
-            if (i in selected) boxes[i].first else closest
-        }.asReversed()
-        val uncertain = order.filterIndexed { place, i ->
-            val adjacent = order.getOrNull(place + 1)?.let { boxes[it].first } ?: Double.POSITIVE_INFINITY
-            val lower = if (i in selected) before[place] else behind[place]
-            val upper = if (i in selected) adjacent else ahead[place + 1]
-            boxes[i].first <= lower || boxes[i].second >= upper
-        }.toSet()
-        if (uncertain.isEmpty()) return boxes
+        val uncertain = uncertainFlags(boxes, order, selected)
+        if (uncertain == null) return boxes
         return boxes.mapIndexed { i, box ->
-            if (i !in uncertain) return@mapIndexed box
+            if (!uncertain[i]) return@mapIndexed box
             val (from, to) = project(i)
             val low = maxOf(from, box.first)
             val high = minOf(to, box.second)
             if (low <= high) low to high else box
         }
+    }
+
+    private fun uncertainFlags(boxes: List<Pair<Double, Double>>, order: List<Int>, selected: Set<Int>): BooleanArray? {
+        val n = order.size
+        val before = DoubleArray(n + 1)
+        val behind = DoubleArray(n + 1)
+        val ahead = DoubleArray(n + 1)
+        before[0] = Double.NEGATIVE_INFINITY
+        behind[0] = Double.NEGATIVE_INFINITY
+        ahead[n] = Double.POSITIVE_INFINITY
+        for (place in 0 until n) {
+            val i = order[place]
+            val hi = boxes[i].second
+            before[place + 1] = maxOf(before[place], hi)
+            behind[place + 1] = if (i in selected) maxOf(behind[place], hi) else behind[place]
+        }
+        for (place in n - 1 downTo 0) {
+            val i = order[place]
+            ahead[place] = if (i in selected) boxes[i].first else ahead[place + 1]
+        }
+        val uncertain = BooleanArray(boxes.size)
+        var anyUncertain = false
+        for (place in 0 until n) {
+            val i = order[place]
+            val adjacent = if (place + 1 < n) boxes[order[place + 1]].first else Double.POSITIVE_INFINITY
+            val lower = if (i in selected) before[place] else behind[place]
+            val upper = if (i in selected) adjacent else ahead[place + 1]
+            if (boxes[i].first <= lower || boxes[i].second >= upper) {
+                uncertain[i] = true
+                anyUncertain = true
+            }
+        }
+        return if (anyUncertain) uncertain else null
     }
 
     fun reaches(

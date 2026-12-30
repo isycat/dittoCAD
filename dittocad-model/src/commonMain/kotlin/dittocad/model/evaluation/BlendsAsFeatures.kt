@@ -5,6 +5,7 @@ import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.Tasks
 import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.UprightRim
+import dittocad.kernel.construct.Chamfer
 import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
@@ -14,6 +15,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
@@ -182,6 +184,172 @@ internal fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<
         Blend(rim.faces, listOf(setOf(rim.cap) to rim.sides), shape, rim.size, rim.second, corner = rim.corner)
     }
     return fillets + chamfers + lifted to unread
+}
+
+/**
+ * The blends of [body] of [shape] that lie between the faces named [a] and [b], matching [blendsOf] without reading
+ * unrelated faces of [body]: returns those blends together with the local faces read to find them.
+ */
+internal fun blendsBetween(body: Body, shape: BlendShape, a: FaceName, b: FaceName, tolerance: Tolerance): Pair<List<Blend>, Set<Face>> {
+    val first = body.facesCalled(a)
+    val second = body.facesCalled(b)
+    if (first.isEmpty() || second.isEmpty()) return emptyList<Blend>() to emptySet()
+    val nearFirst = first.flatMapTo(LinkedHashSet(), body::facesBeside)
+    val nearSecond = second.flatMapTo(LinkedHashSet(), body::facesBeside)
+    val read = LinkedHashSet<Face>(first.size + second.size + nearFirst.size + nearSecond.size).apply {
+        addAll(first)
+        addAll(second)
+        addAll(nearFirst)
+        addAll(nearSecond)
+    }
+    val rims = if (first.none { it in nearSecond }) directRimsOf(body, first + second, tolerance) else emptyList()
+    val claimed = rims.flatMapTo(LinkedHashSet()) { it.faces + it.cap }
+    val lifted = rims.filter { (if (it.fillet) BlendShape.FILLET else BlendShape.CHAMFER) == shape && it.liesBetween(a, b) }
+        .map(::rimBlend)
+    val seeds = if (nearFirst.size <= nearSecond.size) nearFirst else nearSecond
+    val bounds = LocalSides(a, b, nearFirst.mapTo(LinkedHashSet()) { it.name }, nearSecond.mapTo(LinkedHashSet()) { it.name })
+    val found = when (shape) {
+        BlendShape.FILLET -> localFillets(body, seeds, bounds, claimed, tolerance)
+        BlendShape.CHAMFER -> localChamfers(body, seeds, bounds, claimed, tolerance)
+    }
+    val blends = found + lifted
+    blends.forEach { blend -> blend.faces.mapNotNullTo(read, body::faceCalled) }
+    return blends to read
+}
+
+private class LocalSides(val a: FaceName, val b: FaceName, val byFirst: Set<FaceName>, val bySecond: Set<FaceName>) {
+    fun spans(sides: Pair<Set<FaceName>, Set<FaceName>>): Boolean = matches(sides.first, sides.second) || matches(sides.second, sides.first)
+
+    private fun matches(first: Set<FaceName>, second: Set<FaceName>): Boolean = a in first && b in second
+}
+
+private fun UprightRim.liesBetween(a: FaceName, b: FaceName): Boolean = (cap == a && b in sides) || oppositeRim(a, b)
+
+private fun UprightRim.oppositeRim(a: FaceName, b: FaceName): Boolean = cap == b && a in sides
+
+private fun rimBlend(rim: UprightRim): Blend = Blend(
+    rim.faces,
+    listOf(setOf(rim.cap) to rim.sides),
+    if (rim.fillet) BlendShape.FILLET else BlendShape.CHAMFER,
+    rim.size,
+    rim.second,
+    corner = rim.corner,
+)
+
+private fun directRimsOf(body: Body, caps: List<Face>, tolerance: Tolerance): List<UprightRim> = caps
+    .filter { it.surface is Plane && it.loops.size == 1 }
+    .mapNotNull { cap -> readOf { UprightRim.read(body, cap, tolerance) }.getOrNull() }
+
+internal fun canBeRoundFace(face: Face): Boolean = face.surface !is Plane && face.surface !is Cone && face.surface !is Sphere
+
+private fun canBeChamferFace(face: Face): Boolean = face.surface is Plane || face.surface is Cone
+
+private fun localFillets(body: Body, seeds: Set<Face>, sides: LocalSides, claimed: Set<FaceName>, tolerance: Tolerance): List<Blend> {
+    val seen = LinkedHashSet<FaceName>()
+    val result = ArrayList<Blend>()
+    for (face in seeds) {
+        if (face.name in seen || face.name in claimed || !canBeRoundFace(face)) continue
+        val round = readOf { Rounds.roundOf(body, face.name, tolerance) }.getOrNull() ?: continue
+        val chainFaces = round.chain + round.face
+        seen += chainFaces
+        val touchesBoth = chainFaces.any(sides.byFirst::contains) && chainFaces.any(sides.bySecond::contains)
+        if (touchesBoth && chainFaces.none(claimed::contains)) {
+            localFilletBlend(body, round, chainFaces, sides, tolerance)?.let { result += it }
+        }
+    }
+    return orderedInBody(body, result) { blend -> blend.pieces.map { it.face } }
+}
+
+private fun localFilletBlend(body: Body, seed: Round, chainFaces: Set<FaceName>, sides: LocalSides, tolerance: Tolerance): Blend? {
+    val chain = chainFaces.mapNotNull { name ->
+        if (name == seed.face) seed else readOf { Rounds.roundOf(body, name, tolerance) }.getOrNull()
+    }
+    if (chain.isEmpty()) return null
+    val adjusted = ribAdjustedSides(body, chain)
+    if (adjusted.none(sides::spans) || claimedByUprightRim(body, chainFaces, tolerance)) return null
+    return Blend(
+        chainFaces,
+        adjusted,
+        BlendShape.FILLET,
+        chain.first().radius,
+        pieces = chain.zip(adjusted).map { (round, pair) -> BlendPiece(round.face, pair) },
+    )
+}
+
+/** Matches [RoundReading.overRibs] for one chain read face by face. */
+private fun ribAdjustedSides(body: Body, chain: List<Round>): List<Pair<Set<FaceName>, Set<FaceName>>> {
+    val rib = chain.lastOrNull { it.sides.first.size == 2 && it.sides.second.size == 1 } ?: return chain.map { it.sides }
+    return chain.map { round ->
+        val split = round.sides.first.size == 1 && round.sides.first + round.sides.second == rib.sides.first
+        if (!split) {
+            round.sides
+        } else {
+            val walls = round.rails.flatMapTo(LinkedHashSet()) { rail ->
+                body.facesOn(rail).map { it.name }.filter { it in rib.sides.first }
+            }
+            when (walls.size) {
+                2 -> rib.sides
+                1 -> walls to rib.sides.second
+                else -> round.sides
+            }
+        }
+    }
+}
+
+private fun localChamfers(body: Body, seeds: Set<Face>, sides: LocalSides, claimed: Set<FaceName>, tolerance: Tolerance): List<Blend> {
+    val seen = LinkedHashSet<FaceName>()
+    val result = ArrayList<Blend>()
+    for (face in seeds) {
+        if (face.name in seen || face.name in claimed || !canBeChamferFace(face)) continue
+        val cut = readOf { Chamfers.at(body, face.name, tolerance) }.getOrNull() ?: continue
+        val cutFaces = cut.flatMapTo(LinkedHashSet()) { it.faces }
+        seen += cutFaces
+        val matches = cutFaces.none(claimed::contains) && cut.any { sides.spans(it.first to it.second) }
+        val kept = matches && !outweighedBySideChamfer(body, cut, cutFaces, tolerance) && !claimedByUprightRim(body, cutFaces, tolerance)
+        if (kept) {
+            val (first, second) = cut.first().distances
+            result += Blend(cutFaces, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
+        }
+    }
+    return orderedInBody(body, result) { blend -> blend.faces }
+}
+
+private fun orderedInBody(body: Body, blends: List<Blend>, facesOf: (Blend) -> Collection<FaceName>): List<Blend> {
+    if (blends.size <= 1) return blends
+    val order = body.faceOrder()
+    return blends.sortedWith(compareBy(nullsLast(order)) { blend -> facesOf(blend).mapNotNull(body::faceCalled).minWithOrNull(order) })
+}
+
+private fun outweighedBySideChamfer(body: Body, cut: List<Chamfer>, cutFaces: Set<FaceName>, tolerance: Tolerance): Boolean {
+    val cutSides = cut.flatMapTo(LinkedHashSet()) { it.first + it.second }
+    val cutSize = cut.maxOf { maxOf(it.distances.first, it.distances.second) }
+    val checked = LinkedHashSet<FaceName>()
+    return cutSides.any { sideName ->
+        val other = sideName.takeUnless { it in checked }
+            ?.let(body::faceCalled)
+            ?.takeIf(::canBeChamferFace)
+            ?.let { sideFace -> readOf { Chamfers.at(body, sideFace.name, tolerance) }.getOrNull() }
+        val otherFaces = other?.flatMapTo(LinkedHashSet()) { it.faces }?.also(checked::addAll)
+        if (other == null || otherFaces == null || otherFaces == cutFaces) {
+            false
+        } else {
+            val otherSides = other.flatMapTo(LinkedHashSet()) { it.first + it.second }
+            val otherSize = other.maxOf { maxOf(it.distances.first, it.distances.second) }
+            cutSides.any { it in otherFaces } && otherSides.any { it in cutFaces } && otherSize <= cutSize + tolerance.linear
+        }
+    }
+}
+
+private fun claimedByUprightRim(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Boolean {
+    val own = faces.mapNotNull(body::faceCalled)
+    val oneHop = own.flatMapTo(LinkedHashSet(), body::facesBeside)
+    val twoHop = oneHop.filter { it.surface is Plane || it.surface is Cylinder }.flatMapTo(LinkedHashSet(), body::facesBeside)
+    val caps = (own + oneHop + twoHop).filterTo(LinkedHashSet()) { it.surface is Plane && it.loops.size == 1 }
+    return caps.any { cap ->
+        readOf { UprightRim.read(body, cap, tolerance) }.getOrNull()?.let { rim ->
+            faces.any { it in rim.faces || it == rim.cap }
+        } == true
+    }
 }
 
 /** What [read] reads, or why it could not. Work dropped on the way is no failure to read: it stays dropped. */

@@ -15,7 +15,6 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
-import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -162,11 +161,13 @@ internal class Revolution(
             whole && loop is ProfileLoop.Round &&
                 loop.centre.x - loop.radius > tolerance.linear
         }
-        val loops = profile.loops.withIndex().filterNot { it in rings }.map { (index, loop) -> piecesOf(loop, index) }
+        val ringIndices = rings.mapTo(LinkedHashSet()) { it.index }
+        val nonRings = profile.loops.withIndex().filterNot { it.index in ringIndices }
+        val loops = nonRings.map { (index, loop) -> piecesOf(loop, index) }
         loops.flatten().forEach(::requireBeside)
         val caps = if (whole) emptyList() else listOf(cap(loops, 0.0, RevolutionRoles.START), cap(loops, angle, RevolutionRoles.END))
         val capUses = caps.flatMap { cap -> cap.loops.flatMap(Loop::coedges) }.associate { it.edge to it.forward }
-        val circles = profile.loops.withIndex().filterNot { it in rings }.map { (_, loop) ->
+        val circles = nonRings.map { (_, loop) ->
             loop is ProfileLoop.Round &&
                 loop.centre.x - loop.radius > tolerance.linear
         }

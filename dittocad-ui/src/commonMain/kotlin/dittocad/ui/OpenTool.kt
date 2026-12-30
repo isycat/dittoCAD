@@ -314,9 +314,6 @@ private fun Session.endOwnWait(feature: FeatureId) {
 /** The keys a command is bound to, as the keymap writes them, for buttons to name; null for a command without. */
 val LocalKeys = staticCompositionLocalOf<(String) -> String?> { { null } }
 
-/** [title] with the keys that do it, "Apply (Enter)", or alone where none do: for a tooltip, never a label. */
-fun withKeys(title: String, keys: String?): String = keys?.let { "$title ($it)" } ?: title
-
 /** Marks the head of an open tool's panel. */
 const val TOOL_PANEL = "tool-panel"
 

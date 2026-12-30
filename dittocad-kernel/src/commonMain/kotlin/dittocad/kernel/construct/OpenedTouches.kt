@@ -9,7 +9,16 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.withLoops
+import kotlin.concurrent.Volatile
+
+internal object OpenedTouchesWork {
+    @Volatile
+    var verticesChecked = 0L
+        internal set
+}
 
 /**
  * A body with the corners parted where one face's border touches itself in a point, so that a move can draw the two
@@ -35,40 +44,62 @@ internal class OpenedTouches private constructor(val body: Body, private val tou
          * [moving] or beside one, or null where none does: a corner neither side of which moves stays one.
          */
         fun of(body: Body, moving: Set<FaceName>): OpenedTouches? {
-            val uses = body.faces.flatMap { face -> turnsOf(face) }
-            val sides = uses.groupBy { it.into.edge }.mapValues { (_, at) -> at.map { it.face } }
-            val beside = sides.values.map { pair -> pair.map { it.name } }
-            val near = beside.filter { pair -> pair.any(moving::contains) }.flatten().toSet()
-            val found = uses.groupBy { it.into.endVertex }.values.mapNotNull { touchAt(it, sides) }
-                .filter { (touch, _) -> (touch.first.name in near) != (touch.second.name in near) }
-            if (found.isEmpty()) return null
+            val near = LinkedHashSet<FaceName>()
+            body.facesCalledAny(moving).forEach { face ->
+                face.edges.forEach { edge -> body.facesOn(edge).forEach { near += it.name } }
+            }
+            if (near.isEmpty()) return null
+            val candidates = LinkedHashSet<Vertex>()
+            body.facesCalledAny(near).forEach { face ->
+                face.loops.forEach { loop -> loop.coedges.forEach { candidates += it.endVertex } }
+            }
+            val found = candidates.mapNotNull { vertex ->
+                OpenedTouchesWork.verticesChecked += 1L
+                touchAt(turnsAt(body.facesAt[vertex].orEmpty(), vertex), body)
+            }.filter { (touch, _) -> (touch.first.name in near) != (touch.second.name in near) }
+            return if (found.isEmpty()) null else parted(body, found)
+        }
+
+        private fun parted(body: Body, found: List<Pair<Touch, List<Turn>>>): OpenedTouches {
             val onward = found.flatMap { (_, turns) -> listOf(turns[0].into to turns[1].out, turns[1].into to turns[0].out) }.toMap()
             val renamed = found.flatMap { (_, turns) ->
                 val (vertex, own) = turns[0].into.endVertex.let { it to Vertex(it.position) }
                 listOf(turns[0].into.edge, turns[1].out.edge).map { (it to vertex) to own }
             }.toMap()
-            val made = body.edges.associateWith { edge ->
-                val (start, end) = renamed[edge to edge.startVertex] to renamed[edge to edge.endVertex]
-                val same = start == null && end == null
-                if (same) edge else Edge(edge.curve, edge.start, edge.end, start ?: edge.startVertex, end ?: edge.endVertex)
+            val changedEdges = LinkedHashMap<Edge, Edge>()
+            renamed.keys.mapTo(LinkedHashSet()) { it.first }.forEach { edge ->
+                val start = renamed[edge to edge.startVertex]
+                val end = renamed[edge to edge.endVertex]
+                if (start != null || end != null) {
+                    changedEdges[edge] = Edge(edge.curve, edge.start, edge.end, start ?: edge.startVertex, end ?: edge.endVertex)
+                }
             }
-            val next = uses.associate { it.into to (onward[it.into] ?: it.out) }
-            val faces = body.faces.map { face ->
-                if (face.edges.all { made.getValue(it) === it }) return@map face
+            val affected = LinkedHashSet<Face>()
+            changedEdges.keys.forEach { edge -> affected += body.facesOn(edge) }
+            found.forEach { (_, turns) -> affected += turns.first().face }
+            val replaced = LinkedHashMap<Face, List<Face>>(affected.size)
+            affected.forEach { face ->
                 val through = face.loops.any { loop -> loop.coedges.any { it in onward } }
-                val loops = if (through) rounds(face, next) else face.loops
-                face.withLoops(loops.map { loop -> Loop(loop.coedges.map { Coedge(made.getValue(it.edge), it.forward) }) })
+                val loops = if (through) {
+                    val next = turnsOf(face).associate { it.into to (onward[it.into] ?: it.out) }
+                    rounds(face, next)
+                } else {
+                    face.loops
+                }
+                replaced[face] = listOf(
+                    face.withLoops(loops.map { loop -> Loop(loop.coedges.map { Coedge(changedEdges[it.edge] ?: it.edge, it.forward) }) }),
+                )
             }
-            return OpenedTouches(Body(faces), found.map { it.first })
+            return OpenedTouches(carriedBody(body, replaced, emptyList()), found.map { it.first })
         }
 
         /**
          * The touch at a corner with these [turns] round it, and the touching face's two turns there: four edges, two of
          * them between it and one face, two between it and another, each of the face's turns running from one to the other.
          */
-        private fun touchAt(turns: List<Turn>, sides: Map<Edge, List<Face>>): Pair<Touch, List<Turn>>? {
+        private fun touchAt(turns: List<Turn>, body: Body): Pair<Touch, List<Turn>>? {
             val (face, twice) = turns.groupBy { it.face }.entries.singleOrNull { it.value.size == 2 } ?: return null
-            val beside = { edge: Edge -> sides.getValue(edge).singleOrNull { it !== face } }
+            val beside = { edge: Edge -> body.facesOn(edge).singleOrNull { it !== face } }
             val (one, other) = twice
             val two = setOfNotNull(beside(one.into.edge), beside(one.out.edge)).toList()
             val (first, second) = two.takeIf { it.size == 2 } ?: return null
@@ -80,6 +111,18 @@ internal class OpenedTouches private constructor(val body: Body, private val tou
             val out = one.out.edge
             val along = if (one.out.forward) out.curve.derivative(out.start) else out.curve.derivative(out.end) * -1.0
             return Touch(at, first, second, (face.normalAt(at) cross along).normalized()) to twice
+        }
+
+        private fun turnsAt(faces: List<Face>, vertex: Vertex): List<Turn> {
+            val found = ArrayList<Turn>()
+            faces.forEach { face -> face.loops.forEach { loop -> collectTurns(face, loop.coedges, vertex, found) } }
+            return found
+        }
+
+        private fun collectTurns(face: Face, uses: List<Coedge>, vertex: Vertex, into: MutableList<Turn>) {
+            for (i in uses.indices) {
+                if (uses[i].endVertex === vertex) into += Turn(face, uses[i], uses[(i + 1) % uses.size])
+            }
         }
 
         private fun turnsOf(face: Face): List<Turn> = face.loops.map { it.coedges }.flatMap { uses ->

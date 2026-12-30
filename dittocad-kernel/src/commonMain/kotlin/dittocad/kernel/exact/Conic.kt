@@ -21,6 +21,16 @@ internal data class Conic(val xx: Rational, val xy: Rational, val yy: Rational, 
 
     /** Half the second derivative along the direction ([dx], [dy]). */
     fun halfBend(dx: Rational, dy: Rational): Rational = xx * dx * dx + TWO * xy * dx * dy + yy * dy * dy
+
+    /** The symmetric cofactor matrix of this conic, held by its six entries. */
+    fun cofactors(): Conic = Conic(
+        yy * one - y * y,
+        y * x - xy * one,
+        xx * one - x * x,
+        xy * y - yy * x,
+        xy * x - xx * y,
+        xx * yy - xy * xy,
+    )
 }
 
 /** The determinant of a 3 × 3 matrix by its rows. */
@@ -33,13 +43,13 @@ internal fun determinant(m: List<List<Rational>>): Rational = m[0][0] * (m[1][1]
  * repeated root means the two conics meet with multiplicity, at a point where they touch.
  */
 internal fun pencilCubic(a: Conic, b: Conic): List<Rational> {
-    val (ra, rb) = a.rows to b.rows
-    // The determinant is linear in each column: the λ term takes one column from b, the λ² term two.
-    fun withColumnOf(base: List<List<Rational>>, from: List<List<Rational>>, column: Int) =
-        base.mapIndexed { r, row -> row.mapIndexed { i, value -> if (i == column) from[r][i] else value } }
-    val once = (0..2).fold(Rational.ZERO) { sum, column -> sum + determinant(withColumnOf(ra, rb, column)) }
-    val twice = (0..2).fold(Rational.ZERO) { sum, column -> sum + determinant(withColumnOf(rb, ra, column)) }
-    return listOf(determinant(ra), once, twice, determinant(rb))
+    val ca = a.cofactors()
+    val cb = b.cofactors()
+    val detA = a.xx * ca.xx + a.xy * ca.xy + a.x * ca.x
+    val once = b.xx * ca.xx + b.yy * ca.yy + b.one * ca.one + TWO * (b.xy * ca.xy + b.x * ca.x + b.y * ca.y)
+    val twice = a.xx * cb.xx + a.yy * cb.yy + a.one * cb.one + TWO * (a.xy * cb.xy + a.x * cb.x + a.y * cb.y)
+    val detB = b.xx * cb.xx + b.xy * cb.xy + b.x * cb.x
+    return listOf(detA, once, twice, detB)
 }
 
 /** The discriminant of the cubic with [coefficients] constant first: zero exactly when it has a repeated root. */
@@ -61,22 +71,36 @@ internal fun repeatedRoot(coefficients: List<Rational>): Rational {
 /** The rank of a symmetric 3 × 3 matrix, exactly. */
 internal fun rank(m: List<List<Rational>>): Int = when {
     determinant(m).signum != 0 -> FULL_RANK
-    minors(m).any { it.signum != 0 } -> 2
-    m.flatten().any { it.signum != 0 } -> 1
+    hasMinor(m) -> 2
+    m.any { row -> row.any { it.signum != 0 } } -> 1
     else -> 0
 }
 
-/** The 2 × 2 minors of a 3 × 3 matrix. */
-private fun minors(m: List<List<Rational>>): List<Rational> = (0..2).flatMap { r1 ->
-    (r1 + 1..2).flatMap { r2 ->
-        (0..2).flatMap { c1 -> (c1 + 1..2).map { c2 -> m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1] } }
+/** Whether any 2 × 2 minor of a 3 × 3 matrix is non-zero. */
+private fun hasMinor(m: List<List<Rational>>): Boolean {
+    for (r1 in 0..1) {
+        val row1 = m[r1]
+        for (r2 in r1 + 1..2) {
+            val row2 = m[r2]
+            if (hasColumnMinor(row1, row2)) return true
+        }
     }
+    return false
 }
+
+private fun hasColumnMinor(row1: List<Rational>, row2: List<Rational>): Boolean = (row1[0] * row2[1] - row1[1] * row2[0]).signum != 0 ||
+    (row1[0] * row2[2] - row1[2] * row2[0]).signum != 0 ||
+    (row1[1] * row2[2] - row1[2] * row2[1]).signum != 0
 
 /** The kernel of a 3 × 3 matrix of rank two: the cross product of two independent rows. */
 internal fun kernelOfRankTwo(m: List<List<Rational>>): ExactVec {
-    val rows = m.map { ExactVec(it[0], it[1], it[2]) }
-    return listOf(rows[0] cross rows[1], rows[0] cross rows[2], rows[1] cross rows[2]).first { !it.isZero }
+    val r0 = ExactVec(m[0][0], m[0][1], m[0][2])
+    val r1 = ExactVec(m[1][0], m[1][1], m[1][2])
+    val c01 = r0 cross r1
+    if (!c01.isZero) return c01
+    val r2 = ExactVec(m[2][0], m[2][1], m[2][2])
+    val c02 = r0 cross r2
+    return if (!c02.isZero) c02 else r1 cross r2
 }
 
 private val TWO = Rational.of(2)

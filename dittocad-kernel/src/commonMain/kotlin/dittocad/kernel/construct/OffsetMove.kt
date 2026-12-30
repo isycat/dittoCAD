@@ -218,7 +218,7 @@ internal class OffsetMove(
     fun carriedAlong(edge: Edge, a: Face, b: Face, distance: Double): Curve {
         val normal = a.normalAtMiddleOf(edge)
         // Faces that stay keep the curve they touch along; beside a flat face the shared normal is the plane's all along.
-        val flat = listOf(a, b).any { it.surface is Plane }
+        val flat = a.surface is Plane || b.surface is Plane
         val holds = { moved: Curve -> flat || a.surface !is BSplineSurface || follows(moved, edge, a, distance) }
         val moved = if (distance == 0.0) {
             edge.curve
@@ -263,10 +263,13 @@ internal class OffsetMove(
         ?.let { footOf(curve, it.surface.offset(if (it.forward) distance else -distance), tolerance) as? Ellipse }
 
     /** Whether [moved], [edge]'s curve carried [distance] along [a]'s normal, passes where its ends' points went. */
-    private fun follows(moved: Curve, edge: Edge, a: Face, distance: Double): Boolean = listOf(edge.start, edge.end).all { t ->
+    private fun follows(moved: Curve, edge: Edge, a: Face, distance: Double): Boolean =
+        followsAt(moved, edge, a, distance, edge.start) && followsAt(moved, edge, a, distance, edge.end)
+
+    private fun followsAt(moved: Curve, edge: Edge, a: Face, distance: Double, t: Double): Boolean {
         val p = edge.curve.point(t)
         val went = p + a.normalAt(p) * distance
-        moved.point(moved.parameter(went)).distanceTo(went) <= tolerance.linear
+        return moved.point(moved.parameter(went)).distanceTo(went) <= tolerance.linear
     }
 
     /**
@@ -329,16 +332,18 @@ internal class OffsetMove(
     }
 
     /** The full surface boundary iso-curve along a fixed B-spline face's own seam where [edge] lies on it. */
-    private fun seamCurveOf(edge: Edge, face: Face): Curve? = (face.surface as? BSplineSurface)?.let { bs ->
-        val candidates = listOfNotNull(
-            seamIso(bs.degreeV, bs.knotsV, bs.net.first(), bs.weights?.first()),
-            seamIso(bs.degreeU, bs.knotsU, bs.net.map { it.first() }, bs.weights?.map { it.first() }),
-        )
-        val pts = listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
-        candidates.firstOrNull { iso ->
-            pts.all { pt -> iso.point(iso.parameter(pt)).distanceTo(pt) <= tolerance.linear }
-        }
+    private fun seamCurveOf(edge: Edge, face: Face): Curve? {
+        val bs = face.surface as? BSplineSurface ?: return null
+        val vIso = seamIso(bs.degreeV, bs.knotsV, bs.net.first(), bs.weights?.first())
+        if (vIso != null && liesOnSeam(vIso, edge)) return vIso
+        val uIso = seamIso(bs.degreeU, bs.knotsU, bs.net.map { it.first() }, bs.weights?.map { it.first() })
+        return uIso?.takeIf { liesOnSeam(it, edge) }
     }
+
+    private fun liesOnSeam(iso: BSplineCurve, edge: Edge): Boolean =
+        onIso(iso, edge.startVertex.position) && onIso(iso, edge.midpoint) && onIso(iso, edge.endVertex.position)
+
+    private fun onIso(iso: BSplineCurve, pt: Vec3): Boolean = iso.point(iso.parameter(pt)).distanceTo(pt) <= tolerance.linear
 
     private fun seamIso(degree: Int, knots: List<Double>, points: List<Vec3>, weights: List<Double>?): BSplineCurve? =
         if (points.any { it.distanceTo(points.first()) > tolerance.linear }) BSplineCurve(degree, knots, points, weights) else null

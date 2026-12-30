@@ -24,7 +24,7 @@ class CarriedEdgeSearchTest {
         val wall = Cylinder(Frame.WORLD, RADIUS)
         val was = wall.written(Vec3(RADIUS, 0.0, 0.0), 0.0, HEIGHT, outward = true)
         val now = Cylinder(Frame.WORLD, RADIUS + GROWN).written(Vec3(RADIUS + GROWN, 0.0, 0.0), 0.0, HEIGHT, outward = true)
-        val laid = CarriedFace.Laid(was, was::parameters, { p, near, within -> was.parametersNear(p, near, within) }) { it }
+        val laid = CarriedFace.Laid(was, was::parameters, { p, near, within -> was.parametersNear(p, near, within) }, { it })
         val gone = CarriedFace.Gone(laid, was, now)
         val edge = Circle(Frame(Vec3.Z * (HEIGHT / 2), Vec3.X, Vec3.Y), RADIUS).asCubic(-PI / 4, PI / 4, FIT)
         val goes = gone.along(edge, FIT)

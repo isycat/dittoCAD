@@ -57,9 +57,19 @@ internal object StepStyles {
 
     fun of(file: StepFile): Map<Int, Colour> {
         val colours = LinkedHashMap<Int, Colour>()
+        val resolved = LinkedHashMap<Int, Colour?>()
         stylings(file).forEach { styling ->
             val (_, styles, item) = attributesOf(styling)
-            val colour = styles.items().firstNotNullOfOrNull { colourIn(file, it, LinkedHashSet()) } ?: return@forEach
+            val colour = styles.items().firstNotNullOfOrNull { style ->
+                if (style is StepValue.Reference) {
+                    resolved.getOrPut(style.id) {
+                        StepWork.styleResolutions++
+                        colourIn(file, style, LinkedHashSet())
+                    }
+                } else {
+                    colourIn(file, style, LinkedHashSet())
+                }
+            } ?: return@forEach
             (item as? StepValue.Reference)?.let { colours[it.id] = colour }
         }
         return colours

@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.carriedPast
@@ -78,16 +79,22 @@ internal class MeetingRounds(private val body: Body, private val gone: Face, pri
     companion object {
         /** [made], [body] without the fillets [taken], with each fillet that is creased run on over an end of theirs gone too. */
         fun closed(made: Body, body: Body, taken: Set<FaceName>, tolerance: Tolerance): Body {
-            val rounds = Rounds.withSwept(body, tolerance.over(body)).associateBy { it.face }
-            val off = taken.mapNotNull(rounds::get).flatMapTo(LinkedHashSet()) { it.chain }
+            val worked = tolerance.over(body)
+            val cache = LinkedHashMap<FaceName, Round?>()
+            fun roundOf(name: FaceName): Round? = cache.getOrPut(name) {
+                val face = body.faceCalled(name)
+                if (face == null || face.surface is Plane) null else Rounds.roundOf(body, name, worked)
+            }
+            val off = taken.mapNotNull(::roundOf).flatMapTo(LinkedHashSet()) { it.chain }
+            if (off.isEmpty()) return made
             val rolled = body.facesCalledAny(off).flatMap(body::facesBeside).distinct().filter { it.name !in off }
             return rolled.fold(made) { left, face ->
-                val sides = rounds[face.name]?.all().orEmpty()
+                val sides = roundOf(face.name)?.all().orEmpty()
                 val under = (sides - off).singleOrNull()?.takeIf { sides.size > 1 } ?: return@fold left
-                val along = body.facesBeside(face).filter { rounds[it.name]?.all().orEmpty().contains(under) }
+                val along = body.facesBeside(face).filter { roundOf(it.name)?.all().orEmpty().contains(under) }
                 val gone = left.faceCalled(face.name)?.takeIf { along.size == 2 && creased(left, body, it) } ?: return@fold left
                 outcomeOf { MeetingRounds(left, gone, under, tolerance).closed() }.orNull()
-                    ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.over(body)) } ?: left
+                    ?.takeIf { BodyCheck.soundSince(it, listOf(body), worked) } ?: left
             }
         }
 

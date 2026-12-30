@@ -22,16 +22,36 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         if (constant && weight.c[0] == 0.0) return this
         val own = if (constant) this else elevated(max(p, weight.p), max(q, weight.q))
         val w = if (constant) weight else weight.elevated(own.p, own.q)
-        val by = doubleArrayOf(shift.x, shift.y, shift.z)
-        return BernsteinPatch(
-            own.p,
-            own.q,
-            parts,
-            DoubleArray(own.c.size) { k ->
-                own.c[k] -
-                    by[k % parts] * w.c[if (constant) 0 else k / parts]
-            },
-        )
+        val src = own.c
+        val wc = w.c
+        val out = DoubleArray(src.size)
+        val axes = TraceNumbers.AXES
+        val sx = shift.x
+        val sy = shift.y
+        val sz = shift.z
+        val count = src.size / axes
+        var at = 0
+        if (constant) {
+            val w0 = wc[0]
+            val dx = sx * w0
+            val dy = sy * w0
+            val dz = sz * w0
+            for (k in 0 until count) {
+                out[at] = src[at] - dx
+                out[at + 1] = src[at + 1] - dy
+                out[at + 2] = src[at + 2] - dz
+                at += axes
+            }
+        } else {
+            for (k in 0 until count) {
+                val wk = wc[k]
+                out[at] = src[at] - sx * wk
+                out[at + 1] = src[at + 1] - sy * wk
+                out[at + 2] = src[at + 2] - sz * wk
+                at += axes
+            }
+        }
+        return BernsteinPatch(own.p, own.q, parts, out)
     }
 
     /** Its derivative along u ([alongU]) or v, over a span [width] wide that way: its coefficients' differences, times its degree. */
@@ -85,31 +105,51 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val out = DoubleArray((pp + 1) * (qq + 1) * parts)
         // Each coefficient r of the raised is r / n of the one before it and the rest of the one at r, n its degree.
         val before = if (alongU) (q + 1) * parts else parts
+        val oldRow = (q + 1) * parts
+        val newRow = (qq + 1) * parts
         for (i in 0..pp) {
-            for (k in 0 until (qq + 1) * parts) {
-                val j = k / parts
+            val dstRow = i * newRow
+            val srcRow = i * oldRow
+            for (j in 0..qq) {
                 val r = if (alongU) i else j
-                val share = r.toDouble() / degree
-                val here = (i * (q + 1) + j) * parts + k % parts
-                out[i * (qq + 1) * parts + k] =
-                    (if (r == 0) 0.0 else share * c[here - before]) + (if (r == degree) 0.0 else (1.0 - share) * c[here])
+                raiseCell(out, dstRow + j * parts, srcRow + j * parts, before, r.toDouble() / degree)
             }
         }
         return BernsteinPatch(pp, qq, parts, out)
     }
 
+    private fun raiseCell(out: DoubleArray, dst: Int, here: Int, before: Int, share: Double) {
+        val rest = 1.0 - share
+        for (m in 0 until parts) {
+            out[dst + m] = (if (share == 0.0) 0.0 else share * c[here + m - before]) + (if (share == 1.0) 0.0 else rest * c[here + m])
+        }
+    }
+
     /** The most its coefficients come to: as lengths, or along [along], a unit direction, where it is a point's; as sizes, a weight's. */
     fun most(along: Vec3? = null): Double {
         var most = 0.0
-        for (k in 0 until c.size / parts) {
-            val size = when {
-                parts == 1 -> abs(c[k])
-                along == null -> sqrt(
-                    c[k * parts] * c[k * parts] + c[k * parts + 1] * c[k * parts + 1] + c[k * parts + 2] * c[k * parts + 2],
-                )
-                else -> abs(c[k * parts] * along.x + c[k * parts + 1] * along.y + c[k * parts + 2] * along.z)
+        if (parts == 1) {
+            for (k in c.indices) most = max(most, abs(c[k]))
+            return most
+        }
+        val axes = TraceNumbers.AXES
+        var at = 0
+        if (along == null) {
+            while (at < c.size) {
+                val x = c[at]
+                val y = c[at + 1]
+                val z = c[at + 2]
+                most = max(most, sqrt(x * x + y * y + z * z))
+                at += axes
             }
-            most = max(most, size)
+        } else {
+            val ax = along.x
+            val ay = along.y
+            val az = along.z
+            while (at < c.size) {
+                most = max(most, abs(c[at] * ax + c[at + 1] * ay + c[at + 2] * az))
+                at += axes
+            }
         }
         return most
     }
@@ -120,12 +160,30 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
      */
     fun mostLess(shift: Vec3, weight: Double, along: Vec3? = null): Double {
         var most = 0.0
-        for (k in 0 until c.size / parts) {
-            val x = c[k * parts] - shift.x * weight
-            val y = c[k * parts + 1] - shift.y * weight
-            val z = c[k * parts + 2] - shift.z * weight
-            val size = if (along == null) sqrt(x * x + y * y + z * z) else abs(x * along.x + y * along.y + z * along.z)
-            most = max(most, size)
+        val axes = TraceNumbers.AXES
+        val dx = shift.x * weight
+        val dy = shift.y * weight
+        val dz = shift.z * weight
+        var at = 0
+        if (along == null) {
+            while (at < c.size) {
+                val x = c[at] - dx
+                val y = c[at + 1] - dy
+                val z = c[at + 2] - dz
+                most = max(most, sqrt(x * x + y * y + z * z))
+                at += axes
+            }
+        } else {
+            val ax = along.x
+            val ay = along.y
+            val az = along.z
+            while (at < c.size) {
+                val x = c[at] - dx
+                val y = c[at + 1] - dy
+                val z = c[at + 2] - dz
+                most = max(most, abs(x * ax + y * ay + z * az))
+                at += axes
+            }
         }
         return most
     }
@@ -311,8 +369,19 @@ internal fun BernsteinPatch.crossPatch(other: BernsteinPatch): BernsteinPatch {
     val axes = TraceNumbers.AXES
     val pp = p + other.p
     val qq = q + other.q
+    val out = DoubleArray((pp + 1) * (qq + 1) * axes)
+    crossPatchInto(other, out)
+    return BernsteinPatch(pp, qq, axes, out)
+}
+
+/** [crossPatch]'s coefficients worked into the first of [out], returning how many doubles were written: no array made. */
+internal fun BernsteinPatch.crossPatchInto(other: BernsteinPatch, out: DoubleArray): Int {
+    val axes = TraceNumbers.AXES
+    val pp = p + other.p
+    val qq = q + other.q
     val qq1 = qq + 1
-    val out = DoubleArray((pp + 1) * qq1 * axes)
+    val size = (pp + 1) * qq1 * axes
+    out.fill(0.0, 0, size)
     val mineU = binomials(p)
     val otherU = binomials(other.p)
     val mineV = binomials(q)
@@ -349,7 +418,7 @@ internal fun BernsteinPatch.crossPatch(other: BernsteinPatch): BernsteinPatch {
         }
     }
     unscaleAxes(out, pp, qq)
-    return BernsteinPatch(pp, qq, axes, out)
+    return size
 }
 
 private fun unscaleAxes(out: DoubleArray, pp: Int, qq: Int) {

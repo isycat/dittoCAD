@@ -1,7 +1,6 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.boolean.pieceName
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.orFail
@@ -20,6 +19,8 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -113,13 +114,35 @@ internal class OutgrownCone(private val body: Body, private val picked: Face, as
 
         /** [made] with its new faces named after the faces whose surfaces they lie on; null where one lies on none of those. */
         private fun named(made: Body): Body? {
-            val had = body.faces.toSet()
-            val names = body.faces.mapTo(mutableSetOf()) { it.name }
-            return made.faces.map { face ->
-                if (face in had || face.origins.any(names::contains)) return@map face
-                val source = sourceOf(face) ?: return null
-                Face(face.surface, face.forward, face.loops, source.first, setOf(source.second.name))
-            }.let { Body(disambiguated(it)) }
+            val updated = LinkedHashMap<Face, Face>()
+            for (face in made.facesSince(body)) {
+                if (face.origins.none { body.faceNamed(it) != null }) {
+                    val source = sourceOf(face) ?: return null
+                    updated[face] = Face(face.surface, face.forward, face.loops, source.first, setOf(source.second.name))
+                }
+            }
+            if (updated.isEmpty()) return made
+            val replaced = LinkedHashMap<Face, List<Face>>()
+            updated.values.mapTo(LinkedHashSet()) { it.name }.forEach { targetName ->
+                disambiguateInto(made, targetName, updated, replaced)
+            }
+            return carriedBody(made, replaced, emptyList())
+        }
+
+        private fun disambiguateInto(made: Body, targetName: FaceName, updated: Map<Face, Face>, replaced: MutableMap<Face, List<Face>>) {
+            val renamedTo = updated.entries.filter { it.value.name == targetName }.map { it.key }
+            val same = (made.facesCalled(targetName).filter { it !in updated } + renamedTo).distinct()
+            if (same.size == 1) {
+                val only = same.single()
+                updated[only]?.let { replaced[only] = listOf(it) }
+            } else {
+                same.sortedWith(compareBy({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ }))
+                    .forEachIndexed { index, old ->
+                        val base = updated[old] ?: old
+                        val renamed = FaceName("$targetName#$index")
+                        replaced[old] = listOf(Face(base.surface, base.forward, base.loops, renamed, base.origins))
+                    }
+            }
         }
 
         private fun sourceOf(face: Face): Pair<FaceName, Face>? {

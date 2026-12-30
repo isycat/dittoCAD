@@ -58,7 +58,10 @@ internal class TangentShoulder(private val body: Body, asked: Tolerance, private
     private inner class Shoulder(val face: Face, val plane: Plane, val shaft: Face, val walls: Collection<Face>, val by: Vec3) {
         fun moved(vertices: List<Vertex>, sides: Set<Edge>): Body? {
             val tip = face.loops.single().coedges.map { it.startVertex }.singleOrNull { it !in vertices } ?: return null
-            val along = body.edgesEnding(tip).singleOrNull { it !in sides } ?: return null
+            val along = body.facesAt[tip].orEmpty()
+                .flatMapTo(LinkedHashSet()) { it.edges }
+                .filter { it.startVertex === tip || it.endVertex === tip }
+                .singleOrNull { it !in sides } ?: return null
             val line = along.curve as? Line ?: return null
             if ((line.direction cross plane.frame.z).length > tolerance.angular || !neighbours(along).containsAll(walls)) return null
             return raised(vertices, tip, along, line)

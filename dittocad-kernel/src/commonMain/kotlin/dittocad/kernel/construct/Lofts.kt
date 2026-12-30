@@ -443,6 +443,8 @@ private data class LoopPiece(
     val length: Double,
     val isStraight: Boolean,
 ) {
+    private val arcMap: ArcLengthMap by lazy { ArcLengthMap(spline) }
+
     val startPoint: Vec3 get() = curve.point(if (forward) start else end)
     val endPoint: Vec3 get() = curve.point(if (forward) end else start)
 
@@ -450,11 +452,13 @@ private data class LoopPiece(
 
     fun endTangent(): Vec3 = curve.derivative(if (forward) end else start).let { if (forward) it else -it }.normalized()
 
+    fun parameterAt(lengthAlong: Double): Double = arcMap.parameterAt(lengthAlong)
+
     fun pointAtFraction(fraction: Double): Vec3 {
         val s = fraction.coerceIn(0.0, 1.0)
         return when (curve) {
             is Line, is Circle -> curve.point(if (forward) start + (end - start) * s else end - (end - start) * s)
-            else -> spline.point(parameterAtArcLength(spline, s * length))
+            else -> spline.point(arcMap.parameterAt(s * length))
         }
     }
 
@@ -462,7 +466,7 @@ private data class LoopPiece(
         val s = fraction.coerceIn(0.0, 1.0)
         val raw = when (curve) {
             is Line, is Circle -> curve.derivative(if (forward) start + (end - start) * s else end - (end - start) * s)
-            else -> spline.derivative(parameterAtArcLength(spline, s * length))
+            else -> spline.derivative(arcMap.parameterAt(s * length))
         }
         return (if (forward || (curve !is Line && curve !is Circle)) raw else -raw).normalized()
     }
@@ -593,7 +597,12 @@ private fun loopCentroid(loop: ProfileLoop, frame: Frame): Vec3 = when (loop) {
     is ProfileLoop.Round -> frame.toWorld(Vec3(loop.centre.x, loop.centre.y, 0.0))
     is ProfileLoop.Path -> {
         val sampleCount = 8
-        val pts = loop.pieces.flatMap { (from, seg) -> sampleSegment2D(from, seg, sampleCount) }
+        val pts = ArrayList<Vec2>(loop.segments.size * 2)
+        var from = loop.start
+        for (seg in loop.segments) {
+            pts.addAll(sampleSegment2D(from, seg, sampleCount))
+            from = seg.end
+        }
         val areaEps = 1e-9
         val three = 3.0
         var area2 = 0.0
@@ -646,7 +655,15 @@ private fun buildOrientedLoop(frame: Frame, loop: ProfileLoop, tolerance: Tolera
             val sp = normalizeKnotsToUnit(conicArc(origin, circleFrame.x * loop.radius, circleFrame.y * loop.radius, 0.0, TWO_PI))
             listOf(LoopPiece(circle, 0.0, TWO_PI, true, sp, TWO_PI * loop.radius, isStraight = false))
         }
-        is ProfileLoop.Path -> loop.pieces.map { (from, seg) -> pieceFromSegment(frame, from, seg, world) }
+        is ProfileLoop.Path -> {
+            val built = ArrayList<LoopPiece>(loop.segments.size)
+            var from = loop.start
+            for (seg in loop.segments) {
+                built.add(pieceFromSegment(frame, from, seg, world))
+                from = seg.end
+            }
+            built
+        }
     }
     val totalLength = pieces.sumOf { it.length }
     val smoothClosed = isLoopSmoothClosed(pieces, tolerance)
@@ -716,15 +733,14 @@ private fun buildArcLengthSmoothChain(chain: List<LoopPiece>, tolerance: Toleran
     }
     val locate = { s: Double ->
         val clamped = s.coerceIn(0.0, totalLen)
-        var idx = chain.lastIndex
-        for (i in 0 until chain.lastIndex) {
-            if (clamped < cum[i + 1]) {
-                idx = i
-                break
-            }
+        var lo = 0
+        var hi = chain.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (clamped < cum[mid + 1]) hi = mid else lo = mid + 1
         }
-        val span = cum[idx + 1] - cum[idx]
-        idx to if (span > 0.0) (clamped - cum[idx]) / span else 0.0
+        val span = cum[lo + 1] - cum[lo]
+        lo to if (span > 0.0) (clamped - cum[lo]) / span else 0.0
     }
     val ptFn = { s: Double ->
         val (idx, local) = locate(s)
@@ -813,7 +829,17 @@ private fun bestHoleMatching(prev: List<Vec3>, next: List<Vec3>): List<Int> {
     }
     val used = BooleanArray(next.size)
     return prev.map { p ->
-        val pick = next.indices.filter { !used[it] }.minBy { p.distanceTo(next[it]) }
+        var pick = -1
+        var bestDistSq = Double.POSITIVE_INFINITY
+        for (i in next.indices) {
+            if (used[i]) continue
+            val d = next[i] - p
+            val distSq = d dot d
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq
+                pick = i
+            }
+        }
         used[pick] = true
         pick
     }
@@ -1034,7 +1060,7 @@ private fun rotateSmoothClosed(loop: OrientedLoop, fractionShift: Double): Pair<
             val sp = if (shift <= zeroEps || shift >= 1.0 - zeroEps) {
                 piece.spline
             } else {
-                val tRaw = parameterAtArcLength(piece.spline, shift * piece.length)
+                val tRaw = piece.parameterAt(shift * piece.length)
                 val t = snapToExistingKnot(piece.spline, tRaw, snapRel)
                 if (t <= piece.spline.from || t >= piece.spline.to) {
                     piece.spline
@@ -1050,10 +1076,11 @@ private fun rotateSmoothClosed(loop: OrientedLoop, fractionShift: Double): Pair<
 }
 
 private fun optimalSmoothShift(prevSpline: BSplineCurve, prevCenter: Vec3, next: OrientedLoop, tolerance: Tolerance): Double {
-    val prevLen = curveArcLength(prevSpline)
+    val prevMap = ArcLengthMap(prevSpline)
+    val prevLen = prevMap.totalLength
     val nextPiece = next.smoothClosedPiece ?: next.pieces.single()
     return LoopTurn(
-        prevAt = { s -> prevSpline.point(parameterAtArcLength(prevSpline, prevLen * s)) - prevCenter },
+        prevAt = { s -> prevSpline.point(prevMap.parameterAt(prevLen * s)) - prevCenter },
         prevBreaks = emptyList(),
         nextAt = { s -> nextPiece.pointAtFraction(s) - next.center },
         nextTangent = nextPiece::unitTangentAtFraction,
@@ -1108,21 +1135,43 @@ private class LoopTurn(
 
     /** The first of the samples the sum is largest at: those as large as within what the tolerance moves it are the same. */
     private fun sampled(): Int {
-        val one = List(samples) { prevAt(it.toDouble() / samples) }
-        val other = List(samples) { nextAt(it.toDouble() / samples) }
-        return firstBest(List(samples) { shift -> one.indices.sumOf { one[it] dot other[(it + shift) % samples] } }, one + other, tolerance)
+        val one = Array(samples) { prevAt(it.toDouble() / samples) }
+        val other = Array(samples) { nextAt(it.toDouble() / samples) }
+        var lengthSum = 0.0
+        for (i in 0 until samples) lengthSum += one[i].length + other[i].length
+        var bestScore = Double.NEGATIVE_INFINITY
+        val scores = DoubleArray(samples) { shift ->
+            var sum = 0.0
+            for (i in 0 until samples) sum += one[i] dot other[(i + shift) % samples]
+            if (sum > bestScore) bestScore = sum
+            sum
+        }
+        val threshold = bestScore - lengthSum * tolerance.linear
+        return scores.indexOfFirst { it >= threshold }
     }
 
     /** How fast the sum over the whole round grows as the next section starts [shift] further on, summed between all corners. */
     private fun growth(shift: Double): Double {
-        val breaks = (prevBreaks + nextBreaks.map { wrapUnit(it - shift) } + List(spans) { it.toDouble() / spans } + 1.0).sorted()
-        return breaks.zipWithNext().sumOf { (from, to) ->
-            val (middle, reach) = (from + to) / 2 to (to - from) / 2
-            GAUSS_5.sumOf { (node, weight) ->
-                val at = middle + reach * node
-                weight * reach * (prevAt(at) dot nextTangent(wrapUnit(at + shift)))
+        val breaks = DoubleArray(prevBreaks.size + nextBreaks.size + spans + 1)
+        var idx = 0
+        for (b in prevBreaks) breaks[idx++] = b
+        for (b in nextBreaks) breaks[idx++] = wrapUnit(b - shift)
+        for (i in 0 until spans) breaks[idx++] = i.toDouble() / spans
+        breaks[idx] = 1.0
+        breaks.sort()
+        var total = 0.0
+        for (i in 0 until breaks.lastIndex) {
+            val from = breaks[i]
+            val to = breaks[i + 1]
+            if (to <= from) continue
+            val middle = (from + to) / 2
+            val reach = (to - from) / 2
+            for (g in GAUSS_5_NODES.indices) {
+                val at = middle + reach * GAUSS_5_NODES[g]
+                total += GAUSS_5_WEIGHTS[g] * reach * (prevAt(at) dot nextTangent(wrapUnit(at + shift)))
             }
         }
+        return total
     }
 
     /** Where the growth is none between [from], where it is [rise], and [to], where it is [fall], by the chord between them. */
@@ -1481,10 +1530,13 @@ private class ShiftedLoop(val loop: OrientedLoop, val shift: Double) {
     }
 
     fun pieceIndexAt(rawS: Double): Int {
-        for (i in 0 until loop.pieces.lastIndex) {
-            if (rawS < cumulativeFractions[i + 1]) return i
+        var lo = 0
+        var hi = loop.pieces.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (rawS < cumulativeFractions[mid + 1]) hi = mid else lo = mid + 1
         }
-        return loop.pieces.lastIndex
+        return lo
     }
 }
 
@@ -1578,9 +1630,10 @@ private fun splitClosedSinglePieceAtBreaks(piece: LoopPiece, rawBreaks: List<Dou
     val parts = if (rawBreaks.size == 1) {
         listOf(rotated)
     } else {
-        val totalLen = curveArcLength(rotated)
+        val rotatedMap = ArcLengthMap(rotated)
+        val totalLen = rotatedMap.totalLength
         val paramBreaks = rawBreaks.drop(1).map {
-            snapToExistingKnot(rotated, parameterAtArcLength(rotated, wrapUnit(it - startRaw) * totalLen), snapRel)
+            snapToExistingKnot(rotated, rotatedMap.parameterAt(wrapUnit(it - startRaw) * totalLen), snapRel)
         }
         splitSplineSequentially(rotated, paramBreaks, zeroEps) ?: return null
     }
@@ -1602,7 +1655,7 @@ private fun splitCircleAtBreaks(curve: Circle, rawBreaks: List<Double>, zeroEps:
 
 private fun rotateSplineToFraction(piece: LoopPiece, startRaw: Double, zeroEps: Double, snapRel: Double): BSplineCurve {
     if (startRaw <= zeroEps || startRaw >= 1.0 - zeroEps) return piece.spline
-    val t0 = snapToExistingKnot(piece.spline, parameterAtArcLength(piece.spline, startRaw * piece.length), snapRel)
+    val t0 = snapToExistingKnot(piece.spline, piece.parameterAt(startRaw * piece.length), snapRel)
     return if (t0 <= piece.spline.from || t0 >= piece.spline.to) {
         piece.spline
     } else {
@@ -1647,13 +1700,33 @@ private fun subPieceBetween(sl: ShiftedLoop, fromRaw: Double, toRaw: Double, tol
 private fun findContainingPiece(sl: ShiftedLoop, fromRaw: Double, endRaw: Double): Int {
     val eps = 1e-11
     val n = sl.loop.pieces.size
-    return (0 until n).firstOrNull { i ->
-        val f0 = sl.cumulativeFractions[i]
-        val f1 = sl.cumulativeFractions[i + 1]
-        (fromRaw >= f0 - eps && endRaw <= f1 + eps) ||
-            (fromRaw + 1.0 >= f0 - eps && endRaw + 1.0 <= f1 + eps) ||
-            (fromRaw - 1.0 >= f0 - eps && endRaw - 1.0 <= f1 + eps)
-    } ?: -1
+    val cum = sl.cumulativeFractions
+    val i0 = findContainingShift(cum, fromRaw, endRaw, eps)
+    val iPlus = findContainingShift(cum, fromRaw + 1.0, endRaw + 1.0, eps)
+    val iMinus = findContainingShift(cum, fromRaw - 1.0, endRaw - 1.0, eps)
+    var best = n
+    if (i0 in 0 until best) best = i0
+    if (iPlus in 0 until best) best = iPlus
+    if (iMinus in 0 until best) best = iMinus
+    return if (best < n) best else -1
+}
+
+private fun findContainingShift(cum: DoubleArray, a: Double, b: Double, eps: Double): Int {
+    if (a + eps < 0.0 || b - eps > 1.0) return -1
+    val n = cum.size - 1
+    var lo = 0
+    var hi = n
+    val needEnd = b - eps
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (cum[mid + 1] >= needEnd) hi = mid else lo = mid + 1
+    }
+    var i = lo
+    while (i < n && cum[i] <= a + eps) {
+        if (cum[i + 1] >= needEnd) return i
+        i++
+    }
+    return -1
 }
 
 private fun slicePiece(piece: LoopPiece, u0: Double, u1: Double): LoopPiece {
@@ -1686,8 +1759,8 @@ private fun slicePiece(piece: LoopPiece, u0: Double, u1: Double): LoopPiece {
         else -> {
             val snapRel = 1e-6
             val sp = piece.spline
-            val tStart = if (u0 <= zeroEps) sp.from else snapToExistingKnot(sp, parameterAtArcLength(sp, u0 * piece.length), snapRel)
-            val tEnd = if (u1 >= 1.0 - zeroEps) sp.to else snapToExistingKnot(sp, parameterAtArcLength(sp, u1 * piece.length), snapRel)
+            val tStart = if (u0 <= zeroEps) sp.from else snapToExistingKnot(sp, piece.parameterAt(u0 * piece.length), snapRel)
+            val tEnd = if (u1 >= 1.0 - zeroEps) sp.to else snapToExistingKnot(sp, piece.parameterAt(u1 * piece.length), snapRel)
             val atStart = tStart <= sp.from + zeroEps
             val atEnd = tEnd >= sp.to - zeroEps
             val cut = when {
@@ -1977,7 +2050,7 @@ private fun elevateCurveDegree(curve: BSplineCurve, targetDegree: Int): BSplineC
     val distinctInner = interiorKnots(curve).distinct()
     var bez = curve
     for (u in distinctInner) {
-        val need = d - interiorKnots(bez).count { it == u }
+        val need = d - countInteriorKnotsNear(bez, u, 0.0)
         repeat(need.coerceAtLeast(0)) { bez = insertSingleKnot(bez, u) }
     }
     val segCount = distinctInner.size + 1
@@ -2034,6 +2107,28 @@ private fun knotClusterEps(curves: List<BSplineCurve>): Double {
     return min(maxEps, minGap * quarter)
 }
 
+private fun countInteriorKnotsNear(curve: BSplineCurve, u: Double, eps: Double): Int {
+    val knots = curve.knots
+    val from = curve.degree + 1
+    val to = knots.size - curve.degree - 1
+    if (from >= to) return 0
+    val low = u - eps
+    val high = u + eps
+    var lo = from
+    var hi = to
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (knots[mid] >= low) hi = mid else lo = mid + 1
+    }
+    var count = 0
+    var i = lo
+    while (i < to && knots[i] <= high) {
+        count++
+        i++
+    }
+    return count
+}
+
 private fun mergeInteriorKnots(curves: List<BSplineCurve>, clusterEps: Double): List<Pair<Double, Int>> {
     val values = curves.flatMap(::interiorKnots).sorted()
     val distinct = mutableListOf<Double>()
@@ -2041,7 +2136,7 @@ private fun mergeInteriorKnots(curves: List<BSplineCurve>, clusterEps: Double): 
         if (distinct.isEmpty() || u - distinct.last() > clusterEps) distinct.add(u)
     }
     return distinct.map { u ->
-        val maxMult = curves.maxOf { c -> interiorKnots(c).count { abs(it - u) <= clusterEps } }
+        val maxMult = curves.maxOf { c -> countInteriorKnotsNear(c, u, clusterEps) }
         u to maxMult
     }
 }
@@ -2049,39 +2144,91 @@ private fun mergeInteriorKnots(curves: List<BSplineCurve>, clusterEps: Double): 
 private fun insertKnotsToMatch(curve: BSplineCurve, targetInner: List<Pair<Double, Int>>, clusterEps: Double): BSplineCurve {
     var cur = curve
     for ((u, targetMult) in targetInner) {
-        val have = interiorKnots(cur).count { abs(it - u) <= clusterEps }
+        val have = countInteriorKnotsNear(cur, u, clusterEps)
         repeat((targetMult - have).coerceAtLeast(0)) { cur = insertSingleKnot(cur, u) }
     }
     return cur
 }
 
+private fun knotSpanIndex(knots: List<Double>, degree: Int, pointCount: Int, u: Double): Int {
+    var lo = degree
+    var hi = pointCount
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (knots[mid] <= u) lo = mid + 1 else hi = mid
+    }
+    return (lo - 1).coerceIn(degree, pointCount - 1)
+}
+
+private fun insertKnotVector(knots: List<Double>, k: Int, u: Double): List<Double> {
+    val next = ArrayList<Double>(knots.size + 1)
+    for (i in 0..k) next.add(knots[i])
+    next.add(u)
+    for (i in k + 1 until knots.size) next.add(knots[i])
+    return next
+}
+
 private fun insertSingleKnot(curve: BSplineCurve, u: Double): BSplineCurve {
-    val dims = 4
-    val wIdx = 3
+    val k = knotSpanIndex(curve.knots, curve.degree, curve.points.size, u)
+    val nextKnots = insertKnotVector(curve.knots, k, u)
+    return if (curve.weights == null) {
+        insertNonRationalKnot(curve, u, k, nextKnots)
+    } else {
+        insertRationalKnot(curve, u, k, nextKnots)
+    }
+}
+
+private fun insertNonRationalKnot(curve: BSplineCurve, u: Double, k: Int, nextKnots: List<Double>): BSplineCurve {
     val p = curve.degree
     val knots = curve.knots
-    val rational = curve.weights != null
-    val homo = curve.points.indices.map { i ->
-        val pt = curve.points[i]
-        val w = curve.weights?.get(i) ?: 1.0
-        doubleArrayOf(pt.x * w, pt.y * w, pt.z * w, w)
+    val pts = curve.points
+    val n = pts.size
+    val nextPts = ArrayList<Vec3>(n + 1)
+    for (i in 0..n) {
+        nextPts.add(
+            when {
+                i <= k - p -> pts[i]
+                i <= k -> {
+                    val denom = knots[i + p] - knots[i]
+                    val alpha = if (denom > 0.0) (u - knots[i]) / denom else 0.0
+                    pts[i] * alpha + pts[i - 1] * (1.0 - alpha)
+                }
+                else -> pts[i - 1]
+            },
+        )
     }
-    val k = knots.indexOfLast { it <= u }.coerceIn(p, homo.size - 1)
-    val next = List(homo.size + 1) { i ->
+    return BSplineCurve(p, nextKnots, nextPts, null)
+}
+
+private fun insertRationalKnot(curve: BSplineCurve, u: Double, k: Int, nextKnots: List<Double>): BSplineCurve {
+    val p = curve.degree
+    val knots = curve.knots
+    val pts = curve.points
+    val weights = checkNotNull(curve.weights)
+    val n = pts.size
+    val nextPts = ArrayList<Vec3>(n + 1)
+    val nextWeights = ArrayList<Double>(n + 1)
+    for (i in 0..n) {
         when {
-            i <= k - p -> homo[i]
+            i <= k - p -> {
+                nextPts.add(pts[i])
+                nextWeights.add(weights[i])
+            }
             i <= k -> {
                 val denom = knots[i + p] - knots[i]
                 val alpha = if (denom > 0.0) (u - knots[i]) / denom else 0.0
-                val beta = 1.0 - alpha
-                DoubleArray(dims) { c -> homo[i][c] * alpha + homo[i - 1][c] * beta }
+                val wCur = weights[i] * alpha
+                val wPrev = weights[i - 1] * (1.0 - alpha)
+                val w = wCur + wPrev
+                nextPts.add((pts[i] * wCur + pts[i - 1] * wPrev) * (1.0 / w))
+                nextWeights.add(w)
             }
-            else -> homo[i - 1]
+            else -> {
+                nextPts.add(pts[i - 1])
+                nextWeights.add(weights[i - 1])
+            }
         }
     }
-    val nextKnots = knots.take(k + 1) + u + knots.drop(k + 1)
-    val nextPts = next.map { Vec3(it[0] / it[wIdx], it[1] / it[wIdx], it[2] / it[wIdx]) }
-    val nextWeights = if (rational) next.map { it[wIdx] } else null
     return BSplineCurve(p, nextKnots, nextPts, nextWeights)
 }
 
@@ -2288,25 +2435,26 @@ private fun monotoneRowPoints(
     rational: Boolean,
 ): Pair<List<Vec3>, List<Double>?> {
     val three = 3.0
+    val cubicPoints = 3
     val wIdx = 3
-    val dims = vals.size
     val m = params.size
-    val rowPts = mutableListOf<Vec3>()
-    val rowW = if (rational) mutableListOf<Double>() else null
-    fun emit(k: Int, delta: DoubleArray?) {
-        val x = vals[0][k] + (delta?.get(0) ?: 0.0)
-        val y = vals[1][k] + (delta?.get(1) ?: 0.0)
-        val z = vals[2][k] + (delta?.get(2) ?: 0.0)
-        val w = if (rational) vals[wIdx][k] + (delta?.get(wIdx) ?: 0.0) else 1.0
+    val outSize = 1 + (m - 1) * cubicPoints
+    val rowPts = ArrayList<Vec3>(outSize)
+    val rowW = if (rational) ArrayList<Double>(outSize) else null
+    fun emit(k: Int, scale: Double) {
+        val x = vals[0][k] + slopes[0][k] * scale
+        val y = vals[1][k] + slopes[1][k] * scale
+        val z = vals[2][k] + slopes[2][k] * scale
+        val w = if (rational) vals[wIdx][k] + slopes[wIdx][k] * scale else 1.0
         rowPts.add(Vec3(x / w, y / w, z / w))
         rowW?.add(w)
     }
-    emit(0, null)
+    emit(0, 0.0)
     for (k in 0 until m - 1) {
         val third = (params[k + 1] - params[k]) / three
-        emit(k, DoubleArray(dims) { c -> slopes[c][k] * third })
-        emit(k + 1, DoubleArray(dims) { c -> -slopes[c][k + 1] * third })
-        emit(k + 1, null)
+        emit(k, third)
+        emit(k + 1, -third)
+        emit(k + 1, 0.0)
     }
     return rowPts to rowW
 }
@@ -2511,12 +2659,20 @@ private fun findPivotRow(a: Array<DoubleArray>, col: Int): Int {
 private fun eliminateColumn(a: Array<DoubleArray>, b: Array<DoubleArray>, p: Int) {
     val n = a.size
     val cols = b.first().size
-    val diag = a[p][p]
+    val rowP = a[p]
+    val rhsP = b[p]
+    val diag = rowP[p]
+    var lastCol = p
+    for (c in p + 1 until n) {
+        if (rowP[c] != 0.0) lastCol = c
+    }
     for (r in p + 1 until n) {
-        val f = a[r][p] / diag
+        val rowR = a[r]
+        val f = rowR[p] / diag
         if (f == 0.0) continue
-        for (c in p + 1 until n) a[r][c] -= f * a[p][c]
-        for (c in 0 until cols) b[r][c] -= f * b[p][c]
+        for (c in p + 1..lastCol) rowR[c] -= f * rowP[c]
+        val rhsR = b[r]
+        for (c in 0 until cols) rhsR[c] -= f * rhsP[c]
     }
 }
 
@@ -2525,41 +2681,87 @@ private fun backSubstitute(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<
     val cols = b.first().size
     val x = Array(n) { DoubleArray(cols) }
     for (r in n - 1 downTo 0) {
-        val diag = a[r][r]
+        val rowR = a[r]
+        val diag = rowR[r]
+        val rhsR = b[r]
+        val outR = x[r]
+        var lastCol = r
+        for (k in r + 1 until n) {
+            if (rowR[k] != 0.0) lastCol = k
+        }
         for (c in 0 until cols) {
-            var sum = b[r][c]
-            for (k in r + 1 until n) sum -= a[r][k] * x[k][c]
-            x[r][c] = sum / diag
+            var sum = rhsR[c]
+            for (k in r + 1..lastCol) sum -= rowR[k] * x[k][c]
+            outR[c] = sum / diag
         }
     }
     return x
 }
 
-private fun curveArcLength(curve: BSplineCurve): Double =
-    curve.knots.distinct().zipWithNext().sumOf { (a, b) -> spanArcLength(curve, a, b) }
+/** Precomputed cumulative span arc lengths of a B-spline for O(log spans) arc-length parameter inversion. */
+internal class ArcLengthMap(val curve: BSplineCurve) {
+    private val breaks: DoubleArray
+    private val cumulative: DoubleArray
+    val totalLength: Double
+
+    init {
+        val knots = curve.knots
+        var count = 0
+        for (i in knots.indices) {
+            if (i == 0 || knots[i] != knots[i - 1]) count++
+        }
+        val distinct = DoubleArray(count)
+        var out = 0
+        for (i in knots.indices) {
+            if (i == 0 || knots[i] != knots[i - 1]) distinct[out++] = knots[i]
+        }
+        breaks = distinct
+        val spanCount = (count - 1).coerceAtLeast(0)
+        cumulative = DoubleArray(spanCount + 1)
+        var acc = 0.0
+        for (i in 0 until spanCount) {
+            acc += spanArcLength(curve, distinct[i], distinct[i + 1])
+            cumulative[i + 1] = acc
+        }
+        totalLength = acc
+    }
+
+    fun parameterAt(targetLength: Double): Double {
+        if (targetLength <= 0.0) return curve.from
+        val spanCount = breaks.size - 1
+        if (spanCount <= 0) return curve.to
+        var lo = 0
+        var hi = spanCount - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cumulative[mid + 1] >= targetLength) hi = mid else lo = mid + 1
+        }
+        val len = cumulative[lo + 1] - cumulative[lo]
+        return bisectSpanArcLength(curve, breaks[lo], breaks[lo + 1], (targetLength - cumulative[lo]).coerceIn(0.0, len))
+    }
+}
+
+private fun curveArcLength(curve: BSplineCurve): Double {
+    val knots = curve.knots
+    var total = 0.0
+    for (i in 0 until knots.lastIndex) {
+        val a = knots[i]
+        val b = knots[i + 1]
+        if (b > a) total += spanArcLength(curve, a, b)
+    }
+    return total
+}
 
 private fun spanArcLength(curve: BSplineCurve, a: Double, b: Double): Double {
     if (b <= a) return 0.0
     val half = 0.5
     val mid = (a + b) * half
     val spanHalf = (b - a) * half
-    return GAUSS_5.sumOf { (node, weight) -> weight * curve.derivative(mid + spanHalf * node).length } * spanHalf
-}
-
-private fun parameterAtArcLength(curve: BSplineCurve, targetLength: Double): Double {
-    if (targetLength <= 0.0) return curve.from
-    val breaks = curve.knots.distinct()
-    var acc = 0.0
-    for (i in 0 until breaks.lastIndex) {
-        val a = breaks[i]
-        val b = breaks[i + 1]
-        val len = spanArcLength(curve, a, b)
-        if (acc + len >= targetLength || i == breaks.lastIndex - 1) {
-            return bisectSpanArcLength(curve, a, b, (targetLength - acc).coerceIn(0.0, len))
-        }
-        acc += len
+    var sum = 0.0
+    for (i in GAUSS_5_NODES.indices) {
+        sum += GAUSS_5_WEIGHTS[i] * curve.derivative(mid + spanHalf * GAUSS_5_NODES[i]).length
     }
-    return curve.to
+    return sum * spanHalf
 }
 
 private fun bisectSpanArcLength(curve: BSplineCurve, a: Double, b: Double, need: Double): Double {
@@ -2574,10 +2776,18 @@ private fun bisectSpanArcLength(curve: BSplineCurve, a: Double, b: Double, need:
     return (lo + hi) * half
 }
 
-private val GAUSS_5: List<Pair<Double, Double>> = listOf(
-    0.0 to 128.0 / 225.0,
-    -0.5384693101056831 to 0.4786286704993665,
-    0.5384693101056831 to 0.4786286704993665,
-    -0.9061798459386640 to 0.2369268850561891,
-    0.9061798459386640 to 0.2369268850561891,
+private val GAUSS_5_NODES = doubleArrayOf(
+    0.0,
+    -0.5384693101056831,
+    0.5384693101056831,
+    -0.9061798459386640,
+    0.9061798459386640,
+)
+
+private val GAUSS_5_WEIGHTS = doubleArrayOf(
+    128.0 / 225.0,
+    0.4786286704993665,
+    0.4786286704993665,
+    0.2369268850561891,
+    0.2369268850561891,
 )

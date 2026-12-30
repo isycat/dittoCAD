@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
@@ -28,8 +29,10 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAll
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.parameterPolyline
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -124,7 +127,7 @@ internal class DraftMove(
         val span = nc.sTo - nc.sFrom
         val sMid = (nc.sFrom + nc.sTo) * HALF
         val uMid = neutralOutwardDir(face, nc.curve, sMid, within) ?: return null
-        analyticNeutralDraft(nc, sMid, uMid)?.let { return it }
+        analyticNeutralDraft(nc.curve, sMid, uMid)?.let { return it }
         return buildRuledBspline(face, nc, span, sMid, uMid)
     }
 
@@ -132,20 +135,33 @@ internal class DraftMove(
      * The surface [face], a cone or a cylinder leaning to the pull, is drafted to, carried on over the whole of [about]
      * along the curve the face's own surface crosses the neutral plane in; null for another face, or one whose curve closes.
      */
-    fun carriedOn(face: Face, about: Aabb): Pair<Surface, Boolean>? {
+    fun carriedOn(face: Face, about: Aabb): Pair<Surface, Boolean>? = carriedRim(face, about)?.on(this)
+
+    // The section and the interval covered by the body stay fixed throughout a draft.
+    private fun carriedRim(face: Face, about: Aabb): Rim? {
         val axis = (face.surface as? Cone)?.frame?.z ?: (face.surface as? Cylinder)?.frame?.z ?: return null
         val within = face.interiorPoints().firstOrNull() ?: return null
         if ((axis cross pull).length <= tolerance.angular) return null
         val meeting = intersect(face.surface, Plane(neutral), tolerance, about) as? SurfaceIntersection.Curves ?: return null
-        val curve = meeting.curves.minByOrNull { c -> nearest(face, c) }?.takeIf { it.period == null } ?: return null
-        val own = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
+        val own = nearestEdgeMidpoint(face)
+        val curve = meeting.curves.minByOrNull { c -> distanceToCurve(own, c) }?.takeIf { it.period == null } ?: return null
         val middle = curve.parameter(own - pull * above(own))
         // Past its turn the curve comes back along the other side of the cone, where the face does not lie.
         val ends = (about.corners.map { curve.parameter(it - pull * above(it)) } + middle)
             .filter { (curve.derivative(it) dot curve.derivative(middle)) > 0.0 }
         val out = neutralOutwardDir(face, curve, middle, within) ?: return null
         val nc = NeutralCurve(curve, ends.min(), ends.max(), closed = false)
-        return buildRuledBspline(face, nc, nc.sTo - nc.sFrom, middle, out, about.size.length)
+        val reach = about.size.length
+        return Rim { it.buildRuledBspline(face, nc, nc.sTo - nc.sFrom, middle, out, reach) }
+    }
+
+    fun carriedLike(from: Body, face: Face, made: Body, placed: Face): Rim? {
+        val rim = carriedRim(face, from.bounds.grown(face.bounds.size.length)) ?: return null
+        val target = placed.surface to placed.forward
+        if (rim.on(this) != target) return null
+        return Rim(DraftTrim(from, made, placed, tolerance)) { move ->
+            if (move.angle == angle) target else rim.on(DraftMove(drafted, move.angle, neutral, tolerance))
+        }
     }
 
     /**
@@ -170,27 +186,45 @@ internal class DraftMove(
     private fun ellipseOf(face: Face, about: Aabb): Ellipse? {
         if (face.surface !is Cylinder && face.surface !is Cone) return null
         val meeting = intersect(face.surface, Plane(neutral), tolerance, about.grown(about.size.length)) as? SurfaceIntersection.Curves
-        return meeting?.curves?.filterIsInstance<Ellipse>()?.minByOrNull { nearest(face, it) }
+        val at = nearestEdgeMidpoint(face)
+        return meeting?.curves?.filterIsInstance<Ellipse>()?.minByOrNull { distanceToCurve(at, it) }
     }
 
-    /** How far [curve] passes from the edge of [face] nearest the neutral plane. */
-    private fun nearest(face: Face, curve: Curve): Double {
-        val at = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
-        return curve.point(curve.parameter(at)).distanceTo(at)
+    private fun nearestEdgeMidpoint(face: Face): Vec3 = face.edges.minBy { abs(above(it.midpoint)) }.midpoint
+
+    private fun distanceToCurve(at: Vec3, curve: Curve): Double = curve.point(curve.parameter(at)).distanceTo(at)
+
+    private fun onNeutral(edge: Edge): Boolean = abs(above(edge.startVertex.position)) <= tolerance.linear &&
+        abs(above(edge.midpoint)) <= tolerance.linear &&
+        abs(above(edge.endVertex.position)) <= tolerance.linear
+
+    private fun rim(edge: Edge) = NeutralCurve(edge.curve, min(edge.start, edge.end), max(edge.start, edge.end), edge.isClosed)
+
+    // The first edge on the neutral plane fixes the draft only where neutralCurveOf takes that edge alone.
+    fun analyticRim(face: Face): Rim? {
+        val edge = face.edges.firstOrNull(::onNeutral) ?: return null
+        if (edge.curve !is Line && edge.curve !is Circle) return null
+        val nc = rim(edge)
+        if (nc.sTo - nc.sFrom <= tolerance.linear) return null
+        val middle = (nc.sFrom + nc.sTo) * HALF
+        val within = face.interiorPoints().firstOrNull() ?: face.bounds.center
+        val out = neutralOutwardDir(face, nc.curve, middle, within) ?: return null
+        return Rim { it.analyticNeutralDraft(nc.curve, middle, out) }
+    }
+
+    class Rim(val trim: DraftTrim? = null, private val follow: (DraftMove) -> Pair<Surface, Boolean>?) {
+        fun on(move: DraftMove) = follow(move)
     }
 
     private fun neutralCurveOf(face: Face, within: Vec3): NeutralCurve? {
-        val along = face.edges.filter { edge ->
-            listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { abs(above(it)) <= tolerance.linear }
-        }
+        val along = face.edges.filter(::onNeutral)
         // A cut into the face can part its neutral edge: the pieces lie on the one curve, and the face drafts about all of it.
         // One piece of a line or a circle gives the whole of it.
         val fitted = along.size > 1 && along.none { it.curve is Line || it.curve is Circle }
         val parted = if (fitted) intersectNeutralCurve(face, within, along)?.let { throughCorners(it, along) } else null
         val nc = parted
             ?: along.firstOrNull()?.let { edge ->
-                NeutralCurve(edge.curve, min(edge.start, edge.end), max(edge.start, edge.end), edge.isClosed)
-                    .takeUnless { edge.curve !is Line && edge.curve !is Circle && reachesPast(face, it) }
+                rim(edge).takeUnless { edge.curve !is Line && edge.curve !is Circle && reachesPast(face, it) }
             }
             ?: beyondBorder(face)
             ?: intersectNeutralCurve(face, within, face.edges)
@@ -212,11 +246,20 @@ internal class DraftMove(
 
     /** Whether [face] reaches past the ends of [nc] by more than the drafted surface is run on there. */
     private fun reachesPast(face: Face, nc: NeutralCurve): Boolean {
-        val points = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
+        if (nc.closed) return false
         val past = (nc.sTo - nc.sFrom) * HALF
-        return !nc.closed && listOf(nc.sFrom to -1.0, nc.sTo to 1.0).any { (s, way) ->
-            val (end, out) = nc.curve.point(s) to nc.curve.derivative(s) * way
-            points.any { (level(it - end) dot level(out)) > past * (out dot out) }
+        return reachesPastEnd(face, nc.curve, nc.sFrom, -1.0, past) || reachesPastEnd(face, nc.curve, nc.sTo, 1.0, past)
+    }
+
+    private fun reachesPastEnd(face: Face, curve: Curve, s: Double, way: Double, past: Double): Boolean {
+        val end = curve.point(s)
+        val out = curve.derivative(s) * way
+        val levelOut = level(out)
+        val limit = past * (out dot out)
+        return face.edges.any { edge ->
+            (level(edge.startVertex.position - end) dot levelOut) > limit ||
+                (level(edge.midpoint - end) dot levelOut) > limit ||
+                (level(edge.endVertex.position - end) dot levelOut) > limit
         }
     }
 
@@ -287,7 +330,7 @@ internal class DraftMove(
         }
     }
 
-    private fun analyticNeutralDraft(nc: NeutralCurve, sMid: Double, uMid: Vec3): Pair<Surface, Boolean>? = when (val c = nc.curve) {
+    private fun analyticNeutralDraft(c: Curve, sMid: Double, uMid: Vec3): Pair<Surface, Boolean>? = when (c) {
         is Line -> Plane(Frame.fromZ(c.point(sMid), leaned(uMid), c.direction)) to true
         is Circle -> if ((c.frame.z cross pull).length <= tolerance.angular) {
             val rad = level(c.point(sMid) - c.frame.origin)
@@ -355,7 +398,12 @@ internal class DraftMove(
         val minStep = 1e-6
         val maxStep = 1e-3
         val step = span * sqrt(tolerance.linear / max(span, 1.0)).coerceIn(minStep, maxStep)
-        fun over(s: Double, h: Double): Vec3 = nc.curve.point(s) + rAt(s) * h
+        // Share curve point and ruling direction evaluations between the h0 and h1 boundary rails.
+        val bases = LinkedHashMap<Double, Pair<Vec3, Vec3>>()
+        fun over(s: Double, h: Double): Vec3 {
+            val (p, r) = bases.getOrPut(s) { nc.curve.point(s) to rAt(s) }
+            return p + r * h
+        }
         fun along(s: Double, h: Double): Vec3 {
             val a = if (nc.closed) s - step else max(nc.sFrom, s - step)
             val b = if (nc.closed) s + step else min(nc.sTo, s + step)
@@ -436,7 +484,7 @@ internal class DraftMove(
         if (out.length <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a face that lies along the neutral plane crosses it nowhere, so has no line to turn about",
+                NO_PIVOT_LINE,
                 faces = listOf(face.name),
                 remedy = "draft faces that cross the neutral plane, or stand over it",
             )
@@ -467,7 +515,7 @@ internal class DraftMove(
         if (half < 0.0 || abs(side) <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a round face that lies along the neutral plane and does not cross it has no line to turn about",
+                NO_PIVOT_ON_ROUND,
                 faces = listOf(face.name),
                 remedy = "draft round faces that cross the neutral plane",
             )
@@ -489,7 +537,7 @@ internal class DraftMove(
         if (radius <= tolerance.linear || abs(away) <= tolerance.linear * tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a round face that crosses the neutral plane in no circle has none to turn about",
+                NO_PIVOT_CIRCLE,
                 faces = listOf(face.name),
                 remedy = "draft round faces that cross the neutral plane",
             )
@@ -521,41 +569,100 @@ internal class DraftMove(
     }
 }
 
+internal const val NO_PIVOT_LINE = "a face that lies along the neutral plane crosses it nowhere, so has no line to turn about"
+
+internal const val NO_PIVOT_ON_ROUND = "a round face that lies along the neutral plane and does not cross it has no line to turn about"
+
+internal const val NO_PIVOT_CIRCLE = "a round face that crosses the neutral plane in no circle has none to turn about"
+
+internal fun Failure.isMissingNeutralPivot(): Boolean =
+    kind == FailureKind.INVALID_INPUT && (message == NO_PIVOT_LINE || message == NO_PIVOT_ON_ROUND || message == NO_PIVOT_CIRCLE)
+
+internal object DraftCarriedWork {
+    @Volatile
+    var facesChecked = 0L
+        internal set
+
+    @Volatile
+    var gradientsEvaluated = 0L
+        internal set
+
+    internal fun checked() {
+        facesChecked++
+    }
+
+    internal fun gradient() {
+        gradientsEvaluated++
+    }
+}
+
 /**
  * The cylinders about [pull] of this body, not among [drafted], whose straight edges along the pull all lie between
  * them and drafted faces they meet smoothly, at least one: rounds a draft of the faces round them carries, as a box's rounded uprights
  * between its drafted sides. A round the draft carries may in turn carry the next.
  */
 internal fun Body.roundsCarried(drafted: Set<FaceName>, pull: Vec3, tolerance: Tolerance): Set<FaceName> {
-    val users = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
     val carried = LinkedHashSet<FaceName>()
-    // A drafted face, or a round already carried, meeting the round smoothly along [edge].
-    val carries = { other: Face, round: Face, edge: Edge ->
-        val (a, b) = round.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()
-        (other.name in drafted || other.name in carried) && (a cross b).length <= tolerance.angular
-    }
-    do {
-        val more = faces.filter { face ->
-            val cylinder = face.surface as? Cylinder
-            val along = face.edges.filter { edge -> ((edge.curve as? Line)?.direction?.cross(pull)?.length ?: 1.0) <= tolerance.angular }
-            val others = { edge: Edge -> users[edge].orEmpty().filter { it !== face } }
-            face.name !in drafted && face.name !in carried && cylinder != null &&
-                (cylinder.frame.z cross pull).length <= tolerance.angular && along.isNotEmpty() &&
-                along.all { edge -> others(edge).isNotEmpty() && others(edge).all { carries(it, face, edge) } }
+    val isAlong = { edge: Edge -> ((edge.curve as? Line)?.direction?.cross(pull)?.length ?: 1.0) <= tolerance.angular }
+    var frontier: List<Face> = facesCalledAll(drafted)
+    while (frontier.isNotEmpty()) {
+        val candidates = frontier.flatMapTo(LinkedHashSet()) { seed ->
+            seed.edges.filter(isAlong).flatMap(this::facesOn)
+        }
+        val more = candidates.filter { face ->
+            if (face.name in drafted || face.name in carried) return@filter false
+            DraftCarriedWork.checked()
+            val cylinder = face.surface as? Cylinder ?: return@filter false
+            if ((cylinder.frame.z cross pull).length > tolerance.angular) return@filter false
+            val along = face.edges.filter(isAlong)
+            along.isNotEmpty() && along.all { edge -> edgeCarriedSmoothly(face, edge, drafted, carried, tolerance) }
         }
         carried += more.map { it.name }
-    } while (more.isNotEmpty())
+        frontier = more.flatMap { facesCalled(it.name) }
+    }
     return carried
 }
 
+private fun Body.edgeCarriedSmoothly(
+    round: Face,
+    edge: Edge,
+    drafted: Set<FaceName>,
+    carried: Set<FaceName>,
+    tolerance: Tolerance,
+): Boolean {
+    val others = facesOn(edge).filter { it !== round }
+    if (others.isEmpty() || others.any { it.name !in drafted && it.name !in carried }) return false
+    val mid = edge.midpoint
+    DraftCarriedWork.gradient()
+    val a = round.surface.gradient(mid).normalized()
+    return others.all { other ->
+        DraftCarriedWork.gradient()
+        (a cross other.surface.gradient(mid).normalized()).length <= tolerance.angular
+    }
+}
+
 /** The cylinders about [pull] of this body that [face] runs into smoothly along a straight edge. */
-internal fun Body.roundsBeside(face: FaceName, pull: Vec3, tolerance: Tolerance): Set<FaceName> = facesCalled(face).flatMap { drafted ->
-    drafted.edges.filter { it.curve is Line }.flatMap { edge ->
-        facesOn(edge).filter { round ->
-            val cylinder = round.surface as? Cylinder
-            val (a, b) = round.surface.gradient(edge.midpoint).normalized() to drafted.surface.gradient(edge.midpoint).normalized()
-            round !== drafted && cylinder != null && (cylinder.frame.z cross pull).length <= tolerance.angular &&
-                (a cross b).length <= tolerance.angular
+internal fun Body.roundsBeside(face: FaceName, pull: Vec3, tolerance: Tolerance): Set<FaceName> {
+    val found = LinkedHashSet<FaceName>()
+    for (drafted in facesCalled(face)) {
+        for (edge in drafted.edges) {
+            if (edge.curve is Line) addRoundsBesideEdge(drafted, edge, pull, tolerance, found)
         }
     }
-}.mapTo(LinkedHashSet()) { it.name }
+    return found
+}
+
+private fun Body.addRoundsBesideEdge(drafted: Face, edge: Edge, pull: Vec3, tolerance: Tolerance, found: MutableSet<FaceName>) {
+    val axialRounds = facesOn(edge).filter { round ->
+        val cylinder = round.surface as? Cylinder
+        round !== drafted && cylinder != null && (cylinder.frame.z cross pull).length <= tolerance.angular
+    }
+    if (axialRounds.isEmpty()) return
+    val mid = edge.midpoint
+    DraftCarriedWork.gradient()
+    val b = drafted.surface.gradient(mid).normalized()
+    for (round in axialRounds) {
+        DraftCarriedWork.gradient()
+        if ((round.surface.gradient(mid).normalized() cross b).length <= tolerance.angular) found.add(round.name)
+    }
+}

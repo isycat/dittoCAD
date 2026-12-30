@@ -136,21 +136,19 @@ internal class LeantRing(private val on: Body, private val tolerance: Tolerance)
             val forward = (surface.normal(surface.parameters(middle)) dot between.normalAt(piece.low.midpoint)) > 0.0
             Face(surface, forward, listOf(loop), Made.named(between.name, piece.outer.name), between.origins)
         }
-        val kept = on.faces.filter { it !== between }.map { face ->
-            if (face.loops.none { loop -> loop.coedges.any { it.edge in edges } }) {
-                face
-            } else {
-                val loops = face.loops.map { loop -> Loop(loop.coedges.map { use -> use.copy(edge = edges[use.edge] ?: use.edge) }) }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
-            }
-        }
         // A line across the ring at a chain's end lies on the face that ended the ring there, as the edge it replaces did.
         val flush = ring.ends.all { end ->
             on.facesOn(end).filter {
                 it !== between
             }.all { abs(it.surface.signedDistance(ended.getValue(end).midpoint)) <= tolerance.linear }
         }
-        return if (flush) Made(Body(kept + faces, on.motion), pieces.map { edges.getValue(it.low) to edges.getValue(it.high) }) else null
+        if (!flush) return null
+        val replaced = mapOf(between to emptyList<Face>()) +
+            edges.keys.flatMapTo(LinkedHashSet(), on::facesOn).filter { it !== between }.associateWith { face ->
+                val loops = face.loops.map { loop -> Loop(loop.coedges.map { use -> use.copy(edge = edges[use.edge] ?: use.edge) }) }
+                listOf(Face(face.surface, face.forward, loops, face.name, face.origins))
+            }
+        return Made(on.replacingFaces(replaced, faces), pieces.map { edges.getValue(it.low) to edges.getValue(it.high) })
     }
 
     /** The surface straight between [low] and [high]: the plane through two lines, or the surface turned about two circles' axis. */
@@ -181,7 +179,7 @@ internal class LeantRing(private val on: Body, private val tolerance: Tolerance)
     private fun back(edges: List<Pair<Edge, Face>>, beside: Set<Edge>, far: Double): Side? {
         val chain = edges.map { it.first }.toSet()
         val corners = chain.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
-        val leaving = corners.associateWith { corner -> on.edgesAt[corner].orEmpty().filter { it !in beside } }
+        val leaving = corners.associateWith { corner -> on.edgesEnding(corner).filter { it !in beside } }
         val moved = corners.mapNotNull { corner ->
             val reached = leaving.getValue(corner).singleOrNull()?.let { leaves ->
                 edges.filter { (edge, _) -> edge.startVertex === corner || edge.endVertex === corner }

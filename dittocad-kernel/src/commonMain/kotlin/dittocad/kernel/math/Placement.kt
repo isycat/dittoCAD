@@ -12,7 +12,11 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
     /** Kept once made: every bend and distance of a surface round an axis reads it, and each read made it again. */
     val z: Vec3 = x cross y
 
-    fun toWorld(local: Vec3): Vec3 = origin + x * local.x + y * local.y + z * local.z
+    fun toWorld(local: Vec3): Vec3 = Vec3(
+        origin.x + x.x * local.x + y.x * local.y + z.x * local.z,
+        origin.y + x.y * local.x + y.y * local.y + z.y * local.z,
+        origin.z + x.z * local.x + y.z * local.y + z.z * local.z,
+    )
 
     /**
      * How far [p] lies from the z axis: the length of its offset's share along x and y, worked a coordinate at a time
@@ -26,8 +30,10 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
     }
 
     fun toLocal(world: Vec3): Vec3 {
-        val offset = world - origin
-        return Vec3(offset dot x, offset dot y, offset dot z)
+        val ox = world.x - origin.x
+        val oy = world.y - origin.y
+        val oz = world.z - origin.z
+        return Vec3(ox * x.x + oy * x.y + oz * x.z, ox * y.x + oy * y.y + oz * y.z, ox * z.x + oy * z.y + oz * z.z)
     }
 
     /**
@@ -62,28 +68,40 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
 
     fun direction(v: Vec3) = Vec3(row0 dot v, row1 dot v, row2 dot v)
 
-    fun point(p: Vec3): Vec3 = direction(p) + translation
+    fun point(p: Vec3): Vec3 = Vec3((row0 dot p) + translation.x, (row1 dot p) + translation.y, (row2 dot p) + translation.z)
 
     /** The least box holding [box] carried by this motion: its middle carried, its half-sizes by the rows' sizes along each. */
     fun placed(box: Aabb): Aabb {
-        val (middle, half) = box.center to box.size / 2.0
-        val reach = Vec3(spread(row0, half), spread(row1, half), spread(row2, half))
-        val at = point(middle)
-        return Aabb(at - reach, at + reach)
+        val mx = (box.minX + box.maxX) * 0.5
+        val my = (box.minY + box.maxY) * 0.5
+        val mz = (box.minZ + box.maxZ) * 0.5
+        val hx = (box.maxX - box.minX) / 2.0
+        val hy = (box.maxY - box.minY) / 2.0
+        val hz = (box.maxZ - box.minZ) / 2.0
+        val rx = spread(row0, hx, hy, hz)
+        val ry = spread(row1, hx, hy, hz)
+        val rz = spread(row2, hx, hy, hz)
+        val ax = row0.x * mx + row0.y * my + row0.z * mz + translation.x
+        val ay = row1.x * mx + row1.y * my + row1.z * mz + translation.y
+        val az = row2.x * mx + row2.y * my + row2.z * mz + translation.z
+        return Aabb(ax - rx, ay - ry, az - rz, ax + rx, ay + ry, az + rz)
     }
 
-    private fun spread(row: Vec3, half: Vec3) = abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z
+    private fun spread(row: Vec3, hx: Double, hy: Double, hz: Double) = abs(row.x) * hx + abs(row.y) * hy + abs(row.z) * hz
 
     /** The motion that applies [first], then this one. */
-    infix fun after(first: Transform): Transform {
-        val columns = listOf(first.columnX, first.columnY, first.columnZ).map(::direction)
-        return Transform(
-            Vec3(columns[0].x, columns[1].x, columns[2].x),
-            Vec3(columns[0].y, columns[1].y, columns[2].y),
-            Vec3(columns[0].z, columns[1].z, columns[2].z),
-            point(first.translation),
-        )
-    }
+    infix fun after(first: Transform): Transform = Transform(
+        composedRow(row0, first),
+        composedRow(row1, first),
+        composedRow(row2, first),
+        point(first.translation),
+    )
+
+    private fun composedRow(row: Vec3, first: Transform) = Vec3(
+        row.x * first.row0.x + row.y * first.row1.x + row.z * first.row2.x,
+        row.x * first.row0.y + row.y * first.row1.y + row.z * first.row2.y,
+        row.x * first.row0.z + row.y * first.row1.z + row.z * first.row2.z,
+    )
 
     fun inverse(): Transform {
         val rotation = Transform(columnX, columnY, columnZ, Vec3.ZERO)
@@ -150,7 +168,7 @@ class Aabb(val minX: Double, val minY: Double, val minZ: Double, val maxX: Doubl
             )
 
     // Stepped as a data class steps its fields' hashes.
-    override fun hashCode(): Int = min.hashCode() * (Int.SIZE_BITS - 1) + max.hashCode()
+    override fun hashCode(): Int = hashVec3(minX, minY, minZ) * (Int.SIZE_BITS - 1) + hashVec3(maxX, maxY, maxZ)
 
     override fun toString(): String = "Aabb(min=$min, max=$max)"
 
@@ -214,7 +232,9 @@ class Aabb(val minX: Double, val minY: Double, val minZ: Double, val maxX: Doubl
         get() = listOf(minX, maxX).flatMap { x -> listOf(minY, maxY).flatMap { y -> listOf(minZ, maxZ).map { z -> Vec3(x, y, z) } } }
 
     /** How far the box reaches along the unit [direction] from [origin]: the most any point of it lies ahead. */
-    fun reachAlong(origin: Vec3, direction: Vec3): Double = corners.maxOf { (it - origin) dot direction }
+    fun reachAlong(origin: Vec3, direction: Vec3): Double = max((minX - origin.x) * direction.x, (maxX - origin.x) * direction.x) +
+        max((minY - origin.y) * direction.y, (maxY - origin.y) * direction.y) +
+        max((minZ - origin.z) * direction.z, (maxZ - origin.z) * direction.z)
 
     /** The box both boxes cover; inverted along an axis where they do not overlap. */
     fun intersection(other: Aabb): Aabb = Aabb(
@@ -272,4 +292,10 @@ internal fun slab(from: Double, along: Double, low: Double, high: Double, enteri
     along == 0.0 -> if (entering) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
     entering -> minOf((low - from) / along, (high - from) / along)
     else -> maxOf((low - from) / along, (high - from) / along)
+}
+
+/** [Vec3.hashCode] worked out from its three coordinates with no vector made. */
+private fun hashVec3(x: Double, y: Double, z: Double): Int {
+    val step = Int.SIZE_BITS - 1
+    return (x.hashCode() * step + y.hashCode()) * step + z.hashCode()
 }

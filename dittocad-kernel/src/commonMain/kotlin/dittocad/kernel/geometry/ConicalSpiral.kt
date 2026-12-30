@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -35,26 +36,97 @@ class ConicalSpiral internal constructor(
 
     private fun radiusAt(t: Double) = rho + rhoRate * t
 
-    private fun outward(t: Double): Vec3 = frame.x * cos(t) + frame.y * sin(t)
+    override fun point(t: Double): Vec3 {
+        val c = cos(t)
+        val s = sin(t)
+        val r = radiusAt(t)
+        val h = height + heightRate * t
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        return Vec3(
+            o.x + (x.x * c + y.x * s) * r + z.x * h,
+            o.y + (x.y * c + y.y * s) * r + z.y * h,
+            o.z + (x.z * c + y.z * s) * r + z.z * h,
+        )
+    }
 
-    private fun around(t: Double): Vec3 = frame.y * cos(t) - frame.x * sin(t)
+    override fun derivative(t: Double): Vec3 {
+        val c = cos(t)
+        val s = sin(t)
+        val r = radiusAt(t)
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        val ox = x.x * c + y.x * s
+        val oy = x.y * c + y.y * s
+        val oz = x.z * c + y.z * s
+        val ax = y.x * c - x.x * s
+        val ay = y.y * c - x.y * s
+        val az = y.z * c - x.z * s
+        return Vec3(
+            ox * rhoRate + ax * r + z.x * heightRate,
+            oy * rhoRate + ay * r + z.y * heightRate,
+            oz * rhoRate + az * r + z.z * heightRate,
+        )
+    }
 
-    override fun point(t: Double): Vec3 = frame.origin + outward(t) * radiusAt(t) + frame.z * (height + heightRate * t)
-
-    override fun derivative(t: Double): Vec3 = outward(t) * rhoRate + around(t) * radiusAt(t) + frame.z * heightRate
-
-    internal fun secondDerivative(t: Double): Vec3 = around(t) * (2 * rhoRate) - outward(t) * radiusAt(t)
+    internal fun secondDerivative(t: Double): Vec3 {
+        val c = cos(t)
+        val s = sin(t)
+        val r = radiusAt(t)
+        val twoRate = 2 * rhoRate
+        val x = frame.x
+        val y = frame.y
+        val ox = x.x * c + y.x * s
+        val oy = x.y * c + y.y * s
+        val oz = x.z * c + y.z * s
+        val ax = y.x * c - x.x * s
+        val ay = y.y * c - x.y * s
+        val az = y.z * c - x.z * s
+        return Vec3(ax * twoRate - ox * r, ay * twoRate - oy * r, az * twoRate - oz * r)
+    }
 
     /** The angle about the axis within the span's turn, then Newton's method on the foot's square to the tangent. */
     override fun parameter(p: Vec3): Double {
-        val offset = p - frame.origin
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        val dx0 = p.x - o.x
+        val dy0 = p.y - o.y
+        val dz0 = p.z - o.z
         val middle = (span.start + span.endInclusive) / 2
-        val angle = middle + wrapped(atan2(offset dot frame.y, offset dot frame.x) - middle, -kotlin.math.PI, TWO_PI)
-        return (0 until NEAREST_STEPS).fold(angle) { t, _ ->
-            val miss = p - point(t)
-            val velocity = derivative(t)
-            t + (miss dot velocity) / ((velocity dot velocity) - (miss dot secondDerivative(t)))
+        val alongX = dx0 * x.x + dy0 * x.y + dz0 * x.z
+        val alongY = dx0 * y.x + dy0 * y.y + dz0 * y.z
+        var t = middle + wrapped(atan2(alongY, alongX) - middle, -PI, TWO_PI)
+        val twoRate = 2 * rhoRate
+        repeat(NEAREST_STEPS) {
+            val c = cos(t)
+            val s = sin(t)
+            val r = radiusAt(t)
+            val h = height + heightRate * t
+            val ox = x.x * c + y.x * s
+            val oy = x.y * c + y.y * s
+            val oz = x.z * c + y.z * s
+            val ax = y.x * c - x.x * s
+            val ay = y.y * c - x.y * s
+            val az = y.z * c - x.z * s
+            val mx = p.x - (o.x + ox * r + z.x * h)
+            val my = p.y - (o.y + oy * r + z.y * h)
+            val mz = p.z - (o.z + oz * r + z.z * h)
+            val vx = ox * rhoRate + ax * r + z.x * heightRate
+            val vy = oy * rhoRate + ay * r + z.y * heightRate
+            val vz = oz * rhoRate + az * r + z.z * heightRate
+            val sdx = ax * twoRate - ox * r
+            val sdy = ay * twoRate - oy * r
+            val sdz = az * twoRate - oz * r
+            val num = mx * vx + my * vy + mz * vz
+            val den = (vx * vx + vy * vy + vz * vz) - (mx * sdx + my * sdy + mz * sdz)
+            t += num / den
         }
+        return t
     }
 
     // A reflection turns the frame's z round, so the heights along it change sign.
@@ -76,7 +148,10 @@ class ConicalSpiral internal constructor(
      * speed's least, both from the radius, which runs one way along, times the angle.
      */
     internal fun turnOver(a: Double, b: Double): Double {
-        val (narrowest, widest) = listOf(abs(radiusAt(a)), abs(radiusAt(b))).let { it.min() to it.max() }
+        val ra = abs(radiusAt(a))
+        val rb = abs(radiusAt(b))
+        val narrowest = minOf(ra, rb)
+        val widest = maxOf(ra, rb)
         return sqrt(widest * widest + (2 * rhoRate) * (2 * rhoRate)) * abs(b - a) /
             sqrt(rhoRate * rhoRate + narrowest * narrowest + heightRate * heightRate)
     }
@@ -85,19 +160,27 @@ class ConicalSpiral internal constructor(
     override fun extremes(axis: Vec3): List<Double> {
         val step = (span.endInclusive - span.start) / PIECES
         val rate = { t: Double -> derivative(t).normalized() dot axis }
-        return (0 until PIECES).flatMap { index ->
-            val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), turnOver(from, to), turn = ::turnOver, rate = rate)
+        val found = mutableListOf<Double>()
+        var from = span.start
+        var rFrom = rate(from)
+        for (index in 0 until PIECES) {
+            val to = span.start + step * (index + 1)
+            val rTo = rate(to)
+            found.addAll(rootsOfRate(from to rFrom, to to rTo, turnOver(from, to), turn = ::turnOver, rate = rate))
+            from = to
+            rFrom = rTo
         }
+        return found
     }
 
-    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
-        (
-            other is ConicalSpiral &&
-                listOf(span.start, span.endInclusive).all { other.point(it).distanceTo(point(it)) <= tolerance.linear } &&
-                other.point((span.start + span.endInclusive) / 2).distanceTo(point((span.start + span.endInclusive) / 2)) <=
-                tolerance.linear
-            )
+    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean {
+        if (other === this) return true
+        if (other !is ConicalSpiral) return false
+        val mid = (span.start + span.endInclusive) / 2
+        return other.point(span.start).distanceTo(point(span.start)) <= tolerance.linear &&
+            other.point(span.endInclusive).distanceTo(point(span.endInclusive)) <= tolerance.linear &&
+            other.point(mid).distanceTo(point(mid)) <= tolerance.linear
+    }
 
     override fun toString(): String = "ConicalSpiral($rho + ${rhoRate}θ out, $height + ${heightRate}θ up)"
 

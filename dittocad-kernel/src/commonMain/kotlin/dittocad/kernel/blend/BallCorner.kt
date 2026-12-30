@@ -84,22 +84,33 @@ internal class BallCorner(
  */
 internal fun ballCentre(from: Vec3, faces: List<Face>, radius: Double, convex: Boolean, tolerance: Tolerance): Vec3? {
     val side = if (convex) -1.0 else 1.0
-    val outward = { face: Face, p: Vec3 -> face.surface.gradient(p) * (if (face.forward) 1.0 else -1.0) }
-    val distance = { face: Face, p: Vec3 -> face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0) }
-    val start = from + faces.fold(Vec3.ZERO) { sum, face -> sum + outward(face, from) } * (side * radius)
-    val settled = (0 until CENTRE_STEPS).fold(start) { p, _ ->
-        val (a, b, c) = faces.map { outward(it, p) }
-        val miss = Vec3(
-            distance(faces[0], p) - side * radius,
-            distance(faces[1], p) - side * radius,
-            distance(faces[2], p) - side * radius,
-        )
-        val determinant = a dot (b cross c)
+    val f0 = faces[0]
+    val f1 = faces[1]
+    val f2 = faces[2]
+    val s0 = if (f0.forward) 1.0 else -1.0
+    val s1 = if (f1.forward) 1.0 else -1.0
+    val s2 = if (f2.forward) 1.0 else -1.0
+    val target = side * radius
+    var p = from + (f0.surface.gradient(from) * s0 + f1.surface.gradient(from) * s1 + f2.surface.gradient(from) * s2) * target
+    var steps = 0
+    while (steps++ < CENTRE_STEPS) {
+        val a = f0.surface.gradient(p) * s0
+        val b = f1.surface.gradient(p) * s1
+        val c = f2.surface.gradient(p) * s2
+        val m0 = f0.surface.signedDistance(p) * s0 - target
+        val m1 = f1.surface.signedDistance(p) * s1 - target
+        val m2 = f2.surface.signedDistance(p) * s2 - target
+        val bc = b cross c
+        val determinant = a dot bc
         if (abs(determinant) <= tolerance.angular) return null
-        p - ((b cross c) * miss.x + (c cross a) * miss.y + (a cross b) * miss.z) / determinant
+        val next = p - (bc * m0 + (c cross a) * m1 + (a cross b) * m2) / determinant
+        if (next == p) break
+        p = next
     }
-    val fits = faces.all { abs(distance(it, settled) - side * radius) <= tolerance.linear }
-    return settled.takeIf { fits && it.distanceTo(from) <= radius * CENTRE_REACH }
+    val fits = abs(f0.surface.signedDistance(p) * s0 - target) <= tolerance.linear &&
+        abs(f1.surface.signedDistance(p) * s1 - target) <= tolerance.linear &&
+        abs(f2.surface.signedDistance(p) * s2 - target) <= tolerance.linear
+    return p.takeIf { fits && it.distanceTo(from) <= radius * CENTRE_REACH }
 }
 
 private const val CENTRE_STEPS = 40

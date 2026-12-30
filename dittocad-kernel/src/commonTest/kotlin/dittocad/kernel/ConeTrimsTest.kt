@@ -13,6 +13,8 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.forgetKeptEvaluations
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -27,7 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-private fun tooth(count: Int): Pair<Body, BSplineSurface> {
+private fun tooth(count: Int, colliding: Boolean = false): Pair<Body, BSplineSurface> {
     val profile = Profile.polygon(listOf(Vec2(2.0, 0.0), Vec2(6.0, 0.0), Vec2(4.0, 4.0), Vec2(2.0, 4.0)))
     val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
     val part = Solids.revolve(profile, Frame.WORLD, axis, PI / 2, "tooth").orThrow()
@@ -37,7 +39,8 @@ private fun tooth(count: Int): Pair<Body, BSplineSurface> {
     val frame = (side.surface as Plane).frame
     val knots = listOf(0.0, 0.0, 1.0, 1.0)
     val span = listOf(-10.0, 10.0)
-    val sheet = BSplineSurface(1, 1, knots, knots, span.map { u -> span.map { v -> frame.origin + frame.x * u + frame.y * v } })
+    val surface = BSplineSurface(1, 1, knots, knots, span.map { u -> span.map { v -> frame.origin + frame.x * u + frame.y * v } })
+    val sheet = if (colliding) withCompetingOwner(surface) else surface
     val start = straight.startVertex
     val end = straight.endVertex
     val points = listOf(start.position, straight.midpoint + frame.z * 0.006, end.position)
@@ -53,7 +56,7 @@ private fun tooth(count: Int): Pair<Body, BSplineSurface> {
 
 class ConeTrimsTest {
     private val fit = Tolerance.DEFAULT
-    private val crossing = box(16.0, 16.0, 16.0, Vec3(0.0, -8.0, -8.0))
+    private val crossing: Body get() = box(16.0, 16.0, 16.0, Vec3(0.0, -8.0, -8.0))
 
     @Test
     fun aLooseFlankIsLaidOnItsConeBetweenTheSameCorners() {
@@ -79,10 +82,8 @@ class ConeTrimsTest {
 
     @Test
     fun aCutAcrossALooseFlankMeetsBothSurfacesAtTheSameVertex() {
-        val tool = box(16.0, 16.0, 16.0, Vec3(-8.0, 2.0, -8.0))
-        val counts = listOf(10, 1000).map { count ->
-            val (body, sheet) = tooth(count)
-            assertTrue(body.fit > fit.linear)
+        sameFlankWork { body, sheet ->
+            val tool = box(16.0, 16.0, 16.0, Vec3(-8.0, 2.0, -8.0))
             val before = sheet.evaluations
             val result = Booleans.intersect(body, tool, split = Tasks.ONE_BY_ONE, near = null, going = { true })
             val hit = requireNotNull(result).orThrow()
@@ -94,22 +95,57 @@ class ConeTrimsTest {
             assertEquals((frustum - bore) / 4, MassProperties.of(hit).volume, fit.linear)
             evaluations
         }
-        assertTrue(counts.first() > 0)
-        assertEquals(counts.first(), counts.last())
     }
 
     @Test
     fun unrelatedSolidsAddNoFlankEvaluations() {
-        val counts = listOf(10, 1000).map { count ->
-            val (body, sheet) = tooth(count)
-            assertTrue(body.fit > fit.linear)
+        sameFlankWork { body, sheet ->
+            val tool = crossing
             val before = sheet.evaluations
-            val result = body.refitConeTrims(crossing, fit)
+            val result = body.refitConeTrims(tool, fit)
             val evaluations = sheet.evaluations - before
             assertTrue(result.fit <= fit.linear)
             evaluations
         }
-        assertTrue(counts.first() > 0)
-        assertEquals(counts.first(), counts.last())
+    }
+
+    private fun sameFlankWork(work: (Body, BSplineSurface) -> Long) {
+        fun counts(count: Int, colliding: Boolean): Pair<Long, Long> {
+            forgetLately()
+            val (body, sheet) = tooth(count, colliding)
+            assertTrue(body.fit > fit.linear)
+            val cold = work(body, sheet)
+            val warm = work(body, sheet)
+            assertTrue(cold > 0)
+            assertTrue(warm > 0)
+            return cold to warm
+        }
+        try {
+            val expected = counts(10, false)
+            assertEquals(expected, counts(1_000, false))
+            assertEquals(expected, counts(10, true))
+            assertEquals(expected, counts(1_000, true))
+        } finally {
+            forgetLately()
+        }
+    }
+}
+
+private fun withCompetingOwner(surface: BSplineSurface): BSplineSurface {
+    val uv = Vec2(0.5, 0.5)
+    val sheets = List(2 * Int.SIZE_BITS + 1) { surface.copy() }
+    // At the first eviction, the last sheet and the one it displaced share a set.
+    return sheets.indices.firstNotNullOf { index ->
+        forgetKeptEvaluations()
+        val prefix = sheets.subList(0, index + 1)
+        prefix.forEach { it.point(uv) }
+        prefix.firstOrNull { sheet ->
+            val before = sheet.evaluations
+            sheet.point(uv)
+            sheet.evaluations != before
+        }?.also {
+            forgetKeptEvaluations()
+            prefix.last().point(uv)
+        }
     }
 }

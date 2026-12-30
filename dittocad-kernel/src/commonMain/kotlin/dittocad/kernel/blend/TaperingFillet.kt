@@ -24,6 +24,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.localUses
 import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
@@ -256,7 +257,7 @@ internal fun taperingFillet(
     near: (Aabb) -> List<Face> = { body.facesMeeting(it, tolerance.linear) },
 ): Body? {
     if (edge.curve !is Line) return null
-    val uses = body.usesOf[edge]?.takeIf { it.size == 2 } ?: return null
+    val uses = body.localUses(edge).takeIf { it.size == 2 } ?: return null
     // Split the linear tolerance between the two rails, the centre and the projection onto its normal plane.
     val eps = tolerance.linear / 4
     val a = Support.of(uses.first().first, uses.first().second, eps) ?: return null

@@ -1,5 +1,7 @@
 package dittocad.model
 
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
@@ -35,6 +37,7 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.PreviewEdit
 import dittocad.model.evaluation.PreviewRefits
+import dittocad.model.exchange.StepDocuments
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -219,23 +222,102 @@ class ProvisionalTest {
     }
 
     @Test
-    fun aChainOrAnotherKindOfBlendNeverAsksForASingleEdgePreview() {
+    fun onlyToolAccurateEdgeFilletsAskForAPreview() {
         val (part, block) = Part().adding("plate", plate)
         val edge = topEdge(block)
         val round = BlendFeature(listOf(edge), "1 mm")
-        val other = EdgeReference(FaceReference("${block.value}.side2"), edge.second)
         listOf(
             round.copy(corner = BlendCorner.EVEN),
             round.copy(shape = BlendShape.CHAMFER),
-            round.copy(edges = listOf(edge, other)),
-            round.copy(edges = emptyList(), chains = listOf(EdgeChain(listOf(edge), edge.second))),
-            round.copy(tangentFromOldFile = true),
+            round.copy(edges = emptyList(), faces = listOf(edge.second)),
         ).forEach { definition ->
             val (first, blend) = part.adding("round", definition)
             val previews = Previous(blend)
             assertFalse(Evaluator(previews = previews).passing(first).provisional)
             assertEquals(null, previews.seen)
         }
+    }
+
+    @Test
+    fun edgeChainsAndTangentSelectionsKeepTheirFullOperation() {
+        val (part, block) = Part().adding("plate", plate)
+        val edge = topEdge(block)
+        val round = BlendFeature(listOf(edge), "1 mm")
+        listOf(
+            round.copy(edges = emptyList(), chains = listOf(EdgeChain(listOf(edge), edge.second))),
+            round.copy(tangentFromOldFile = true),
+        ).forEach { definition ->
+            val (first, blend) = part.adding("round", definition)
+            val previews = Previous(blend)
+            val evaluator = Evaluator(previews = previews)
+            val made = evaluator.passing(first)
+            val picked = assertIs<PreviewEdit.Fillet>(previews.seen)
+            assertFalse(made.provisional)
+            assertFalse(picked.resized)
+            assertEquals(definition.tangentFromOldFile, picked.chain)
+            assertEquals(Evaluator().evaluate(first).volume(block), made.volume(block))
+            val next = first.updating(blend) { it.copy(definition = definition.copy(size = "2 mm")) }
+            assertTrue(evaluator.passing(next).provisional)
+            assertTrue(picked.samePick(assertIs<PreviewEdit.Fillet>(previews.seen)))
+            evaluator.endPreview()
+            assertEquals(Evaluator().evaluate(next).volume(block), evaluator.evaluate(next).volume(block))
+        }
+    }
+
+    @Test
+    fun aResizedFileFilletUsesTheSharpEdgesLeftByRemovingItsRound() {
+        val (part, block) = Part().adding("plate", plate)
+        val edges = (0..3).map { EdgeReference(FaceReference("${block.value}.side$it"), topEdge(block).second) }
+        val rounded = part.adding("round", BlendFeature(edges, "3 mm")).first
+        val made = Evaluator().evaluate(rounded).solids.values.single()
+        val step = StepExport.write("plate", listOf(StepSolid("plate", made)), "")
+        val read = StepDocuments.read(step, "plate.step", asDocument = false).document.parts.single()
+        val row = read.features.single { it.definition is BlendFeature }.id
+        fun resized(size: String) = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = size)) }
+        val previews = Previous(row)
+        val evaluator = Evaluator(previews = previews)
+        val first = resized("2 mm")
+        val full = evaluator.passing(first)
+        val picked = assertIs<PreviewEdit.Fillet>(previews.seen)
+        assertTrue(picked.resized)
+        assertFalse(picked.chain)
+        assertEquals(edges.size, picked.edges.size)
+        assertEquals(Evaluator().evaluate(first).solids.values.single().properties.volume, full.solids.values.single().properties.volume)
+        val next = resized("1 mm")
+        assertTrue(evaluator.passing(next).provisional)
+        val edit = assertIs<PreviewEdit.Fillet>(previews.seen)
+        assertSame(picked.from, edit.from)
+        assertTrue(picked.samePick(edit))
+        evaluator.endPreview()
+        val released = evaluator.evaluate(next)
+        assertFalse(released.provisional)
+        assertEquals(emptyList(), released.problems)
+        val expected = Evaluator().evaluate(next).solids.values.single()
+        assertEquals(expected.properties.volume, released.solids.values.single().properties.volume)
+    }
+
+    @Test
+    fun theResolvedEdgeOrderAndBothFilletFlagsBelongToThePick() {
+        val (part, block) = Part().adding("plate", plate)
+        val one = topEdge(block)
+        val other = EdgeReference(FaceReference("${block.value}.side2"), one.second)
+        val (first, blend) = part.adding("round", BlendFeature(listOf(one, other), "1 mm"))
+        val previews = Previous(blend)
+        Evaluator(previews = previews).passing(first)
+        val edit = assertIs<PreviewEdit.Fillet>(previews.seen)
+        val edges = edit.edges.toMutableList()
+        fun next(name: String = edit.name, chain: Boolean = false, resized: Boolean = false) =
+            PreviewEdit.Fillet(blend, edit.from, edit.tolerance, edges, 2.0, name, chain, resized)
+        val original = next()
+        assertTrue(edit.samePick(original))
+        assertFalse(edit.samePick(next(name = "other")))
+        assertFalse(edit.samePick(next(chain = true)))
+        assertFalse(edit.samePick(next(resized = true)))
+        edges.reverse()
+        assertFalse(edit.samePick(next()))
+        edges.removeAt(0)
+        assertFalse(edit.samePick(next()))
+        assertTrue(edit.samePick(original))
     }
 
     @Test
@@ -253,7 +335,7 @@ class ProvisionalTest {
             val shown = evaluator.passing(next)
             val edit = assertIs<PreviewEdit.Fillet>(previews.seen)
             assertSame(initial.from, edit.from)
-            assertSame(initial.edge, edit.edge)
+            assertSame(initial.edges.single(), edit.edges.single())
             assertEquals(blend.value, edit.name)
             assertEquals(2.0, edit.radius)
             assertTrue(shown.provisional)

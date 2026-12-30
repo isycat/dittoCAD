@@ -21,10 +21,14 @@ internal class PutBackNames(
     private val gone: () -> Map<FaceName, Set<FaceName>>,
 ) {
     private val taken = LinkedHashSet<FaceName>()
-    private val exact = namesBy(pieces)
+    private val piecesCache = LinkedHashMap<FaceName, List<FaceName>>()
+    private val exact = namesBy(::cachedPieces)
     private val throughGone by lazy {
-        namesBy { side -> (if (kept(side)) null else gone()[side])?.flatMap(pieces)?.distinct() ?: pieces(side) }
+        val goneSides by lazy(gone)
+        namesBy { side -> (if (kept(side)) null else goneSides[side])?.flatMap(::cachedPieces)?.distinct() ?: cachedPieces(side) }
     }
+
+    private fun cachedPieces(side: FaceName): List<FaceName> = piecesCache.getOrPut(side) { pieces(side) }
 
     /** The nearest of [names] not yet taken to [face], taken now; one [was] did not have, a piece made since, last. */
     fun nearest(names: List<FaceName>?, face: Face): FaceName? = names.orEmpty().filter {

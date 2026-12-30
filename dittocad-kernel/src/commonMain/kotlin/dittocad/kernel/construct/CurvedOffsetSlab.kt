@@ -49,6 +49,7 @@ import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.throughs
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -220,14 +221,18 @@ internal object CurvedOffsetSlab {
         val slabber = SurfaceSlabBuilder(body, fit)
         val aligner = WallAligner(body, fit)
         val back = backShiftOf(piece, distance, fit)
-        val shifted = back?.let { b -> safe { slabber.bsplineSlabBetween(piece, base, baseOffset, b to distance) } }
         // Its fitted sides are carried on past where they were fitted, and their misses add up where they meet the walls.
-        val finer = SurfaceSlabBuilder(body, fit.copy(linear = fit.linear / 4))
-        val laid = aligner.bsplineSlabsOntoWalls(piece, distance, listOfNotNull(back, 0.0)) { from, run ->
-            safe { finer.bsplineSlabBetween(piece, base.runOnPastBorders(run, fit), baseOffset, from to distance) }
+        val finer = fit.copy(linear = fit.linear / 4)
+        val laid = aligner.bsplineSlabsOntoWalls(piece, distance, listOfNotNull(back, 0.0)) { from, run, sides ->
+            val builder = BSplineSlabBuilder(body, finer, sides)
+            safe { builder.bsplineSlabBetween(piece, base.runOnPastBorders(run, fit), baseOffset, from to distance) }
         }
-        return laid.firstNotNullOfOrNull { tryApplied(current, it, distance, fit) }
-            ?: tryApplied(current, shifted, distance, fit)
+        if (laid != null) {
+            val applied = laid.firstNotNullOfOrNull { tryApplied(current, it, distance, fit) }
+            return applied ?: aligner.closedPull(current, piece, distance)
+        }
+        val shifted = back?.let { b -> safe { slabber.bsplineSlabBetween(piece, base, baseOffset, b to distance) } }
+        return tryApplied(current, shifted, distance, fit)
             ?: tryApplied(current, safe { slabber.buildSlab(piece, distance) }, distance, fit)
             ?: tryApplied(current, safe { slabber.bsplineSlabBetween(piece, base, baseOffset, 0.0 to distance) }, distance, fit)
     }
@@ -335,7 +340,7 @@ internal object CurvedOffsetSlab {
     }
 
     private fun applyConePiece(body: Body, current: Body, piece: Face, distance: Double, fit: Tolerance): Pair<Body, Surface?>? {
-        val aligner = WallAligner(body, fit)
+        val aligner = ConeWalls(body, fit)
         val back = backShiftOf(piece, distance, fit)
         val fromBack = back?.let { tryApplied(current, safe { aligner.exactConeWallSlab(piece, it, distance) }, distance, fit) }
         return fromBack ?: tryApplied(current, safe { aligner.exactConeWallSlab(piece, 0.0, distance) }, distance, fit)
@@ -395,13 +400,8 @@ private inline fun <T> safe(block: () -> T?): T? = try {
 private fun applyTool(body: Body, tool: Body, distance: Double, fit: Tolerance): Body? =
     if (distance > 0.0) Booleans.union(body, tool, fit).orNull() else Booleans.subtract(body, tool, fit).orNull()
 
-private fun throughsOf(body: Body): Int {
-    val euler = body.vertices.size - body.edges.size + body.faces.sumOf { 2 - it.loops.size }
-    return body.shells.size - euler / 2
-}
-
 private fun keepsTopology(before: Body, after: Body): Boolean =
-    after.shells.size == before.shells.size && throughsOf(after) <= throughsOf(before)
+    after.shelledHeld.value.count == before.shelledHeld.value.count && after.throughs() <= before.throughs()
 
 private fun applyChecked(current: Body, slab: Body, distance: Double, fit: Tolerance): CheckedApply? {
     val made = safe { applyTool(current, slab, distance, fit) }?.takeIf { !it.isEmpty && keepsTopology(current, it) } ?: return null
@@ -608,8 +608,8 @@ private fun offsetSurface(face: Face, advance: Double, fit: Tolerance): Surface?
     is Cylinder -> s.copy(radius = s.radius + advance).takeIf { it.radius > fit.linear }
     is Cone -> offsetConeSurface(face, s, advance, fit)
     is Torus -> offsetTorusSurface(face, s, advance, fit)
-    is BSplineSurface -> OffsetSurface(s, advance)
-    is OffsetSurface -> (s.distance + advance).let { next -> if (abs(next) <= fit.linear) s.base else OffsetSurface(s.base, next) }
+    is BSplineSurface -> cachedOffsetSurface(s, advance)
+    is OffsetSurface -> (s.distance + advance).let { next -> if (abs(next) <= fit.linear) s.base else cachedOffsetSurface(s.base, next) }
     else -> null
 }
 
@@ -1990,8 +1990,6 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         return best
     }
 
-    private data class WallLimit(val maxLean: Double, val includeTorus: Boolean)
-
     /** Lays leaning analytic side walls of a [Plane] slab onto the body's adjacent walls via [OntoWalls]. */
     fun layPlaneSlabOntoWalls(face: Face, slab: Body, fromDistance: Double = 0.0): Sequence<Body> = sequence {
         val facePlane = face.surface as? Plane ?: return@sequence
@@ -2048,76 +2046,98 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
         }
     }
 
-    /**
-     * The slabs of a [BSplineSurface] [face] moved by [distance], their sides on the analytic walls beside it that they
-     * can be laid onto ([OntoWalls]), each with the surface it lands on. [slabOf] makes the slab from one of [starts] on
-     * the face's surface run on past its borders as far as asked: laid onto a wall that leans, it reaches past where the
-     * face ended.
-     */
+    // Null means no wall has to follow. An empty sequence means the required walls could not be met.
     fun bsplineSlabsOntoWalls(
         face: Face,
         distance: Double,
         starts: List<Double>,
-        slabOf: (Double, Double) -> Pair<Body, Surface>?,
-    ): Sequence<Pair<Body, Surface>> = sequence {
-        val all = WallLimit(1.0 - fit.angular, includeTorus = true)
-        val gentle = WallLimit(maxLean = 0.5, includeTorus = false)
-        val built = starts.map { from -> lazy { bsplineSlabAndWalls(face, distance, all) { slabOf(from, it) } } }
-        val whole = built.map { lazy { it.value.let { (slab, onto) -> slab?.let { applyOntoWalls(it.first, onto)?.to(it.second) } } } }
-        // From one start the walls close over a short side that stands from another: all are tried before a wall is left out.
-        yieldAll(whole.asSequence().mapNotNull { it.value })
-        starts.forEachIndexed { index, from ->
-            val (allSlab, allOnto) = built[index].value
-            val (gentleSlab, gentleOnto) = bsplineSlabAndWalls(face, distance, gentle) { slabOf(from, it) }
-            if (gentleOnto.size < allOnto.size || allSlab == null) {
-                gentleSlab?.let { (slab, landing) -> applyOntoWalls(slab, gentleOnto)?.to(landing) }?.let { yield(it) }
-            }
-            val greedy = allSlab.takeIf { whole[index].value == null }
-            greedy?.let { (slab, landing) -> layGreedyOntoWalls(slab, allOnto)?.to(landing) }?.let { yield(it) }
+        slabOf: (Double, Double, Set<Edge>) -> Pair<Body, Surface>?,
+    ): Sequence<Pair<Body, Surface>>? {
+        val edges = face.loops.flatMap { loop -> loop.coedges.map { it.edge } }
+        val walls = angledWalls(face, edges, distance)
+        if (walls.isEmpty()) return null
+        val sides = edges.toSet() - walls.keys
+        val lean = walls.maxOf { (edge, wall) -> leanAt(face, edge, wall) }
+        return starts.asSequence().mapNotNull { from ->
+            val (slab, landing) = slabOf(from, abs(distance) * (1.0 + lean), sides) ?: return@mapNotNull null
+            laidOnEveryWall(face, edges, walls, slab)?.to(landing)
         }
     }
 
-    private fun bsplineSlabAndWalls(
-        face: Face,
-        distance: Double,
-        limit: WallLimit,
-        slabOf: (Double) -> Pair<Body, Surface>?,
-    ): Pair<Pair<Body, Surface>?, Map<FaceName, Pair<Surface, Boolean>>> {
-        val edges = face.loops.flatMap { loop -> loop.coedges.map { it.edge } }
-        val walls = edges.map { edge -> laidWall(face, edge, limit) }
-        val lean = edges.zip(walls).maxOf { (edge, wall) -> wall?.let { leanAt(face, edge, it) } ?: 0.0 }
-        val slab = if (walls.any { it != null }) slabOf(abs(distance) * (1.0 + lean)) else null
-        val onto = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
-        edges.forEachIndexed { index, edge ->
-            walls[index]?.let { wall -> slab?.let { bsplineWallMatch(face, edge, index, it.first, wall) } }?.let {
-                onto[it.first] =
-                    it.second
-            }
+    fun closedPull(current: Body, face: Face, distance: Double): Pair<Body, Surface?>? {
+        val surface = face.surface as? BSplineSurface ?: return null
+        val edges = face.loops.singleOrNull()?.coedges?.map { it.edge } ?: return null
+        val simple = distance > fit.linear && edges.none { it.isClosed } && edges.distinct().size == edges.size
+        val closing = if (simple) ConvergingWalls.of(body, face, edges, angledWalls(face, edges, distance), fit) else null
+        return closing?.let { walls ->
+            val tool = closingTool(face, surface, distance, edges, walls.laid)
+            val clipped = tool?.takeIf(walls::past)?.let { CapTrimmer(body, fit).trimByCappingFaces(it, walls.caps, face.name.value) }
+            val closed = clipped?.takeIf { it.faceNamed(face.name) == null && BodyCheck.findings(it, fit).isEmpty() }
+            closed?.let { tryApplied(current, it to null, distance, fit) }?.first?.takeIf(walls::joined)?.let { walls.named(it) to null }
         }
-        return slab to onto
+    }
+
+    private fun closingTool(face: Face, surface: BSplineSurface, distance: Double, edges: List<Edge>, laid: Map<Edge, Face>): Body? {
+        val lean = laid.maxOfOrNull { (edge, wall) -> leanAt(face, edge, wall) }
+        val base = lean?.let { surface.runOnPastBorders(distance * (1.0 + it), fit) } ?: surface
+        val precision = if (laid.isEmpty()) fit else fit.copy(linear = fit.linear / 4)
+        // The cap crosses the side at its rim. Carry that side on past the crossing.
+        val builder = BSplineSlabBuilder(body, precision, edges.toSet() - laid.keys)
+        val slab = builder.bsplineSlabBetween(face, base, 0.0, 0.0 to distance)?.first ?: return null
+        return laidOnEveryWall(face, edges, laid, slab)
+    }
+
+    private fun angledWalls(face: Face, edges: List<Edge>, distance: Double): Map<Edge, Face> = edges.distinct().mapNotNull { edge ->
+        val wall = body.facesOn(edge).firstOrNull { it !== face } ?: return@mapNotNull null
+        if (smoothAlong(edge, face, wall, fit) || tangentSeam(face, edge, wall, distance)) null else edge to wall
+    }.toMap()
+
+    // At a fitted seam tangent at both ends, the middle tangent planes may also meet beyond the whole wall.
+    private fun tangentSeam(face: Face, edge: Edge, wall: Face, distance: Double): Boolean {
+        if (edge.isClosed || wall.surface !is BSplineSurface) return false
+        val normal = face.normalAtMiddleOf(edge)
+        val side = wall.normalAtMiddleOf(edge)
+        if ((normal dot side) <= 0.0 || abs(distance) <= (normal cross side).length * wall.bounds.size.length) return false
+        val reach = maxOf(abs(distance), face.bounds.size.length, wall.bounds.size.length)
+        return listOf(edge.startVertex, edge.endVertex).all {
+            val apart = face.normalAt(it.position).distanceTo(wall.normalAt(it.position))
+            apart <= fit.angular || apart * reach <= minOf(fit.linear, Tolerance.DEFAULT.linear)
+        }
+    }
+
+    private fun laidOnEveryWall(face: Face, edges: List<Edge>, walls: Map<Edge, Face>, slab: Body): Body? {
+        val name = face.name.value
+        val revolved = slab.faceNamed(FaceName("$name~bsr0")) != null
+        val panels = if (revolved) {
+            val seams = edges.groupingBy { it }.eachCount()
+            edges.filter { seams[it] == 1 }
+        } else {
+            // A closed rim is split into two panels where a single surface of revolution does not carry it.
+            edges.flatMap { if (it.isClosed) listOf(it, it) else listOf(it) }
+        }
+        val prefix = if (revolved) "$name~bsr" else "$name~bsw"
+        val onto = panels.mapIndexedNotNull { index, edge ->
+            val wall = walls[edge] ?: return@mapIndexedNotNull null
+            val panel = slab.faceNamed(FaceName("$prefix$index")) ?: return null
+            if (panel.surface.coincidesWith(wall.surface, fit, edge.midpoint)) return@mapIndexedNotNull null
+            val same = (wall.normalAtMiddleOf(edge) dot panel.normalAt(panel.edges.first().midpoint)) > 0.0
+            panel.name to (wall.surface to (wall.forward == same))
+        }.toMap()
+        return if (onto.isEmpty()) slab else applyOntoWalls(slab, onto)
     }
 
     /** How far [wall] beside [face] at [edge] leans along it for each length along its normal. */
     private fun leanAt(face: Face, edge: Edge, wall: Face): Double {
-        val (own, other) = face.normalAtMiddleOf(edge) to wall.normalAtMiddleOf(edge)
-        return abs(own dot other) / (own cross other).length
-    }
-
-    /** The analytic wall beside [face] at [edge] that a slab's side there is laid onto within [limit]. */
-    private fun laidWall(face: Face, edge: Edge, limit: WallLimit): Face? {
-        val wall = (if (edge.isClosed) null else body.facesOn(edge).firstOrNull { it !== face }) ?: return null
-        val analytic = wall.surface is Plane || wall.surface is Cone || wall.surface is Cylinder || wall.surface is Sphere ||
-            (limit.includeTorus && wall.surface is Torus)
-        return wall.takeIf {
-            analytic && !smoothAlong(edge, face, it, fit) && abs(face.normalAtMiddleOf(edge) dot it.normalAtMiddleOf(edge)) < limit.maxLean
+        fun lean(own: Vec3, other: Vec3): Double {
+            val across = (own cross other).length
+            return if (across > fit.angular) abs(own dot other) / across else 0.0
+        }
+        val middle = lean(face.normalAtMiddleOf(edge), wall.normalAtMiddleOf(edge))
+        return listOf(edge.startVertex, edge.endVertex).fold(middle) { most, vertex ->
+            val at = vertex.position
+            max(most, lean(face.normalAt(at), wall.normalAt(at)))
         }
     }
-
-    private fun bsplineWallMatch(face: Face, edge: Edge, index: Int, slab: Body, wall: Face): Pair<FaceName, Pair<Surface, Boolean>>? =
-        slab.faceNamed(FaceName("${face.name.value}~bsw$index"))?.let {
-            val sn = it.normalAt(it.edges.first().midpoint)
-            it.name to (wall.surface to (wall.forward == ((wall.normalAtMiddleOf(edge) dot sn) > 0.0)))
-        }
 
     /** Lays leaning coaxial [Cone] ends and leaning [Plane] walls of a curved slab onto adjacent walls via [OntoWalls]. */
     fun layCurvedSlabOntoWalls(face: Face, slab: Body): Body? {
@@ -2177,7 +2197,9 @@ private class WallAligner(private val body: Body, private val fit: Tolerance) {
             it.name to (wc to (wall.forward == ((wn dot sn) > 0.0)))
         }
     }
+}
 
+private class ConeWalls(private val body: Body, private val fit: Tolerance) {
     private data class ConeWallSetup(
         val face: Face,
         val uses: List<Coedge>,
@@ -3332,7 +3354,7 @@ private fun buildSplitHermitePanels(
     return Triple(panels, bCos, tCos)
 }
 
-private class BSplineSlabBuilder(private val body: Body, private val fit: Tolerance) {
+private class BSplineSlabBuilder(private val body: Body, private val fit: Tolerance, private val sides: Set<Edge> = emptySet()) {
     private class BSplineSlabRig(
         val face: Face,
         val surf: BSplineSurface,
@@ -3385,8 +3407,8 @@ private class BSplineSlabBuilder(private val body: Body, private val fit: Tolera
     private fun assembleBSplineSlab(rig: BSplineSlabRig, loops: Pair<List<Loop>, List<Loop>>): Pair<Body, Surface>? {
         val (baseLoops, topLoops) = loops
         val face = rig.face
-        val baseSurf: Surface = if (abs(rig.fromAdv) <= fit.linear) rig.surf else OffsetSurface(rig.surf, rig.fromAdv)
-        val topSurf: Surface = if (abs(rig.toAdv) <= fit.linear) rig.surf else OffsetSurface(rig.surf, rig.toAdv)
+        val baseSurf: Surface = if (abs(rig.fromAdv) <= fit.linear) rig.surf else cachedOffsetSurface(rig.surf, rig.fromAdv)
+        val topSurf: Surface = if (abs(rig.toAdv) <= fit.linear) rig.surf else cachedOffsetSurface(rig.surf, rig.toAdv)
         val bottomFace = if (rig.out) {
             Face(baseSurf, !face.forward, baseLoops.map { it.reversed() }, FaceName("${face.name.value}~base"))
         } else {
@@ -3538,7 +3560,9 @@ private class BSplineSlabBuilder(private val body: Body, private val fit: Tolera
         val cubic = 3
         val half = 0.5
         val grid = cBase.points.zip(cTop.points) { p, q -> listOf(p, q) }
-        val panelSurf = BSplineSurface(cubic, 1, cBase.knots, listOf(0.0, 0.0, 1.0, 1.0), grid)
+        val panel = BSplineSurface(cubic, 1, cBase.knots, listOf(0.0, 0.0, 1.0, 1.0), grid)
+        // A leaning wall can meet the retained side past its end. Fit their shared edge on that extension.
+        val panelSurf = if (use.edge in sides) panel.runOnPastBorders(abs(rig.toAdv - rig.fromAdv), fit) else panel
         val midU = (min(use.edge.start, use.edge.end) + max(use.edge.start, use.edge.end)) * half
         val tangent = cBase.derivative(midU) * (if ((use.edge.start <= use.edge.end) == use.forward) 1.0 else -1.0)
         val delta = cTop.point(midU) - cBase.point(midU)
@@ -3567,8 +3591,8 @@ private class BSplineExtrudedSlab(private val body: Body, private val fit: Toler
         val toStep = if (face.forward) toDistance else -toDistance
         val fromAdv = baseOffset + fromStep
         val toAdv = baseOffset + toStep
-        val baseSurf: Surface = if (abs(fromAdv) <= fit.linear) surf else OffsetSurface(surf, fromAdv)
-        val topSurf: Surface = if (abs(toAdv) <= fit.linear) surf else OffsetSurface(surf, toAdv)
+        val baseSurf: Surface = if (abs(fromAdv) <= fit.linear) surf else cachedOffsetSurface(surf, fromAdv)
+        val topSurf: Surface = if (abs(toAdv) <= fit.linear) surf else cachedOffsetSurface(surf, toAdv)
         val out = toDistance > fromDistance
         val step = RevolvedStep(baseOffset, fromStep, toStep, out)
         val built = nonSeam.mapIndexed { idx, use -> revolvedCircleWall(face, surf, step, use, idx) ?: return null }

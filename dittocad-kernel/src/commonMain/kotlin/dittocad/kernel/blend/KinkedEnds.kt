@@ -1,7 +1,5 @@
 package dittocad.kernel.blend
 
-import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -32,8 +30,7 @@ internal class KinkedEnds(private val ctx: CarriedChamferContext) {
 
     /** [tool] kept clear of the walls the chamfer ends on. */
     fun kept(tool: Body): Body = ahead.values.map(Ahead::wall).distinct().fold(tool) { left, wall ->
-        val whole = WholeRound.solid(wall.surface, left, "${ctx.name}.past", fit)
-        (if (wall.forward) Booleans.subtract(left, whole, fit) else Booleans.intersect(left, whole, fit)).orFail()
+        WholeRound.clip(left, wall.surface, keepInside = !wall.forward, "${ctx.name}.past", fit)
     }
 
     /** [made] with each wall the cut laid more of bare called what it was. */

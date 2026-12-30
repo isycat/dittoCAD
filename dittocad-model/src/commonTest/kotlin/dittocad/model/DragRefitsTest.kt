@@ -32,6 +32,7 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.PreviewEdit
 import dittocad.model.evaluation.PreviewRun
+import dittocad.model.evaluation.RefitProofs
 import kotlin.math.atan
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,7 +78,7 @@ class DragRefitsTest {
         val (base, block) = Part().adding("plate", plate)
         val (first, edit) = base.adding("change", change(block, 1))
         val values = (1..10).map { n -> first.updating(edit) { it.copy(definition = change(block, n)) } }
-        val refits = DragRefits()
+        val refits = RefitProofs()
         val evaluator = Evaluator(previews = refits)
         val shown = values.mapIndexed { index, part ->
             evaluator.passing(part).also { assertEquals(index >= 2, it.provisional) }
@@ -113,8 +114,9 @@ class DragRefitsTest {
         assertFalse(evaluator.passing(lifted("0.375 mm")).provisional)
         val last = lifted("0.5 mm")
         val preview = evaluator.passing(last)
-        assertTrue(preview.provisional)
-        assertEquals(2, refits.attempts)
+        assertFalse(preview.provisional)
+        assertEquals(0, refits.starts)
+        assertEquals(0, refits.attempts)
         assertEquals(1, last.features.size)
         evaluator.endPreview()
         val settled = evaluator.evaluate(last)
@@ -129,7 +131,7 @@ class DragRefitsTest {
     fun onlyAFlatFacesNormalLocationUsesItsRecipe() {
         val stock = box()
         val face = stock.faces.single { it.name == top }
-        val refits = DragRefits()
+        val refits = RefitProofs()
         fun shifted(by: Vec3) = PreviewRun(refits).also { it.step(feature, fit).shift(stock, face, by) }
         assertFalse(shifted(Vec3.Z * 0.25).provisional)
         assertFalse(shifted(Vec3.X + Vec3.Z).provisional)
@@ -155,7 +157,7 @@ class DragRefitsTest {
         val shell = ShellFeature("2 mm", open = listOf(FaceReference("${block.value}.top")))
         val (part, _) = first.adding("shell", shell)
         fun changed(amount: Int) = part.updating(move) { it.copy(definition = lift(block, amount)) }
-        val evaluator = Evaluator(previews = DragRefits())
+        val evaluator = Evaluator(previews = RefitProofs())
         assertFalse(evaluator.passing(part).provisional)
         assertFalse(evaluator.passing(changed(2)).provisional)
         val next = changed(3)
@@ -213,7 +215,7 @@ class DragRefitsTest {
     @Test
     fun oneClosedFaceEndsAllAttemptsUntilRelease() {
         val stock = box()
-        val previews = DragRefits()
+        val previews = RefitProofs()
         fun step(by: Double) = PreviewRun(previews).also {
             val result = it.step(feature, fit).move(stock, top, by)
             if (by > 0) assertNearVolume(result.orThrow(), by)
@@ -233,7 +235,7 @@ class DragRefitsTest {
     @Test
     fun aRefitBelongsToOneBodyAndOnePickAtOneTolerance() {
         val stock = box()
-        val previews = DragRefits()
+        val previews = RefitProofs()
         val move = PreviewEdit.Move(feature, stock, fit, top, 0.5)
         previews.made(move, Shells.moveFace(stock, top, 0.5, fit).orThrow())
         val side = FaceName("box.side0")
@@ -254,7 +256,7 @@ class DragRefitsTest {
     @Test
     fun aSecondFullResultThatDiffersEndsRefitsUntilRelease() {
         val stock = box()
-        val previews = DragRefits()
+        val previews = RefitProofs()
         fun edit(by: Double) = PreviewEdit.Move(feature, stock, fit, top, by)
         previews.made(edit(0.25), Shells.moveFace(stock, top, 0.25, fit).orThrow())
         val changed = Solids.box(Vec3(6.5, 5.0, 4.5), "box").orThrow()
@@ -267,7 +269,7 @@ class DragRefitsTest {
 
     @Test
     fun aChangedSourceAfterAPauseNeedsItsOwnProof() {
-        val previews = DragRefits()
+        val previews = RefitProofs()
         fun step(body: Body, by: Double) = PreviewRun(previews).also {
             it.step(feature, fit).move(body, top, by).orThrow()
         }
@@ -287,7 +289,7 @@ class DragRefitsTest {
         val stock = box()
         val sides = mutableSetOf(FaceName("box.side0"), FaceName("box.side1"))
         val picked = sides.toSet()
-        val previews = DragRefits()
+        val previews = RefitProofs()
         val angle = atan(0.1)
         val edit = PreviewEdit.Draft(feature, stock, fit, sides, angle, Frame.WORLD)
         previews.made(edit, Shells.draft(stock, sides, angle, Frame.WORLD, fit).orThrow())

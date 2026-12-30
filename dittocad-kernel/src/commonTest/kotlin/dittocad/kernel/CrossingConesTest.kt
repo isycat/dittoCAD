@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.CrossingCones
+import dittocad.kernel.construct.FaceWalls
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Cone
@@ -59,14 +60,20 @@ class CrossingConesTest {
             val body = Body(stock.faces + far)
             var seen = 0
             val branches = CrossingCones(emptySet(), fit) { edge -> body.facesOn(edge).also { seen++ } }
-            val after = assertNotNull(branches.clear(wall, listOf(parent), thickness))
+            val walls = FaceWalls { face -> branches.clear(wall, listOf(face), thickness) }
+            val before = Booleans.runs
+            val after = assertNotNull(walls.of(parent))
+            val cuts = Booleans.runs - before
+            assertTrue(cuts > 0)
+            assertSame(after, walls.of(parent))
+            assertEquals(cuts, Booleans.runs - before)
             assertEquals(Containment.INSIDE, wall.locate(middle + side, fit))
             assertEquals(Containment.OUTSIDE, after.locate(middle + side, fit))
             assertEquals(Containment.INSIDE, after.locate(middle - side, fit))
             assertEquals(Containment.INSIDE, after.locate(middle + Vec3.X * distance, fit))
-            seen
+            seen to cuts
         }
-        assertTrue(counts.first() > 0)
+        assertTrue(counts.first().first > 0)
         assertEquals(counts.first(), counts.last())
     }
 

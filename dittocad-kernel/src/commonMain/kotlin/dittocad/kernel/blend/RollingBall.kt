@@ -4,6 +4,7 @@ import dittocad.kernel.construct.ruledAsSpline
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -31,6 +32,7 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.branchNear
+import dittocad.kernel.geometry.checkOffsetFits
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
@@ -48,8 +50,10 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
@@ -162,6 +166,13 @@ internal class RollingBall(
 
     /** The ball where its centre lies on or past the axis its faces are turned about: their offsets have none of it. */
     private val pastAxis: BallPastAxis? = BallPastAxis.of(edge, first to second, if (convex) -size else size, tolerance)
+
+    init {
+        if (pastAxis == null && drawnPath == null) {
+            if (first !in turning) first.surface.checkOffsetFits(offsetBy(first))
+            if (second !in turning) second.surface.checkOffsetFits(offsetBy(second))
+        }
+    }
 
     private val firstOffset by lazy { offsetOf(first) }
     private val secondOffset by lazy { offsetOf(second) }
@@ -575,16 +586,17 @@ internal class RollingBall(
         smooth: (Edge) -> Boolean = { false },
     ) {
         val ends = setOf(edge.startVertex, edge.endVertex)
-        val crowding = (first.edges + second.edges).filter {
+        val window = rollWindow(handed, endsAt)
+        val candidates = roomCandidates(window)
+        val crowding = candidates.filter {
             it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends && !smooth(it)
         }.filter { other ->
+            RollingBallWork.checked()
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
                 if (contact.liesOnSurface) {
-                    liesWhereRolled(other, handed, endsAt)
+                    liesWhereRolled(other, window)
                 } else {
-                    contact.parameters.any {
-                        rolledOver(other.curve.point(it), handed, endsAt)
-                    }
+                    contact.parameters.any { window.contains(other.curve.point(it)) }
                 }
             }
         }
@@ -599,15 +611,21 @@ internal class RollingBall(
         }
     }
 
+    private fun roomCandidates(window: RollWindow): List<Edge> {
+        val box = window.tubeBox(size + tolerance.linear) ?: return first.edges + second.edges
+        return first.edgeTree.overlapping(box, tolerance.linear).map(first.edges::get) +
+            second.edgeTree.overlapping(box, tolerance.linear).map(second.edges::get)
+    }
+
     /**
      * Whether [other], an edge lying on the ball's tube, as another fillet's contact on the circle this one's contact
      * runs along, lies anywhere the ball rolls: one of its ends does, or the edge passes the ball at the blended edge's
      * middle.
      */
-    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
-        if (listOf(other.startVertex, other.endVertex).any { rolledOver(it.position, handed, endsAt) }) return true
+    private fun liesWhereRolled(other: Edge, window: RollWindow): Boolean {
+        if (listOf(other.startVertex, other.endVertex).any { window.contains(it.position) }) return true
         val passing = other.parameterOf(middle)
-        return passing > other.start && passing < other.end && rolledOver(other.curve.point(passing), handed, endsAt)
+        return passing > other.start && passing < other.end && window.contains(other.curve.point(passing))
     }
 
     /**
@@ -670,24 +688,20 @@ internal class RollingBall(
     }
 
     /**
-     * Whether [p], on the ball's tube, lies where the ball rolls: its centre's nearest point within the edge's stretch,
-     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on or one
-     * where the fillet narrows to nothing ([vanishing]). An end
-     * handed on stops where the corner ends the ball, by where it touches the faces there ([endsAt]): a corner ball sets
-     * it back from the corner, short of where the ball would reach an edge below the corner.
+     * The stretch of [path] where the ball rolls: the edge's stretch, plus a radius past either open end that is neither
+     * [handed] on nor [vanishing], or where [endsAt] places a corner. Computed once per [requireRoom] call so both the
+     * edge-tree box query and every contact-point check share it.
      */
-    private fun rolledOver(p: Vec3, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
-        if (edge.isClosed) return true
-        val at = { q: Vec3 -> path.parameter(q) }
-        val mid = at(this.middle)
+    private fun rollWindow(handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): RollWindow {
+        if (edge.isClosed) return RollWindow.Closed(path)
+        val mid = path.parameter(middle)
         val margin = size / maxOf(path.derivative(mid).length, tolerance.linear)
-        val period = path.period
-        if (period == null) return rolledOverOpen(p, margin, handed, endsAt)
-        val (start, end) = at(edge.startVertex.position) to at(edge.endVertex.position)
+        val period = path.period ?: return openWindow(margin, handed, endsAt)
+        val (start, end) = path.parameter(edge.startVertex.position) to path.parameter(edge.endVertex.position)
         val forward = wrapped(mid - start, 0.0, period) <= wrapped(end - start, 0.0, period)
         val endOf = { corner: Vertex ->
             val pts = endsAt[corner].orEmpty()
-            if (pts.isNotEmpty()) at(pts.reduce(Vec3::plus) / pts.size.toDouble()) else at(corner.position)
+            if (pts.isNotEmpty()) path.parameter(pts.reduce(Vec3::plus) / pts.size.toDouble()) else path.parameter(corner.position)
         }
         val (from, to) = endOf(edge.startVertex) to endOf(edge.endVertex)
         val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map {
@@ -695,14 +709,14 @@ internal class RollingBall(
         }
         val (low, high) = if (forward) from to to else to to from
         val (before, after) = if (forward) atStart to atEnd else atEnd to atStart
-        return wrapped(at(p) - low, -before, period) <= wrapped(high - low, 0.0, period) + after
+        return RollWindow.Periodic(path, low, before, wrapped(high - low, 0.0, period) + after, period)
     }
 
-    private fun rolledOverOpen(p: Vec3, margin: Double, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Boolean {
+    private fun openWindow(margin: Double, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): RollWindow {
         val forward = path.parameter(edge.startVertex.position) <= path.parameter(edge.endVertex.position)
         val low = openLimit(if (forward) edge.startVertex else edge.endVertex, true, margin, handed, endsAt)
         val high = openLimit(if (forward) edge.endVertex else edge.startVertex, false, margin, handed, endsAt)
-        return path.parameter(p) in low..high
+        return RollWindow.Open(path, low, high)
     }
 
     private fun openLimit(corner: Vertex, low: Boolean, margin: Double, handed: Set<Vertex>, endsAt: Map<Vertex, List<Vec3>>): Double {
@@ -814,3 +828,82 @@ private fun aboutAxis(path: Circle, cone: Cone, tolerance: Tolerance): Circle? {
 
 /** The point a centre path was followed from, as a value: a meeting asked from it is not the one asked of its whole region. */
 private data class FollowedFrom(val point: Vec3)
+
+/** Edges asked whether they cross a rolling ball's tube ([RollingBall.requireRoom]): counted, never timed. */
+internal object RollingBallWork {
+    @Volatile
+    var roomChecks: Long = 0L
+        private set
+
+    fun checked() {
+        roomChecks++
+    }
+}
+
+private sealed class RollWindow(protected val path: Curve) {
+    abstract fun contains(point: Vec3): Boolean
+
+    abstract fun tubeBox(reach: Double): Aabb?
+
+    class Closed(path: Curve) : RollWindow(path) {
+        override fun contains(point: Vec3): Boolean = true
+
+        override fun tubeBox(reach: Double): Aabb? = when (val c = path) {
+            is Circle -> circleBox(c).grown(reach)
+            is Ellipse -> ellipseBox(c).grown(reach)
+            is BSplineCurve -> Aabb.of(c.points).grown(reach)
+            is IntersectionCurve -> c.period?.let { c.boxOver(0.0..it)?.grown(reach) }
+            else -> null
+        }
+    }
+
+    class Open(path: Curve, private val low: Double, private val high: Double) : RollWindow(path) {
+        override fun contains(point: Vec3): Boolean = path.parameter(point) in low..high
+
+        override fun tubeBox(reach: Double): Aabb? {
+            if (low > high) return null
+            return when (val c = path) {
+                is Line -> Aabb.of(listOf(c.point(low), c.point(high))).grown(reach)
+                is BSplineCurve -> if (low >= c.from && high <= c.to) Aabb.of(c.points).grown(reach) else null
+                is IntersectionCurve -> c.boxOver(low..high)?.grown(reach)
+                else -> null
+            }
+        }
+    }
+
+    class Periodic(
+        path: Curve,
+        private val low: Double,
+        private val before: Double,
+        private val span: Double,
+        private val period: Double,
+    ) : RollWindow(path) {
+        override fun contains(point: Vec3): Boolean = wrapped(path.parameter(point) - low, -before, period) <= span
+
+        override fun tubeBox(reach: Double): Aabb? = when (val c = path) {
+            is Circle -> circleBox(c).grown(reach)
+            is Ellipse -> ellipseBox(c).grown(reach)
+            is IntersectionCurve -> c.boxOver((low - before)..(low + span))?.grown(reach)
+            else -> null
+        }
+    }
+}
+
+private fun circleBox(circle: Circle): Aabb {
+    val r = abs(circle.radius)
+    val ex = Vec3(
+        r * hypot(circle.frame.x.x, circle.frame.y.x),
+        r * hypot(circle.frame.x.y, circle.frame.y.y),
+        r * hypot(circle.frame.x.z, circle.frame.y.z),
+    )
+    return Aabb(circle.frame.origin - ex, circle.frame.origin + ex)
+}
+
+private fun ellipseBox(ellipse: Ellipse): Aabb {
+    val ex = Vec3(
+        hypot(ellipse.major * ellipse.frame.x.x, ellipse.minor * ellipse.frame.y.x),
+        hypot(ellipse.major * ellipse.frame.x.y, ellipse.minor * ellipse.frame.y.y),
+        hypot(ellipse.major * ellipse.frame.x.z, ellipse.minor * ellipse.frame.y.z),
+    )
+    return Aabb(ellipse.frame.origin - ex, ellipse.frame.origin + ex)
+}

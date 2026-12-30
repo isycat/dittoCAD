@@ -13,7 +13,6 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.numbers.Message
@@ -30,7 +29,6 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
      * through, and where two of the hollow's walls run into each other.
      */
     fun hollow(body: Body, stays: List<Face>, move: SurfaceMove, name: String): Body {
-        val facesOf = facesOfEdges(body)
         val nothing = { face: Face ->
             fail(
                 FailureKind.INVALID_INPUT,
@@ -39,7 +37,7 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
                 remedy = "use thinner walls",
             )
         }
-        stays.firstOrNull { nothingBehind(it, facesOf, move) }?.let(nothing)
+        stays.firstOrNull { nothingBehind(it, body, move) }?.let(nothing)
         // Walls that have run into each other may leave no sound body to look at: the move then says which two met.
         val hollow = when (val moved = outcomeOf { Resurfacing(body, move, tolerance, { FaceName("$name.${it.value}") }).result() }) {
             is Outcome.Done -> moved.value
@@ -71,10 +69,15 @@ internal class ShellChecks(private val thickness: Double, private val tolerance:
      * cone that narrows towards a small flat top comes to its point below that top once it has moved in further than
      * the top is wide.
      */
-    private fun nothingBehind(face: Face, facesOf: Map<Edge, List<Face>>, move: SurfaceMove): Boolean {
+    private fun nothingBehind(face: Face, body: Body, move: SurfaceMove): Boolean {
         val reach = Vec3(thickness, thickness, thickness)
         val near = Aabb(face.bounds.min - reach, face.bounds.max + reach)
-        val beside = face.edges.flatMap { edge -> facesOf.getValue(edge).filter { it !== face } }.distinct()
+        val beside = LinkedHashSet<Face>()
+        for (edge in face.edges) {
+            for (neighbour in body.facesOn(edge)) {
+                if (neighbour !== face) beside.add(neighbour)
+            }
+        }
         return beside.none { wall ->
             val met = intersect(face.surface, move.surfaceOf(wall), tolerance, near) as? SurfaceIntersection.Curves
             met?.curves.orEmpty().isNotEmpty()

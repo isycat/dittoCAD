@@ -9,8 +9,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A trigonometric polynomial of degree two: `c0 + c1 cos θ + s1 sin θ + c2 cos 2θ + s2 sin 2θ`. */
-internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Double = 0.0, val c2: Double = 0.0, val s2: Double = 0.0) {
-    operator fun invoke(theta: Double): Double = c0 + c1 * cos(theta) + s1 * sin(theta) + c2 * cos(2 * theta) + s2 * sin(2 * theta)
+internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Double = 0.0, val c2: Double = 0.0, val s2: Double = 0.0) :
+    OfNumber {
+    override operator fun invoke(t: Double): Double = c0 + c1 * cos(t) + s1 * sin(t) + c2 * cos(2 * t) + s2 * sin(2 * t)
 
     fun rate(theta: Double): Double = -c1 * sin(theta) + s1 * cos(theta) - 2 * c2 * sin(2 * theta) + 2 * s2 * cos(2 * theta)
 
@@ -19,7 +20,7 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
 
     operator fun plus(other: Harmonic) = Harmonic(c0 + other.c0, c1 + other.c1, s1 + other.s1, c2 + other.c2, s2 + other.s2)
 
-    operator fun minus(other: Harmonic) = this + other * -1.0
+    operator fun minus(other: Harmonic) = Harmonic(c0 - other.c0, c1 - other.c1, s1 - other.s1, c2 - other.c2, s2 - other.s2)
 
     operator fun times(scale: Double) = Harmonic(c0 * scale, c1 * scale, s1 * scale, c2 * scale, s2 * scale)
 
@@ -43,12 +44,26 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * than rounding can hide: there the harmonic comes down to zero within what can be told, a double zero rounding
      * lifted off it.
      */
-    fun grazes(slight: (Double) -> Boolean): List<Double> =
-        minima().filter { this(it) > 0.0 && (this(it) <= noise * GRAZE_NOISES || slight(it)) }
+    fun grazes(slight: (Double) -> Boolean): List<Double> {
+        val minima = minima()
+        if (minima.isEmpty()) return emptyList()
+        val threshold = noise * GRAZE_NOISES
+        val found = ArrayList<Double>(minima.size)
+        for (angle in minima) {
+            val value = this(angle)
+            if (value > 0.0 && (value <= threshold || slight(angle))) found += angle
+        }
+        return found
+    }
 
     /** The angles where the harmonic is least: the zeros of its rate where it bends upwards. */
-    fun minima(): List<Double> = Harmonic(0.0, s1, -c1, DOUBLE_ANGLE * s2, -DOUBLE_ANGLE * c2).zeros().map { it.at }
-        .filter { bendAt(it) > 0.0 }
+    fun minima(): List<Double> {
+        val roots = Harmonic(0.0, s1, -c1, DOUBLE_ANGLE * s2, -DOUBLE_ANGLE * c2).zeros()
+        if (roots.isEmpty()) return emptyList()
+        val found = ArrayList<Double>(roots.size)
+        for (zero in roots) if (bendAt(zero.at) > 0.0) found += zero.at
+        return found
+    }
 
     /** The rounding error an evaluation can carry. */
     private val noise: Double get() = (abs(c0) + abs(c1) + abs(s1) + abs(c2) + abs(s2)) * ROUNDING
@@ -72,10 +87,17 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
     /** A bound on the third derivative's size. */
     private val twist: Double get() = abs(c1) + abs(s1) + THIRD_BEND * (abs(c2) + abs(s2))
 
-    private fun isolated(): List<Zero> = (0 until START_SPANS)
-        .flatMap { zerosIn(TWO_PI * it / START_SPANS, TWO_PI * (it + 1) / START_SPANS) }
-        .fold(emptyList<Zero>()) { kept, zero -> if (kept.isNotEmpty() && zero.at - kept.last().at <= MERGE) kept else kept + zero }
-        .let(::doubled)
+    private fun isolated(): List<Zero> {
+        val kept = ArrayList<Zero>()
+        for (i in 0 until START_SPANS) {
+            collectZeros(TWO_PI * i / START_SPANS, TWO_PI * (i + 1) / START_SPANS, kept)
+        }
+        return doubled(kept)
+    }
+
+    private fun addZero(out: MutableList<Zero>, at: Double, double: Boolean) {
+        if (out.isEmpty() || at - out[out.lastIndex].at > MERGE) out += Zero(at, double)
+    }
 
     /**
      * Near a double zero the values lie within rounding of zero over a span as wide as √(noise / bend), where their
@@ -83,43 +105,59 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * order three, where the bend vanishes too, they lie within rounding over ∛(noise / twist), which is wider.
      */
     private fun doubled(found: List<Zero>): List<Zero> {
+        if (found.isEmpty()) return emptyList()
         val flat = sqrt(noise * bend) * FLAT_SLOPES
         val spread = maxOf(DOUBLE_SPREAD, cbrt(noise / twist) * FLAT_SLOPES)
-        val faint = { zero: Zero -> zero.double || abs(rate(zero.at)) <= flat }
-        return found.fold(emptyList<List<Zero>>()) { groups, zero ->
-            val joins =
-                groups.lastOrNull()?.last()?.let { last -> faint(last) && faint(zero) && zero.at - last.at <= spread } == true
-            if (joins) groups.dropLast(1) + listOf(groups.last() + zero) else groups + listOf(listOf(zero))
-        }.map { group ->
-            if (group.size == 1 &&
-                !faint(group.single())
-            ) {
-                group.single()
-            } else {
-                Zero(group.sumOf { it.at } / group.size, double = true)
+        val result = ArrayList<Zero>(found.size)
+        var i = 0
+        while (i < found.size) {
+            val first = found[i]
+            if (!first.double && abs(rate(first.at)) > flat) {
+                result += first
+                i++
+                continue
             }
+            var sum = first.at
+            var count = 1
+            var lastAt = first.at
+            i++
+            while (i < found.size) {
+                val next = found[i]
+                val nextFaint = next.double || abs(rate(next.at)) <= flat
+                if (!nextFaint || next.at - lastAt > spread) break
+                sum += next.at
+                count++
+                lastAt = next.at
+                i++
+            }
+            result += Zero(sum / count, double = true)
         }
+        return result
     }
 
-    private fun zerosIn(from: Double, to: Double): List<Zero> {
+    private fun collectZeros(from: Double, to: Double, out: MutableList<Zero>) {
         val middle = (from + to) / 2
         val half = (to - from) / 2
         val value = this(middle)
         val slope = rate(middle)
         val bent = minOf(bend, abs(bendAt(middle)) + twist * half)
-        return when {
-            abs(value) > abs(slope) * half + bent * half * half / 2 + noise -> emptyList()
+        when {
+            abs(value) > abs(slope) * half + bent * half * half / 2 + noise -> return
             abs(slope) > bent * half + noise -> {
-                val (atFrom, atTo) = this(from) to this(to)
-                if ((atFrom <= 0.0) != (atTo <= 0.0)) listOf(Zero(monotoneRoot(::invoke, from, to), double = false)) else emptyList()
+                val atFrom = this(from)
+                val atTo = this(to)
+                if ((atFrom <= 0.0) != (atTo <= 0.0)) addZero(out, monotoneRoot(this, from, to, atFrom, atTo), double = false)
             }
-            half < ROOT_WIDTH -> listOf(Zero(middle, double = true))
+            half < ROOT_WIDTH -> addZero(out, middle, double = true)
             // Beside a zero of the fourth order, as (1 + cos θ)² has where a plane touches a torus that closes its hole,
             // value and slope both lie within rounding over a span a million times wider than a root: no halving tells
             // its parts apart, and halved down to a root's width it was hundreds of millions of spans, a move that never
             // came back (door stop Body10.face3). The span is zero within what can be told, all of it.
-            abs(value) <= noise && abs(slope) * half + bent * half * half / 2 <= noise -> listOf(Zero(middle, double = true))
-            else -> zerosIn(from, middle) + zerosIn(middle, to)
+            abs(value) <= noise && abs(slope) * half + bent * half * half / 2 <= noise -> addZero(out, middle, double = true)
+            else -> {
+                collectZeros(from, middle, out)
+                collectZeros(middle, to, out)
+            }
         }
     }
 
@@ -150,7 +188,9 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
 
 /** The harmonic as a function of the angle from [start]. */
 internal fun Harmonic.from(start: Double): Harmonic {
-    val (c, s) = cos(start) to sin(start)
-    val (c2x, s2x) = cos(2 * start) to sin(2 * start)
+    val c = cos(start)
+    val s = sin(start)
+    val c2x = cos(2 * start)
+    val s2x = sin(2 * start)
     return Harmonic(c0, c1 * c + s1 * s, -c1 * s + s1 * c, c2 * c2x + s2 * s2x, -c2 * s2x + s2 * c2x)
 }

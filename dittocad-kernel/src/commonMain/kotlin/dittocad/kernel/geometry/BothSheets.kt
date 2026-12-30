@@ -17,44 +17,54 @@ import kotlin.math.sqrt
 internal fun Meeting.overBoth(near: Vec3, direction: Vec3, beside: OnSheets, steps: Int, settled: Double): OnSheets? {
     val one = first as? BSplineSurface
     val other = second as? BSplineSurface
-    val sheets = if (one != null && other != null) BothSheets(one, other, near, direction) else null
+    if (one == null || other == null) return null
     val from = beside.first
     val to = beside.second
-    return if (sheets == null || from == null || to == null) null else sheets.settle(from, to, steps, settled)
+    if (from == null || to == null) return null
+    val scratch = bothSheetsScratch.get()
+    scratch.load(one, other, near, direction)
+    return scratch.settle(from, to, steps, settled)
 }
 
-/** Newton's steps over the parameters of [one] and [other] at once, towards their curve's point in the plane through [near] square to [direction]. */
-private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val near: Vec3, val direction: Vec3) {
-    private val sheets = listOf(one, other)
+private val bothSheetsScratch = perThread { BothSheetsScratch() }
 
-    /** Each surface's point and derivatives at its parameters, as [BSplineSurface.framed] writes them. */
-    private val framed = sheets.map { DoubleArray(Framed.SIZE) }
+/** Reusable thread-local buffers for [Meeting.overBoth], avoiding per-step array, list, and range allocations. */
+private class BothSheetsScratch {
+    private val framedA = DoubleArray(Framed.SIZE)
+    private val framedB = DoubleArray(Framed.SIZE)
+    private val at = DoubleArray(AXES + 1)
+    private val step = DoubleArray(AXES + 1)
+    private val system = DoubleArray((AXES + 1) * (AXES + 1))
 
-    /** The parameters, two on each surface, one surface after the other. */
-    private val at = DoubleArray(sheets.size * 2)
+    private lateinit var one: BSplineSurface
+    private lateinit var other: BSplineSurface
+    private var near = Vec3.ZERO
+    private var direction = Vec3.ZERO
 
-    /** Its equations, one a coordinate and the plane's, and as many unknowns: the step, solved for in place. */
-    private val step = DoubleArray(at.size)
-    private val system = DoubleArray(step.size * step.size)
+    fun load(one: BSplineSurface, other: BSplineSurface, near: Vec3, direction: Vec3) {
+        this.one = one
+        this.other = other
+        this.near = near
+        this.direction = direction
+    }
 
     fun settle(from: Vec2, to: Vec2, steps: Int, settled: Double): OnSheets? {
-        listOf(from, to).forEachIndexed { k, uv ->
-            at[k * 2] = uv.x
-            at[k * 2 + 1] = uv.y
-        }
+        at[0] = from.x
+        at[1] = from.y
+        at[2] = to.x
+        at[AXES] = to.y
         var left = steps
         while (left-- > 0) {
-            sheets.forEachIndexed { k, sheet -> sheet.framed(at[k * 2], at[k * 2 + 1], framed[k], keep = true) }
+            one.framed(at[0], at[1], framedA, keep = true)
+            other.framed(at[2], at[AXES], framedB, keep = true)
             fill()
             val moved = if (solved(system, step)) {
-                sheets.indices.maxOf {
-                    movedBy(framed[it], step[it * 2], step[it * 2 + 1])
-                }
+                maxOf(movedBy(framedA, step[0], step[1]), movedBy(framedB, step[2], step[AXES]))
             } else {
                 Double.NaN
             }
-            if (!moved.isFinite() || sheets.indices.any { !steppedWithin(it) }) return null
-            if (moved <= settled * (1.0 + largest(framed.first()))) return found(settled)
+            if (!moved.isFinite() || !steppedWithin(one, 0) || !steppedWithin(other, 2)) return null
+            if (moved <= settled * (1.0 + largest(framedA))) return found(settled)
         }
         return null
     }
@@ -62,25 +72,28 @@ private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val
     /** The system of the step: the two points made one, a coordinate a row, and the first kept in the plane, the last row. */
     private fun fill() {
         val size = step.size
-        val (a, b) = framed
         for (axis in 0 until AXES) {
-            framed.forEachIndexed { k, sheet ->
-                val sign = if (k == 0) 1.0 else -1.0
-                system[axis * size + k * 2] = sign * sheet[Framed.ALONG_U + axis]
-                system[axis * size + k * 2 + 1] = sign * sheet[Framed.ALONG_V + axis]
-            }
-            step[axis] = a[Framed.POINT + axis] - b[Framed.POINT + axis]
+            val row = axis * size
+            system[row] = framedA[Framed.ALONG_U + axis]
+            system[row + 1] = framedA[Framed.ALONG_V + axis]
+            system[row + 2] = -framedB[Framed.ALONG_U + axis]
+            system[row + AXES] = -framedB[Framed.ALONG_V + axis]
+            step[axis] = framedA[Framed.POINT + axis] - framedB[Framed.POINT + axis]
         }
-        for (k in 0 until size) {
-            system[AXES * size + k] =
-                if (k < 2) a.along(if (k == 0) Framed.ALONG_U else Framed.ALONG_V, direction) else 0.0
-        }
-        step[AXES] = (0 until AXES).sumOf { axis -> (a[Framed.POINT + axis] - near.coordinate(axis)) * direction.coordinate(axis) }
+        val lastRow = AXES * size
+        system[lastRow] = framedA.along(Framed.ALONG_U, direction)
+        system[lastRow + 1] = framedA.along(Framed.ALONG_V, direction)
+        system[lastRow + 2] = 0.0
+        system[lastRow + AXES] = 0.0
+        step[AXES] = (framedA[Framed.POINT] - near.x) * direction.x +
+            (framedA[Framed.POINT + 1] - near.y) * direction.y +
+            (framedA[Framed.POINT + 2] - near.z) * direction.z
     }
 
     /** The point settled on, where the two surfaces' points there lie within [settled] of each other's coordinates. */
     private fun found(settled: Double): OnSheets? {
-        val (onOne, onOther) = Vec2(at[0], at[1]) to Vec2(at[2], at[at.size - 1])
+        val onOne = Vec2(at[0], at[1])
+        val onOther = Vec2(at[2], at[AXES])
         val p = one.point(onOne)
         val within = settled * (1.0 + p.largestComponent)
         return OnSheets(p, onOne, onOther).takeIf { p.distanceTo(other.point(onOther)) <= within }?.also {
@@ -91,16 +104,15 @@ private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val
     }
 
     /**
-     * Whether the [k]-th surface's parameters, less the step's, stay within its own, taken round where it repeats:
+     * Whether [sheet]'s parameters at [offset], less the step's, stay within its own, taken round where it repeats:
      * written back where they do. On a border is past it, unless the parameter closes round.
      */
-    private fun steppedWithin(k: Int): Boolean {
-        val sheet = sheets[k]
-        val u = onward(at[k * 2] - step[k * 2], sheet.spanU, sheet.periodU)
-        val v = onward(at[k * 2 + 1] - step[k * 2 + 1], sheet.spanV, sheet.periodV)
+    private fun steppedWithin(sheet: BSplineSurface, offset: Int): Boolean {
+        val u = onward(at[offset] - step[offset], sheet.spanU, sheet.periodU)
+        val v = onward(at[offset + 1] - step[offset + 1], sheet.spanV, sheet.periodV)
         if (u == null || v == null) return false
-        at[k * 2] = u
-        at[k * 2 + 1] = v
+        at[offset] = u
+        at[offset + 1] = v
         return true
     }
 
@@ -112,24 +124,19 @@ private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val
     }
 
     /** How far a step of [du] and [dv] over a surface's parameters moves its point, by its derivatives in [framed]. */
-    private fun movedBy(framed: DoubleArray, du: Double, dv: Double): Double = sqrt(
-        (0 until AXES).sumOf { axis ->
-            val moved = framed[Framed.ALONG_U + axis] * du + framed[Framed.ALONG_V + axis] * dv
-            moved * moved
-        },
-    )
+    private fun movedBy(framed: DoubleArray, du: Double, dv: Double): Double {
+        val dx = framed[Framed.ALONG_U] * du + framed[Framed.ALONG_V] * dv
+        val dy = framed[Framed.ALONG_U + 1] * du + framed[Framed.ALONG_V + 1] * dv
+        val dz = framed[Framed.ALONG_U + 2] * du + framed[Framed.ALONG_V + 2] * dv
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
 
     /** The largest coordinate in size of the point [framed] holds. */
-    private fun largest(framed: DoubleArray): Double = (0 until AXES).maxOf { abs(framed[Framed.POINT + it]) }
+    private fun largest(framed: DoubleArray): Double =
+        maxOf(abs(framed[Framed.POINT]), maxOf(abs(framed[Framed.POINT + 1]), abs(framed[Framed.POINT + 2])))
 
     /** The vector [this] holds from [from] on, dotted with [v]. */
-    private fun DoubleArray.along(from: Int, v: Vec3): Double = (0 until AXES).sumOf { this[from + it] * v.coordinate(it) }
-
-    private fun Vec3.coordinate(axis: Int): Double = when (axis) {
-        0 -> x
-        1 -> y
-        else -> z
-    }
+    private fun DoubleArray.along(from: Int, v: Vec3): Double = this[from] * v.x + this[from + 1] * v.y + this[from + 2] * v.z
 }
 
 /**
@@ -139,29 +146,51 @@ private class BothSheets(val one: BSplineSurface, val other: BSplineSurface, val
 internal fun solved(system: DoubleArray, values: DoubleArray): Boolean {
     val size = values.size
     for (column in 0 until size) {
-        val pivot = (column until size).maxBy { abs(system[it * size + column]) }
+        var pivot = column
+        var best = abs(system[column * size + column])
+        for (row in column + 1 until size) {
+            val v = abs(system[row * size + column])
+            if (v > best) {
+                best = v
+                pivot = row
+            }
+        }
         val lead = system[pivot * size + column]
         if (lead == 0.0 || !lead.isFinite()) return false
         swapRows(system, values, column, pivot)
+        val colRow = column * size
         for (row in column + 1 until size) {
-            val factor = system[row * size + column] / lead
-            for (k in column until size) system[row * size + k] -= factor * system[column * size + k]
+            val r = row * size
+            val factor = system[r + column] / lead
+            for (k in column until size) system[r + k] -= factor * system[colRow + k]
             values[row] -= factor * values[column]
         }
     }
     for (row in size - 1 downTo 0) {
-        val sum = (row + 1 until size).fold(values[row]) { left, k -> left - system[row * size + k] * values[k] }
-        values[row] = sum / system[row * size + row]
+        val r = row * size
+        var sum = values[row]
+        for (k in row + 1 until size) sum -= system[r + k] * values[k]
+        val solvedValue = sum / system[r + row]
+        if (!solvedValue.isFinite()) return false
+        values[row] = solvedValue
     }
-    return values.all { it.isFinite() }
+    return true
 }
 
 /** Swaps rows [one] and [other] of [system] and of [values]. */
 private fun swapRows(system: DoubleArray, values: DoubleArray, one: Int, other: Int) {
     if (one == other) return
     val size = values.size
-    for (k in 0 until size) system[one * size + k] = system[other * size + k].also { system[other * size + k] = system[one * size + k] }
-    values[one] = values[other].also { values[other] = values[one] }
+    val r1 = one * size
+    val r2 = other * size
+    for (k in 0 until size) {
+        val tmp = system[r1 + k]
+        system[r1 + k] = system[r2 + k]
+        system[r2 + k] = tmp
+    }
+    val tmp = values[one]
+    values[one] = values[other]
+    values[other] = tmp
 }
 
 private const val AXES = TraceNumbers.AXES

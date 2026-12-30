@@ -44,11 +44,16 @@ internal class VaryingSection private constructor(
      */
     fun at(p: Vec3): Double {
         val off = { t: Double -> (p - path.point(t)) dot path.derivative(t).normalized() }
-        return (0 until SETTLING).fold(path.parameter(p)) { t, _ ->
+        var t = path.parameter(p)
+        repeat(SETTLING) {
+            val f = off(t)
+            if (kotlin.math.abs(f) <= SETTLED) return t
             val step = SETTLING_STEP * (1.0 + kotlin.math.abs(t))
             val rate = (off(t + step) - off(t - step)) / (2 * step)
-            if (rate == 0.0 || kotlin.math.abs(off(t)) <= SETTLED) t else t - off(t) / rate
+            if (rate == 0.0) return t
+            t -= f / rate
         }
+        return t
     }
 
     /**

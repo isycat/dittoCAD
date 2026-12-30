@@ -138,16 +138,18 @@ internal class ChangingStep(
             val turn = ReversedStep(body, sides.between)
             val swapped = Sides(turn[sides.inner], turn[sides.between], turn[sides.outer], reversed = true)
             val other = ChangingStep(turn.patch, swapped, sizes.reversed(), name, tolerance, refuse)
-            turn.restored(other.panels() ?: return null)
+            val (replaced, appended) = other.changes() ?: return null
+            turn.restored(turn.patch.faces.flatMap { replaced[it] ?: listOf(it) } + appended)
         } else {
-            Body(panels() ?: return null, body.motion)
+            val (replaced, appended) = changes() ?: return null
+            body.replacingFaces(replaced, appended)
         }
         if (BodyCheck.newFindings(made, listOf(body), tolerance.over(body)).isNotEmpty()) refuse()
         if (listOf(sides.outer, sides.inner).any { leaves(made, it) }) refuse()
         return made
     }
 
-    private fun panels(): List<Face>? {
+    private fun changes(): Pair<Map<Face, List<Face>>, List<Face>>? {
         val (rim, root) = (convex ?: return null) to (concave ?: return null)
         // The first round's path is worked out past the step's ends as far as the rounds may reach there, to find how
         // far they do, and then only that far: a path much longer than the step is a spine much longer than its round.
@@ -171,9 +173,8 @@ internal class ChangingStep(
      */
     private fun leaves(made: Body, side: Face): Boolean {
         val face = made.faceCalled(side.name) ?: return false
-        val before = body.faces.map { it.name }.toSet()
         val within = tolerance.over(body).linear
-        val (contacts, others) = face.edges.partition { edge -> made.facesOn(edge).any { it.name !in before } }
+        val (contacts, others) = face.edges.partition { edge -> made.facesOn(edge).any { body.faceCalled(it.name) == null } }
         return contacts.any { contact ->
             others.any { other ->
                 val beyond = made.facesOn(other).singleOrNull { it !== face }

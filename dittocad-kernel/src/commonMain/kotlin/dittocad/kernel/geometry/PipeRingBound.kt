@@ -1,6 +1,8 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -8,6 +10,8 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.nextDown
+import kotlin.math.nextUp
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.ulp
@@ -39,12 +43,27 @@ internal class NormalBends(val along: Double, val against: Double) {
  */
 internal class PieceBends(val a: NormalBends, val b: NormalBends, val turnA: Double, val turnB: Double, val extent: Double)
 
+internal class RingReads(private val curve: IntersectionCurve) {
+    val pieces by lazy { RingPieces(curve) }
+
+    private class Bound(val centre: Vec3, val reach: Double, val radius: Double, val value: Double)
+
+    // The sharpest bend and the bend along a step ask about the same ball.
+    @Volatile
+    private var last: Bound? = null
+
+    fun bound(pipe: Pipe, p: Vec3, reach: Double): Double {
+        last?.takeIf { it.centre == p && it.reach == reach && it.radius == pipe.radius }?.let { return it.value }
+        return pipe.overRings(curve, p, reach).also { last = Bound(p, reach, pipe.radius, it) }
+    }
+}
+
 /**
  * What a ring bound reads of a traced spine, each read once when a pipe about it is first asked its bend there: the
  * surfaces' normals at each knot and their bends over each piece, as sharply as each bends any way and, where that does not
  * tell, as it bends along the piece alone.
  */
-internal class RingReads(private val curve: IntersectionCurve) {
+internal class RingPieces(private val curve: IntersectionCurve) {
     private val numbers = curve.trace.numbers
     private val normals = arrayOfNulls<KnotNormals>(numbers.count)
     private val bends = arrayOfNulls<PieceBends>(numbers.pieceCount)
@@ -66,7 +85,9 @@ internal class RingReads(private val curve: IntersectionCurve) {
     fun bendsAlong(index: Int): PieceBends = alongs[index] ?: run {
         val (middle, chord, extent) = reachOf(index)
         val turns = numbers.curvatureOf(index) * extent
-        val (a, b) = listOf(curve.first, curve.second).map { it.bendAlong(listOf(chord), middle, extent) }
+        val chords = listOf(chord)
+        val a = curve.first.bendAlong(chords, middle, extent)
+        val b = curve.second.bendAlong(chords, middle, extent)
 
         fun most(bend: BendAlong, surface: Surface): NormalBends {
             val high = maxOf(bend.high(turns), 0.0)
@@ -96,14 +117,49 @@ internal class RingReads(private val curve: IntersectionCurve) {
  * near, as the file's head tells. Infinite where a piece gives none, as where the tube may fold. A point past the end of
  * an open spine, on the cylinder its end runs on as, bends round by 1/r and not along, as every piece's bound allows.
  */
-internal fun Pipe.ringBound(spine: IntersectionCurve, p: Vec3, reach: Double): Double {
+internal fun Pipe.ringBound(spine: IntersectionCurve, p: Vec3, reach: Double): Double = spine.ringReads.bound(this, p, reach)
+
+private fun Pipe.overRings(spine: IntersectionCurve, p: Vec3, reach: Double): Double {
     val trace = spine.trace
     var most = 1.0 / radius
-    for (index in trace.chords.holding(p, reach + radius + trace.errorBound)) {
+    for (index in trace.nearRings(p, radius, reach)) {
         val bend = ringBend(spine, index, p, reach) ?: return Double.POSITIVE_INFINITY
         most = maxOf(most, bend)
     }
     return most * RING_ROUNDED
+}
+
+private fun Trace.nearRings(p: Vec3, radius: Double, reach: Double): List<Int> {
+    val margin = reach + radius + errorBound
+    if (!regularChords) return chords.holding(p, margin)
+    // Round out both the distance limit and its adjustment for the arc's sagitta.
+    val inner = ((radius - reach).nextDown() - errorBound).nextDown().coerceAtLeast(0.0)
+    val outer = ((radius + reach).nextUp() + errorBound).nextUp()
+    val innerSq = inner * inner
+    val outerSq = outer * outer
+    return chords.where { box ->
+        box.contains(p, margin) && box.mayReachRing(p, innerSq, outerSq)
+    }
+}
+
+private fun Aabb.mayReachRing(p: Vec3, innerSq: Double, outerSq: Double): Boolean {
+    val x = maxOf(abs(maxX - p.x), abs(minX - p.x))
+    val y = maxOf(abs(maxY - p.y), abs(minY - p.y))
+    val z = maxOf(abs(maxZ - p.z), abs(minZ - p.z))
+    val farthestSq = x * x + y * y + z * z
+    return !farthestSq.isFinite() || !(farthestSq < innerSq || chordGapSq(p) > outerSq)
+}
+
+// A reconstructed point is the first knot plus at most one chord in either direction on each axis.
+private fun Aabb.chordGapSq(p: Vec3): Double {
+    fun gap(low: Double, high: Double, at: Double): Double {
+        val span = high - low
+        return maxOf(low - span - at, at - (high + span), 0.0)
+    }
+    val x = gap(minX, maxX, p.x)
+    val y = gap(minY, maxY, p.y)
+    val z = gap(minZ, maxZ, p.z)
+    return x * x + y * y + z * z
 }
 
 /**
@@ -122,12 +178,14 @@ private fun Pipe.ringBend(spine: IntersectionCurve, index: Int, p: Vec3, reach: 
     val nearest = piece.chordDistance(p) - off
     val farthest = maxOf(p.distanceTo(piece.start.point), p.distanceTo(piece.end.point)) + off
     if (nearest > radius + reach || farthest < radius - reach) return 0.0
-    val reads = spine.ringReads
+    val reads = spine.ringReads.pieces
+    val next = trace.numbers.next(index)
+    val startPoint = trace.numbers.point(index)
+    val endPoint = trace.numbers.point(next)
     val read = { bends: PieceBends ->
-        val halves = listOf(index, trace.numbers.next(index)).mapNotNull { knot ->
-            halfBend(trace.numbers.point(knot), reads.normalsAt(knot), bends, p, reach)
-        }
-        halves.takeIf { it.size == 2 }?.max()
+        val first = halfBend(startPoint, reads.normalsAt(index), bends, p, reach)
+        val second = if (first != null) halfBend(endPoint, reads.normalsAt(next), bends, p, reach) else null
+        if (first != null && second != null) maxOf(first, second) else null
     }
     return read(reads.bendsOver(index)) ?: read(reads.bendsAlong(index))
 }
@@ -138,30 +196,47 @@ private fun Pipe.ringBend(spine: IntersectionCurve, index: Int, p: Vec3, reach: 
  */
 private fun Pipe.halfBend(knot: Vec3, normals: KnotNormals, bends: PieceBends, p: Vec3, reach: Double): Double? {
     val run = bends.extent / 2
-    val offset = p - knot
-    val apart = offset.length
+    val ox = p.x - knot.x
+    val oy = p.y - knot.y
+    val oz = p.z - knot.z
+    val apart = sqrt(ox * ox + oy * oy + oz * oz)
     val turnA = bends.turnA * run
     val turnB = bends.turnB * run
+    val na = normals.a
+    val nb = normals.b
     // The ring is square to the spine, along both normals' cross at its centre, which turns from the knot's by no more
     // than the normals do: p lies within reach of that plane, the centre within the run of the knot.
-    val square = normals.a cross normals.b
+    val sx = na.y * nb.z - na.z * nb.y
+    val sy = na.z * nb.x - na.x * nb.z
+    val sz = na.x * nb.y - na.y * nb.x
+    val sqLen = sqrt(sx * sx + sy * sy + sz * sz)
     val turns = turnA + turnB
-    val offPlane = abs(offset dot square) - (reach + run) * (square.length + turns) - apart * turns
+    val offPlane = abs(ox * sx + oy * sy + oz * sz) - (reach + run) * (sqLen + turns) - apart * turns
     return when {
         offPlane > 0.0 -> 0.0
         apart == 0.0 -> null
         else -> {
             // The way from the centre to the point, within this chord of the way from the knot to p.
             val cone = coneAngle((reach + run + abs(apart - radius)) / radius)
-            val toward = offset / apart
-            val crossing = sineLeast(angle(normals.a, normals.b), turnA + turnB)
+            val tx = ox / apart
+            val ty = oy / apart
+            val tz = oz / apart
+            val crossing = sineLeast(atan2(sqLen, na.x * nb.x + na.y * nb.y + na.z * nb.z), turns)
             // Which side of each normal the way lies on, where it does so however the three turn: a square turned by no more
             // than its own length allows leans by no more than twice its share.
-            val lean = cone + 2.0 * turns / square.length
-            val besideB = ((toward cross normals.b) dot square) / square.length
-            val besideA = ((normals.a cross toward) dot square) / square.length
-            val alongB = sineMost(angle(toward, normals.b), cone + turnB) * bends.a.beside(besideB, lean + turnB)
-            val alongA = sineMost(angle(toward, normals.a), cone + turnA) * bends.b.beside(besideA, lean + turnA)
+            val lean = cone + 2.0 * turns / sqLen
+            val tbx = ty * nb.z - tz * nb.y
+            val tby = tz * nb.x - tx * nb.z
+            val tbz = tx * nb.y - ty * nb.x
+            val atx = na.y * tz - na.z * ty
+            val aty = na.z * tx - na.x * tz
+            val atz = na.x * ty - na.y * tx
+            val besideB = (tbx * sx + tby * sy + tbz * sz) / sqLen
+            val besideA = (atx * sx + aty * sy + atz * sz) / sqLen
+            val angleB = atan2(sqrt(tbx * tbx + tby * tby + tbz * tbz), tx * nb.x + ty * nb.y + tz * nb.z)
+            val angleA = atan2(sqrt(atx * atx + aty * aty + atz * atz), tx * na.x + ty * na.y + tz * na.z)
+            val alongB = sineMost(angleB, cone + turnB) * bends.a.beside(besideB, lean + turnB)
+            val alongA = sineMost(angleA, cone + turnA) * bends.b.beside(besideA, lean + turnA)
             val most = (alongB + alongA) / crossing
             (most / (1.0 - radius * most)).takeIf { crossing > 0.0 && radius * most < 1.0 }
         }
@@ -178,18 +253,17 @@ private fun NormalBends.beside(side: Double, unsure: Double): Double = when {
 /** The angle between unit vectors [chord] apart. */
 private fun coneAngle(chord: Double): Double = if (chord >= 2.0) PI else 2.0 * asin(chord / 2.0)
 
-/** The angle between [a] and [b], from nought to a half turn. */
-private fun angle(a: Vec3, b: Vec3): Double = atan2((a cross b).length, a dot b)
-
 /** The largest sine of an angle within [widened] of [at], angles kept within a half turn. */
 private fun sineMost(at: Double, widened: Double): Double {
-    val (low, high) = maxOf(at - widened, 0.0) to min(at + widened, PI)
+    val low = maxOf(at - widened, 0.0)
+    val high = min(at + widened, PI)
     return if (low <= PI / 2 && high >= PI / 2) 1.0 else maxOf(sin(low), sin(high))
 }
 
 /** The least sine of an angle within [widened] of [at]: nought where that reaches nought or a half turn. */
 private fun sineLeast(at: Double, widened: Double): Double {
-    val (low, high) = at - widened to at + widened
+    val low = at - widened
+    val high = at + widened
     return if (low <= 0.0 || high >= PI) 0.0 else minOf(sin(low), sin(high))
 }
 
@@ -256,10 +330,17 @@ private class OuterBand(private val m: Double, d: Double, rim: Torus) {
  * one side of the ellipse to the other only across the piece of its long axis between its ends' centres of curvature.
  */
 internal fun Ellipse.bendAlongTube(p: Vec3, reach: Double): Double {
-    val (long, short) = maxOf(abs(major), abs(minor)) to minOf(abs(major), abs(minor))
-    val offset = p - frame.origin
-    val (x, y) = (offset dot frame.x) to (offset dot frame.y)
-    val (along, aside) = if (abs(major) >= abs(minor)) abs(x) to abs(y) else abs(y) to abs(x)
+    val absMajor = abs(major)
+    val absMinor = abs(minor)
+    val long = maxOf(absMajor, absMinor)
+    val short = minOf(absMajor, absMinor)
+    val ox = p.x - frame.origin.x
+    val oy = p.y - frame.origin.y
+    val oz = p.z - frame.origin.z
+    val x = ox * frame.x.x + oy * frame.x.y + oz * frame.x.z
+    val y = ox * frame.y.x + oy * frame.y.y + oz * frame.y.z
+    val along = if (absMajor >= absMinor) abs(x) else abs(y)
+    val aside = if (absMajor >= absMinor) abs(y) else abs(x)
     val turning = (long * long - short * short) / long
     val foot = parameter(p)
     val speed = derivative(foot)

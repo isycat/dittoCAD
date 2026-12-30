@@ -104,7 +104,7 @@ internal fun turned(arc: Wedge, radius: Double?, name: String, tolerance: Tolera
         ?: VaryingSection.bevelled(arc.edge, arc.first, arc.second, arc.size, name)
     return section ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
-        "the ${arc.noun} cannot be carried round the arc between ${arc.first.name.value} and ${arc.second.name.value}",
+        "the ${arc.noun} $CANNOT_TURN_ARC ${arc.first.name.value} and ${arc.second.name.value}",
         listOf(arc.edge.midpoint),
         listOf(arc.first.name, arc.second.name),
     )

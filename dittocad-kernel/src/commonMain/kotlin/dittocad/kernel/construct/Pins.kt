@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.reachable
@@ -216,7 +217,7 @@ internal object Pins {
             val outer = listOf(from, to).maxOf { turned.radiusOf(shifted, it) / turned.radiusAt(it) }
             val whole = layer(2.0 - outer)
             val pieces = pin.pieces.mapTo(LinkedHashSet()) { it.name }
-            val flats = body.faces.filter { f ->
+            val flats = body.facesMeeting(whole.bounds, tolerance.linear).filter { f ->
                 val plane = f.surface as? Plane
                 plane != null && f !in pin.pieces && f !in pin.beside && abs(plane.frame.z dot axis) <= tolerance.angular &&
                     f.bounds.overlaps(whole.bounds, tolerance.linear)

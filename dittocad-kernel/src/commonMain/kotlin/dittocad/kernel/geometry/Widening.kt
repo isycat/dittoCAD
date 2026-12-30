@@ -166,26 +166,81 @@ private fun basisValues(degree: Int, knots: List<Double>, count: Int, t: Double)
 /** The points whose sums by each row of [matrix] are [wanted]: Gauss's elimination, the largest pivot first; null where there are none. */
 private fun solved(matrix: List<DoubleArray>, wanted: List<Vec3>): List<Vec3>? {
     val n = wanted.size
-    val a = matrix.map { it.copyOf() }.toMutableList()
-    val b = wanted.toMutableList()
+    val a = Array(n) { matrix[it].copyOf() }
+    val bx = DoubleArray(n) { wanted[it].x }
+    val by = DoubleArray(n) { wanted[it].y }
+    val bz = DoubleArray(n) { wanted[it].z }
     for (column in 0 until n) {
-        val pivot = (column until n).maxBy { abs(a[it][column]) }
+        val pivot = pivotRow(a, column, n)
         if (abs(a[pivot][column]) < SINGULAR) return null
-        a[column] = a[pivot].also { a[pivot] = a[column] }
-        b[column] = b[pivot].also { b[pivot] = b[column] }
+        if (pivot != column) {
+            swapRow(a, column, pivot)
+            swapValue(bx, column, pivot)
+            swapValue(by, column, pivot)
+            swapValue(bz, column, pivot)
+        }
+        val pivotRow = a[column]
+        val pivotVal = pivotRow[column]
         for (row in column + 1 until n) {
-            val factor = a[row][column] / a[column][column]
+            val r = a[row]
+            val factor = r[column] / pivotVal
             if (factor == 0.0) continue
-            for (k in column until n) a[row][k] -= factor * a[column][k]
-            b[row] = b[row] - b[column] * factor
+            for (k in column until n) r[k] -= factor * pivotRow[k]
+            bx[row] -= bx[column] * factor
+            by[row] -= by[column] * factor
+            bz[row] -= bz[column] * factor
         }
     }
-    val found = MutableList(n) { Vec3.ZERO }
-    for (row in n - 1 downTo 0) {
-        val rest = (row + 1 until n).fold(b[row]) { left, k -> left - found[k] * a[row][k] }
-        found[row] = rest / a[row][row]
+    return backSubstitute(a, bx, by, bz)
+}
+
+private fun pivotRow(a: Array<DoubleArray>, column: Int, n: Int): Int {
+    var pivot = column
+    var best = abs(a[column][column])
+    for (row in column + 1 until n) {
+        val value = abs(a[row][column])
+        if (value > best) {
+            best = value
+            pivot = row
+        }
     }
-    return found
+    return pivot
+}
+
+private fun swapRow(a: Array<DoubleArray>, i: Int, j: Int) {
+    val tmp = a[i]
+    a[i] = a[j]
+    a[j] = tmp
+}
+
+private fun swapValue(values: DoubleArray, i: Int, j: Int) {
+    val tmp = values[i]
+    values[i] = values[j]
+    values[j] = tmp
+}
+
+private fun backSubstitute(a: Array<DoubleArray>, bx: DoubleArray, by: DoubleArray, bz: DoubleArray): List<Vec3> {
+    val n = bx.size
+    val fx = DoubleArray(n)
+    val fy = DoubleArray(n)
+    val fz = DoubleArray(n)
+    for (row in n - 1 downTo 0) {
+        val r = a[row]
+        var sx = bx[row]
+        var sy = by[row]
+        var sz = bz[row]
+        for (k in row + 1 until n) {
+            val coeff = r[k]
+            sx -= fx[k] * coeff
+            sy -= fy[k] * coeff
+            sz -= fz[k] * coeff
+        }
+        val diag = r[row]
+        fx[row] = sx / diag
+        fy[row] = sy / diag
+        fz[row] = sz / diag
+    }
+    return List(n) { Vec3(fx[it], fy[it], fz[it]) }
 }
 
 private const val CUBIC = 3

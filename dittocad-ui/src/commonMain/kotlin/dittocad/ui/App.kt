@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -73,6 +74,7 @@ import com.isycat.compose.ditto.LocalParameters
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.PanelPlaces
 import com.isycat.compose.ditto.Parameters
+import com.isycat.compose.ditto.ViewCubeSize
 import com.isycat.compose.ditto.floating
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.ConstructionFeature
@@ -229,18 +231,19 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             }
         }
         FrameRateShown(workspace, places, area, Modifier.align(Alignment.TopStart))
-        val foot = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP + if (cube.at(Edge.Left, false)) CUBE_SIZE + PANEL_GAP else 0.dp
+        val foot = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP + if (cube.at(Edge.Left, false)) ViewCubeSize + PANEL_GAP else 0.dp
         PartPanels(workspace, session, places) { side -> margins(if (side == Edge.Left) foot else PANEL_EDGE + eyeRoom) }
         LargerCode(session, maxWidth, maxHeight)
         val overMiddle =
-            (if (cube.at(null, true)) CUBE_SIZE + PANEL_GAP else 0.dp) +
+            (if (cube.at(null, true)) ViewCubeSize + PANEL_GAP else 0.dp) +
                 if (barAt == BarPlace.At.Top) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
         val top = Modifier.align(Alignment.TopCenter).padding(top = PATH_TOP + overMiddle)
         EditingPath(session, top)
         // What the tab has to tell, then the heads-up under it, over the model, so nothing moves for them.
         Column(
-            Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + overMiddle).padding(horizontal = NOTICE_MARGIN),
+            Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + overMiddle)
+                .padding(horizontal = NOTICE_MARGIN).graphicsLayer(),
             Arrangement.spacedBy(NOTICE_GAP),
             Alignment.CenterHorizontally,
         ) {
@@ -335,7 +338,7 @@ private fun EditingPath(session: Session, modifier: Modifier) {
     // By value: an edit that leaves where editing is as it was composes none of it again.
     val steps = watched(session) { pathSteps(session) }
     if (steps.size < 2 && !session.view.isolated) return
-    Row(modifier.testTag(EDITING_PATH), Arrangement.spacedBy(PATH_GAP), Alignment.CenterVertically) {
+    Row(modifier.graphicsLayer().testTag(EDITING_PATH), Arrangement.spacedBy(PATH_GAP), Alignment.CenterVertically) {
         if (steps.size >
             1
         ) {
@@ -468,7 +471,7 @@ val ADD_ASSEMBLY_TITLE: String get() = Language.spoken.addAssembly()
 private fun FloatingStatus(session: Session, modifier: Modifier) {
     // No surface behind it (regression case 274): a subtle indicator, read over any model by its halo.
     Box(
-        modifier.height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).testTag(STATUS_LINE),
+        modifier.graphicsLayer().height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).testTag(STATUS_LINE),
         contentAlignment = Alignment.CenterStart,
     ) { Status(session, Modifier) }
 }

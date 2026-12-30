@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package dittocad.viewport
 
 import dittocad.kernel.math.Aabb
@@ -12,6 +14,7 @@ import dittocad.kernel.mesh.yAt
 import dittocad.kernel.mesh.zAt
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -37,6 +40,21 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     /** The faces' boxes put in trees: an edit step trees the faces it changed, the rest kept in the trees they were in. */
     val treed = Work()
+
+    // Count of warmOnly lookups that met a cold body or face, and of face triangle trees built by this picking.
+    private val cold = AtomicInt(0)
+    private val triangleTrees = AtomicInt(0)
+
+    /** How many times a [warmOnly] lookup met a body or face whose tree was not yet built. */
+    val coldHits: Int get() = cold.load()
+
+    /** How many face triangle trees are currently built across every bounded mesh in this picking. */
+    internal val totalTriangleTrees: Int
+        get() = listOfNotNull(base, come, tail)
+            .flatMap { it.bounded.values }
+            .mapNotNull { it.madeSoFar }
+            .distinct()
+            .sumOf { it.triangleTreesBuilt }
 
     // Each mesh's faces, bounded where they lie in it, taken from [previous]: a moved mesh's are its source's, searched
     // with the ray moved back. A part placed anew, as every other part is when a part is opened from the whole, bounds
@@ -218,7 +236,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
             }
         }
 
-        // Whether every mesh's faces and triangles' trees have been made ahead of the pointer.
+        // Whether every mesh's faces have been bounded, and whether every large face's triangles' tree has been made.
+        var bodiesWarmed = false
         var warmed = false
 
         private fun treesOf(grove: Grove?): Trees {
@@ -293,12 +312,20 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val was = at.map { face ->
                 donors.firstNotNullOfOrNull { made -> made.entryOf(mesh.faces[face], listed).takeIf { it >= 0 }?.let { made to it } }
             }
-            val bounds = at.mapIndexed { index, face ->
-                val (made, entry) = was[index] ?: return@mapIndexed mesh.faces[face].positions.also { work.add(it.size) }.let(::boundsOf)
-                made.boundsOf(entry)
+            val lows = DoubleArray(at.size * BoxTree.AXES)
+            val highs = DoubleArray(at.size * BoxTree.AXES)
+            for (index in at.indices) {
+                val hit = was[index]
+                if (hit != null) {
+                    hit.first.copyBounds(hit.second, lows, highs, index * BoxTree.AXES)
+                } else {
+                    val positions = mesh.faces[at[index]].positions
+                    work.add(positions.size)
+                    boundsInto(positions, lows, highs, index * BoxTree.AXES)
+                }
             }
             val trees = Array(at.size) { index -> was[index]?.let { (made, entry) -> made.treeMade(entry) } }
-            return FacesMade(listOf(FaceLayer(at, at.map { mesh.faces[it] }, bounds, trees, treed)))
+            return FacesMade(listOf(FaceLayer(at, at.map { mesh.faces[it] }, lows, highs, trees, treed)))
         }
     }
 
@@ -350,6 +377,31 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     /**
+     * Bounds every mesh's faces ahead of the pointer without building triangle trees for untouched faces: triangle
+     * trees are then built on demand by [warmAlong] when the pointer reaches a large face.
+     */
+    fun warmBodies(going: () -> Boolean) {
+        val cold = listOfNotNull(base, come, tail).filterNot { it.bodiesWarmed }
+        for (section in cold) {
+            for (body in section.bounded.values) {
+                if (!going()) return
+                body.made(work, listed, treed)
+            }
+            section.bodiesWarmed = true
+        }
+    }
+
+    /**
+     * Builds face bounds and triangle trees only for the bodies and large faces whose boxes [ray] enters, leaving
+     * untouched faces without trees. Returns whether any body or face tree was newly built.
+     */
+    fun warmAlong(ray: Ray): Boolean {
+        val before = treed.count + triangleTrees.load()
+        hitAt(ray, warmOnly = false)
+        return treed.count + triangleTrees.load() > before
+    }
+
+    /**
      * Makes the trees of every large face's triangles ahead of the pointer, face by face while [going] says to: the first
      * ray to reach a large face finds its tree made, rather than making it on the window's thread mid-hover. A body
      * kept from the scene before keeps its trees.
@@ -363,6 +415,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             if (!going()) return
             body.made(work, listed, treed)
         }
+        cold.forEach { it.bodiesWarmed = true }
         if (meshes.all { trianglesWarmed(it, going) }) cold.forEach { it.warmed = true }
     }
 
@@ -371,7 +424,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         val made = body.made(work, listed, treed)
         for (index in 0 until made.size) {
             if (!going()) return false
-            if (made.meshOf(index) != null) made.trianglesOf(index, work)
+            if (made.meshOf(index) != null) made.trianglesOf(index, work) { triangleTrees.incrementAndFetch() }
         }
         return true
     }
@@ -415,11 +468,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // ray's searches, its stacks and the search of its triangles, made anew each time, were most of a frame's garbage
     // (TurnedViewRaysTest). One of each is kept and used again by the ray that finds them free; a ray that comes while
     // they are in use, from another thread or from within a search, makes its own.
-    @OptIn(ExperimentalAtomicApi::class)
     private val inUse = AtomicInt(0)
     private var kept: Searches? = null
 
-    @OptIn(ExperimentalAtomicApi::class)
     private inline fun <T> searching(ray: (Searches) -> T): T {
         rays.add()
         if (!inUse.compareAndSet(0, 1)) return ray(searches())
@@ -561,6 +612,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val entered = enters(along, box)
             if (entered >= now()) return
             if (warmOnly && placed.faces.madeSoFar == null) {
+                cold.incrementAndFetch()
                 hides(entered)
                 return
             }
@@ -590,14 +642,15 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val entry = index + shift
             val mesh = body.meshOf(entry) ?: return
             if (warmOnly && body.treeWanted(entry)) {
-                hides(enters(along, body.boundsOf(entry)))
+                cold.incrementAndFetch()
+                hides(body.entryDistance(along, entry))
                 return
             }
             if (hits != null) {
                 collect(entry, mesh, hits)
                 return
             }
-            val distance = triangles.nearest(along, mesh, body.trianglesOf(entry, work))
+            val distance = triangles.nearest(along, mesh, body.trianglesOf(entry, work) { triangleTrees.incrementAndFetch() })
             val order = orderOf(section, at, body.orderOf(entry))
             val tieBefore = distance == nearest && order < foundAt
             if (distance < nearest || (tieBefore && distance.isFinite())) {
@@ -612,7 +665,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         // Leave the search open past this face and use triangle trees already built by warming.
         private fun collect(entry: Int, mesh: FaceMesh, hits: MutableList<Hit>) {
-            if (enters(along, body.boundsOf(entry)).isInfinite()) return
+            if (body.entryDistance(along, entry).isInfinite()) return
             val distance = triangles.nearest(along, mesh, body.treeMade(entry))
             if (distance.isFinite()) {
                 val key = placed.keyOf(entry, body, drawnOf(placed, section === tail))
@@ -661,6 +714,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val box = placed.faces.bounds ?: return
             if (met || entry(along, box) >= limit) return
             if (warmOnly && placed.faces.madeSoFar == null) {
+                cold.incrementAndFetch()
                 met = true
                 return
             }
@@ -676,10 +730,12 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val entry = index + shift
             val mesh = body.meshOf(entry) ?: return
             if (warmOnly && body.treeWanted(entry)) {
-                if (Picking.entry(along, body.boundsOf(entry)) < limit) met = true
+                cold.incrementAndFetch()
+                if (body.entryDistance(along, entry) < limit) met = true
                 return
             }
-            if (!met && triangles.nearest(along, mesh, body.trianglesOf(entry, work), limit) < limit) met = true
+            val tree = body.trianglesOf(entry, work) { triangleTrees.incrementAndFetch() }
+            if (!met && triangles.nearest(along, mesh, tree, limit) < limit) met = true
         }
     }
 

@@ -71,28 +71,32 @@ internal class PieceSearch(
      * The parameters of the point nearest [p] searched for from [start] within its smooth piece, and within its
      * neighbours if a crease or the seam of a surface closed in u is near.
      */
-    fun from(p: Vec3, start: Vec2): Vec2 {
+    fun from(p: Vec3, start: Vec2): Vec2 = from(p, start.x, start.y)
+
+    /** As [from], taking the start parameters as numbers so hot loops make no [Vec2]. */
+    fun from(p: Vec3, startU: Double, startV: Double): Vec2 {
         // A surface smooth throughout, as most of a file's are, has one piece to search: no lists made for it.
         // Across a smooth closed seam, settled() wraps automatically whenever a search reaches the seam; only a creased
         // seam needs an upfront search from the opposite side.
-        val creasedSeam = closedU && seamTurns() && (alongU.atStart(start.x) || alongU.atEnd(start.x))
+        val atSeam = alongU.atStart(startU) || alongU.atEnd(startU)
+        val creasedSeam = closedU && seamTurns() && atSeam
         val alone = alongU.stretches.size == 1 && alongV.stretches.size == 1 && !creasedSeam
-        if (alone && alongU.reaches(start.x) && alongV.reaches(start.y)) {
-            val u = alongU.offRest(WHOLE.u, start.x.coerceIn(alongU.from, alongU.to))
-            val v = alongV.offRest(WHOLE.v, start.y.coerceIn(alongV.from, alongV.to))
+        if (alone && alongU.reaches(startU) && alongV.reaches(startV)) {
+            val u = alongU.offRest(WHOLE.u, startU.coerceIn(alongU.from, alongU.to))
+            val v = alongV.offRest(WHOLE.v, startV.coerceIn(alongV.from, alongV.to))
             return settled(p, WHOLE, nearest.within(WHOLE, p, u, v), MAX_HOPS)
         }
         val across = when {
             !creasedSeam -> null
-            alongU.atStart(start.x) -> alongU.stretches.lastIndex
+            alongU.atStart(startU) -> alongU.stretches.lastIndex
             else -> 0
         }
-        return nearestAcross(p, start, across)
+        return nearestAcross(p, startU, startV, across)
     }
 
-    private fun nearestAcross(p: Vec3, start: Vec2, across: Int?): Vec2 {
-        val nearU = alongU.near(start.x)
-        val nearV = alongV.near(start.y)
+    private fun nearestAcross(p: Vec3, startU: Double, startV: Double, across: Int?): Vec2 {
+        val nearU = alongU.near(startU)
+        val nearV = alongV.near(startV)
         var best: Vec2? = null
         var gap = Double.POSITIVE_INFINITY
         val last = if (across == null) nearU.last else nearU.last + 1
@@ -100,13 +104,13 @@ internal class PieceSearch(
             val opposite = index > nearU.last
             val i = if (opposite) requireNotNull(across) else index
             val u = when {
-                !opposite -> alongU.stretches.held(i, start.x)
-                alongU.atStart(start.x) -> alongU.to
+                !opposite -> alongU.stretches.held(i, startU)
+                alongU.atStart(startU) -> alongU.to
                 else -> alongU.from
             }
             for (j in nearV) {
                 val piece = SmoothPiece(i, j)
-                val v = alongV.stretches.held(j, start.y)
+                val v = alongV.stretches.held(j, startV)
                 val found = settled(p, piece, nearest.within(piece, p, alongU.offRest(i, u), alongV.offRest(j, v)), MAX_HOPS)
                 if (nearU.first == last && nearV.first == nearV.last) return found
                 val distance = nearest.gapAt(found, p)

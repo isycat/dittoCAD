@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Where [line] crosses a B-spline [surface] between [start] and [end], found over the surface's own parameters: of the
@@ -33,9 +34,18 @@ private fun lineRoots(line: Line, start: Double, end: Double, surface: Surface, 
     val search = LineOnSpline(line.point(start), line.direction / speed, (end - start) * speed, surface, base, tolerance.linear * FINE)
     val apartFromBase = (surface as? OffsetSurface)?.distance?.let(::abs) ?: 0.0
     val pieces = base.piecesMet(search.origin, search.along, search.length, tolerance.linear + apartFromBase)
-    val found = pieces.flatMap { (low, high) -> search.piece(low, high) ?: return null }.sorted()
-    val apart = found.filterIndexed { index, at -> index == 0 || at - found[index - 1] > tolerance.linear }
-    return apart.map { start + it / speed }
+    val found = mutableListOf<Double>()
+    for (i in pieces.indices) {
+        val (low, high) = pieces[i]
+        if (!search.collectPiece(low, high, found)) return null
+    }
+    found.sort()
+    val result = mutableListOf<Double>()
+    for (i in found.indices) {
+        val at = found[i]
+        if (i == 0 || at - found[i - 1] > tolerance.linear) result.add(start + at / speed)
+    }
+    return result
 }
 
 /** The share of the tolerance a patch is halved down to: one still not flat there lies about a point the surface closes to. */
@@ -60,6 +70,7 @@ private class LineOnSpline(
     private val aside = along cross across
     private var asked = 0
     private val knownBounds = patchBounds.get()
+    private val framed = DoubleArray(Framed.SIZE)
 
     private data class Ball(val surface: Any, val centre: Vec3, val reach: Double)
 
@@ -69,132 +80,219 @@ private class LineOnSpline(
         return knownBounds[ball] ?: bends.bound(centre, reach).also { knownBounds[ball] = it }
     }
 
-    /** A patch of parameters from [low] to [high], with the base's points at its corners: at both least, most u, most v, both most. */
-    private class Patch(val low: Vec2, val high: Vec2, val corners: List<Vec3>)
+    /** A patch of parameters from [low] to [high], with the base's points at its four corners. */
+    private class Patch(val low: Vec2, val high: Vec2, val c00: Vec3, val c10: Vec3, val c01: Vec3, val c11: Vec3)
 
-    /** The crossings in the piece of parameters from [low] to [high]; null where they cannot be told. */
-    fun piece(low: Vec2, high: Vec2): List<Double>? {
+    /** Collects the crossings in the piece of parameters from [low] to [high] into [out]; false where they cannot be told. */
+    fun collectPiece(low: Vec2, high: Vec2, out: MutableList<Double>): Boolean {
         stillWanted()
-        return patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(base::point)))
+        val p = Patch(low, high, base.point(low), base.point(Vec2(high.x, low.y)), base.point(Vec2(low.x, high.y)), base.point(high))
+        return collectPatch(p, null, out)
     }
 
     /** A curvature bound proven over a ball of [radius] around [centre] that child patches inside it can reuse. */
     private class InheritedBend(val centre: Vec3, val radius: Double, val bend: Double)
 
-    private fun patch(patch: Patch, inherited: InheritedBend? = null): List<Double>? {
-        val middle = (patch.low + patch.high) * HALF
+    private var lastWall = 0.0
+    private var lastRadius = 0.0
+
+    private fun collectPatch(patch: Patch, inherited: InheritedBend?, out: MutableList<Double>): Boolean {
+        val midU = (patch.low.x + patch.high.x) * HALF
+        val midV = (patch.low.y + patch.high.y) * HALF
+        val middle = Vec2(midU, midV)
         val baseCentre = base.point(middle)
-        val reach = patch.corners.maxOf { it.distanceTo(baseCentre) }
+        val reach = maxOf(
+            maxOf(patch.c00.distanceTo(baseCentre), patch.c10.distanceTo(baseCentre)),
+            maxOf(patch.c01.distanceTo(baseCentre), patch.c11.distanceTo(baseCentre)),
+        )
         val centre = if (apart == 0.0) baseCentre else baseCentre + base.normal(middle) * (surface as OffsetSurface).distance
-        val clear = centre.distanceTo(origin + along * ((centre - origin) dot along).coerceIn(0.0, length))
-        val (bend, radius, nextInherited) = bounded(baseCentre, reach, clear, inherited)
+        val clear = clearOfSegment(centre)
+        val nextInherited = bounded(baseCentre, reach, clear, inherited)
+        val bend = lastWall
+        val radius = lastRadius
         asked += 1
         return when {
-            clear > radius -> emptyList()
+            clear > radius -> true
             bend * radius <= FLAT && abs(surface.normal(middle) dot along) > PI * bend * radius + ACROSS ->
-                crossing(middle, patch.low, patch.high)
-            asked > MOST || reach <= least -> null
-            else -> halves(patch).takeIf { parted -> parted.none { it.low == patch.low && it.high == patch.high } }
-                ?.flatMap { patch(it, nextInherited) ?: return null }
+                collectCrossing(middle, patch.low, patch.high, out)
+            asked > MOST || reach <= least -> false
+            else -> collectHalves(patch, midU, midV, nextInherited, out)
         }
     }
 
+    private fun clearOfSegment(centre: Vec3): Double {
+        val ox = centre.x - origin.x
+        val oy = centre.y - origin.y
+        val oz = centre.z - origin.z
+        val proj = (ox * along.x + oy * along.y + oz * along.z).coerceIn(0.0, length)
+        val dx = ox - along.x * proj
+        val dy = oy - along.y * proj
+        val dz = oz - along.z * proj
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
     /**
-     * The bend of [surface] about the patch and how far from its middle the patch, whose base's corners lie [reach] from the
-     * base's middle, [baseCentre], may reach: the base's reach carried out by its bend where that is small, else twice it; on a wall
-     * set off from the base, more by the wall's distance times how far the base's normal may turn over that, and the
-     * wall's bend the base's over one less the distance times it, nothing bounding it where that comes to nothing. Not
-     * asked where the line passes [clear] of it further than that, or where an [inherited] ball bound already settles
-     * or tightly bounds this child ball.
+     * Computes [lastWall] and [lastRadius] for the patch about [baseCentre], returning the inherited ball bound for
+     * child patches.
      */
-    private fun bounded(baseCentre: Vec3, reach: Double, clear: Double, inherited: InheritedBend?): Triple<Double, Double, InheritedBend?> {
-        if (clear > reach * FAR + apart * 2) return Triple(Double.POSITIVE_INFINITY, reach * FAR + apart * 2, inherited)
+    private fun bounded(baseCentre: Vec3, reach: Double, clear: Double, inherited: InheritedBend?): InheritedBend? {
+        val farReach = reach * FAR + apart * 2
+        if (clear > farReach) {
+            lastWall = Double.POSITIVE_INFINITY
+            lastRadius = farReach
+            return inherited
+        }
         val covering = inherited?.takeIf { baseCentre.distanceTo(it.centre) + reach <= it.radius }
         if (covering != null) {
-            val (wall, radius) = wallBounds(covering.bend, reach)
-            if (clear > radius || (wall.isFinite() && covering.bend * reach <= TRUSTED)) {
-                return Triple(wall, radius, covering)
-            }
+            computeWallBounds(covering.bend, reach)
+            if (clear > lastRadius || (lastWall.isFinite() && covering.bend * reach <= TRUSTED)) return covering
         }
         val measured = bend(baseCentre, reach)
         val baseBend = if (covering != null) minOf(covering.bend, measured) else measured
         val keep = if (baseBend.isFinite()) InheritedBend(baseCentre, reach, baseBend) else covering
-        val (wall, radius) = wallBounds(baseBend, reach)
-        return Triple(wall, radius, keep)
+        computeWallBounds(baseBend, reach)
+        return keep
     }
 
-    private fun wallBounds(baseBend: Double, reach: Double): Pair<Double, Double> {
+    private fun computeWallBounds(baseBend: Double, reach: Double) {
         val baseRadius = if (baseBend * reach <= TRUSTED) reach * (1.0 + baseBend * reach) else reach * FAR
-        if (apart == 0.0) return baseBend to baseRadius
-        val wall = (1.0 - apart * baseBend).let { if (it > 0.0) baseBend / it else Double.POSITIVE_INFINITY }
-        return wall to baseRadius + apart * minOf(2.0, baseBend * baseRadius)
+        if (apart == 0.0) {
+            lastWall = baseBend
+            lastRadius = baseRadius
+        } else {
+            val left = 1.0 - apart * baseBend
+            lastWall = if (left > 0.0) baseBend / left else Double.POSITIVE_INFINITY
+            lastRadius = baseRadius + apart * minOf(2.0, baseBend * baseRadius)
+        }
     }
 
-    /**
-     * The patch in two, across the way it is longer: itself where its parameters that way are too near to part. A patch
-     * that runs once round a closed surface has its corners together that way, and is no shorter for it: there it is as
-     * long as its sides' middles lie from their ends. It was parted the other way alone until its parameters gave out,
-     * and every line near a turned surface a file wrote as one piece was searched by its distance instead (cut bench
-     * key ring, 245 lines to a pocket cut).
-     */
-    private fun halves(patch: Patch): List<Patch> {
-        val (low, high) = patch.low to patch.high
-        val middle = (low + high) * HALF
-        val (c00, c10, c01, c11) = patch.corners
-        val round by lazy { base.point(Vec2(middle.x, low.y)) to base.point(Vec2(middle.x, high.y)) }
-        val along by lazy { base.point(Vec2(low.x, middle.y)) to base.point(Vec2(high.x, middle.y)) }
-        val wide = maxOf(c00.distanceTo(c10), c01.distanceTo(c11)).takeIf { it > least }
-            ?: maxOf(c00.distanceTo(round.first), c01.distanceTo(round.second))
-        val tall = maxOf(c00.distanceTo(c01), c10.distanceTo(c11)).takeIf { it > least }
-            ?: maxOf(c00.distanceTo(along.first), c10.distanceTo(along.second))
-        return if (wide >= tall) {
-            val (under, over) = round
-            listOf(
-                Patch(low, Vec2(middle.x, high.y), listOf(c00, under, c01, over)),
-                Patch(Vec2(middle.x, low.y), high, listOf(under, c10, over, c11)),
-            )
+    private fun collectHalves(patch: Patch, midU: Double, midV: Double, inherited: InheritedBend?, out: MutableList<Double>): Boolean {
+        val edgeWide = maxOf(patch.c00.distanceTo(patch.c10), patch.c01.distanceTo(patch.c11))
+        var under: Vec3? = null
+        var over: Vec3? = null
+        val wide = if (edgeWide > least) {
+            edgeWide
         } else {
-            val (before, after) = along
-            listOf(
-                Patch(low, Vec2(high.x, middle.y), listOf(c00, c10, before, after)),
-                Patch(Vec2(low.x, middle.y), high, listOf(before, after, c01, c11)),
-            )
+            val u0 = base.point(Vec2(midU, patch.low.y)).also { under = it }
+            val u1 = base.point(Vec2(midU, patch.high.y)).also { over = it }
+            maxOf(patch.c00.distanceTo(u0), patch.c01.distanceTo(u1))
         }
+        val edgeTall = maxOf(patch.c00.distanceTo(patch.c01), patch.c10.distanceTo(patch.c11))
+        var before: Vec3? = null
+        var after: Vec3? = null
+        val tall = if (edgeTall > least) {
+            edgeTall
+        } else {
+            val b0 = base.point(Vec2(patch.low.x, midV)).also { before = it }
+            val b1 = base.point(Vec2(patch.high.x, midV)).also { after = it }
+            maxOf(patch.c00.distanceTo(b0), patch.c10.distanceTo(b1))
+        }
+        return if (wide >= tall) {
+            splitAlongU(patch, under, over, inherited, out)
+        } else {
+            splitAlongV(patch, before, after, inherited, out)
+        }
+    }
+
+    private fun splitAlongU(patch: Patch, under: Vec3?, over: Vec3?, inherited: InheritedBend?, out: MutableList<Double>): Boolean {
+        val midU = (patch.low.x + patch.high.x) / 2
+        if (midU == patch.low.x || midU == patch.high.x) return false
+        val u0 = under ?: base.point(Vec2(midU, patch.low.y))
+        val u1 = over ?: base.point(Vec2(midU, patch.high.y))
+        return collectPatch(Patch(patch.low, Vec2(midU, patch.high.y), patch.c00, u0, patch.c01, u1), inherited, out) &&
+            collectPatch(Patch(Vec2(midU, patch.low.y), patch.high, u0, patch.c10, u1, patch.c11), inherited, out)
+    }
+
+    private fun splitAlongV(patch: Patch, before: Vec3?, after: Vec3?, inherited: InheritedBend?, out: MutableList<Double>): Boolean {
+        val midV = (patch.low.y + patch.high.y) / 2
+        if (midV == patch.low.y || midV == patch.high.y) return false
+        val b0 = before ?: base.point(Vec2(patch.low.x, midV))
+        val b1 = after ?: base.point(Vec2(patch.high.x, midV))
+        return collectPatch(Patch(patch.low, Vec2(patch.high.x, midV), patch.c00, patch.c10, b0, b1), inherited, out) &&
+            collectPatch(Patch(Vec2(patch.low.x, midV), patch.high, b0, b1, patch.c01, patch.c11), inherited, out)
+    }
+
+    private fun evalAt(u: Double, v: Double) {
+        if (apart == 0.0) {
+            base.framed(u, v, framed, keep = true)
+            return
+        }
+        val uv = Vec2(u, v)
+        val pt = surface.point(uv)
+        val (du, dv) = surface.derivatives(uv)
+        framed[Framed.POINT] = pt.x
+        framed[Framed.POINT + 1] = pt.y
+        framed[Framed.POINT + 2] = pt.z
+        framed[Framed.ALONG_U] = du.x
+        framed[Framed.ALONG_U + 1] = du.y
+        framed[Framed.ALONG_U + 2] = du.z
+        framed[Framed.ALONG_V] = dv.x
+        framed[Framed.ALONG_V + 1] = dv.y
+        framed[Framed.ALONG_V + 2] = dv.z
     }
 
     /**
      * The line's crossing of the patch from [low] to [high], stepped to from [from] by Newton's method over the
-     * parameters: none where it settles outside the patch, a neighbour's to find; null where it does not settle.
+     * parameters: appends it to [out] when inside the patch, returns false where it does not settle.
      */
-    private fun crossing(from: Vec2, low: Vec2, high: Vec2): List<Double>? {
-        val slack = (high - low) * EDGE
-        val steps = generateSequence(from to Double.MAX_VALUE) { (uv, _) ->
-            val off = surface.point(uv) - origin
-            val (du, dv) = surface.derivatives(uv)
-            val (a, b) = (across dot du) to (across dot dv)
-            val (c, d) = (aside dot du) to (aside dot dv)
-            val (f, g) = (across dot off) to (aside dot off)
-            val determinant = a * d - b * c
-            val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
-            val next = (uv - step).takeIf { it.isFinite }?.let { held(it, low - slack * WANDER, high + slack * WANDER) }
-            // How far the step moved the point, held at the surface's sides: a step held there moves it no further.
-            next?.let { (it - uv).let { moved -> it to (du * moved.x + dv * moved.y).length } }
+    private fun collectCrossing(from: Vec2, low: Vec2, high: Vec2, out: MutableList<Double>): Boolean {
+        val slackX = (high.x - low.x) * EDGE
+        val slackY = (high.y - low.y) * EDGE
+        val minU = maxOf(low.x - slackX * WANDER, base.spanU.start)
+        val maxU = minOf(high.x + slackX * WANDER, base.spanU.endInclusive)
+        val minV = maxOf(low.y - slackY * WANDER, base.spanV.start)
+        val maxV = minOf(high.y + slackY * WANDER, base.spanV.endInclusive)
+        var u = from.x
+        var v = from.y
+        var settled = false
+        var endPt = Vec3.ZERO
+        var steps = 0
+        while (!settled && steps++ < STEPS) {
+            evalAt(u, v)
+            val ox = framed[Framed.POINT] - origin.x
+            val oy = framed[Framed.POINT + 1] - origin.y
+            val oz = framed[Framed.POINT + 2] - origin.z
+            val dux = framed[Framed.ALONG_U]
+            val duy = framed[Framed.ALONG_U + 1]
+            val duz = framed[Framed.ALONG_U + 2]
+            val dvx = framed[Framed.ALONG_V]
+            val dvy = framed[Framed.ALONG_V + 1]
+            val dvz = framed[Framed.ALONG_V + 2]
+            val a = across.x * dux + across.y * duy + across.z * duz
+            val b = across.x * dvx + across.y * dvy + across.z * dvz
+            val c = aside.x * dux + aside.y * duy + aside.z * duz
+            val d = aside.x * dvx + aside.y * dvy + aside.z * dvz
+            val f = across.x * ox + across.y * oy + across.z * oz
+            val g = aside.x * ox + aside.y * oy + aside.z * oz
+            val det = a * d - b * c
+            val nextU = u - (d * f - b * g) / det
+            val nextV = v - (a * g - c * f) / det
+            if (!nextU.isFinite() || !nextV.isFinite()) return false
+            val heldU = nextU.coerceIn(minU, maxU)
+            val heldV = nextV.coerceIn(minV, maxV)
+            val du = heldU - u
+            val dv = heldV - v
+            val mx = dux * du + dvx * dv
+            val my = duy * du + dvy * dv
+            val mz = duz * du + dvz * dv
+            val moved = sqrt(mx * mx + my * my + mz * mz)
+            u = heldU
+            v = heldV
+            endPt = surface.point(Vec2(u, v))
+            if (moved <= SETTLED * (1.0 + endPt.largestComponent)) settled = true
         }
-        val settled = steps.drop(1).take(STEPS).firstOrNull { (uv, moved) -> moved <= SETTLED * (1.0 + surface.point(uv).largestComponent) }
-        return settled?.let { (uv, _) ->
-            val inside = uv.x >= low.x - slack.x && uv.x <= high.x + slack.x && uv.y >= low.y - slack.y && uv.y <= high.y + slack.y
-            val off = surface.point(uv) - origin
-            // Held at a side the line passes beyond, the steps settle off the line, further than the tolerance: no crossing there.
-            val onLine = abs(across dot off) <= least / FINE && abs(aside dot off) <= least / FINE
-            listOfNotNull((off dot along).takeIf { inside && onLine })
-        }
+        if (!settled) return false
+        val insideU = u >= low.x - slackX && u <= high.x + slackX
+        val insideV = v >= low.y - slackY && v <= high.y + slackY
+        val ox = endPt.x - origin.x
+        val oy = endPt.y - origin.y
+        val oz = endPt.z - origin.z
+        val limit = least / FINE
+        val onLine = abs(across.x * ox + across.y * oy + across.z * oz) <= limit &&
+            abs(aside.x * ox + aside.y * oy + aside.z * oz) <= limit
+        if (insideU && insideV && onLine) out.add(ox * along.x + oy * along.y + oz * along.z)
+        return true
     }
-
-    /** [uv] kept within the surface's parameters and between [low] and [high]. */
-    private fun held(uv: Vec2, low: Vec2, high: Vec2): Vec2 = Vec2(
-        uv.x.coerceIn(maxOf(low.x, base.spanU.start), minOf(high.x, base.spanU.endInclusive)),
-        uv.y.coerceIn(maxOf(low.y, base.spanV.start), minOf(high.y, base.spanV.endInclusive)),
-    )
 
     private companion object {
         const val HALF = 0.5

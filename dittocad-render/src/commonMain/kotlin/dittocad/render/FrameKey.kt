@@ -44,4 +44,5 @@ fun ModelFrame.emptied() = ModelFrame(
     emptyList(),
     smoothing,
     owner,
+    viewFrame = viewFrame,
 )

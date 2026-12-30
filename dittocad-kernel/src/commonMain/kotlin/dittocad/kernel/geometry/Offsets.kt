@@ -52,11 +52,43 @@ fun Surface.offsetAlongNormal(distance: Double): Surface? = when (this) {
 /** The surface [made] of a size [size] on either side of its centre, or null where it is none. */
 private fun beyondCentre(size: Double, made: (Double) -> Surface): Surface? = if (size == 0.0) null else made(abs(size))
 
+/** What an offset refuses with when a rolling ball's radius meets or exceeds a curved face's own. */
+internal const val BALL_DOES_NOT_FIT = "a blend's ball does not fit inside a curved face it rolls on"
+
 // Short of fitting by as much as the ball's radius passes the face's.
 private fun positive(size: Double): Double = size.takeIf { it > 0.0 } ?: failShort(
-    "a blend's ball does not fit inside a curved face it rolls on",
+    BALL_DOES_NOT_FIT,
     -size,
 )
+
+/**
+ * Checks in O(1) that offsetting this surface by [distance] along its natural normal does not invert an analytic
+ * curved surface, failing with the same refusal as [offset] before any search or surface construction runs.
+ */
+internal fun Surface.checkOffsetFits(distance: Double) {
+    when (this) {
+        is Cylinder -> positive(radius + distance)
+        is Sphere -> positive(radius + distance)
+        is Torus -> positive(minor + distance)
+        is Pipe -> {
+            positive(radius + distance)
+            law?.let {
+                positive(it.from + distance)
+                positive(it.to + distance)
+            }
+        }
+        else -> Unit
+    }
+}
+
+/** Whether offsetting this surface by [distance] along its natural normal keeps every analytic radius positive. */
+internal fun Surface.fitsOffset(distance: Double): Boolean = when (this) {
+    is Cylinder -> radius + distance > 0.0
+    is Sphere -> radius + distance > 0.0
+    is Torus -> minor + distance > 0.0
+    is Pipe -> radius + distance > 0.0 && law?.let { it.from + distance > 0.0 && it.to + distance > 0.0 } != false
+    else -> true
+}
 
 /**
  * The second derivatives of the surface's signed distance at [p]: how its gradient turns as [p] moves. On the surface

@@ -2,13 +2,16 @@ package dittocad.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
-import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
+import toolkit.bugs.BugFiler
+import toolkit.bugs.BugMark
+import toolkit.bugs.PixelArea
+import toolkit.ui.MarkKind
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -23,13 +26,13 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readLines
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
-import kotlin.math.roundToInt
 
 /**
  * Bug reports kept in folders on this machine, one a report, numbered: `report-007` holds `report.md` (what the user
- * wrote and what the app held), `screenshot.png` (the part of the window they kept), `document.dittocad` (the document
- * in front as it was; for a failure the app filed itself, `before.dittocad` and `history.yaml` too, the document
- * before the edit and the undo history) and `errors.log` (what this run of the app wrote to its errors). `report.md` is
+ * wrote and what the app held), `screenshot.png` (the part of the window they kept), `errors.log` (what this run of the
+ * app wrote to its errors), the files they attached and, where they ticked it, `document.dittocad` (the document in
+ * front as it was). A failure the app filed itself has `before.dittocad` and `history.yaml` too, the document before
+ * the edit and the undo history. `report.md` is
  * written last, so a folder with it is whole. A document file the same, byte for byte, as one already kept, in this
  * report or another, is a link to that one, never a second copy on the disk: reports of one large model filed one
  * after another held the same 17 MB file over and over (6.8 GB in 188 reports, 2026-12-02). The window's pixels are taken by [take], off the window's thread; [version] says which
@@ -38,50 +41,98 @@ import kotlin.math.roundToInt
  */
 class ReportFolders(
     override val defaultFolder: String,
-    private val version: String,
+    override val version: String,
     private val errors: Path?,
     private val io: CoroutineContext = offWindowFiles,
     private val take: () -> Result<ImageBitmap>,
 ) : BugReportPlace {
     override suspend fun capture(): Result<ImageBitmap> = withContext(io) { take() }
 
-    override suspend fun write(report: BugReport, folder: String): FiledReport = withContext(io) {
-        val root = Path.of(folder).also { Files.createDirectories(it) }
-        val (number, place) = claim(root)
-        val draft = report.draft
-        // Each part kept on its own: one that cannot be written is named in the report, never takes the others with it.
-        val shot = draft.screenshot?.let { image ->
-            image to tried(SCREENSHOT) {
-                place.resolve(SCREENSHOT).writeBytes(png(report.marked ?: image, report.crop))
-                // The window as it was, unmarked, beside the marked one; never where a mark hides something in it.
-                if (report.marked != null && report.marks.none { it.kind in HIDING }) {
-                    place.resolve(ORIGINAL).writeBytes(png(image, report.crop))
-                }
-            }
+    override suspend fun logged(): String? = withContext(io) {
+        errors?.takeIf(Files::exists)?.let { log ->
+            runCatching { thisRun(log) }.getOrElse { "The error log could not be read: ${whyOf(it)}" }
         }
-        val document = draft.context.document?.let { keptAs(root, place, DOCUMENT, it) }
-        val before = draft.context.before?.let { keptAs(root, place, BEFORE, it) }
-        val history = draft.context.history?.let { tried(HISTORY) { place.resolve(HISTORY).writeText(it.text()) } }
-        val logged = errors?.takeIf(Files::exists)?.let { log ->
-            runCatching {
-                thisRun(log).also { lines -> place.resolve(ERRORS).writeText(lines.joinToString("\n", postfix = "\n")) }
-            }
-        }
-        val lost = listOfNotNull(shot?.second, document, before, history, logged?.exceptionOrNull()?.let { "$ERRORS: ${whyOf(it)}" })
-        val screenshot = shot?.takeIf { it.second == null }?.first
-        // Written whole and then put in place, so a folder with the report in it is whole.
-        val writing = place.resolve("$REPORT.part")
-        writing.writeText(text(number, report, screenshot, logged?.getOrNull(), lost))
-        Files.move(writing, place.resolve(REPORT), StandardCopyOption.ATOMIC_MOVE)
-        FiledReport(number, place.toString())
     }
 
-    /** Null where [write] wrote the part [name], else that part and why it could not be written. */
-    private fun tried(name: String, write: () -> Unit): String? = runCatching(write).exceptionOrNull()?.let { "$name: ${whyOf(it)}" }
+    override suspend fun write(report: FailureReport, folder: String) {
+        val screenshot = capture()
+        val logged = logged()
+        val history = report.context.history
+        withContext(io) {
+            val documents = mapOf(DOCUMENT to report.context.document, BEFORE to report.context.before)
+                .mapNotNull { (name, document) -> document?.let { Part(name) { DocumentFormat.encode(it).encodeToByteArray() } } }
+            kept(
+                folder,
+                report.description,
+                report.context.lines + listOfNotNull(
+                    screenshot.exceptionOrNull()?.let { "No screenshot: ${whyOf(it)}" },
+                    report.context.before?.let { "Before the edit: $BEFORE; open it and make the edit to $DOCUMENT to replay it" },
+                    history?.let { "Undo and redo history, as a recovery keeps it: $HISTORY" },
+                ),
+                documents + listOfNotNull(
+                    screenshot.getOrNull()?.let { Part(SCREENSHOT) { png(Image.makeFromBitmap(it.asSkiaBitmap()), null) } },
+                    history?.let { Part(HISTORY) { it.text().encodeToByteArray() } },
+                    logged?.let { Part(ERRORS) { it.encodeToByteArray() } },
+                ),
+            )
+        }
+    }
 
-    /** [document] kept as file [name] of report folder [place] in [root] ([keep]): null, or why it could not be. */
-    private fun keptAs(root: Path, place: Path, name: String, document: Document): String? =
-        tried(name) { keep(root, place.resolve(name), DocumentFormat.encode(document).encodeToByteArray()) }
+    /** What the user files is kept as the card hands it over, the picture without its marks cut to the part they kept too. */
+    override fun filer(folder: () -> String) = BugFiler { description, source, window, crop, _, screenshot, original, marks, feedback ->
+        val attached = source.attachments()
+        val state = attached[BugReporting.STATE_NAME]?.decodeToString()?.lines().orEmpty()
+        val part = if (crop == window) "the whole window" else "${crop.width} × ${crop.height} from (${crop.x}, ${crop.y})"
+        // The window as it was, unmarked, beside the marked one; never where a mark hides something in it.
+        val unmarked = original?.takeIf { marks.none { it.kind in HIDING } }
+        kept(
+            folder(),
+            description.trim(),
+            state + listOfNotNull(
+                "Kind: ${feedback.type.label}",
+                feedback.vibe?.let { "Vibe: ${it.label}" },
+                "$SCREENSHOT: $part of the window's ${window.width} × ${window.height} pixels",
+                markedUp(marks, unmarked != null),
+            ),
+            listOfNotNull(Part(SCREENSHOT) { screenshot }, unmarked?.let { Part(ORIGINAL) { png(Image.makeFromEncoded(it), crop) } }) +
+                // The report's own file is never one the user attached under its name.
+                (attached - BugReporting.STATE_NAME).map { (name, bytes) ->
+                    Part(
+                        if (name ==
+                            REPORT
+                        ) {
+                            "attached-$name"
+                        } else {
+                            name
+                        },
+                    ) { bytes }
+                },
+        )
+    }
+
+    /** A file of a report: its [name] and its [bytes], made as it is written. */
+    private class Part(val name: String, val bytes: () -> ByteArray)
+
+    /** Keeps a report of [description], [lines] and [parts] in [folder] under the next number there: where it is. */
+    private fun kept(folder: String, description: String, lines: List<String>, parts: List<Part>): String {
+        val root = Path.of(folder).also { Files.createDirectories(it) }
+        val (number, place) = claim(root)
+        // Each part kept on its own: one that cannot be written is named in the report, never takes the others with it.
+        val lost = parts.mapNotNull { part ->
+            val file = place.resolve(part.name)
+            runCatching { if (part.name in DOCUMENTS) keep(root, file, part.bytes()) else file.writeBytes(part.bytes()) }
+                .exceptionOrNull()?.let { "${part.name}: ${whyOf(it)}" }
+        }
+        val listed = listOf("Filed: ${ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}", "dittoCAD: $version") +
+            lines + listOfNotNull(lost.takeIf { it.isNotEmpty() }?.joinToString("; ", "Not kept: "))
+        // Written whole and then put in place, so a folder with the report in it is whole.
+        val writing = place.resolve("$REPORT.part")
+        writing.writeText(
+            listed.joinToString("\n", "# Bug report $number\n\n", "\n\n## What went wrong\n\n$description\n") { "- $it" },
+        )
+        Files.move(writing, place.resolve(REPORT), StandardCopyOption.ATOMIC_MOVE)
+        return place.toString()
+    }
 
     private fun whyOf(failure: Throwable): String = failure.message ?: failure::class.simpleName.orEmpty()
 
@@ -112,51 +163,16 @@ class ReportFolders(
     }
 
     /** What the error log holds of this run: from the line it started with, at most [ERROR_LINES] lines from its end. */
-    private fun thisRun(log: Path): List<String> {
+    private fun thisRun(log: Path): String {
         val lines = log.readLines()
         val started = lines.indexOfLast { it.startsWith(RUN_STARTED) }.coerceAtLeast(0)
-        return lines.drop(started).takeLast(ERROR_LINES)
+        return lines.drop(started).takeLast(ERROR_LINES).joinToString("\n", postfix = "\n")
     }
-
-    private fun text(number: Int, report: BugReport, screenshot: ImageBitmap?, logged: List<String>?, lost: List<String>): String {
-        val context = report.draft.context
-        val kept = screenshot?.let { image ->
-            val crop = report.crop ?: Crop.whole(image.width, image.height)
-            val part = if (report.crop == null) "the whole window" else "${crop.width} × ${crop.height} from (${crop.left}, ${crop.top})"
-            "$SCREENSHOT: $part of the window's ${image.width} × ${image.height} pixels"
-        } ?: "No screenshot: ${report.draft.noScreenshot ?: lost.firstOrNull { it.startsWith(SCREENSHOT) }}"
-        return buildString {
-            appendLine("# Bug report $number")
-            appendLine()
-            appendLine("- Filed: ${ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}")
-            appendLine("- dittoCAD: $version")
-            appendLine("- Showing: ${context.tab}")
-            appendLine("- Document: ${documentOf(context)}")
-            context.state.forEach { appendLine("- $it") }
-            appendLine("- $kept")
-            markedUp(report.marks)?.let { appendLine("- $it") }
-            appendLine("- Errors: ${logged?.let { "${it.size} lines of this run in $ERRORS" } ?: "no error log"}")
-            context.before?.let { appendLine("- Before the edit: $BEFORE; open it and make the edit to $DOCUMENT to replay it") }
-            context.history?.let { appendLine("- Undo and redo history, as a recovery keeps it: $HISTORY") }
-            if (lost.isNotEmpty()) appendLine("- Not kept: ${lost.joinToString("; ")}")
-            appendLine()
-            appendLine("## What went wrong")
-            appendLine()
-            appendLine(report.description.ifEmpty { "(nothing written)" })
-        }
-    }
-
-    /** The document in front as the report was made: its title, where it is kept and whether it has changes not saved. */
-    private fun documentOf(context: ReportContext): String = context.documentTitle?.let { title ->
-        val where = context.documentPlace ?: "never saved"
-        val changes = if (context.unsaved) ", with changes not saved" else ""
-        "$title ($where$changes); as it was in $DOCUMENT"
-    } ?: "none in front"
 
     /** Where the marks were drawn in, and each of them; null where there are none. */
-    private fun markedUp(marks: List<Mark>): String? {
+    private fun markedUp(marks: List<BugMark>, unmarkedToo: Boolean): String? {
         if (marks.isEmpty()) return null
-        val unmarked = if (marks.any { it.kind in HIDING }) "" else "; $ORIGINAL is it without them"
+        val unmarked = if (unmarkedToo) "; $ORIGINAL is it without them" else ""
         return "Marked up in $SCREENSHOT$unmarked: " + marks.joinToString("; ", transform = ::noteOf)
     }
 
@@ -166,11 +182,12 @@ class ReportFolders(
         const val ORIGINAL = "original.png"
 
         /** The marks that hide what is under them, so the unmarked picture is never kept beside them. */
-        private val HIDING = setOf(MarkKind.PIXELATE, MarkKind.REDACT)
-        const val DOCUMENT = "document.dittocad"
-        const val ERRORS = "errors.log"
+        private val HIDING = setOf(MarkKind.PIXELATE.id, MarkKind.REDACT.id)
+        const val DOCUMENT = BugReporting.DOCUMENT_NAME
+        const val ERRORS = BugReporting.ERRORS_NAME
         const val BEFORE = BugReporting.BEFORE_NAME
         const val HISTORY = "history.yaml"
+        private val DOCUMENTS = setOf(DOCUMENT, BEFORE)
 
         /** The line the app's error log starts each run with. */
         const val RUN_STARTED = "--- dittoCAD started"
@@ -181,18 +198,16 @@ class ReportFolders(
 }
 
 /** What [mark] is and where, in the window's pixels, as a report lists it. */
-private fun noteOf(mark: Mark): String {
-    val b = mark.bounds
-    val area = "${b.width.roundToInt()} × ${b.height.roundToInt()} at (${b.left.roundToInt()}, ${b.top.roundToInt()})"
-    return mark.kind.title.lowercase() + " " + area + ((mark as? TextMark)?.let { " \"${it.text}\"" }.orEmpty())
+private fun noteOf(mark: BugMark): String {
+    val area = "${mark.area.width} × ${mark.area.height} at (${mark.area.x}, ${mark.area.y})"
+    return "${mark.kind} $area" + mark.text?.let { " \"$it\"" }.orEmpty()
 }
 
-/** [image] as a PNG file, cut to [crop] where it is cropped. */
-fun png(image: ImageBitmap, crop: Crop?): ByteArray {
-    val part = crop ?: Crop.whole(image.width, image.height)
-    val whole = Image.makeFromBitmap(image.asSkiaBitmap())
-    return Surface.makeRasterN32Premul(part.width, part.height).use { surface ->
-        val from = Rect.makeLTRB(part.left.toFloat(), part.top.toFloat(), part.right.toFloat(), part.bottom.toFloat())
+/** [image] as a PNG file, cut to [crop] where it is cropped; [image] is closed. */
+private fun png(image: Image, crop: PixelArea?): ByteArray = image.use { whole ->
+    val part = crop ?: PixelArea(0, 0, whole.width, whole.height)
+    Surface.makeRasterN32Premul(part.width, part.height).use { surface ->
+        val from = Rect.makeXYWH(part.x.toFloat(), part.y.toFloat(), part.width.toFloat(), part.height.toFloat())
         surface.canvas.drawImageRect(whole, from, Rect.makeWH(part.width.toFloat(), part.height.toFloat()))
         surface.makeImageSnapshot().use { checkNotNull(it.encodeToData(EncodedImageFormat.PNG)).bytes }
     }

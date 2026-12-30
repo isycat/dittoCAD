@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.runOnPastBorders
@@ -31,6 +32,7 @@ internal class RolledChamfer(private val ctx: CarriedChamferContext, private val
     private val step = ctx.size * sqrt(sqrt(fit.linear / ctx.size))
 
     fun applyTo(on: Body): Body? {
+        if (ctx.first.surface is Plane && ctx.second.surface is Plane) return null
         val open = !ctx.edge.isClosed && ctx.joints.isEmpty()
         val spine = if (open && ctx.convex && !ctx.isPartOfAnEdge) spine() else null
         val (tool, caps) = spine?.let { wedge(it, -reach(it, -1.0, from), reach(it, 1.0, to)) } ?: return null
@@ -152,29 +154,36 @@ internal class RolledChamfer(private val ctx: CarriedChamferContext, private val
     }
 
     private fun wedge(spine: Spine, low: Double, high: Double): Pair<Body, List<(Vec3) -> Double>>? = outcomeOf {
-        val sectionAt = { s: Double -> section(spine, s, (s - low) / (high - low)) ?: error("the moved faces part") }
+        val sections = LinkedHashMap<Double, List<Vec3>>()
+        val sectionAt = { s: Double ->
+            sections.getOrPut(s) { section(spine, s, (s - low) / (high - low)) ?: error("the moved faces part") }
+        }
         val sampled = (0..((high - low) / step).toInt()).map { sectionAt(low + step * it) }
         // Off the edge, halfway across the void; along the bevel only by a share small enough that its sides turn no tighter for it.
         val clear = (0..3).map { way ->
             val void = sampled.minOf { sides[way % 2].clear(it[if (way < 2) way else 2], waysOut(it)[way]) }
             if (way < 2) void * step / ctx.size else void / 2
         }
-        val at = { s: Double, i: Int ->
+        val at = railSections { s ->
             val section = sectionAt(s)
             val out = waysOut(section)
-            if (i < 2) section[i] + out[i] * clear[i] else section[2] + out[2] * clear[2] + out[3] * clear[3]
+            listOf(
+                section[0] + out[0] * clear[0],
+                section[1] + out[1] * clear[1],
+                section[2] + out[2] * clear[2] + out[3] * clear[3],
+            )
         }
         val h = (high - low) * sqrt(fit.linear)
         val slope = { s: Double, i: Int ->
             val (p, q) = max(low, s - h) to min(high, s + h)
-            (at(q, i) - at(p, i)) / (q - p)
+            (at(q)[i] - at(p)[i]) / (q - p)
         }
         val middle = (low + high) / 2
-        val flat = (0..2).map { at(middle, it) }
+        val flat = at(middle)
         val order = if ((((flat[1] - flat[0]) cross (flat[2] - flat[0])) dot slope(middle, 2)) < 0) listOf(1, 0, 2) else listOf(0, 1, 2)
-        val rails = hermitesThrough(order.map { i -> { s: Double -> at(s, i) } to { s: Double -> slope(s, i) } }, low, high, fit.linear)
+        val rails = hermitesThrough(order.map { i -> { s: Double -> at(s)[i] } to { s: Double -> slope(s, i) } }, low, high, fit.linear)
         val caps = listOf(low, high).map { s ->
-            val (p, q, r) = (0..2).map { at(s, it) }
+            val (p, q, r) = at(s)
             val square = ((q - p) cross (r - p)).normalized();
             { x: Vec3 -> (x - p) dot square }
         }

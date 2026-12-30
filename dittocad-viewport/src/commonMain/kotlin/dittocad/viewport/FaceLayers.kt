@@ -1,28 +1,34 @@
 package dittocad.viewport
 
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.mesh.xAt
 import dittocad.kernel.mesh.yAt
 import dittocad.kernel.mesh.zAt
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Faces of a mesh, each by its place [at] in the mesh it was bounded for, its [meshes] and its [bounds], in a tree of
- * their boxes, with each one's triangles' tree as made: kept by the meshes after it that share its faces.
+ * Faces of a mesh, each by its place [at] in the mesh it was bounded for, its [meshes] and its bounds packed as
+ * outward-rounded single-precision floats, in a tree of their boxes, with each one's triangles' tree as made: kept by
+ * the meshes after it that share its faces.
  */
 internal class FaceLayer(
     val at: IntArray,
     val meshes: List<FaceMesh>,
-    val bounds: List<Aabb>,
+    lows: DoubleArray,
+    highs: DoubleArray,
     trees: Array<BoxTree?>? = null,
     treed: Work? = null,
 ) {
     val size: Int get() = meshes.size
-    val tree = BoxTree(bounds).also { treed?.add(bounds.size) }
+    val tree = BoxTree(lows, highs).also { treed?.add(at.size) }
+
+    // Each face's box packed in outward-rounded floats (24 bytes/face vs 104 bytes as Aabb objects).
+    val faceLows = FloatArray(lows.size) { floatBelow(lows[it]) }
+    val faceHighs = FloatArray(highs.size) { floatAbove(highs[it]) }
 
     // A large face's triangles in a tree of their own, made the first time a ray reaches the face; two threads at once
     // make the same, and either is kept.
@@ -69,6 +75,9 @@ internal class FacesMade(
     /** The deepest stack a search of [trees] needs. */
     val stackDepth: Int = trees.maxOf { it.stackDepth }
 
+    /** How many face triangle trees are currently built across all layers. */
+    val triangleTreesBuilt: Int get() = layers.sumOf { layer -> layer.triangleTrees.count { it != null } }
+
     /** Where in the mesh [entry]'s face is; -1 where it is gone. */
     fun placeOf(entry: Int): Int {
         val layer = layerOf(entry)
@@ -95,23 +104,58 @@ internal class FacesMade(
         return -1
     }
 
-    /** [entry]'s face's box. */
-    fun boundsOf(entry: Int): Aabb = layerOf(entry).let { layers[it].bounds[entry - shifts[it]] }
+    /** Copies [entry]'s packed face bounds into [destLows] and [destHighs] starting at [destAt]. */
+    fun copyBounds(entry: Int, destLows: DoubleArray, destHighs: DoubleArray, destAt: Int) {
+        val layerIndex = layerOf(entry)
+        val layer = layers[layerIndex]
+        val src = (entry - shifts[layerIndex]) * BoxTree.AXES
+        for (axis in 0 until BoxTree.AXES) {
+            destLows[destAt + axis] = layer.faceLows[src + axis].toDouble()
+            destHighs[destAt + axis] = layer.faceHighs[src + axis].toDouble()
+        }
+    }
+
+    /** How far along [ray] it enters [entry]'s face box, or infinity where it misses. */
+    fun entryDistance(ray: Ray, entry: Int): Double {
+        val layerIndex = layerOf(entry)
+        val layer = layers[layerIndex]
+        val src = (entry - shifts[layerIndex]) * BoxTree.AXES
+        var near = ray.from
+        var far = Double.POSITIVE_INFINITY
+        for (axis in 0 until BoxTree.AXES) {
+            val origin = ray.origin.axisValue(axis)
+            val direction = ray.direction.axisValue(axis)
+            val low = layer.faceLows[src + axis].toDouble()
+            val high = layer.faceHighs[src + axis].toDouble()
+            if (abs(direction) < PARALLEL) {
+                if (origin < low || origin > high) return Double.POSITIVE_INFINITY
+            } else {
+                val a = (low - origin) / direction
+                val b = (high - origin) / direction
+                near = max(near, min(a, b))
+                far = min(far, max(a, b))
+                if (near > far) return Double.POSITIVE_INFINITY
+            }
+        }
+        return near
+    }
 
     /** The tree of [entry]'s face's triangles, where it has been made. */
     fun treeMade(entry: Int): BoxTree? = layerOf(entry).let { layers[it].triangleTrees[entry - shifts[it]] }
 
     /** Whether [entry]'s face has triangles enough for a tree of them and it is not made yet. */
     fun treeWanted(entry: Int): Boolean {
-        val layer = layers[layerOf(entry)]
-        val at = entry - shifts[layerOf(entry)]
+        val layerIndex = layerOf(entry)
+        val layer = layers[layerIndex]
+        val at = entry - shifts[layerIndex]
         return layer.triangleTrees[at] == null && layer.meshes[at].triangles.size / CORNERS > FEW
     }
 
-    /** The tree of [entry]'s face's triangles, or null where it has too few for one to help. */
-    fun trianglesOf(entry: Int, work: Work): BoxTree? {
-        val layer = layers[layerOf(entry)]
-        val at = entry - shifts[layerOf(entry)]
+    /** The tree of [entry]'s face's triangles, or null where it has too few for one to help; invokes [onBuilt] when newly made. */
+    fun trianglesOf(entry: Int, work: Work, onBuilt: (() -> Unit)? = null): BoxTree? {
+        val layerIndex = layerOf(entry)
+        val layer = layers[layerIndex]
+        val at = entry - shifts[layerIndex]
         val mesh = layer.meshes[at]
         if (mesh.triangles.size / CORNERS <= FEW) return null
         layer.triangleTrees[at]?.let { return it }
@@ -126,7 +170,10 @@ internal class FacesMade(
         }
         // Its triangles bounded, counted as the work it is.
         work.add(count)
-        return BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF).also { layer.triangleTrees[at] = it }
+        return BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF).also {
+            layer.triangleTrees[at] = it
+            onBuilt?.invoke()
+        }
     }
 
     // The layer [entry] is in: the last whose first entry is at or before it; few layers, so looked over in turn.
@@ -198,18 +245,27 @@ internal class FacesMade(
 
         /** The faces at [at] in one layer of their own, those found bounded as in the donor, the rest bounded anew. */
         fun layer(at: List<Int>, work: Work, treed: Work): FaceLayer {
-            val bounds = at.map { index ->
-                entryAt[index].takeIf { it >= 0 }?.let(donor::boundsOf) ?: faces[index].positions.also { work.add(it.size) }.let(::boundsOf)
+            val lows = DoubleArray(at.size * BoxTree.AXES)
+            val highs = DoubleArray(at.size * BoxTree.AXES)
+            for (i in at.indices) {
+                val faceIndex = at[i]
+                val entry = entryAt[faceIndex]
+                if (entry >= 0) {
+                    donor.copyBounds(entry, lows, highs, i * BoxTree.AXES)
+                } else {
+                    val positions = faces[faceIndex].positions
+                    work.add(positions.size)
+                    boundsInto(positions, lows, highs, i * BoxTree.AXES)
+                }
             }
             val trees = Array(at.size) { entryAt[at[it]].takeIf { entry -> entry >= 0 }?.let(donor::treeMade) }
-            return FaceLayer(at.toIntArray(), at.map { faces[it] }, bounds, trees, treed)
+            return FaceLayer(at.toIntArray(), at.map { faces[it] }, lows, highs, trees, treed)
         }
     }
 }
 
-/** The box about [points], found in one pass over them rather than one for each side. */
-internal fun boundsOf(points: List<Vec3>): Aabb {
-    // Plain numbers: a triple of them boxed each, for every face an edit bounds.
+/** Writes the box about [points] into [lows] and [highs] starting at [at], with no [dittocad.kernel.math.Aabb] made. */
+internal fun boundsInto(points: List<Vec3>, lows: DoubleArray, highs: DoubleArray, at: Int) {
     var lowX = Double.POSITIVE_INFINITY
     var lowY = Double.POSITIVE_INFINITY
     var lowZ = Double.POSITIVE_INFINITY
@@ -228,7 +284,12 @@ internal fun boundsOf(points: List<Vec3>): Aabb {
         highY = maxOf(highY, y)
         highZ = maxOf(highZ, z)
     }
-    return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
+    lows[at] = lowX
+    lows[at + 1] = lowY
+    lows[at + 2] = lowZ
+    highs[at] = highX
+    highs[at + 1] = highY
+    highs[at + 2] = highZ
 }
 
 /** Box [at] of [lows] and [highs], three numbers each, widened to hold [point]. */
@@ -244,6 +305,12 @@ private fun widen(lows: DoubleArray, highs: DoubleArray, at: Int, points: List<V
     highs[at + 2] = max(highs[at + 2], z)
 }
 
+private fun Vec3.axisValue(axis: Int): Double = when (axis) {
+    0 -> x
+    1 -> y
+    else -> z
+}
+
 // The share of a face layer that may be gone or come before a mesh's faces are put in one tree again.
 private const val CHANGED_SHARE = 4
 
@@ -252,3 +319,6 @@ private const val CORNERS = 3
 
 // Faces of no more triangles than this are tested triangle by triangle: a tree would cost more than it saves.
 private const val FEW = 32
+
+// Rays parallel to a box's sides, to within this, enter it only from within its slab.
+private const val PARALLEL = 1e-12

@@ -3,6 +3,7 @@ package dittocad.kernel.blend
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -10,6 +11,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.edgesMeeting
 import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
@@ -58,7 +60,7 @@ internal class TipEnd(
         val split = checkNotNull(roll.edge.otherVertex(tip))
         val rest = edges.filter { it !== last } + (overs.edges - roll.edge)
         val flat = CarriedCut.of(overs.body, rest, Section.Round(radius), name, asked, steps = setOf(split)) ?: return null
-        val left = MadeUpEnds(overs.body, rest, radius, name, asked).off(flat)
+        val left = MadeUpEnds(overs.body, rest, radius, name, asked).off(flat, keep = setOf(split))
         val on = RunEnds(overs.body, rest.runEnds() - split, radius, name, asked).goneOn(left)
         return Strip(on, overs, roll, split, tip).closed()
     }
@@ -85,10 +87,12 @@ internal class TipEnd(
         private val arc = cap?.edges?.singleOrNull { it !== under && it !== across }
 
         /** The edge of [on] that runs as [edge] does, from the tip to [to]. */
-        private fun along(edge: Edge, to: Vertex): Edge? = on.edges.singleOrNull { one ->
-            val ends = listOf(one.startVertex, one.endVertex)
-            near(one.midpoint, edge.midpoint) && listOf(tip, to).all { at -> ends.any { near(it.position, at.position) } }
-        }
+        private fun along(edge: Edge, to: Vertex): Edge? =
+            on.edgesMeeting(Aabb(tip.position, tip.position), tolerance.linear).singleOrNull { one ->
+                TipEndWork.edgesChecked++
+                val ends = listOf(one.startVertex, one.endVertex)
+                listOf(tip, to).all { at -> ends.any { near(it.position, at.position) } } && near(one.midpoint, edge.midpoint)
+            }
 
         private fun near(p: Vec3, q: Vec3): Boolean = p.distanceTo(q) <= tolerance.linear
 
@@ -100,13 +104,14 @@ internal class TipEnd(
             val (from, to) = checkNotNull(under?.otherVertex(checkNotNull(end))) to checkNotNull(foot?.otherVertex(checkNotNull(end)))
             val contact = along(roll.floorContact, from, to, roll.edge.midpoint)
             val name = FaceName(listOf(roll.first.name.value, roll.second.name.value).sorted().joinToString("|", "$name[", "]#1"))
-            val loop = closedLoop(listOfNotNull(arc, contact, rim), overs.surfaceOf(roll), false)
+            val surface = overs.surfaceOf(roll)
+            val loop = closedLoop(listOfNotNull(arc, contact, rim), surface, false)
             val left = mapOf(
                 faces[0] to without(faces[0], setOf(foot, across, rim), emptyList()),
                 faces[1] to without(faces[1], setOf(foot, under), listOf(contact)),
                 faces[2] to emptyList(),
             )
-            return carriedBody(on, left, listOf(Face(overs.surfaceOf(roll), false, listOf(loop), name)))
+            return carriedBody(on, left, listOf(Face(surface, false, listOf(loop), name)))
         }
     }
 
@@ -120,5 +125,13 @@ internal class TipEnd(
             if (off.isEmpty()) loop else (kept + instead).takeIf { it.isNotEmpty() }?.let { closedLoop(it, face.surface, face.forward) }
         }
         return if (loops.isEmpty()) emptyList() else listOf(face.withLoops(loops))
+    }
+}
+
+internal object TipEndWork {
+    var edgesChecked = 0
+
+    fun reset() {
+        edgesChecked = 0
     }
 }

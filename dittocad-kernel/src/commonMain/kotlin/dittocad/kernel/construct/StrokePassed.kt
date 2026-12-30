@@ -15,6 +15,8 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import kotlin.math.abs
@@ -48,8 +50,8 @@ internal class StrokePassed(private val body: Body, private val face: Face, priv
         // Where the walls cross before they are [distance] long, the strip has passed all that lies between them there.
         val crossing = crossing(outline, distance)
         val made = if (crossing != null || passes(outline, distance)) laid(outline, distance, crossing) else null
-        val left = made?.faces.orEmpty().filter { it.name.value.startsWith(PASSED) }
-        return made?.takeIf { left.all { wallOf(outline, it) } }?.let(::named)
+        val left = made?.facesSince(body).orEmpty().filter { it.name.value.startsWith(PASSED) }
+        return made?.takeIf { left.all { wallOf(outline, it) } }?.let { named(it, left) }
     }
 
     /** Whether the strip offset lies clear of the body where it goes in, or within it where it goes out: none of it is left to see. */
@@ -68,13 +70,18 @@ internal class StrokePassed(private val body: Body, private val face: Face, priv
         return (if (distance > 0.0) Booleans.union(body, tool, tolerance) else Booleans.subtract(body, tool, tolerance)).orNull()
     }
 
-    /** [made] with the walls left of the volume named for the strip they come of. */
-    private fun named(made: Body): Body = Body(
-        made.faces.map { side ->
-            if (!side.name.value.startsWith(PASSED)) return@map side
-            Face(side.surface, side.forward, side.loops, FaceName(face.name.value + side.name.value), side.origins + face.name)
-        },
-    )
+    /** [made] with the walls [left] of the volume named for the strip they come of. */
+    private fun named(made: Body, left: List<Face>): Body {
+        if (left.isEmpty()) return made
+        val replaced = left.associateWith { side ->
+            listOf(Face(side.surface, side.forward, side.loops, FaceName(face.name.value + side.name.value), side.origins + face.name))
+        }
+        return if (made.motion == null) {
+            carriedBody(made, replaced, emptyList())
+        } else {
+            Body(made.faces.map { replaced[it]?.single() ?: it }, made.motion)
+        }
+    }
 
     /** Whether [side], left of the volume, is the wall at either end of the strip: flat, through that end. */
     private fun wallOf(outline: Outline, side: Face): Boolean {

@@ -17,8 +17,7 @@ import dittocad.kernel.topology.Face
  */
 internal object Strips {
     fun railsOf(body: Body, taken: Set<Face>): List<Set<Edge>> {
-        val beside = body.facesOf
-        val choices = taken.map { face -> railsOf(face) { use -> beside.getValue(use.edge).all { it in taken } } }
+        val choices = taken.map { face -> railsOf(face) { use -> body.facesOn(use.edge).all { it in taken } } }
         val first = choices.map { it.firstOrNull().orEmpty() }
         val second = choices.singleOrNull { it.size == 2 }?.let { alone ->
             choices.map { if (it === alone) it.last() else it.firstOrNull().orEmpty() }
@@ -52,22 +51,43 @@ internal object Strips {
         val rails = railsOf(face) { false }.firstOrNull() ?: return setOf(face)
         // A ring has no ends to run on across.
         val ends = (face.loops.singleOrNull() ?: return setOf(face)).coedges.map { it.edge }.filterNot { it in rails }
-        return ends.fold(setOf(face)) { chain, end -> onward(body, face, end, chain) }
+        val chain = LinkedHashSet<Face>()
+        chain.add(face)
+        for (end in ends) followOnward(body, face, end, chain)
+        return chain
     }
 
-    /** [chain] with the strip's faces from [from] on across its end [across], as far as they run. */
-    private tailrec fun onward(body: Body, from: Face, across: Edge, chain: Set<Face>): Set<Face> {
-        val beside = body.facesOf
-        val sidesOf = { face: Face, end: Edge -> face.edges.filterNot { it === end }.flatMap(beside::getValue).filterNot { it === face } }
-        val next = beside.getValue(across).firstOrNull { it !== from }?.takeIf { it !in chain } ?: return chain
+    /** Appends the strip's faces from [start] on across its end [firstAcross], as far as they run, into [chain]. */
+    private fun followOnward(body: Body, start: Face, firstAcross: Edge, chain: MutableSet<Face>) {
+        var step = nextStep(body, start, firstAcross, chain)
+        while (step != null) {
+            chain.add(step.first)
+            step = nextStep(body, step.first, step.second, chain)
+        }
+    }
+
+    private fun nextStep(body: Body, from: Face, across: Edge, chain: Set<Face>): Pair<Face, Edge>? {
+        val next = body.facesOn(across).firstOrNull { it !== from }?.takeIf { it !in chain } ?: return null
         // A chamfer piece a later face cut across one side has more edges than four.
-        val uses =
-            next.loops.singleOrNull()?.coedges?.takeIf { it.size == SIDES || (it.size > SIDES && next.surface.chamfers) } ?: return chain
-        val round = uses.indexOfFirst { it.edge === across }.let { at -> (uses.drop(at) + uses.take(at)).map { it.edge } }
-        val rails = listOf(round[1], round.last())
-        val shared = rails.flatMap(beside::getValue).any { it !== next && it in sidesOf(from, across) }
-        val far = if (shared) farEnd(next, round, beside) else null
-        return if (far != null) onward(body, next, far, chain + next) else chain
+        val uses = next.loops.singleOrNull()?.coedges
+            ?.takeIf { it.size == SIDES || (it.size > SIDES && next.surface.chamfers) } ?: return null
+        val at = uses.indexOfFirst { it.edge === across }
+        val round = List(uses.size) { i -> uses[(at + i) % uses.size].edge }
+        val fromSides = sidesOf(body, from, across)
+        val shared = body.facesOn(round[1]).any { it !== next && it in fromSides } ||
+            body.facesOn(round.last()).any { it !== next && it in fromSides }
+        return if (shared) farEnd(body, next, round)?.let { next to it } else null
+    }
+
+    private fun sidesOf(body: Body, face: Face, except: Edge): Set<Face> {
+        val found = LinkedHashSet<Face>()
+        for (edge in face.edges) {
+            if (edge === except) continue
+            for (owner in body.facesOn(edge)) {
+                if (owner !== face) found.add(owner)
+            }
+        }
+        return found
     }
 
     /**
@@ -75,9 +95,9 @@ internal object Strips {
      * that, or of more, as a piece a later face cut across one side has, the one it meets the next piece along
      * smoothly, as a chamfer's pieces round a rounded corner meet.
      */
-    private fun farEnd(next: Face, round: List<Edge>, beside: Map<Edge, List<Face>>): Edge? = round.drop(2).dropLast(1).let { middle ->
+    private fun farEnd(body: Body, next: Face, round: List<Edge>): Edge? = round.drop(2).dropLast(1).let { middle ->
         middle.singleOrNull() ?: middle.singleOrNull { edge ->
-            beside.getValue(edge).any { it !== next && it.surface.chamfers && RoundReading.smooth(next, it, edge) }
+            body.facesOn(edge).any { it !== next && it.surface.chamfers && RoundReading.smooth(next, it, edge) }
         }
     }
 

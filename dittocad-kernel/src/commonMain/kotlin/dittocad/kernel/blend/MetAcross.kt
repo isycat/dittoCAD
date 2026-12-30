@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -40,8 +41,29 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
 
     private fun nearest(vertex: Vertex): Vertex? {
         val (x, y, z) = cellOf(vertex)
-        return (-1L..1L).flatMap { i -> (-1L..1L).flatMap { j -> (-1L..1L).flatMap { k -> cells[Triple(x + i, y + j, z + k)].orEmpty() } } }
-            .firstOrNull { it.position.distanceTo(vertex.position) <= tolerance.linear }
+        for (i in -1L..1L) {
+            val hit = nearestInSlice(x + i, y, z, vertex)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun nearestInSlice(x: Long, y: Long, z: Long, vertex: Vertex): Vertex? {
+        for (j in -1L..1L) {
+            for (k in -1L..1L) {
+                val hit = matchIn(cells[Triple(x, y + j, z + k)], vertex)
+                if (hit != null) return hit
+            }
+        }
+        return null
+    }
+
+    private fun matchIn(bucket: List<Vertex>?, vertex: Vertex): Vertex? {
+        if (bucket == null) return null
+        for (candidate in bucket) {
+            if (candidate.position.distanceTo(vertex.position) <= tolerance.linear) return candidate
+        }
+        return null
     }
 
     /** The corners of the blends' faces, each with the one it is welded to. */
@@ -75,13 +97,16 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
         return t.takeIf { it >= edge.start && it <= edge.end && edge.curve.point(it).distanceTo(p) <= tolerance.linear }
     }
 
+    private val blendEdgeTree: BoxTree by lazy { BoxTree(blendEdges.map(Edge::box)) }
+
     /**
      * [edge] in pieces at each corner of another blend edge along it: where one blend's contact runs on past the
      * end of another's along the same line, as a full round's along the wall a fillet runs on beside after it, the
      * two share only that part. Each piece runs between corners as they now are.
      */
     private val pieces: Map<Edge, List<Edge>> = blendEdges.associateWith { edge ->
-        val inner = blendEdges.filter { other -> other !== edge && at(edge, other.midpoint) != null }
+        val nearby = blendEdgeTree.overlapping(edge.box, tolerance.linear)
+        val inner = nearby.map(blendEdges::get).filter { other -> other !== edge && at(edge, other.midpoint) != null }
             .flatMap { listOf(it.startVertex, it.endVertex) }.map(::corner).distinct()
             .filter { it !== corner(edge.startVertex) && it !== corner(edge.endVertex) }
             .mapNotNull { v -> at(edge, v.position)?.let { it to v } }
@@ -98,22 +123,28 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
     private val welded: Boolean = pieces.isNotEmpty() || moved.isNotEmpty()
 
     private val edges = LinkedHashMap<Edge, Coedge?>()
-    private val keptEdges = ArrayList<Edge>()
+    private val keptByVertex = LinkedHashMap<Vertex, ArrayList<Edge>>()
+
+    private fun recordKept(edge: Edge) {
+        keptByVertex.getOrPut(edge.startVertex) { ArrayList(2) }.add(edge)
+        if (edge.endVertex !== edge.startVertex) keptByVertex.getOrPut(edge.endVertex) { ArrayList(2) }.add(edge)
+    }
 
     /** [edge] between the corners it now has, as one of the edges kept, or null where it has no length. */
     private fun keptUse(edge: Edge): Coedge? = edges.getOrPut(edge) {
-        val (from, to) = corner(edge.startVertex) to corner(edge.endVertex)
+        val from = corner(edge.startVertex)
+        val to = corner(edge.endVertex)
         if (from === to && !edge.isClosed && edge.midpoint.distanceTo(from.position) <= tolerance.linear) return@getOrPut null
         // One edge only where each runs through the other's middle within its span: the two halves of a circle between
         // the same two corners lie on one curve and are two edges.
-        val same = keptEdges.firstOrNull { other ->
+        val same = keptByVertex[from]?.firstOrNull { other ->
             ((other.startVertex === from && other.endVertex === to) || (other.startVertex === to && other.endVertex === from)) &&
                 at(edge, other.midpoint) != null && at(other, edge.midpoint) != null
         }
         when {
             same != null -> Coedge(same, same.startVertex === from)
-            from === edge.startVertex && to === edge.endVertex -> Coedge(edge, true).also { keptEdges += edge }
-            else -> Edge(edge.curve, edge.start, edge.end, from, to).also { keptEdges += it }.let { Coedge(it, true) }
+            from === edge.startVertex && to === edge.endVertex -> Coedge(edge, true).also { recordKept(edge) }
+            else -> Edge(edge.curve, edge.start, edge.end, from, to).also(::recordKept).let { Coedge(it, true) }
         }
     }
 

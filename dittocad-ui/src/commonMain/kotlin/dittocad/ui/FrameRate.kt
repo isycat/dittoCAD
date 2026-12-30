@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 import toolkit.ui.Label
@@ -175,7 +176,7 @@ internal fun FrameRateReadout(rate: FrameRate, modifier: Modifier = Modifier) {
             shadow = Shadow(color = colors.window.copy(alpha = READOUT_HALO_ALPHA), offset = Offset.Zero, blurRadius = READOUT_HALO_PX),
         ),
         color = colors.accent,
-        modifier = modifier,
+        modifier = modifier.graphicsLayer(),
     )
 }
 

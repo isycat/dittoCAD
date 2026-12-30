@@ -393,7 +393,7 @@ internal class SpreadRows(
      * than, with how far it is; where every one lies further than [ceiling], one no nearer than that ([scan]).
      */
     fun nearest(at: Int, p: Vec3, ceiling: Double, offset: Double = 0.0): Pair<Vec2, Double> {
-        val found = IntArray(2)
+        val found = spreadSeedScratch.get()
         val least = scan(boxesOf(at, offset), p, ceiling, found)
         return Vec2(basisU.samples[found[0]], basisV.samples[found[1]]) to least
     }
@@ -502,25 +502,17 @@ internal class SpreadRows(
                 boxes[PIECE + axis] = Double.POSITIVE_INFINITY
                 boxes[PIECE + AXES + axis] = Double.NEGATIVE_INFINITY
             }
-            for (k in (along.map { rowAt(boxes, it) } + across.map { columnAt(boxes, it) })) {
-                for (axis in 0 until AXES) {
-                    boxes[k + axis] = Double.POSITIVE_INFINITY
-                    boxes[k + AXES + axis] = Double.NEGATIVE_INFINITY
-                }
-            }
+            for (i in along) initBox(boxes, rowAt(boxes, i))
+            for (j in across) initBox(boxes, columnAt(boxes, j))
+            val pointsBase = pointsAt(boxes)
             for (i in along) {
                 val k = rowAt(boxes, i)
+                val rowOffset = pointsBase + (i - along.first) * wide * AXES
                 for (j in across) {
                     val point = pointAt.at(i, j, offset)
-                    val m = pointsAt(boxes) + ((i - along.first) * wide + j - across.first) * AXES
+                    val m = rowOffset + (j - across.first) * AXES
                     val c = columnAt(boxes, j)
-                    for ((axis, value) in listOf(point.x, point.y, point.z).withIndex()) {
-                        boxes[m + axis] = value
-                        boxes[k + axis] = minOf(boxes[k + axis], value)
-                        boxes[k + AXES + axis] = maxOf(boxes[k + AXES + axis], value)
-                        boxes[c + axis] = minOf(boxes[c + axis], value)
-                        boxes[c + AXES + axis] = maxOf(boxes[c + AXES + axis], value)
-                    }
+                    storePoint(boxes, m, k, c, point)
                     boxes[k + REACH] = maxOf(boxes[k + REACH], reachAt.at(i, j))
                 }
                 for (axis in 0 until AXES) {
@@ -530,6 +522,36 @@ internal class SpreadRows(
                 boxes[PIECE + REACH] = maxOf(boxes[PIECE + REACH], boxes[k + REACH])
             }
         }.also { known[at] = Laid(offset, it) }
+    }
+
+    private fun initBox(boxes: DoubleArray, k: Int) {
+        boxes[k] = Double.POSITIVE_INFINITY
+        boxes[k + 1] = Double.POSITIVE_INFINITY
+        boxes[k + 2] = Double.POSITIVE_INFINITY
+        boxes[k + AXES] = Double.NEGATIVE_INFINITY
+        boxes[k + AXES + 1] = Double.NEGATIVE_INFINITY
+        boxes[k + AXES + 2] = Double.NEGATIVE_INFINITY
+    }
+
+    private fun storePoint(boxes: DoubleArray, m: Int, k: Int, c: Int, point: Vec3) {
+        val x = point.x
+        val y = point.y
+        val z = point.z
+        boxes[m] = x
+        boxes[m + 1] = y
+        boxes[m + 2] = z
+        boxes[k] = minOf(boxes[k], x)
+        boxes[k + 1] = minOf(boxes[k + 1], y)
+        boxes[k + 2] = minOf(boxes[k + 2], z)
+        boxes[k + AXES] = maxOf(boxes[k + AXES], x)
+        boxes[k + AXES + 1] = maxOf(boxes[k + AXES + 1], y)
+        boxes[k + AXES + 2] = maxOf(boxes[k + AXES + 2], z)
+        boxes[c] = minOf(boxes[c], x)
+        boxes[c + 1] = minOf(boxes[c + 1], y)
+        boxes[c + 2] = minOf(boxes[c + 2], z)
+        boxes[c + AXES] = maxOf(boxes[c + AXES], x)
+        boxes[c + AXES + 1] = maxOf(boxes[c + AXES + 1], y)
+        boxes[c + AXES + 2] = maxOf(boxes[c + AXES + 2], z)
     }
 
     private companion object {
@@ -599,13 +621,65 @@ internal class PieceCovers(private val basisU: Basis, private val basisV: Basis,
  * of them, or of the lines, its search starts from: a gap of that spread along u and one along v, where half of each
  * would reach the nearest; along a way the piece is straight ([straightU], [straightV]) only the gap between its lines.
  */
-internal fun pieceCover(rows: IntRange, columns: IntRange, straightU: Boolean, straightV: Boolean, pointAt: SpreadPoint): Double {
-    val gap = { i: Int, j: Int, nextI: Int, nextJ: Int -> pointAt.at(i, j).distanceTo(pointAt.at(nextI, nextJ)) }
-    val alongU = { across: Iterable<Int> -> rows.zipWithNext().maxOf { (i, next) -> across.maxOf { j -> gap(i, j, next, j) } } }
-    val alongV = { across: Iterable<Int> -> columns.zipWithNext().maxOf { (j, next) -> across.maxOf { i -> gap(i, j, i, next) } } }
-    return when {
-        straightV -> alongU(listOf(columns.first, columns.last))
-        straightU -> alongV(listOf(rows.first, rows.last))
-        else -> alongU(columns) + alongV(rows)
-    }
+internal fun pieceCover(rows: IntRange, columns: IntRange, straightU: Boolean, straightV: Boolean, pointAt: SpreadPoint): Double = when {
+    straightV -> maxOf(maxStepU(rows, columns.first, pointAt), maxStepU(rows, columns.last, pointAt))
+    straightU -> maxOf(maxStepV(rows.first, columns, pointAt), maxStepV(rows.last, columns, pointAt))
+    else -> maxGridCover(rows, columns, pointAt)
 }
+
+private fun maxStepU(rows: IntRange, column: Int, pointAt: SpreadPoint): Double {
+    var most = 0.0
+    var prev = pointAt.at(rows.first, column)
+    for (i in rows.first + 1..rows.last) {
+        val next = pointAt.at(i, column)
+        val gap = prev.distanceTo(next)
+        if (gap > most) most = gap
+        prev = next
+    }
+    return most
+}
+
+private fun maxStepV(row: Int, columns: IntRange, pointAt: SpreadPoint): Double {
+    var most = 0.0
+    var prev = pointAt.at(row, columns.first)
+    for (j in columns.first + 1..columns.last) {
+        val next = pointAt.at(row, j)
+        val gap = prev.distanceTo(next)
+        if (gap > most) most = gap
+        prev = next
+    }
+    return most
+}
+
+private fun maxGridCover(rows: IntRange, columns: IntRange, pointAt: SpreadPoint): Double {
+    var mostU = 0.0
+    var mostV = 0.0
+    val width = columns.last - columns.first + 1
+    var prevRow = Array(width) { offset -> pointAt.at(rows.first, columns.first + offset) }
+    for (offset in 1 until width) {
+        val gap = prevRow[offset - 1].distanceTo(prevRow[offset])
+        if (gap > mostV) mostV = gap
+    }
+    var curRow = Array(width) { prevRow[it] }
+    for (i in rows.first + 1..rows.last) {
+        var prev = pointAt.at(i, columns.first)
+        curRow[0] = prev
+        val u0 = prevRow[0].distanceTo(prev)
+        if (u0 > mostU) mostU = u0
+        for (offset in 1 until width) {
+            val next = pointAt.at(i, columns.first + offset)
+            curRow[offset] = next
+            val uGap = prevRow[offset].distanceTo(next)
+            if (uGap > mostU) mostU = uGap
+            val vGap = prev.distanceTo(next)
+            if (vGap > mostV) mostV = vGap
+            prev = next
+        }
+        val swap = prevRow
+        prevRow = curRow
+        curRow = swap
+    }
+    return mostU + mostV
+}
+
+private val spreadSeedScratch = perThread { IntArray(2) }

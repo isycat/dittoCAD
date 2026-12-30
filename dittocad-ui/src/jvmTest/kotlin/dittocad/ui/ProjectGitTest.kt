@@ -6,6 +6,8 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Git remote URL parsing and local repository setup for Save as project. */
@@ -74,6 +76,39 @@ class ProjectGitTest {
             val updated = "https://github.com/isycat/cat-handle-v2.git"
             ProjectGitRunner.setup(projectFile, ProjectGitSetup(remoteUrl = updated))
             assertEquals(updated, gitOrigin(dir))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun doesNotCreateNestedGitRepoInsideAnExistingRepository() = runBlocking {
+        val dir = Files.createTempDirectory("dittocad-project-git-parent").toRealPath()
+        try {
+            val init = ProcessBuilder("git", "init").directory(dir.toFile()).redirectErrorStream(true).start()
+            assertEquals(0, init.waitFor(), "git init")
+            val sub = Files.createDirectories(dir.resolve("cad/bracket"))
+            val projectFile = sub.resolve("project.dittocad")
+            Files.writeString(projectFile, "project: true\n")
+            ProjectGitRunner.setup(projectFile, ProjectGitSetup(remoteUrl = null))
+            assertFalse(sub.resolve(".git").exists(), "must not create a nested .git inside an existing repository")
+            assertEquals(dir.toFile().canonicalPath, DesktopGitBackend().findRepoRoot(sub.toString()))
+            assertTrue("*.writing" in Files.readString(sub.resolve(".gitignore")).lines().map(String::trim))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun reportsFailureWhenGitCannotRun() = runBlocking {
+        val dir = Files.createTempDirectory("dittocad-project-git-fail")
+        try {
+            val projectFile = dir.resolve("project.dittocad")
+            Files.writeString(projectFile, "project: true\n")
+            val failure = assertFailsWith<FileFailure> {
+                ProjectGitRunner.setup(projectFile, ProjectGitSetup(), git = "no-such-git-binary-xyz")
+            }
+            assertTrue(failure.message.orEmpty().isNotBlank(), "reports why git setup failed")
         } finally {
             dir.toFile().deleteRecursively()
         }

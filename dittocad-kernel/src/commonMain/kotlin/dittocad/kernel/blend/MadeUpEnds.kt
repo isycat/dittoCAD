@@ -5,20 +5,26 @@ import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.OneSeam
 import dittocad.kernel.construct.SMOOTH_NORMALS
 import dittocad.kernel.construct.creasesSince
+import dittocad.kernel.construct.withRoundTries
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BALL_DOES_NOT_FIT
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.facesSince
-import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.holds
+import dittocad.kernel.topology.latestResult
 import dittocad.kernel.topology.over
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /**
@@ -36,6 +42,7 @@ internal class MadeUpEnds(
 ) {
     /** As nearly as [body]'s own edges and corners meet, which those of faces run on do no nearer. */
     private val fit = tolerance.over(body)
+    val checks = CutterChecks(body, name)
 
     /** [made] with any cutter end closed ([off]), and refusing a 180-degree folded cutter side when [checkFolds] is set. */
     fun cleaned(made: Outcome<Body>, checkFolds: Boolean = true): Outcome<Body> = when (made) {
@@ -48,13 +55,14 @@ internal class MadeUpEnds(
      * [made] failed or still leaves a side of its cutter folded back at 180 degrees, and refusing if a fold remains.
      */
     fun finished(made: Outcome<Body>, cutWhole: () -> Body?): Body {
-        val tooLarge = (made as? Outcome.Failed)?.failure?.kind == FailureKind.INVALID_INPUT
+        val tooLarge = (made as? Outcome.Failed)?.failure?.let {
+            it.kind == FailureKind.INVALID_INPUT && it.message != BALL_DOES_NOT_FIT
+        } == true
         val refused = edges.singleOrNull()?.takeIf { made is Outcome.Failed }
-        val whole = (if (tooLarge) cutWhole() else null)?.takeUnless { it.foldsCutter(body, name) }
+        val whole = (if (tooLarge) cutWhole() else null)?.takeUnless(checks::folded)
             ?: refused?.let { body.hollowFilled(it, Section.Round(radius), name, tolerance) }
-                ?.takeUnless { it.foldsCutter(body, name) }
-        val result = whole ?: offOrGoneOn(made.orFail())
-        return result.withoutCutterFolds(body, name)
+                ?.takeUnless(checks::folded)
+        return whole ?: checks.checked(offOrGoneOn(made.orFail()))
     }
 
     /**
@@ -62,17 +70,20 @@ internal class MadeUpEnds(
      * One whose run ends at a tip is made for that first ([TipEnd]): the faces round its ends never close over them.
      */
     fun offOrGoneOn(made: Body): Body {
-        val toTip = if (made.showsCutter(body, name)) TipEnd(body, edges, radius, name, tolerance).made() else null
-        if (toTip != null && !toTip.foldsCutter(body, name)) return toTip
-        val left = off(made)
-        val alone = edges.singleOrNull()?.takeIf { left.showsCutter(body, name) }
-        val round = Section.Round(radius)
-        val next = alone?.let {
-            CarriedCut.goneOn(body, it, round, name, tolerance)?.takeUnless { cut -> cut.foldsCutter(body, name) }
-                ?: body.hollowFilled(it, round, name, tolerance)?.takeUnless { cut -> cut.foldsCutter(body, name) }
-        } ?: OverLowWalls(body, edges, radius, name, tolerance)
-            .takeIf { left.showsCutter(body, name) }?.made()?.takeUnless { it.foldsCutter(body, name) }
-        return next ?: left
+        if (!checks.shows(made)) return made
+        val toTip = TipEnd(body, edges, radius, name, tolerance).made()?.takeUnless(checks::folded)
+        return toTip ?: off(made).let { left ->
+            if (!checks.shows(left)) {
+                left
+            } else {
+                val round = Section.Round(radius)
+                val gone = edges.singleOrNull()?.let {
+                    CarriedCut.goneOn(body, it, round, name, tolerance)?.takeUnless(checks::folded)
+                        ?: body.hollowFilled(it, round, name, tolerance)?.takeUnless(checks::folded)
+                }
+                gone ?: OverLowWalls(body, edges, radius, name, tolerance).made()?.takeUnless(checks::folded) ?: left
+            }
+        }
     }
 
     /** Close over a folded end before clipping it, only where no side of the cutter or new crease remains. */
@@ -82,12 +93,38 @@ internal class MadeUpEnds(
      * [made] without them. Those that touch each other are taken off together. Where the faces round them do not close,
      * or the fillet would draw back from its edge to meet them ([keepsFillet]), they stay.
      */
-    fun off(made: Body): Body {
+    fun off(made: Body): Body = off(made, emptySet())
+
+    /** [off], leaving any end group touching [keep] as cut. */
+    fun off(made: Body, keep: Set<Vertex>): Body {
         if (made === body) return made
-        val groups = groups(standing(made)).filter(::atOneEnd).ifEmpty { return made }
+        return made.latestResult(OffKey(body, edges, radius, name, tolerance, keep)) { Outcome.Done(offAnew(made, keep)) }.orFail()
+    }
+
+    private fun offAnew(made: Body, keep: Set<Vertex>): Body = withRoundTries {
+        MadeUpEndsWork.runs++
+        val groups = groups(standing(made)).filter { atOneEnd(it) && !touches(it, keep) }.ifEmpty { return@withRoundTries made }
         val without = groups.fold(made) { left, group -> closed(left, group) ?: left }
-        if (stands(made, without)) return without
-        return groups.fold(made) { left, group -> closed(left, group)?.takeIf { stands(made, it) } ?: left }
+        if (without === made || stands(made, without)) return@withRoundTries without
+        groups.fold(made) { left, group -> closed(left, group)?.takeIf { stands(made, it) } ?: left }
+    }
+
+    private fun touches(group: List<Face>, keep: Set<Vertex>): Boolean = keep.isNotEmpty() && group.any { face ->
+        cornersOf(face).any { corner -> nearAny(corner.position, keep) }
+    }
+
+    private fun nearAny(at: Vec3, keep: Set<Vertex>): Boolean = keep.any { it.position.distanceTo(at) <= fit.linear }
+
+    fun atStops(made: Body, stops: Set<Vertex>): Body? {
+        val folds = made.cutterFolds(body, name)
+        if (folds.size != stops.size) return null
+        val ends = standing(made).toSet()
+        return outcomeOf {
+            folds.fold(made to stops) { (left, waiting), fold ->
+                val (closed, stop) = TangentWall(left, ends, tolerance).close(fold, waiting) ?: return@outcomeOf null
+                closed to (waiting - stop)
+            }.first
+        }.orNull()?.takeIf { stands(made, it) }
     }
 
     // One end after another is asked for again where all at once do not stand: what was closed and judged then is kept.
@@ -106,12 +143,14 @@ internal class MadeUpEnds(
      * [isSound], and where [closed] is so only as nearly as the part's own edges meet, with no crease more than [made]: a
      * fillet may end aslant on a face, but one that misses it as well does not end there.
      */
-    private fun isCleaner(made: Body, closed: Body): Boolean = closed === made || BodyCheck.wholeSince(closed, listOf(body), tolerance) ||
-        (isSound(made, closed) && !creasedMore(made, closed))
+    internal fun isCleaner(made: Body, closed: Body): Boolean = closed === made || BodyCheck.wholeSince(closed, listOf(body), tolerance) ||
+        (fit.linear > tolerance.linear && isSound(made, closed) && !creasedMore(made, closed))
 
     private fun creasedMore(made: Body, closed: Body): Boolean = closed.creasesSince(made).size > made.creasesSince(closed).size
 
-    private fun standing(made: Body): List<Face> = made.facesSince(body).filter(::isEnd)
+    private fun standing(made: Body): List<Face> = made.facesSince(body).filter { face ->
+        isEnd(face) && edges.singleOrNull()?.let { face.endsAtBothRims(body, made, it, tolerance) } != true
+    }
 
     /** Whether [face] is one of the cutter's ends and sides, and not a face of the part's as well, merged with one in its plane. */
     private fun isEnd(face: Face): Boolean = face.name.value.startsWith(name) && roleOf(face.name) in ENDS && !face.answersTo(body)
@@ -149,11 +188,15 @@ internal class MadeUpEnds(
 
     private fun closedAnew(made: Body, group: List<Face>): Body? {
         val names = group.map { it.name }
+        val nameSet = names.toSet()
         // Where two faces alone lie round them, those meet in one edge: taking some of the ends off could leave a piece of it doubled.
-        val ends = made.faces.filterTo(LinkedHashSet()) { it.name in names }
+        val ends = made.facesCalledAny(nameSet).toCollection(LinkedHashSet())
+        if (ends.isEmpty()) return made
+        MadeUpEndsWork.closings++
         OneSeam(made, ends, fit).result()?.takeIf { isSound(made, it) }?.let { return it }
-        return subsets(names).firstNotNullOfOrNull { some ->
-            Heals.closedOver(made, some, tolerance)?.takeIf { left -> left.faces.none { it.name in names } }
+        val remaining = names.filter { made.faceCalled(it) != null }
+        return subsets(remaining).firstNotNullOfOrNull { some ->
+            Heals.closedOver(made, some, tolerance)?.takeIf { left -> left.facesCalledAny(nameSet).isEmpty() }
         }
     }
 
@@ -173,12 +216,12 @@ internal class MadeUpEnds(
      * meets, but one that draws back along its edge to reach them is no fillet of that edge.
      */
     private fun keepsFillet(made: Body, closed: Body): Boolean {
-        val left = closed.faces.flatMapTo(LinkedHashSet()) { it.origins + it.name }
-        return made.faces.all { it.name in left || isEnd(it) } &&
-            (givenUp(made, closed, ends = false) <= givenUp(made, closed, ends = true) || goesAsFar(made, closed))
+        val kept = made.facesSince(closed).all { closed.facesAnswering(it.name).isNotEmpty() || isEnd(it) }
+        return kept && (givenUp(made, closed, ends = false) <= givenUp(made, closed, ends = true) || goesAsFar(made, closed))
     }
 
-    private fun givenUp(made: Body, closed: Body, ends: Boolean): Double = areaOf(made, ends) - areaOf(closed, ends)
+    private fun givenUp(made: Body, closed: Body, ends: Boolean): Double =
+        areaIn(made.facesSince(closed), ends) - areaIn(closed.facesSince(made), ends)
 
     /**
      * Whether the fillet comes as near every end of its [edges] in [closed] as in [made], but for the ball's radius it may
@@ -187,8 +230,9 @@ internal class MadeUpEnds(
      */
     private fun goesAsFar(made: Body, closed: Body): Boolean {
         if (creasedMore(made, closed)) return false
-        val had = made.edges.toSet()
-        val stands = closed.edges.filter { it !in had }.any { piece -> edges.any { it.distanceTo(piece.midpoint) <= fit.linear } }
+        val stands = closed.facesSince(made).asSequence().flatMap { it.edges }.distinct()
+            .filter { !made.holds(it) }
+            .any { piece -> edges.any { it.distanceTo(piece.midpoint) <= fit.linear } }
         val (was, now) = roundOf(made) to roundOf(closed)
         val spiked = now.any { edge -> now.any { it !== edge && it.distanceTo(edge.midpoint) <= fit.linear } }
         return !stands && !spiked && edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().all { end ->
@@ -199,11 +243,28 @@ internal class MadeUpEnds(
 
     /** The edges of the fillet's own faces in [of]. */
     private fun roundOf(of: Body): Set<Edge> =
-        of.faces.filter { it.name.value.startsWith(name) && !isEnd(it) }.flatMapTo(LinkedHashSet()) { it.edges }
+        of.facesSince(body).filter { it.name.value.startsWith(name) && !isEnd(it) }.flatMapTo(LinkedHashSet()) { it.edges }
 
-    /** The area of the fillet's faces in [of], or of its cutter's [ends] there. */
-    private fun areaOf(of: Body, ends: Boolean): Double =
-        of.faces.filter { it.name.value.startsWith(name) && isEnd(it) == ends }.sumOf { abs(it.measure.area) }
+    /** The area of the fillet's faces among [faces], or of its cutter's [ends] there. */
+    private fun areaIn(faces: List<Face>, ends: Boolean): Double =
+        faces.filter { it.name.value.startsWith(name) && isEnd(it) == ends }.sumOf { abs(it.measure.area) }
+
+    private class OffKey(
+        private val body: Body,
+        private val edges: List<Edge>,
+        private val radius: Double,
+        private val name: String,
+        private val tolerance: Tolerance,
+        private val keep: Set<Vertex> = emptySet(),
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (other !is OffKey || body !== other.body) return false
+            val sameSpec = radius == other.radius && name == other.name && tolerance == other.tolerance
+            return sameSpec && edges == other.edges && keep == other.keep
+        }
+
+        override fun hashCode(): Int = listOf(edges, radius, name, tolerance, keep).hashCode()
+    }
 
     private companion object {
         val BOTH_ENDS = setOf(".low", ".high")
@@ -253,8 +314,9 @@ internal fun Outcome<Body>.cleanedOf(
 }
 
 /** This fillet called [name] of [body], or a refusal where a side of its cutter stays folded back against the solid. */
-internal fun Body.withoutCutterFolds(body: Body, name: String): Body {
-    val folds = cutterFolds(body, name)
+internal fun Body.withoutCutterFolds(body: Body, name: String): Body = withoutFolds(cutterFolds(body, name))
+
+private fun Body.withoutFolds(folds: List<Edge>): Body {
     if (folds.isEmpty()) return this
     val sides = folds.flatMap { facesOn(it) }.map { it.name }.distinct()
     fail(FailureKind.UNSUPPORTED_GEOMETRY, CUTTER_FOLD_MESSAGE, folds.map { it.midpoint }, sides)
@@ -269,7 +331,7 @@ private fun Face.isCutterSide(body: Body, name: String): Boolean =
  * that keep a side of the cutter and nothing of the round. One of no more pieces than [body] is left as it is.
  */
 internal fun Body.withoutCutOff(body: Body, name: String): Body {
-    if (shells.size <= body.shells.size) return this
+    if (shelledHeld.value.count <= body.shelledHeld.value.count) return this
     val (off, kept) = shells.partition { piece -> Body(piece).showsCutter(body, name) && piece.none { it.name.value.startsWith("$name[") } }
     return if (off.isEmpty() || kept.isEmpty()) this else Body(kept.flatten(), motion)
 }
@@ -277,10 +339,22 @@ internal fun Body.withoutCutOff(body: Body, name: String): Body {
 /** Whether this face is called as one of [body]'s, or was made of one. */
 private fun Face.answersTo(body: Body): Boolean = body.faceCalled(name) != null || origins.any { body.faceCalled(it) != null }
 
-/** This, a fillet called [name] of [body], where [made] is none, where this keeps nothing of its cutter, or where [made] folds its cutter and this does not; null otherwise. */
-internal fun Body.insteadOf(made: Outcome<Body>, body: Body, name: String): Body? = takeIf {
-    made is Outcome.Failed || !showsCutter(body, name) ||
-        ((made as Outcome.Done).value.foldsCutter(body, name) && !foldsCutter(body, name))
+/** One fillet's candidates, each immutable body checked against the same source and cutter name. */
+internal class CutterChecks(val body: Body, val name: String) {
+    private val showing = mutableMapOf<Body, Boolean>()
+    private val folds = mutableMapOf<Body, List<Edge>>()
+
+    fun shows(made: Body): Boolean = showing.getOrPut(made) { made.showsCutter(body, name) }
+
+    fun folded(made: Body): Boolean = edges(made).isNotEmpty()
+
+    fun checked(made: Body): Body = made.withoutFolds(edges(made))
+
+    private fun edges(made: Body): List<Edge> = folds.getOrPut(made) { made.cutterFolds(body, name) }
+
+    fun insteadOf(cut: Body, made: Outcome<Body>): Body? = cut.takeIf {
+        made is Outcome.Failed || !shows(cut) || (folded((made as Outcome.Done).value) && !folded(cut))
+    }
 }
 
 /**
@@ -288,12 +362,24 @@ internal fun Body.insteadOf(made: Outcome<Body>, body: Body, name: String): Body
  * every edge away whole, as a ledge lower than the round, with no wall of the cut left: without, it made nothing.
  */
 internal fun Body.hasRoundOf(body: Body, edges: List<Edge>, name: String): Boolean {
+    val fresh = facesSince(body)
     val shown = edges.any { edge ->
         val round = body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$name[", "]")
-        faces.any { it.name.value.startsWith(round) }
+        fresh.any { it.name.value.startsWith(round) }
     }
-    if (shown || faces.any { it.name.value.startsWith("$name.") }) return shown
+    if (shown || fresh.any { it.name.value.startsWith("$name.") }) return shown
     return edges.all { edge -> body.facesOn(edge).any { facesAnswering(it.name).isEmpty() } }
+}
+
+/** Work of closing cutter ends ([MadeUpEnds]), counted and never timed. */
+internal object MadeUpEndsWork {
+    @Volatile
+    var runs = 0L
+        internal set
+
+    @Volatile
+    var closings = 0L
+        internal set
 }
 
 /** This name without the faces it says in brackets, whose own names, as an extrusion's sides', may read like a cutter's. */

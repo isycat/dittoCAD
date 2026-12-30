@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -63,20 +64,59 @@ class ConeSectionTest {
         val taper = cone(Vec3.ZERO)
         val sheet = strip(Vec3.ZERO)
         val bowed = sheet.net.mapIndexed { i, row -> if (i == 1) row.map { it + Vec3.X } else row }
-        assertNull(coneSection(taper, sheet.copy(net = bowed), fit))
-        assertNull(coneSection(taper, strip(Vec3.ZERO, d = step + Vec3.Y), fit))
-        assertNull(coneSection(taper, sheet.copy(weights = null), fit))
-        assertNull(coneSection(taper, strip(step), fit))
+        assertNull(coneSection(taper, sheet.copy(net = bowed), fit, null))
+        assertNull(coneSection(taper, strip(Vec3.ZERO, d = step + Vec3.Y), fit, null))
+        assertNull(coneSection(taper, sheet.copy(weights = null), fit, null))
+        assertNull(coneSection(taper, strip(step), fit, null))
+    }
+
+    @Test
+    fun aLongSweepAwayFromTheApexMeetsTheSectionInEitherDirection() {
+        val at = Vec3.ZERO
+        val taper = cone(at)
+        val wall = strip(at, d = step * (2 * radius))
+        for (sheet in listOf(wall, wall.copy(net = wall.net.map { it.reversed() }))) {
+            val hit = assertIs<SurfaceIntersection.Curves>(intersect(taper, sheet, fit))
+            val section = assertIs<BSplineCurve>(hit.curves.single { it !in hit.touching })
+            val line = assertIs<Line>(hit.touching.single())
+            val p = at + Vec3.X * radius
+            assertTrue(hit.crossings.single().distanceTo(p) <= fit.linear)
+            assertTrue(section.point(0.5).distanceTo(p) <= fit.linear)
+            assertTrue((line.direction cross step).length <= fit.angular)
+        }
+        val apex = strip(at, d = step * (4 * radius))
+        assertNull(coneSection(taper, apex, fit, null))
+        assertNull(coneSection(taper, apex.copy(net = apex.net.map { it.reversed() }), fit, null))
+    }
+
+    @Test
+    fun aSweepPastTheApexNeedsABoxOnThePositiveSide() {
+        val at = Vec3.ZERO
+        val taper = cone(at)
+        val wall = strip(at, d = step * (5 * radius))
+        val region = Aabb(Vec3(-radius, -radius, -radius), Vec3(radius, radius, radius))
+        val apex = at - Vec3.Z * (radius / taper.slope)
+        val hit = assertIs<SurfaceIntersection.Curves>(intersect(wall, taper, fit, region))
+        val p = at + Vec3.X * radius
+        assertTrue(hit.crossings.single().distanceTo(p) <= fit.linear)
+        assertIs<Line>(hit.touching.single())
+        assertNull(coneSection(taper, wall, fit, region.including(apex)))
+        assertNull(coneSection(taper, wall, fit, wall.hull))
+        assertNull(coneSection(taper, wall, fit, null))
     }
 
     @Test
     fun onlyTheNearbyPairIsAskedAndNoCellsAreTraced() {
+        listOf(step, step * (2 * radius), step * (5 * radius)).forEach(::nearby)
+    }
+
+    private fun nearby(sweep: Vec3) {
         listOf(10, 1000).forEach { count ->
             val at = Vec3.Y * count.toDouble()
-            val walls = (0..count).map { strip(at + Vec3.X * (20.0 * it)) }
+            val walls = (0..count).map { strip(at + Vec3.X * (40.0 * it), d = sweep) }
             val boxes = BoxTree(walls.map { it.hull })
             val taper = cone(at)
-            val region = walls.first().hull
+            val region = if (sweep == step) walls.first().hull else Aabb(at, at + Vec3(radius, radius, radius))
             val cells = TracingWork.cells
             val pairs = TracingWork.meetings
             val answers = boxes.overlapping(region, fit.linear).map { intersect(taper, walls[it], fit, region) }

@@ -64,7 +64,9 @@ fun Workspace.runKeys(keys: String): Boolean {
     val session = front?.takeIf { it.view.sketch.feature == null }
     if (meant == null || session == null) return false
     // Where it can open and wait for its picks it does (report 641); else it says why it cannot.
-    if (!runCommand(meant.id)) session.view.announce(cannotRun(meant, describe(session, session.view.selection)))
+    if (!runCommand(meant.id) && !(meant.id == Commands.DELETE && session.deletion().keptLastPart)) {
+        session.view.announce(cannotRun(meant, describe(session, session.view.selection)))
+    }
     return true
 }
 

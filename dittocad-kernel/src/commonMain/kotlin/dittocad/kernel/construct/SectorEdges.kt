@@ -18,6 +18,11 @@ import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
 
+/** Edges checked when looking for shared sector edges at a corner: work, counted and never timed. */
+internal object SectorEdgesWork {
+    var edgeChecks = 0L
+}
+
 internal class SectorSide(val face: Face, val edge: Edge)
 
 internal class SectorEnd(val wall: Face, val upper: Edge, val lower: Edge, val at: Vertex)
@@ -51,7 +56,9 @@ internal class SectorEdges(val body: Body, val tolerance: Tolerance, private val
 
     fun shared(a: Edge, b: Edge) = listOf(a.startVertex, a.endVertex).singleOrNull { it === b.startVertex || it === b.endVertex }
 
-    private fun between(at: Vertex, a: Face, b: Face) = body.edgesEnding(at).singleOrNull { edge ->
+    private fun between(at: Vertex, a: Face, b: Face) = a.edges.singleOrNull { edge ->
+        SectorEdgesWork.edgeChecks++
+        if (edge.startVertex !== at && edge.endVertex !== at) return@singleOrNull false
         val pair = adjacent(edge)
         a in pair && b in pair
     }

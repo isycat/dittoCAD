@@ -16,7 +16,15 @@ import kotlin.math.sqrt
 /** A quadric `pᵀMp + 2 bᵀp + c = 0` in coordinates about some origin, M symmetric and given by its action. */
 internal class Quadric(val m: (Vec3) -> Vec3, val b: Vec3, val c: Double)
 
-private fun cylinderBranches(a: Cylinder, b: Cylinder, normal: Vec3, tolerance: Tolerance): SurfaceIntersection.Curves {
+/** What a cylinder's lines see of another quadric: its discriminant, the two roots on each line, and the point midway. */
+private class Ruling(
+    val discriminant: Harmonic,
+    val at: (Double, Double) -> Vec3,
+    val deepest: (Double) -> Vec3,
+    val shallow: (Double, Tolerance) -> Boolean,
+)
+
+private fun cylinderRuling(a: Cylinder, b: Cylinder, normal: Vec3): Ruling {
     val sine = normal.length
     val across = normal / sine
     val along = b.frame.z cross across
@@ -30,8 +38,36 @@ private fun cylinderBranches(a: Cylinder, b: Cylinder, normal: Vec3, tolerance: 
     val at = { t: Double, side: Double ->
         a.point(Vec2(t, (side * sqrt(max(0.0, discriminant(t))) - start(t)) / sine))
     }
-    val turns = Turns(discriminant, a.radius, tolerance) { abs(abs(gap(it)) - b.radius) <= tolerance.linear }
-    return turningBranches(Meeting(a, b), Turned(discriminant, turns.touches, turns.crossings, a.radius), at, deepest)
+    return Ruling(discriminant, at, deepest) { t, within -> abs(abs(gap(t)) - b.radius) <= within.linear }
+}
+
+private fun quadricRuling(cylinder: Cylinder, other: Surface, about: (Vec3) -> Quadric): Ruling {
+    val q1 = cylinder.frame.x * cylinder.radius
+    val q2 = cylinder.frame.y * cylinder.radius
+    val w = cylinder.frame.z
+    val base = about(cylinder.frame.origin)
+    val mw = base.m(w)
+    val a = w dot mw
+    // A nonzero crossing angle can still have a cosine that rounds to one.
+    if (other is Cylinder && (a <= 0.0 || abs(w dot other.frame.z) >= 1.0)) {
+        return cylinderRuling(cylinder, other, w cross other.frame.z)
+    }
+    val level = -(base.b dot w) / a
+    val quadric = about(cylinder.frame.origin + w * level)
+    val beta = Harmonic(quadric.b dot w, mw dot q1, mw dot q2)
+    val (m1, m2) = quadric.m(q1) to quadric.m(q2)
+    val gamma = Harmonic(
+        quadric.c + ((q1 dot m1) + (q2 dot m2)) / 2,
+        2 * (quadric.b dot q1),
+        2 * (quadric.b dot q2),
+        ((q1 dot m1) - (q2 dot m2)) / 2,
+        q1 dot m2,
+    )
+    val discriminant = (beta product beta) - gamma * a
+    val height = { theta: Double, sign: Double -> (-beta(theta) + sign * sqrt(max(0.0, discriminant(theta)))) / a }
+    val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
+    val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
+    return Ruling(discriminant, at, deepest) { t, within -> abs(other.signedDistance(deepest(t))) <= within.linear }
 }
 
 /** The cylinder as a quadric about [origin]: the squared distance from its axis less its squared radius. */
@@ -80,39 +116,129 @@ internal fun rulingBranches(
     tolerance: Tolerance,
     keep: (Vec3) -> Boolean = { true },
 ): SurfaceIntersection.Curves {
-    val q1 = cylinder.frame.x * cylinder.radius
-    val q2 = cylinder.frame.y * cylinder.radius
-    val w = cylinder.frame.z
-    val base = about(cylinder.frame.origin)
-    val mw = base.m(w)
-    val a = w dot mw
-    // A nonzero crossing angle can still have a cosine that rounds to one.
-    if (other is Cylinder && (a <= 0.0 || abs(w dot other.frame.z) >= 1.0)) {
-        return cylinderBranches(cylinder, other, w cross other.frame.z, tolerance)
-    }
-    val level = -(base.b dot w) / a
-    val quadric = about(cylinder.frame.origin + w * level)
-    val beta = Harmonic(quadric.b dot w, mw dot q1, mw dot q2)
-    val (m1, m2) = quadric.m(q1) to quadric.m(q2)
-    val gamma = Harmonic(
-        quadric.c + ((q1 dot m1) + (q2 dot m2)) / 2,
-        2 * (quadric.b dot q1),
-        2 * (quadric.b dot q2),
-        ((q1 dot m1) - (q2 dot m2)) / 2,
-        q1 dot m2,
-    )
-    val discriminant = (beta product beta) - gamma * a
-    val height = { theta: Double, sign: Double -> (-beta(theta) + sign * sqrt(max(0.0, discriminant(theta)))) / a }
-    val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
-    val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
+    val ruling = quadricRuling(cylinder, other, about)
     val branches = { within: Tolerance ->
-        val turns = Turns(discriminant, cylinder.radius, within) { abs(other.signedDistance(deepest(it))) <= within.linear }
-        turningBranches(Meeting(cylinder, other), Turned(discriminant, turns.touches, turns.crossings, cylinder.radius), at, deepest, keep)
+        val turns = Turns(ruling.discriminant, cylinder.radius, within) { ruling.shallow(it, within) }
+        val turned = Turned(ruling.discriminant, turns.touches, turns.crossings, cylinder.radius)
+        turningBranches(Meeting(cylinder, other), turned, ruling.at, ruling.deepest, keep)
     }
     // Surfaces that pass deeper into each other than rounding leaves them, though no deeper than a loose file's tolerance,
     // touch at no point a branch could leave: where none can be followed from there, the curve is the one they cross in.
     val found = outcomeOf { branches(tolerance) }
     return if (found is Outcome.Failed && tolerance.linear > Tolerance.DEFAULT.linear) branches(Tolerance.DEFAULT) else found.orFail()
+}
+
+/**
+ * The one closed branch where a cylinder meets another cylinder or a cone that passes nearest [near], traced alone
+ * along the cylinder's lines without tracing the pair's other branch. Null for any other pair, for pairs with a closed
+ * form, or where the two surfaces touch.
+ */
+internal fun rulingBranchNear(a: Surface, b: Surface, near: Vec3, tolerance: Tolerance): IntersectionCurve? = when {
+    a is Cylinder && b is Cylinder -> cylinderBranchNear(a, b, near, tolerance)
+    a is Cylinder && b is Cone -> cylinderConeBranchNear(a, b, near, tolerance)
+    a is Cone && b is Cylinder -> cylinderConeBranchNear(b, a, near, tolerance)
+    else -> null
+}
+
+private fun cylinderBranchNear(a: Cylinder, b: Cylinder, near: Vec3, tolerance: Tolerance): IntersectionCurve? {
+    val normal = a.frame.z cross b.frame.z
+    if (normal.length <= tolerance.angular) return null
+    val skew = ((b.frame.origin - a.frame.origin) dot normal) / normal.length
+    if (abs(skew) <= tolerance.linear && abs(a.radius - b.radius) <= tolerance.linear) return null
+    val (one, other) = if (a.radius <= b.radius) a to b else b to a
+    return rulingBranch(one, other, other::quadric, near, tolerance)
+}
+
+private fun cylinderConeBranchNear(cylinder: Cylinder, cone: Cone, near: Vec3, tolerance: Tolerance): IntersectionCurve? {
+    val coaxial = (cylinder.frame.z cross cone.frame.z).length <= tolerance.angular &&
+        ((cone.frame.origin - cylinder.frame.origin) cross cylinder.frame.z).length <= tolerance.linear
+    if (coaxial || abs(cone.slope) <= tolerance.angular) return null
+    val along = cylinder.frame.z dot cone.frame.z
+    val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
+    val followed = abs(1.0 - (1.0 + cone.slope * cone.slope) * along * along) > tolerance.angular &&
+        abs(cylinder.signedDistance(apex)) > tolerance.linear
+    val onNappe = { p: Vec3 -> cone.radius + cone.slope * ((p - cone.frame.origin) dot cone.frame.z) > 0.0 }
+    return if (followed) rulingBranch(cylinder, cone, cone::quadric, near, tolerance, onNappe) else null
+}
+
+private fun rulingBranch(
+    cylinder: Cylinder,
+    other: Surface,
+    about: (Vec3) -> Quadric,
+    near: Vec3,
+    tolerance: Tolerance,
+    keep: (Vec3) -> Boolean = { true },
+): IntersectionCurve? {
+    val ruling = quadricRuling(cylinder, other, about)
+    val angle = cylinder.parameters(near).x
+    val branch = { within: Tolerance ->
+        val turns = Turns(ruling.discriminant, cylinder.radius, within) { ruling.shallow(it, within) }
+        val turned = Turned(ruling.discriminant, turns.touches, turns.crossings, cylinder.radius)
+        turningBranchNear(Meeting(cylinder, other), turned, ruling.at, angle, near, keep)
+    }
+    val found = outcomeOf { branch(tolerance) }
+    return if (found is Outcome.Failed && tolerance.linear > Tolerance.DEFAULT.linear) {
+        outcomeOf { branch(Tolerance.DEFAULT) }.orNull()
+    } else {
+        found.orNull()
+    }
+}
+
+/**
+ * The one branch of [meeting] among those [turned] gives that passes nearest [near] at ruling parameter [angle],
+ * traced alone without tracing the other branch. Null where the surfaces touch or no non-touching branch exists.
+ */
+internal fun turningBranchNear(
+    meeting: Meeting,
+    turned: Turned,
+    at: (Double, Double) -> Vec3,
+    angle: Double,
+    near: Vec3,
+    keep: (Vec3) -> Boolean = { true },
+): IntersectionCurve? {
+    if (turned.touches.isNotEmpty()) return null
+    val discriminant = turned.positive
+    return if (turned.crossings.isEmpty()) {
+        val lowest = discriminant.minima().minOfOrNull(discriminant::invoke) ?: discriminant(0.0)
+        if (lowest <= 0.0) {
+            null
+        } else {
+            val sign = if (near.distanceTo(at(angle, 1.0)) <= near.distanceTo(at(angle, -1.0))) 1.0 else -1.0
+            if (keep(at(0.0, sign))) {
+                TracingWork.rulingRings++
+                IntersectionCurve(meeting.first, meeting.second, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
+            } else {
+                null
+            }
+        }
+    } else {
+        loopBranchNear(meeting, turned, at, angle, near, keep)
+    }
+}
+
+private fun loopBranchNear(
+    meeting: Meeting,
+    turned: Turned,
+    at: (Double, Double) -> Vec3,
+    angle: Double,
+    near: Vec3,
+    keep: (Vec3) -> Boolean = { true },
+): IntersectionCurve? {
+    val discriminant = turned.positive
+    val crossings = turned.crossings
+    val (from, to) = crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
+        .filter { (start, end) -> discriminant((start + end) / 2) > 0.0 && keep(at((start + end) / 2, 1.0)) }
+        .minByOrNull { (start, end) ->
+            val mid = (start + end) / 2
+            val half = (end - start) / 2
+            val clamped = mid + wrapped(angle - mid, -PI, TWO_PI).coerceIn(-half, half)
+            minOf(near.distanceTo(at(clamped, 1.0)), near.distanceTo(at(clamped, -1.0)))
+        } ?: return null
+    val middle = (from + to) / 2
+    val half = (to - from) / 2
+    val guide = { phi: Double -> at(middle - half * cos(phi), if (sin(phi) >= 0.0) 1.0 else -1.0) }
+    TracingWork.rulingRings++
+    return IntersectionCurve(meeting.first, meeting.second, meeting.trace(0.0..TWO_PI, true, guide))
 }
 
 /**
@@ -143,6 +269,7 @@ internal fun turningBranches(
     val plain = when {
         crossings.isEmpty() && (lowest <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
         crossings.isEmpty() -> listOf(1.0, -1.0).filter { keep(at(0.0, it)) }.map { sign ->
+            TracingWork.rulingRings++
             IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
         }
         else -> crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
@@ -151,6 +278,7 @@ internal fun turningBranches(
                 val middle = (from + to) / 2
                 val half = (to - from) / 2
                 val guide = { phi: Double -> at(middle - half * cos(phi), if (sin(phi) >= 0.0) 1.0 else -1.0) }
+                TracingWork.rulingRings++
                 IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true, guide))
             }
     }

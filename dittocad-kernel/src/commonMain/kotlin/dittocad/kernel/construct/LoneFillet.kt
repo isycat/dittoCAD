@@ -27,9 +27,17 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
+
+internal object LoneFilletWork {
+    @Volatile
+    var facesRebuilt = 0L
+        internal set
+}
 
 /**
  * Takes one fillet off a chain that stays. Its two sides run on until they meet, and the edge they meet in runs on
@@ -48,13 +56,6 @@ internal class LoneFillet(
     private val tolerance = asked.over(body)
     private val borders = RoundBorders(tolerance)
     private val edgeRuns = EdgeRuns(body, tolerance)
-    private val meeting: Map<Vertex, List<Edge>> by lazy {
-        val at = LinkedHashMap<Vertex, MutableList<Edge>>()
-        body.faces.flatMap { it.edges }.distinct().forEach { edge ->
-            setOf(edge.startVertex, edge.endVertex).forEach { at.getOrPut(it) { ArrayList() } += edge }
-        }
-        at
-    }
 
     fun removed(face: Face): Body? {
         val closing = linkedMapOf(face to (rounds[face.name]?.rails ?: sidesOf(face) ?: return null))
@@ -141,7 +142,7 @@ internal class LoneFillet(
 
         /** The one edge that leaves the rim at [at], where one alone does and [side] lies along it. */
         private fun spoke(at: Vertex, side: Face): Edge? =
-            meeting.getValue(at).filter { it !in rim && it !in inner }.singleOrNull()?.takeIf { side in body.facesOn(it) }
+            body.edgesEnding(at).filter { it !in rim && it !in inner }.singleOrNull()?.takeIf { side in body.facesOn(it) }
 
         fun found(): Boolean {
             val changes = changesOf(runs[2]).map { (one, next) -> one.endVertex to outside.getValue(next) }
@@ -190,20 +191,17 @@ internal class LoneFillet(
                 listOf(cut.face, cut.side).forEach { added.getOrPut(it) { ArrayList() } += edge }
             }
             val walls = ways.mapNotNull { it.wall }
-            val made = rebuilt(
-                added,
-                ways.flatMap {
-                    it.ran
-                } + joints,
-                rim - walls.mapTo(LinkedHashSet()) { it.over.edge } + ways.flatMap { it.dropped },
-                closing + ways.mapNotNull { it.ball },
-            )
-            if (walls.isEmpty()) return made
             val standing = walls.map { wall ->
                 val loop = edgeRuns.joined(listOf(wall.over), added.getValue(wall.face)) ?: unmet()
                 wall.face.withLoops(listOf(loop))
             }
-            return Body(made.faces + standing, null)
+            return rebuilt(
+                added,
+                ways.flatMap { it.ran } + joints,
+                rim - walls.mapTo(LinkedHashSet()) { it.over.edge } + ways.flatMap { it.dropped },
+                closing + ways.mapNotNull { it.ball },
+                standing,
+            )
         }
 
         /** The edge [a] and [side] meet in from [from] to [to], the way round that runs along the rim it stands in for. */
@@ -220,20 +218,37 @@ internal class LoneFillet(
             return listOf(near, far).minBy { edge -> along.minOf { it.distanceTo(edge.midpoint) } }
         }
 
-        private fun rebuilt(added: Map<Face, List<Edge>>, moves: List<Ran>, dropped: Set<Edge>, gone: Set<Face>): Body {
+        private fun rebuilt(
+            added: Map<Face, List<Edge>>,
+            moves: List<Ran>,
+            dropped: Set<Edge>,
+            gone: Set<Face>,
+            standing: List<Face>,
+        ): Body {
             val ran = LinkedHashMap<Edge, Edge>()
             moves.forEach { move -> ran[move.edge] = edgeRuns.ended(ran[move.edge] ?: move.edge, move.from, move.to) ?: unmet() }
-            val faces = body.faces.filter { it !in gone }.map { face ->
-                val (kept, changed) = face.loops.partition { loop -> loop.coedges.none { it.edge in dropped || it.edge in ran } }
-                if (changed.isEmpty()) return@map face
-                val spare = added[face].orEmpty().toMutableList()
-                val loops = changed.map { loop ->
-                    val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
-                    edgeRuns.joined(uses, spare) ?: unmet()
-                }
-                face.withLoops(if (face.loops.first() in changed) loops + kept else kept + loops)
+            val touched = LinkedHashSet<Face>()
+            (dropped.asSequence() + ran.keys.asSequence()).forEach { edge ->
+                body.facesOn(edge).forEach { if (it !in gone) touched += it }
             }
-            return Body(faces, null)
+            val replaced = LinkedHashMap<Face, List<Face>>(gone.size + touched.size)
+            gone.forEach { replaced[it] = emptyList() }
+            touched.forEach { face ->
+                LoneFilletWork.facesRebuilt += 1L
+                rebuildFace(face, added[face].orEmpty(), dropped, ran)?.let { replaced[face] = listOf(it) }
+            }
+            return carriedBody(body, replaced, standing)
+        }
+
+        private fun rebuildFace(face: Face, added: List<Edge>, dropped: Set<Edge>, ran: Map<Edge, Edge>): Face? {
+            val (kept, changed) = face.loops.partition { loop -> loop.coedges.none { it.edge in dropped || it.edge in ran } }
+            if (changed.isEmpty()) return null
+            val spare = added.toMutableList()
+            val loops = changed.map { loop ->
+                val uses = loop.coedges.filter { it.edge !in dropped }.map { Coedge(ran[it.edge] ?: it.edge, it.forward) }
+                edgeRuns.joined(uses, spare) ?: unmet()
+            }
+            return face.withLoops(if (face.loops.first() in changed) loops + kept else kept + loops)
         }
     }
 
@@ -383,7 +398,7 @@ internal class LoneFillet(
 
         /** The edges at [corner] from [face] round to the side there, each with the face before it; null where [face] meets the side in one. */
         private fun fan(corner: Corner): List<Pair<Edge, Face>>? {
-            val left = meeting.getValue(corner.at).filterTo(LinkedHashSet()) { it !in rails }
+            val left = body.edgesEnding(corner.at).filterTo(LinkedHashSet()) { it !in rails }
             val fan = ArrayList<Pair<Edge, Face>>()
             var before = face
             while (before !== corner.side) {
@@ -426,7 +441,7 @@ internal class LoneFillet(
 
         /** The edge from [at] between [one] and [next], ended on the side it comes to first. */
         private fun turn(at: Vertex, one: Face, next: Face): SeamEnd? {
-            val seam = meeting.getValue(at).singleOrNull { it !in rails }?.takeIf { next in body.facesOn(it) } ?: return null
+            val seam = body.edgesEnding(at).singleOrNull { it !in rails }?.takeIf { next in body.facesOn(it) } ?: return null
             val spline = listOf(one, next).firstOrNull { it.surface is BSplineSurface }
             val reached = listOf(a.side, b.side).mapNotNull { side ->
                 stopOn(seam, at, spline ?: one, side)?.takeIf { !it.past && (it.ahead || spline == null) }?.let { side to it }
@@ -460,7 +475,7 @@ internal class LoneFillet(
         /** [walk] taken over the edge at the far end of its rail, onto the next face along [beside]. */
         private fun passed(walk: Walk, beside: Face, onto: Face): Passed? {
             val far = if (walk.rail.startVertex === walk.at) walk.rail.endVertex else walk.rail.startVertex
-            val (next, across) = meeting.getValue(far).filter { it !== walk.rail }.partition { beside in body.facesOn(it) }
+            val (next, across) = body.edgesEnding(far).filter { it !== walk.rail }.partition { beside in body.facesOn(it) }
             val seam = across.singleOrNull()?.takeIf { next.size == 1 } ?: return null
             val on = body.facesOn(seam).singleOrNull { it !== walk.on } ?: return null
             return stopOn(seam, far, walk.on, onto)?.takeIf { !it.past && it.ahead }?.let { through ->
@@ -481,7 +496,7 @@ internal class LoneFillet(
 
         /** The fillet between the side at [corner] and the ball, the edge it shares with that side carried on to the side [onto]. */
         private fun beside(corner: Corner, onto: Face): Beside {
-            val leaving = meeting.getValue(corner.at).filter { it !in face.edges && it !in rails }
+            val leaving = body.edgesEnding(corner.at).filter { it !in face.edges && it !in rails }
             val rail = leaving.singleOrNull { corner.side in body.facesOn(it) } ?: unmet()
             val fillet = body.facesOn(rail).singleOrNull { it !== corner.side } ?: unmet()
             val stop = stopOn(rail, corner.at, fillet, onto) ?: unmet()
@@ -490,7 +505,7 @@ internal class LoneFillet(
 
         private fun fromBall(one: Beside, two: Beside, foot: Vertex): Ending {
             val under = listOf(one, two).map { beside ->
-                meeting.getValue(foot).singleOrNull { it !in face.edges && beside.fillet in body.facesOn(it) } ?: unmet()
+                body.edgesEnding(foot).singleOrNull { it !in face.edges && beside.fillet in body.facesOn(it) } ?: unmet()
             }
             val base = body.facesOn(under[0]).singleOrNull { it in body.facesOn(under[1]) } ?: unmet()
             val heel = Vertex(linesCrossing(under[0].curve, under[1].curve) ?: unmet())

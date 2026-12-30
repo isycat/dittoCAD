@@ -7,7 +7,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
-import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
@@ -18,15 +17,11 @@ import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.PlanarPath
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
-import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.Touch
-import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.curveSurfaceContact
-import dittocad.kernel.geometry.wrapped
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -48,10 +43,21 @@ import kotlin.math.sqrt
 internal class Turn(val face: Face, val arriving: Coedge, val leaving: Coedge)
 
 /** Every face's turns at [vertex]. */
-internal fun Body.turnsAt(vertex: Vertex): List<Turn> = facesAt[vertex].orEmpty().flatMap { face ->
-    face.loops.flatMap { loop ->
-        loop.coedges.indices.filter { loop.coedges[it].endVertex == vertex }.map { index ->
-            Turn(face, loop.coedges[index], loop.coedges[(index + 1) % loop.coedges.size])
+internal fun Body.turnsAt(vertex: Vertex): List<Turn> {
+    val incident = facesAt[vertex] ?: return emptyList()
+    val out = ArrayList<Turn>(incident.size)
+    for (face in incident) appendTurns(face, vertex, out)
+    return out
+}
+
+private fun appendTurns(face: Face, vertex: Vertex, out: MutableList<Turn>) {
+    for (loop in face.loops) {
+        val coedges = loop.coedges
+        val count = coedges.size
+        for (i in 0 until count) {
+            if (coedges[i].endVertex === vertex) {
+                out.add(Turn(face, coedges[i], coedges[(i + 1) % count]))
+            }
         }
     }
 }
@@ -101,7 +107,15 @@ internal class Past(
     val onward: Past? = null,
 ) {
     /** This and every one past it, in the order the blend comes to them. */
-    val all: List<Past> get() = generateSequence(this, Past::onward).toList()
+    val all: List<Past> get() {
+        val out = ArrayList<Past>()
+        var cur: Past? = this
+        while (cur != null) {
+            out.add(cur)
+            cur = cur.onward
+        }
+        return out
+    }
 }
 
 /** The share of an edge a stretch easing at one end may take where another eases at its other. */

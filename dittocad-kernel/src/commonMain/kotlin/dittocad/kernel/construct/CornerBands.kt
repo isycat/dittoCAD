@@ -162,9 +162,12 @@ internal class CornerBands(private val body: Body, private val band: Band, priva
         private val tolerance: Tolerance,
     ) {
         /** The first such column of [body]; null where there is none. */
-        fun find(body: Body): Band? = body.edges.asSequence().filterNot { it.isClosed }.mapNotNull { corner ->
-            facesOf.getValue(corner).takeIf { it.size == 2 && it[0] !== it[1] && !it.all(moved.stays) }?.let { corner to it }
-        }.firstNotNullOfOrNull { (corner, faces) -> bandAt(corner, faces[0], faces[1]) }
+        fun find(body: Body): Band? = find(body.faces)
+
+        fun find(faces: List<Face>): Band? = faces.asSequence().flatMap { it.edges.asSequence() }.distinct()
+            .filterNot { it.isClosed }.mapNotNull { corner ->
+                facesOf.getValue(corner).takeIf { it.size == 2 && it[0] !== it[1] && !it.all(moved.stays) }?.let { corner to it }
+            }.firstNotNullOfOrNull { (corner, pair) -> bandAt(corner, pair[0], pair[1]) }
 
         private fun bandAt(corner: Edge, p: Face, q: Face): Band? {
             val ends = setOf(corner.startVertex, corner.endVertex)
@@ -364,6 +367,8 @@ internal class PartedMove(private val inner: SurfaceMove, private val from: Map<
     override fun distanceOf(face: Face): Double = inner.distanceOf(asWas(face))
 
     override fun forwardOf(face: Face): Boolean = inner.forwardOf(asWas(face))
+
+    val partsMayClose: Boolean = inner.mayCloseInitially
 
     override fun closesUp(face: Face): Boolean = inner.closesUp(asWas(face))
 

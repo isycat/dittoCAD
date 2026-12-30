@@ -958,14 +958,10 @@ data class Part(
     // The places in [features] of the features that move each face ([FeatureDefinition.facesMoved]), by the face, in
     // their order: carried to the part an edit makes that leaves the edited feature moving the faces it did, so asking
     // what moves a face goes through no feature at each step of a drag.
-    @Transient private var moversCarried: Map<FaceReference, List<Int>>? = null
-    internal val movers: Map<FaceReference, List<Int>> by lazy {
-        moversCarried ?: LinkedHashMap<FaceReference, MutableList<Int>>().also { places ->
-            features.forEachIndexed { place, feature ->
-                feature.definition.facesMoved.forEach { places.getOrPut(it) { ArrayList() } += place }
-            }
-        }
-    }
+    @Transient private var indexedCarried: IndexedRows? = null
+    private val indexed: IndexedRows by lazy { indexedCarried ?: IndexedRows(features) }
+    internal val movers: Map<FaceReference, List<Int>> get() = indexed.movers
+    internal val blendPlaces: List<Int> get() = indexed.blends
 
     // What stands for which element each feature is in: carried to the part an edit makes that leaves every feature in its
     // own, so whether an edit moved any is known without asking each.
@@ -1037,13 +1033,30 @@ data class Part(
             if (feature.link == before.link) next.copiesCarried = linkedCopies
             if (feature.element == before.element) next.membersCarried = members
             if (sketchIn(feature) === sketchIn(before)) next.sketchesCarried = sketchDefinitions
-            if (feature.definition.facesMoved == before.definition.facesMoved) next.moversCarried = movers
+            val sameKind = (feature.definition is BlendFeature) == (before.definition is BlendFeature)
+            if (sameKind && feature.definition.facesMoved == before.definition.facesMoved) next.indexedCarried = indexed
         }
         return next
     }
 
     /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
     fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
+}
+
+private class IndexedRows(features: List<Feature>) {
+    val movers: Map<FaceReference, List<Int>>
+    val blends: List<Int>
+
+    init {
+        val places = LinkedHashMap<FaceReference, MutableList<Int>>()
+        val rows = ArrayList<Int>()
+        features.forEachIndexed { place, feature ->
+            feature.definition.facesMoved.forEach { places.getOrPut(it) { ArrayList() } += place }
+            if (feature.definition is BlendFeature) rows += place
+        }
+        movers = places
+        blends = rows
+    }
 }
 
 // A cut tied with a face fillet would run first and give that fillet the new edges of the cut.

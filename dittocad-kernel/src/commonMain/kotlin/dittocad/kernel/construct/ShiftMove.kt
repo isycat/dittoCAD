@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.roundThrough
 import dittocad.kernel.geometry.runsAlong
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -31,6 +32,10 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.cylinderBox
+import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.facesWhere
+import dittocad.kernel.topology.signedDistanceRange
 import kotlin.math.abs
 
 /**
@@ -459,17 +464,18 @@ internal fun pointOn(face: Face): Vec3 = face.edges.firstOrNull()?.midpoint ?: f
  */
 internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance, stepped: Boolean = false): Carried {
     val facesOf = facesOfEdges(body)
+    val facesAt = facesAtVertices(body)
     // Judged over the body's whole size, so that the same faces are carried however short the move.
     val along = by.normalized() * body.bounds.size.length
     val beside = { carried: Face -> carried.edges.flatMap { edge -> facesOf.getValue(edge).filter { it !== carried }.map { edge to it } } }
     val parted = { edge: Edge, other: Face -> !other.surface.runsAlong(along, tolerance, edge.midpoint) }
     // The face may lie in pieces, as a wall grooves cut through: each piece on its surface is the face too.
     val outward = face.normalAt(pointOn(face))
-    val pieces = body.faces.filter { piece ->
-        piece === face || (coincident(piece, face, tolerance) && (piece.normalAt(pointOn(piece)) dot outward) > 0.0)
-    }.toSet()
-    val corners = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
-    val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
+    val pieces = candidatesOnSameSurface(body, face, tolerance).filterTo(linkedSetOf(face)) { piece ->
+        piece !== face && coincident(piece, face, tolerance) && (piece.normalAt(pointOn(piece)) dot outward) > 0.0
+    }
+    val corners = pieces.flatMapTo(LinkedHashSet()) { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
+    val around = corners.flatMapTo(LinkedHashSet()) { facesAt[it].orEmpty() }
     // A flat face a round runs into is the round's side, not a round: it goes as a piece of the face moved, or stays.
     val alike = { one: Face, other: Face -> coincident(one, other, tolerance) || oneRound(one, other, tolerance) }
     // A fillet laid along a round that goes rides on it wherever it lies, near the face moved or far ([rides]); a round
@@ -483,9 +489,9 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance,
     // as a cross recess's flank either side of its point: they go with it. Pieces across a groove or a hole stay.
     val cornersOf = { piece: Face -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet() }
     val touching = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
-        val at = fresh.flatMap(cornersOf).toSet()
-        (pieces.filter { piece -> piece !in known && cornersOf(piece).any { it in at } }.toSet()).takeIf { it.isNotEmpty() }
-            ?.let { (known + it) to it }
+        val at = fresh.flatMapTo(LinkedHashSet(), cornersOf)
+        val next = at.flatMapTo(LinkedHashSet()) { facesAt[it].orEmpty() }.filterTo(LinkedHashSet()) { it in pieces && it !in known }
+        next.takeIf { it.isNotEmpty() }?.let { (known + it) to it }
     }.last().first
     val carried = generateSequence(touching to touching) { (known, fresh) ->
         val joined = fresh.flatMap { from -> beside(from).filter { (edge, other) -> joins(from, edge, other) } }.map { it.second }.toSet()
@@ -493,7 +499,18 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance,
     }.last().first
     // A chamfer goes whole, as a piece of the face moved: never a round to make anew, and a side a round may run into.
     val chamfers = ChamfersRiding(body, beside, parted, tolerance).with(carried, stepped)
-    return Remaking(carried + chamfers, pieces + chamfers, beside, parted, facesAtVertices(body)::getValue, tolerance).carried()
+    return Remaking(carried + chamfers, pieces + chamfers, beside, parted, facesAt::getValue, tolerance).carried()
+}
+
+private fun candidatesOnSameSurface(body: Body, face: Face, tolerance: Tolerance): List<Face> = when (val surface = face.surface) {
+    is Plane -> body.facesWhere { box ->
+        val (lo, hi) = box.signedDistanceRange(surface.frame.origin, surface.frame.z)
+        lo <= tolerance.linear && hi >= -tolerance.linear
+    }
+    is Cylinder -> body.facesMeeting(body.cylinderBox(surface), tolerance.linear)
+    is Sphere -> body.facesMeeting(Aabb.of(listOf(surface.frame.origin)).grown(surface.radius), tolerance.linear)
+    is Torus -> body.facesMeeting(Aabb.of(listOf(surface.frame.origin)).grown(surface.major + surface.minor), tolerance.linear)
+    else -> body.faces
 }
 
 /** The chamfers of [body] that go whole with the faces a move carries, those that run on along it told by [parted]. */

@@ -324,7 +324,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
             val builder = ProcessBuilder(command).directory(directory)
             builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
             val process = builder.start()
-            val errDeferred = async(Dispatchers.IO) {
+            val errDeferred = async(offWindowFiles) {
                 process.errorStream.readBytes().toString(StandardCharsets.UTF_8)
             }
             val stdout = process.inputStream.readBytes().toString(StandardCharsets.UTF_8)

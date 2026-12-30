@@ -16,7 +16,9 @@ private class SplineBend(val point: Vec3, val du: Vec3, val dv: Vec3, val normal
  */
 private fun BSplineSurface.bendAt(uv: Vec2, beforeU: Boolean = false, beforeV: Boolean = false): SplineBend =
     curved(uv, beforeU, beforeV).let { at ->
-        val normal = normal(uv)
+        val cross = at.du cross at.dv
+        val length = cross.length
+        val normal = if (length > crossFloor()) cross / length else normal(uv)
         val metric = Matrix2(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
         val second = Matrix2(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal)
         SplineBend(at.point, at.du, at.dv, normal, metric, metric.inverse() * second * -1.0)
@@ -36,9 +38,8 @@ internal fun BSplineSurface.distanceHessian(
     val at = bendAt(uv, beforeU, beforeV)
     val distance = (p - at.point) dot at.normal
     val seen = at.turn * (Matrix2.IDENTITY + at.turn * distance).inverse() * at.metric.inverse()
-    val sides = listOf(at.du, at.dv)
-    return listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1).fold(Matrix3.ZERO) { sum, (i, j) ->
-        sum +
-            Matrix3.outer(sides[i], sides[j]) * seen[i, j]
-    }
+    return Matrix3.outer(at.du, at.du) * seen[0, 0] +
+        Matrix3.outer(at.du, at.dv) * seen[0, 1] +
+        Matrix3.outer(at.dv, at.du) * seen[1, 0] +
+        Matrix3.outer(at.dv, at.dv) * seen[1, 1]
 }

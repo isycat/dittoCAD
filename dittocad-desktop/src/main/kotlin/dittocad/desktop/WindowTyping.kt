@@ -5,14 +5,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import dittocad.ui.BUG_REPORT_SCREENSHOT
 import dittocad.ui.Commands
 import dittocad.ui.GitDialogState
-import dittocad.ui.MarkupTool
 import dittocad.ui.Workspace
 import dittocad.ui.closeSettings
 import dittocad.ui.newDocument
 import dittocad.ui.searchEverything
+import toolkit.ui.MarkupTool
 import toolkit.ui.host.SceneWindow
 import java.awt.Component
 import java.awt.EventQueue
@@ -53,13 +52,14 @@ internal fun dialogTyping(workspace: Workspace, window: Window, target: Componen
         typing.into(name, { git.pendingDialog = dialog }) { git.pendingDialog == null }
     }
     typing.into("Search", { workspace.searchEverything() }) { !workspace.paletteOpen }
-    steps.onWindow { reporting.style.tool = MarkupTool.TEXT }
+    val card = checkNotNull(reporting.card) { "the window has no feedback card" }
+    steps.onWindow { card.style.tool = MarkupTool.TEXT }
     typing.into(
         "Report a bug",
         open = { target.press(KeyEvent.VK_F12) },
-        opened = { reporting.draft?.markup != null },
+        opened = { card.draft != null },
         reach = { typing.textOnPicture() },
-    ) { reporting.draft == null && !reporting.busy }
+    ) { card.draft == null }
     // Their search hides the pages' fields as it is typed in, so it alone is.
     typing.into("Preferences", { workspace.openSettings() }, firstAlone = true, close = { workspace.closeSettings() }) { true }
 }
@@ -131,7 +131,7 @@ private class DialogTyping(
 
     /** A click on the bug report's picture, where its Text tool puts a text to type. */
     fun textOnPicture() {
-        val picture = boundsOf(window) { it.tag == BUG_REPORT_SCREENSHOT } ?: steps.stop("the bug report shows no picture")
+        val picture = boundsOf(window) { it.tag == FEEDBACK_PICTURE } ?: steps.stop("the bug report shows no picture")
         click(target, picture, scale)
     }
 

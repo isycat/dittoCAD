@@ -73,6 +73,12 @@ private fun actualReach(region: Aabb, past: Double?): Double {
 private fun closedFormWithPlane(surface: Surface): Boolean =
     surface is Plane || surface is Cylinder || surface is Sphere || surface is Torus
 
+/** Whether [surface] is a B-spline or offset of one. */
+private fun isSplineSurface(surface: Surface): Boolean = surface is BSplineSurface || surface is OffsetSurface
+
+/** Whether [asked] involves a B-spline or offset surface. */
+private fun splinePair(asked: Meet): Boolean = isSplineSurface(asked.a) || isSplineSurface(asked.b)
+
 /** Whether [asked] is eligible for whole-region caching across face pairs. */
 private fun cachesWholeRegion(asked: Meet): Boolean = asked.region != null &&
     asked.ends.isEmpty() &&
@@ -80,11 +86,18 @@ private fun cachesWholeRegion(asked: Meet): Boolean = asked.region != null &&
     !(asked.a is Plane && closedFormWithPlane(asked.b)) &&
     !(asked.b is Plane && closedFormWithPlane(asked.a))
 
-/** Whether [asked] may reuse a wider covering trace across sub-regions: spline/offset pairs without 3D-cell-scaled pipes. */
+/** Whether [asked] may reuse a wider covering trace across sub-regions: excludes 3D-cell-scaled pipes. */
 private fun cachesCoveringRegion(asked: Meet): Boolean = cachesWholeRegion(asked) &&
-    (asked.a is BSplineSurface || asked.a is OffsetSurface || asked.b is BSplineSurface || asked.b is OffsetSurface) &&
     asked.a !is Pipe &&
     asked.b !is Pipe
+
+/** Whether [result] for [asked] may be stored as a covering-region intersection for smaller sub-regions. */
+private fun canShareCovering(asked: Meet, result: SurfaceIntersection): Boolean = cachesCoveringRegion(asked) && when (result) {
+    is SurfaceIntersection.Coincident -> true
+    is SurfaceIntersection.Curves ->
+        splinePair(asked) || (asked.a is Torus && asked.b is Torus) || (result.touching.isEmpty() && result.crossings.isEmpty())
+    is SurfaceIntersection.Unsupported -> false
+}
 
 /**
  * The face-independent ask for [asked] when its search did not depend on which faces it was asked on: skips
@@ -99,10 +112,17 @@ private fun wholeAsk(asked: Meet): Meet? {
     }
 }
 
-private fun cachedMeeting(asked: Meet, whole: Meet?, unrestricted: Boolean): SurfaceIntersection? {
-    val memory = meetings.get()
+private fun turnedAsk(asked: Meet): Meet? = when (val within = asked.within) {
+    null -> if (asked.a is Torus && asked.b is Torus) null else asked.copy(a = asked.b, b = asked.a)
+    is FacePair -> asked.copy(a = asked.b, b = asked.a, within = within.turned())
+    else -> null
+}
+
+private fun cachedMeeting(asked: Meet, whole: Meet?, unrestricted: Boolean, request: Meet): SurfaceIntersection? {
+    meetingScope.get().active?.find(asked, whole, unrestricted, request)?.let { return it }
+    val memory = memoryFor(asked)
     return memory[asked] ?: whole?.let(memory::get)
-        ?: (if (unrestricted && cachesCoveringRegion(asked)) coveringMeeting(asked) else null)
+        ?: (if (unrestricted && cachesCoveringRegion(asked)) coveringMeeting(request) else null)
         ?: if (unrestricted) turnedMeeting(asked) else null
 }
 
@@ -112,16 +132,18 @@ private fun cachedMeeting(asked: Meet, whole: Meet?, unrestricted: Boolean): Sur
  * that failed is not taken for the other way's: which face is halved differs, and the other may be found.
  */
 private fun turnedMeeting(asked: Meet): SurfaceIntersection? {
-    val turned = (asked.within as? FacePair)?.let { asked.copy(a = asked.b, b = asked.a, within = it.turned()) } ?: return null
-    val memory = meetings.get()
+    val turned = turnedAsk(asked) ?: return null
+    val memory = memoryFor(turned)
     return (memory[turned] ?: wholeAsk(turned)?.let(memory::get))?.takeUnless { it is SurfaceIntersection.Unsupported }
 }
 
 private fun storeMeeting(asked: Meet, whole: Meet?, restricted: Boolean, result: SurfaceIntersection) {
     val shareWhole = !restricted && (result is SurfaceIntersection.Curves || result is SurfaceIntersection.Coincident)
-    if (shareWhole && cachesCoveringRegion(asked)) rememberCovering(asked, result)
-    val memory = meetings.get()
+    val shareCovering = shareWhole && canShareCovering(asked, result)
+    if (shareCovering) rememberCovering(asked, result)
+    val memory = memoryFor(asked)
     memory[if (whole != null && shareWhole) whole else asked] = result
+    meetingScope.get().active?.store(asked, whole, shareWhole, shareCovering, result)
 }
 
 /**
@@ -129,10 +151,12 @@ private fun storeMeeting(asked: Meet, whole: Meet?, restricted: Boolean, result:
  * on: a curve of the surfaces that keeps off those faces is not found.
  */
 internal fun intersect(asked: Meet, wanted: Wanted?, going: () -> Boolean): SurfaceIntersection {
-    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
+    val request = asked.query()
+    // Faces only trim a wider trace here. The exact trace keeps its original order, region and reach.
+    val key = if (wanted == null && request.trimsRings()) request.copy(within = null) else request
     val unrestricted = wanted?.through == null && wanted?.from == null
     val whole = if (unrestricted) wholeAsk(key) else null
-    cachedMeeting(key, whole, unrestricted)?.let { return it }
+    cachedMeeting(key, whole, unrestricted, request)?.let { return it }
     TracingWork.meetings += 1
     var restricted = !unrestricted
     val result = worked(key, going, wanted) { restricted = true }
@@ -172,9 +196,11 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
 
 /** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
 internal fun remembered(asked: Meet): SurfaceIntersection? {
-    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
-    return meetings.get().let { memory ->
-        memory[key] ?: wholeAsk(key)?.let(memory::get)
+    val key = asked.query()
+    val whole = wholeAsk(key)
+    meetingScope.get().active?.find(key, whole, unrestricted = true, request = key)?.let { return it }
+    return memoryFor(key).let { memory ->
+        memory[key] ?: whole?.let(memory::get)
             ?: (if (cachesCoveringRegion(key)) coveringMeeting(key) else null)
             ?: turnedMeeting(key)
     }
@@ -182,10 +208,12 @@ internal fun remembered(asked: Meet): SurfaceIntersection? {
 
 /** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
 internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
-    val key = if (asked.tolerance.beside == null) asked else asked.copy(tolerance = asked.tolerance.copy(beside = null))
+    val key = asked.query()
     val shareable = meeting is SurfaceIntersection.Curves || meeting is SurfaceIntersection.Coincident
-    if (key.within == null && shareable && cachesCoveringRegion(key)) rememberCovering(key, meeting)
-    meetings.get()[key] = meeting
+    val shareCovering = key.within == null && shareable && canShareCovering(key, meeting)
+    if (shareCovering) rememberCovering(key, meeting)
+    memoryFor(key)[key] = meeting
+    meetingScope.get().active?.store(key, wholeAsk(key), key.within == null && shareable, shareCovering, meeting)
 }
 
 /**
@@ -265,12 +293,36 @@ internal class Cell(val centre: Vec3, val radius: Double, val surface: Surface, 
 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
 private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) { _, meeting -> knotsHeld(meeting) } }
+private val formulas = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) }
+
+private fun Meet.simpleSection(): Boolean {
+    val surface = when {
+        a is Plane -> b
+        b is Plane -> a
+        else -> return false
+    }
+    return surface is Plane || surface is Cylinder || surface is Sphere
+}
+
+// A plane cuts a plane, a cylinder or a sphere independently of the search box and border allowance.
+private fun Meet.query(): Meet {
+    val bounded = region != null || past != null
+    return when {
+        bounded && within == null && simpleSection() -> copy(tolerance = tolerance.apartFromEdit, region = null, past = null)
+        tolerance.beside != null -> copy(tolerance = tolerance.apartFromEdit)
+        else -> this
+    }
+}
+
+// Formula results from clipping boxes must not evict traces of the walls the boxes carry.
+private fun memoryFor(asked: Meet): Recent<Meet, SurfaceIntersection> = if (asked.simpleSection()) formulas.get() else meetings.get()
 
 private data class SurfacePairKey(val a: Surface, val b: Surface, val tolerance: Tolerance)
 
-private class RegionMeeting(val region: Aabb, val reach: Double, val past: Double?, val meeting: SurfaceIntersection) {
+private class RegionMeeting(val region: Aabb, val reach: Double, val past: Double?, val meeting: SurfaceIntersection, val contact: Vec3?) {
     fun covers(asked: Meet, askRegion: Aabb, askReach: Double): Boolean {
         if (!containsBox(region, askRegion)) return false
+        if (contact != null && (asked.within !is FacePair || !askRegion.contains(contact))) return false
         return when (meeting) {
             is SurfaceIntersection.Coincident -> past == null || (asked.past != null && past >= asked.past)
             is SurfaceIntersection.Curves ->
@@ -308,6 +360,70 @@ private fun containsBox(outer: Aabb, inner: Aabb): Boolean = outer.minX <= inner
 /** Unrestricted whole-region intersections kept per surface pair so sub-regions reuse a wider trace. */
 private val coveringMeetings = perThread { Recent<SurfacePairKey, KeptRegionMeetings>(MEETINGS_KEPT) { _, kept -> kept.knots() } }
 
+/**
+ * Per-run surface-meeting cache confined to one multi-cut operation (such as a shell), holding exact and covering
+ * surface-pair meetings without [MEETINGS_KEPT] eviction until [SurfaceMeetings.cached] returns.
+ */
+private class MeetingCache {
+    private val exact = LinkedHashMap<Meet, SurfaceIntersection>()
+    private val covering = LinkedHashMap<SurfacePairKey, MutableList<RegionMeeting>>()
+
+    fun find(asked: Meet, whole: Meet?, unrestricted: Boolean, request: Meet): SurfaceIntersection? = exact[asked]
+        ?: whole?.let(exact::get)
+        ?: (if (unrestricted && cachesCoveringRegion(asked)) coveringFor(request) else null)
+        ?: if (unrestricted) turnedFor(asked) else null
+
+    fun store(asked: Meet, whole: Meet?, shareWhole: Boolean, shareCovering: Boolean, result: SurfaceIntersection) {
+        if (shareCovering) {
+            val region = asked.region
+            val torusPair = asked.a is Torus && asked.b is Torus
+            val contact = if (torusPair) result.oneContact() else null
+            if (region != null && (contact != null || !torusPair)) {
+                val entry = RegionMeeting(region, actualReach(region, asked.past), asked.past, result, contact)
+                val list = covering.getOrPut(SurfacePairKey(asked.a, asked.b, asked.tolerance)) { mutableListOf() }
+                list.removeAll { containsBox(entry.region, it.region) && entry.reach >= it.reach }
+                list += entry
+            }
+        }
+        exact[if (whole != null && shareWhole) whole else asked] = result
+    }
+
+    private fun coveringFor(asked: Meet): SurfaceIntersection? {
+        val region = asked.region ?: return null
+        val reach = actualReach(region, asked.past)
+        return covering[SurfacePairKey(asked.a, asked.b, asked.tolerance)]
+            ?.firstOrNull { it.covers(asked, region, reach) }?.meeting
+            ?: covering[SurfacePairKey(asked.b, asked.a, asked.tolerance)]
+                ?.firstOrNull { it.covers(asked, region, reach) }?.meeting
+    }
+
+    private fun turnedFor(asked: Meet): SurfaceIntersection? {
+        val turned = turnedAsk(asked) ?: return null
+        return (exact[turned] ?: wholeAsk(turned)?.let(exact::get))?.takeUnless { it is SurfaceIntersection.Unsupported }
+    }
+}
+
+private class MeetingScopeHolder {
+    var active: MeetingCache? = null
+}
+
+private val meetingScope = perThread { MeetingScopeHolder() }
+
+/** Scoped per-run surface-meeting cache entry point so one multi-cut run avoids evicting traced meetings. */
+internal object SurfaceMeetings {
+    /** Runs [block] with a surface-meeting cache confined to this call, reusing an enclosing scope if one is active. */
+    fun <T> cached(block: () -> T): T {
+        val holder = meetingScope.get()
+        if (holder.active != null) return block()
+        holder.active = MeetingCache()
+        return try {
+            block()
+        } finally {
+            holder.active = null
+        }
+    }
+}
+
 private fun coveringMeeting(asked: Meet): SurfaceIntersection? {
     val region = asked.region ?: return null
     val reach = actualReach(region, asked.past)
@@ -316,9 +432,23 @@ private fun coveringMeeting(asked: Meet): SurfaceIntersection? {
         ?: table[SurfacePairKey(asked.b, asked.a, asked.tolerance)]?.covering(asked, region, reach)
 }
 
+private fun Meet.trimsRings(): Boolean = within is FacePair && a is Torus && b is Torus
+
+private fun Curve.leaves(touch: Touch): Boolean = this is TouchingBranch && start.touch === touch && end == null
+
+// The faces trim every branch from this point. A separate branch or crossing needs its own search.
+private fun SurfaceIntersection.oneContact(): Vec3? {
+    if (this !is SurfaceIntersection.Curves) return null
+    val touch = (curves.firstOrNull() as? TouchingBranch)?.start?.touch ?: return null
+    return touch.point.takeIf {
+        crossings.singleOrNull() == it && curves.size == touch.directions.size && curves.all { curve -> curve.leaves(touch) }
+    }
+}
+
 private fun rememberCovering(asked: Meet, meeting: SurfaceIntersection) {
     val region = asked.region ?: return
-    val entry = RegionMeeting(region, actualReach(region, asked.past), asked.past, meeting)
+    val contact = if (asked.a is Torus && asked.b is Torus) meeting.oneContact() ?: return else null
+    val entry = RegionMeeting(region, actualReach(region, asked.past), asked.past, meeting, contact)
     val table = coveringMeetings.get()
     val key = SurfacePairKey(asked.a, asked.b, asked.tolerance)
     val existing = table[key]
@@ -347,7 +477,8 @@ private fun untraced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?
         ?: throughAConeApex(a, b, tolerance, region, going)
         ?: offsetCones(a, b, tolerance, region)
         ?: sweepsMeeting(a, b, tolerance)
-        ?: coneSection(a, b, tolerance)
+        ?: coneSection(a, b, tolerance, region)
+        ?: sphereSection(a, b, tolerance, region)
 
 /** Where two surfaces of revolution about one axis, or two cones with one apex, meet, in closed form; null for any other pair. */
 private fun aboutOneAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =
@@ -453,6 +584,27 @@ private fun conesOfOneSlope(a: Surface, b: Surface, tolerance: Tolerance, region
     return if (alike) inTheirOnePlane(a, b, tolerance, region, going) else null
 }
 
+private fun Cone.opening() = if (slope > 0.0) frame.z else -frame.z
+
+// The greatest projection on n of any ray from the apex, per unit of axial travel.
+private fun Cone.recedes(n: Vec3, margin: Double): Boolean = (n dot opening()) + abs(slope) * hypot(n dot frame.x, n dot frame.y) < -margin
+
+private fun apart(a: Cone, b: Cone, tolerance: Tolerance): Boolean {
+    val centres = b.frame.origin - a.frame.origin
+    val span = centres + a.frame.z * (a.radius / a.slope) - b.frame.z * (b.radius / b.slope)
+    val axis = a.opening()
+    val rise = span dot axis
+    val offset = span - axis * rise
+    val width = offset.length
+    val reach = maxOf(abs(a.slope), abs(b.slope)) * rise
+    if (rise <= 0.0 || width <= reach) return false
+    // A plane inclined midway between the wider cone's side and the line through the apexes.
+    val normal = offset * (rise / width) - axis * ((width + reach) / 2.0)
+    val length = normal.length
+    val margin = tolerance.angular * length
+    return (span dot normal) > tolerance.linear * length && a.recedes(normal, margin) && b.recedes(-normal, margin)
+}
+
 private fun inTheirOnePlane(a: Cone, b: Cone, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
     val z = a.frame.z
     // Heights are measured along the first cone's axis from its origin; the second's slope is turned to run that way.
@@ -469,6 +621,7 @@ private fun inTheirOnePlane(a: Cone, b: Cone, tolerance: Tolerance, region: Aabb
     return when {
         aside.length <= tolerance.linear -> null
         abs(a.signedDistance(apex)) <= tolerance.linear -> conesTouching(a, b, tolerance)?.takeIf { it.isNotEmpty() }?.let(::touchingAlong)
+        a.slope * slope < 0.0 && apart(a, b, tolerance) -> NO_CURVES
         else -> {
             val shared = Plane(Frame.fromZ(a.frame.origin + normal * (level / (normal dot normal)), normal))
             (withPlane(shared, a, tolerance, region, going) as? SurfaceIntersection.Curves)?.let { met ->
@@ -516,15 +669,46 @@ internal fun tracedThrough(
     near: Vec3,
     ends: List<Vec3> = emptyList(),
     past: Double = 0.0,
-): IntersectionCurve? {
-    val traced = { s: Surface -> s is BSplineSurface || s is OffsetSurface }
-    val crossing = { (a.gradient(near).normalized() cross b.gradient(near).normalized()).length >= CROSSING }
-    return when {
-        !traced(a) && !traced(b) -> null
-        smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
-        !crossing() || a.coincidesWith(b, tolerance, region.center) -> null
-        else -> branchNear(a, b, near, region, ends, past)
-    }
+): IntersectionCurve? = formulaBranchNear(a, b, near, tolerance) ?: when {
+    !tracedPair(a, b, tolerance) -> null
+    smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
+    (a.gradient(near).normalized() cross b.gradient(near).normalized()).length < CROSSING -> null
+    a.coincidesWith(b, tolerance, region.center) -> null
+    else -> branchNear(a, b, near, region, ends, past)
+}
+
+private fun formulaBranchNear(a: Surface, b: Surface, near: Vec3, tolerance: Tolerance): IntersectionCurve? = when {
+    a is Plane && b is Torus -> tubeBranchNear(a, b, near, tolerance)
+    b is Plane && a is Torus -> tubeBranchNear(b, a, near, tolerance)
+    else -> rulingBranchNear(a, b, near, tolerance)
+}
+
+/** Whether [a] and [b] meet in a traced curve with no closed form, safe to follow from a single crossing point. */
+private fun tracedPair(a: Surface, b: Surface, tolerance: Tolerance): Boolean = when {
+    a.followedOver || b.followedOver -> true
+    a is Cone && b is Cone -> skewCones(a, b, tolerance)
+    nonCoaxialTorus(a, b, tolerance) || nonCoaxialTorus(b, a, tolerance) -> true
+    else -> offAxisSphereCone(a, b, tolerance) || offAxisSphereCone(b, a, tolerance)
+}
+
+private fun nonCoaxialTorus(a: Surface, b: Surface, tolerance: Tolerance): Boolean = a is Torus && when (b) {
+    is Cylinder -> !sharesAxis(b, a, tolerance)
+    is Cone -> !sharesAxis(b.frame, a, tolerance)
+    is Torus -> !sharesAxis(a, b, tolerance)
+    is Sphere -> !throughCentre(a.frame, b, tolerance)
+    else -> false
+}
+
+private fun offAxisSphereCone(a: Surface, b: Surface, tolerance: Tolerance): Boolean =
+    a is Sphere && b is Cone && !throughCentre(b.frame, a, tolerance)
+
+private fun skewCones(a: Cone, b: Cone, tolerance: Tolerance): Boolean {
+    if (abs(a.slope) <= tolerance.angular || abs(b.slope) <= tolerance.angular) return false
+    val parallel = (a.frame.z cross b.frame.z).length <= tolerance.angular
+    if (parallel && (sharesAxis(a.frame, b.frame, tolerance) || abs(abs(a.slope) - abs(b.slope)) <= tolerance.angular)) return false
+    val apexA = a.frame.origin - a.frame.z * (a.radius / a.slope)
+    val apexB = b.frame.origin - b.frame.z * (b.radius / b.slope)
+    return abs(b.signedDistance(apexA)) > tolerance.linear && abs(a.signedDistance(apexB)) > tolerance.linear
 }
 
 /** The least sine of the angle between two surfaces' normals at a point for a branch to be followed from it alone. */

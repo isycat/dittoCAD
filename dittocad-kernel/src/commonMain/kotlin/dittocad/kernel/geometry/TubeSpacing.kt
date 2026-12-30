@@ -37,7 +37,8 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
         fun holdsNone(centre: Vec3, radius: Double): Boolean {
             val near = tube.nearest(centre, radius) ?: return false
             val reach = radius / near.least / slowest
-            val (from, to) = near.t - reach to near.t + reach
+            val from = near.t - reach
+            val to = near.t + reach
             val turn = period ?: return within(from, to)
             if (to - from >= turn) return false
             val start = wrapped(from, 0.0, turn)
@@ -47,11 +48,17 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
 
         /** Whether one stretch found clear holds all of [from] to [to]. */
         private fun within(from: Double, to: Double): Boolean {
-            var (low, high) = 0 to clear.size - 1
+            var low = 0
+            var high = clear.size - 1
             var found = -1
             while (low <= high) {
-                val middle = (low + high) / 2
-                if (clear[middle].start <= from) found = middle.also { low = middle + 1 } else high = middle - 1
+                val middle = (low + high) ushr 1
+                if (clear[middle].start <= from) {
+                    found = middle
+                    low = middle + 1
+                } else {
+                    high = middle - 1
+                }
             }
             return found >= 0 && clear[found].endInclusive >= to
         }
@@ -120,9 +127,18 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
         fun clearOver(stretch: ClosedFloatingPointRange<Double>): List<ClosedFloatingPointRange<Double>> {
             val found = ArrayList<ClosedFloatingPointRange<Double>>()
             val width = (stretch.endInclusive - stretch.start) / FIRST_SPANS
-            val pending = ArrayDeque((FIRST_SPANS - 1 downTo 0).map { stretch.start + width * it to stretch.start + width * (it + 1) })
-            while (pending.isNotEmpty()) {
-                val (from, to) = pending.removeLast()
+            var stackFrom = DoubleArray(FIRST_SPANS * 2)
+            var stackTo = DoubleArray(FIRST_SPANS * 2)
+            var top = 0
+            for (i in FIRST_SPANS - 1 downTo 0) {
+                stackFrom[top] = stretch.start + width * i
+                stackTo[top] = stretch.start + width * (i + 1)
+                top++
+            }
+            while (top > 0) {
+                top--
+                val from = stackFrom[top]
+                val to = stackTo[top]
                 when (shown(from, to)) {
                     Told.CLEAR -> if (found.lastOrNull()?.endInclusive == from) {
                         found[found.size - 1] = found.last().start..to
@@ -132,8 +148,16 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
                     Told.HALVED -> {
                         halvings++
                         val middle = (from + to) / 2
-                        pending.addLast(middle to to)
-                        pending.addLast(from to middle)
+                        if (top + 2 > stackFrom.size) {
+                            stackFrom = stackFrom.copyOf(stackFrom.size * 2)
+                            stackTo = stackTo.copyOf(stackTo.size * 2)
+                        }
+                        stackFrom[top] = middle
+                        stackTo[top] = to
+                        top++
+                        stackFrom[top] = from
+                        stackTo[top] = middle
+                        top++
                     }
                     Told.NOT -> Unit
                 }
@@ -144,17 +168,19 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
         /** What the span from [from] to [to] shows. */
         private fun shown(from: Double, to: Double): Told {
             TracingWork.spacingSpans += 1
-            val (f0, f1) = excess(from) to excess(to)
+            val f0 = excess(from)
+            val f1 = excess(to)
             if (f0 <= 0.0 && f1 <= 0.0) return Told.NOT
             val arc = fastest * (to - from)
-            val (p, q) = tube.spine.point(from) to tube.spine.point(to)
-            val bend = bend((p + q) * HALF, arc * HALF)
             val low = min(f0, f1)
+            // A point's distance from a curve changes no faster than the point moves: f falls from either end by no
+            // more than the arc run from it, so it stays above (f₀ + f₁ − s) / 2 all over the span without reading bends.
+            if (low > 0.0 && f0 + f1 > arc) return Told.CLEAR
+            val p = tube.spine.point(from)
+            val q = tube.spine.point(to)
+            TubeSpacingWork.bendsEvaluated += 1
+            val bend = bend((p + q) * HALF, arc * HALF)
             return when {
-                // A point's distance from a curve changes no faster than the point moves: f falls from either end by no
-                // more than the arc run from it, so it stays above (f₀ + f₁ − s) / 2 all over the span, near the other
-                // spine's ends and past its centres of curvature too, where its bend is not bounded.
-                low > 0.0 && f0 + f1 > arc -> Told.CLEAR
                 bend != null && low > bend * arc * arc * EIGHTH -> Told.CLEAR
                 arc <= smallest || halvings >= SPANS_MOST -> Told.NOT
                 // No span as short as the smallest would prove so little a distance clear.
@@ -174,4 +200,9 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
         const val FIRST_SPANS = 8
         const val SPANS_MOST = 1 shl 14
     }
+}
+
+/** Counted bend evaluations inside [TubeSpacing]. */
+internal object TubeSpacingWork {
+    var bendsEvaluated: Long = 0L
 }

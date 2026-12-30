@@ -14,7 +14,7 @@ data class Matrix3(val row0: Vec3, val row1: Vec3, val row2: Vec3) {
     operator fun times(scale: Double) = Matrix3(row0 * scale, row1 * scale, row2 * scale)
 
     /** The quadratic form `vᵀ M v`. */
-    fun form(v: Vec3): Double = v dot times(v)
+    fun form(v: Vec3): Double = v.x * (row0 dot v) + v.y * (row1 dot v) + v.z * (row2 dot v)
 
     /**
      * The least and the greatest eigenvalue of a matrix that is its own transpose, by the closed form for three by
@@ -22,14 +22,19 @@ data class Matrix3(val row0: Vec3, val row1: Vec3, val row2: Vec3) {
      */
     fun symmetricEigenRange(): ClosedFloatingPointRange<Double> {
         val off = row0.y * row0.y + row0.z * row0.z + row1.z * row1.z
-        val diagonal = listOf(row0.x, row1.y, row2.z)
-        if (off == 0.0) return diagonal.min()..diagonal.max()
-        val mean = diagonal.sum() / diagonal.size
-        val spread = sqrt((diagonal.sumOf { (it - mean) * (it - mean) } + 2.0 * off) / SIX)
-        val (a, b, c) = Triple(row0.x - mean, row1.y - mean, row2.z - mean)
+        val d0 = row0.x
+        val d1 = row1.y
+        val d2 = row2.z
+        if (off == 0.0) return minOf(d0, d1, d2)..maxOf(d0, d1, d2)
+        val axes = 3.0
+        val mean = (d0 + d1 + d2) / axes
+        val a = d0 - mean
+        val b = d1 - mean
+        val c = d2 - mean
+        val spread = sqrt((a * a + b * b + c * c + 2.0 * off) / SIX)
         val determinant = a * (b * c - row1.z * row1.z) - row0.y * (row0.y * c - row1.z * row0.z) + row0.z * (row0.y * row1.z - b * row0.z)
-        val angle = acos((determinant / (2.0 * spread * spread * spread)).coerceIn(-1.0, 1.0)) / diagonal.size
-        return mean + 2.0 * spread * cos(angle + 2.0 * PI / diagonal.size)..mean + 2.0 * spread * cos(angle)
+        val angle = acos((determinant / (2.0 * spread * spread * spread)).coerceIn(-1.0, 1.0)) / axes
+        return mean + 2.0 * spread * cos(angle + 2.0 * PI / axes)..mean + 2.0 * spread * cos(angle)
     }
 
     companion object {

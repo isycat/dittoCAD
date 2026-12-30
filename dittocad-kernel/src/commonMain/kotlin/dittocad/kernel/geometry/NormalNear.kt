@@ -58,6 +58,7 @@ internal fun Surface.normalNear(p: Vec3): Vec3? = when (this) {
         }
     }
     is Cone -> coneNormalNear(p)
+    is Pipe -> if (!varies) pipeNormalNear(p) else null
     else -> null
 }
 
@@ -116,4 +117,17 @@ private fun Cone.coneNormalInto(p: Vec3, into: DoubleArray, at: Int) = coneNorma
     into[at] = x
     into[at + 1] = y
     into[at + 2] = z
+}
+
+private fun Pipe.pipeNormalNear(p: Vec3): Vec3? = pipeNormalAt(spine.parameter(p), p)
+
+internal fun Pipe.pipeNormalAt(u: Double, p: Vec3): Vec3? {
+    val offset = p - spine.point(u)
+    val velocity = spine.derivative(u)
+    val speed = velocity.length
+    if (speed == 0.0) return null
+    val tangent = velocity / speed
+    val square = offset - tangent * (offset dot tangent)
+    val length = square.length
+    return if (length > 0.0) square / length else null
 }

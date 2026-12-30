@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,50 +17,21 @@ import androidx.compose.ui.unit.DpSize
 import com.isycat.editormodule.frame.FrameWindows
 import com.isycat.editormodule.frame.LayerWindows
 import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembliesHolding
 import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.channels.Channel
 import toolkit.appshell.keys.KeyRecording
-
-/** A part of a screenshot, in its pixels, from [left] and [top] up to but not including [right] and [bottom]. */
-data class Crop(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-    val width: Int get() = right - left
-    val height: Int get() = bottom - top
-
-    companion object {
-        /** The whole of a screenshot [width] by [height] pixels. */
-        fun whole(width: Int, height: Int) = Crop(0, 0, width, height)
-
-        /**
-         * The part between two corners dragged across a screenshot [width] by [height] pixels, in either order, kept
-         * within it; null where it is too small to show anything, as a click without a drag is.
-         */
-        fun between(from: Pair<Int, Int>, to: Pair<Int, Int>, width: Int, height: Int): Crop? {
-            val (left, right) = listOf(from.first, to.first).map { it.coerceIn(0, width) }.sorted()
-            val (top, bottom) = listOf(from.second, to.second).map { it.coerceIn(0, height) }.sorted()
-            return Crop(left, top, right, bottom).takeIf { it.width >= LEAST_CROP && it.height >= LEAST_CROP }
-        }
-    }
-}
-
-/** The fewest pixels across and down a crop keeps: anything less is a click, not a drag. */
-const val LEAST_CROP = 8
-
-/** What the window showed and held when a bug report was asked for, taken before the report's dialog opens. */
-class ReportDraft(
-    /** The window's own pixels, or null where the platform cannot take them, with why in [noScreenshot]. */
-    val screenshot: ImageBitmap?,
-    val noScreenshot: String?,
-    val context: ReportContext,
-) {
-    /** The marks drawn on the screenshot and the part of it kept, with their own undo history; null with no screenshot. */
-    val markup: Markup? = screenshot?.let { Markup(it.width, it.height) }
-
-    /** How the dialog draws the marks, made as it first shows (it lays text out as the window does); null until then. */
-    internal var painter: MarkupPainter? = null
-}
+import toolkit.appshell.keys.MarkupKeyBindings
+import toolkit.bugs.BugFiler
+import toolkit.bugs.BugFiling
+import toolkit.bugs.BugSource
+import toolkit.bugs.FeedbackDocument
+import toolkit.ui.BugReporter
+import toolkit.ui.LocalBugReporter
+import toolkit.ui.MarkupKeys
 
 /** What a report says of the app as it was: what was in front and what was open, picked and showing. */
 class ReportContext(
@@ -78,6 +50,15 @@ class ReportContext(
      */
     val history: RecoveryKept? = null,
 ) {
+    /** What was in front and what it held, a line each, as a report lists it. */
+    val lines: List<String> get() = listOf("Showing: $tab", "Document: ${described()}") + state
+
+    /** The document in front: its title, where it is kept and whether it has changes not saved. */
+    private fun described(): String = documentTitle?.let { title ->
+        val changes = if (unsaved) ", with changes not saved" else ""
+        "$title (${documentPlace ?: "never saved"}$changes)"
+    } ?: "none in front"
+
     companion object {
         /** What [workspace] shows and holds now. */
         fun of(workspace: Workspace): ReportContext {
@@ -131,45 +112,41 @@ class ReportContext(
     }
 }
 
-/** A report as the user files it: what they wrote, and the part of the screenshot they kept. */
-class BugReport(
-    val description: String,
-    val crop: Crop?,
-    val draft: ReportDraft,
-    /** The screenshot with the marks drawn on it, where any were: what the report's picture shows. */
-    val marked: ImageBitmap? = null,
-    /** The marks drawn, bottom first, for the report to list. */
-    val marks: List<Mark> = emptyList(),
-)
-
-/** Where a report was written, and its number there. */
-class FiledReport(val number: Int, val place: String)
+/** A failure the app reports itself: what it [description] says, and what the app held ([context]). */
+class FailureReport(val description: String, val context: ReportContext)
 
 /** What the platform does for bug reports: takes the window's own pixels, and writes reports where it keeps them. */
 interface BugReportPlace {
     /** Where reports go unless the user chose elsewhere in Settings. */
     val defaultFolder: String
 
-    /** The window's own pixels as they are now, never the screen's; null with the reason where it cannot take them. */
+    /** Which build is running. */
+    val version: String
+
+    /** The window's own pixels as they are now, never the screen's; a failure saying why where it cannot take them. */
     suspend fun capture(): Result<ImageBitmap>
 
-    /** Writes [report] in [folder] under the next number there. */
-    suspend fun write(report: BugReport, folder: String): FiledReport
+    /** What this run of the app wrote to its error log, null where there is none. */
+    suspend fun logged(): String?
+
+    /** Writes [report] in [folder] under the next number there, with the window as it is. */
+    suspend fun write(report: FailureReport, folder: String)
+
+    /** Keeps what the user files from the feedback card in the folder [folder] names, under the next number there. */
+    fun filer(folder: () -> String): BugFiler
 }
 
 /**
- * Bug reports, filed from inside the app (report bug report command, F12 unless rebound): the window's own pixels are
- * taken first, then the dialog opens on them to crop and describe, and the report is written, numbered, in [folder]
- * with what the app held, for the threads working on dittoCAD to pick up.
+ * Bug reports, filed from inside the app (F12 unless rebound) on the host's feedback card ([card]): what the app held and
+ * logged goes with each, the document where the user ticks it, and one saved is kept, numbered, in [folder].
  */
 class BugReporting(private val place: BugReportPlace, private val preferences: Preferences) {
-    /** The report being written, while its dialog is open. */
-    var draft: ReportDraft? by mutableStateOf(null)
-        private set
+    /** The feedback card of the window dittoCAD is in, while it is open. */
+    var card: BugReporter? by mutableStateOf(null)
+        internal set
 
-    /** Whether a report is being taken or written, while nothing else is asked. */
-    var busy: Boolean by mutableStateOf(false)
-        private set
+    /** What the error log held as the card was last asked for. */
+    private var logged: String? = null
 
     private var folderChosen: String? by mutableStateOf(preferences[FOLDER])
 
@@ -185,36 +162,48 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
     private val asks = Channel<Ask>(Channel.UNLIMITED)
 
     private sealed interface Ask {
-        class Take(val context: ReportContext) : Ask
+        data object Card : Ask
 
-        class Write(val report: BugReport) : Ask
-
-        class Failure(val description: String, val context: ReportContext) : Ask
+        class Failure(val report: FailureReport) : Ask
     }
 
-    /** Takes the window's pixels and what [workspace] holds now, then opens the dialog; nothing while one is open. */
-    fun start(workspace: Workspace) {
-        if (draft != null || busy) return
-        busy = true
-        asks.trySend(Ask.Take(ReportContext.of(workspace)))
+    /** The window's own pixels as they are now; fails saying why where it cannot take them. */
+    suspend fun pixels(): ImageBitmap = place.capture().getOrThrow()
+
+    /** Opens the feedback card on the window as it is; nothing while it is open. */
+    fun start() {
+        if (card?.takesKeys == false) asks.trySend(Ask.Card)
     }
 
-    /** The markup's tool, colour and width, kept from one report to the next. */
-    val style = MarkupStyle()
+    /** Has the card's reports come from [workspace] and be kept in [folder], until [release]. */
+    internal fun serveCard(workspace: Workspace) {
+        BugFiling.source = BugSource(
+            app = PROGRAM,
+            version = place.version,
+            name = APP_NAME,
+            reportsTo = APP_NAME,
+            attachments = {
+                listOfNotNull(STATE_NAME to ReportContext.of(workspace).lines.joinToString("\n"), logged?.let { ERRORS_NAME to it })
+                    .associate { (name, text) -> name to text.encodeToByteArray() }
+            },
+            document = { workspace.document?.let(::documentOf) },
+            project = { workspace.document?.title },
+        )
+        BugFiling.filer = place.filer { folder }
+        MarkupKeys.installed = MarkupKeyBindings.of(workspace.keymap.keymap)
+    }
 
-    /**
-     * Files the report open, as [description] says, with the part of its screenshot its markup keeps (all of it where
-     * none) and the marks drawn on it, drawn into the picture here as the dialog drew them.
-     */
-    fun file(description: String) {
-        val open = draft ?: return
-        val markup = open.markup
-        markup?.finishText()
-        val marks = markup?.marks.orEmpty()
-        val marked = open.painter?.takeIf { marks.isNotEmpty() }?.flatten(marks)
-        draft = null
-        busy = true
-        asks.trySend(Ask.Write(BugReport(description.trim(), markup?.crop, open, marked, marks)))
+    /** Leaves the feedback card with nothing to report. */
+    internal fun release() {
+        BugFiling.source = null
+        BugFiling.filer = null
+        MarkupKeys.installed = MarkupKeys.Defaults
+    }
+
+    /** [session]'s document as it stands when it is sent, written as a .dittocad file away from the window's thread. */
+    private fun documentOf(session: Session) = FeedbackDocument {
+        val document = session.saving()
+        suspend { mapOf(DOCUMENT_NAME to DocumentFormat.encode(document).encodeToByteArray()) }
     }
 
     /**
@@ -231,44 +220,23 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
             "- $where: ${problem.message}${problem.fault?.let { " (fault: $it)" }.orEmpty()}"
         }
         val description = "The app filed this itself: the edit from $BEFORE_NAME to the document made these newly fail.\n\n$said"
-        asks.trySend(Ask.Failure(description, ReportContext.ofFailure(session, before, after)))
+        asks.trySend(Ask.Failure(FailureReport(description, ReportContext.ofFailure(session, before, after))))
     }
 
-    /** Closes the dialog, writing nothing. */
-    fun cancel() {
-        draft = null
-    }
-
-    /** Does what is asked, in turn, until the composition that serves it goes; [told] says how filing went. */
+    /** Does what is asked, in turn, until the composition that serves it goes; [told] says what could not be kept. */
     suspend fun serve(told: (Notice) -> Unit) {
         for (ask in asks) {
             when (ask) {
-                is Ask.Take -> {
-                    val taken = place.capture()
-                    draft = ReportDraft(taken.getOrNull(), taken.exceptionOrNull()?.let { it.message ?: "it failed" }, ask.context)
+                Ask.Card -> {
+                    logged = place.logged()
+                    card?.start()
                 }
-                is Ask.Failure -> {
-                    val taken = place.capture()
-                    val draft = ReportDraft(taken.getOrNull(), taken.exceptionOrNull()?.let { it.message ?: "it failed" }, ask.context)
-                    // Kept quietly, the failure itself being shown already; said only where it could not be kept.
-                    runCatching { place.write(BugReport(ask.description, null, draft), folder) }.onFailure {
-                        val why = it.message ?: it::class.simpleName
-                        told(Notice(Language.spoken.theFailureReportCouldNotBe(folder, why.toString()), failed = true))
-                    }
+                // Kept quietly, the failure itself being shown already; said only where it could not be kept.
+                is Ask.Failure -> runCatching { place.write(ask.report, folder) }.onFailure {
+                    val why = it.message ?: it::class.simpleName
+                    told(Notice(Language.spoken.theFailureReportCouldNotBe(folder, why.toString()), failed = true))
                 }
-                is Ask.Write -> told(
-                    runCatching { place.write(ask.report, folder) }.fold(
-                        { Notice(Language.spoken.bugReportSavedIn(it.number, it.place), failed = false) },
-                        {
-                            Notice(
-                                Language.spoken.theBugReportCouldNotBe(folder, (it.message ?: it::class.simpleName).toString()),
-                                failed = true,
-                            )
-                        },
-                    ),
-                )
             }
-            if (ask !is Ask.Failure) busy = false
         }
     }
 
@@ -277,6 +245,32 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
 
         /** The file a report keeps the document before a failing edit in. */
         const val BEFORE_NAME = "before.dittocad"
+
+        /** The file a report keeps the document in front in. */
+        const val DOCUMENT_NAME = "document.dittocad"
+
+        /** The file what the app held goes with a report in, a line each. */
+        const val STATE_NAME = "state.txt"
+
+        /** The file what this run of the app logged goes with a report in. */
+        const val ERRORS_NAME = "errors.log"
+
+        /** dittoCAD as its reports name it. */
+        private const val PROGRAM = "dittocad"
+    }
+}
+
+/** Has the window's feedback card ([LocalBugReporter]) report dittoCAD, as [reporting] says, while [workspace] shows in it. */
+@Composable
+internal fun ServesCard(workspace: Workspace, reporting: BugReporting) {
+    val card = LocalBugReporter.current
+    DisposableEffect(workspace, card) {
+        reporting.card = card
+        reporting.serveCard(workspace)
+        onDispose {
+            reporting.card = null
+            reporting.release()
+        }
     }
 }
 
@@ -308,6 +302,9 @@ class DittoWindows(private val workspace: Workspace, private val shown: FrameWin
     ) = shown.Dialog(title, size, titleColor, resizable, onClose, { workspace.reportKey(it) || onPreviewKey(it) }, content)
 }
 
+/** The words of the command that files a bug report. */
+val REPORT_TITLE: String get() = Language.spoken.reportABug()
+
 /** The command that files a bug report: F12 unless rebound, in the menu and the palette. */
 object ReportCommands {
     const val REPORT_BUG = "app.report-bug"
@@ -316,7 +313,7 @@ object ReportCommands {
     val ALL: List<Command> get() = listOf(
         // A screenshot of the window and what it held, described and cropped, kept where the user chose.
         Command(REPORT_BUG, "$REPORT_TITLE…", FILE, Icons.Outlined.BugReport, available = { it.reporting != null }) { workspace ->
-            workspace.reporting?.start(workspace)
+            workspace.reporting?.start()
         },
     )
 }

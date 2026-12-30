@@ -242,6 +242,8 @@ private fun DittoWindow(
             focusable = !OffScreen.running,
             // Seen before anything in the window, also where nothing in it has the keyboard, as in Preferences just opened.
             onPreviewKeyEvent = workspace::reportKey,
+            // The keys that report a bug are the keymap's, F12 or others the user chose.
+            ownsKey = { true },
             onKeyEvent = hostKeys(keys),
         ) {
             // Laid out once the window stands where it opens: never first at its size before it is maximised.
@@ -274,7 +276,10 @@ private fun AppWindowScope.DittoFrame(
         val window = window
         val dispatcher = java.awt.KeyEventDispatcher { key ->
             val elsewhere = javax.swing.SwingUtilities.getWindowAncestor(key.component) !== window && key.component !== window
-            if (elsewhere) return@KeyEventDispatcher false
+            // Pressed while the feedback card shows, it is the card's; one let go may be one the program had held.
+            val cards =
+                key.id != java.awt.event.KeyEvent.KEY_RELEASED && toolkit.ui.host.SceneWindow.of(window)?.keysTaken?.invoke() == true
+            if (elsewhere || cards) return@KeyEventDispatcher false
             hostKey(keys, key, interfaceHasKeys = toolkit.ui.host.SceneWindow.drawsInterface(key.component))
         }
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher)

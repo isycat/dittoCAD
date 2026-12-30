@@ -184,6 +184,8 @@ class Scan(
     fun offset(x: Double, y: Double, z: Double): Double =
         (x - planePoint.x) * planeNormal.x + (y - planePoint.y) * planeNormal.y + (z - planePoint.z) * planeNormal.z
 
+    internal val origin: Vec3 get() = planePoint
+
     val normal: Vec3 get() = planeNormal
 
     /** Whether [p], on the plane, lies on the path rather than across the surface from it. */
@@ -193,9 +195,11 @@ class Scan(
 
     /** Whether all of [box] lies on one side of the plane, more than [margin] from it, so nothing in it crosses the path. */
     fun clears(box: Aabb, margin: Double): Boolean {
-        val half = box.size * 0.5
-        val reach = abs(planeNormal.x) * half.x + abs(planeNormal.y) * half.y + abs(planeNormal.z) * half.z
-        return abs(offset(box.center)) > reach + margin
+        val reach = abs(planeNormal.x) * ((box.maxX - box.minX) / 2.0) +
+            abs(planeNormal.y) * ((box.maxY - box.minY) / 2.0) +
+            abs(planeNormal.z) * ((box.maxZ - box.minZ) / 2.0)
+        val dist = offset((box.minX + box.maxX) / 2.0, (box.minY + box.maxY) / 2.0, (box.minZ + box.maxZ) / 2.0)
+        return abs(dist) > reach + margin
     }
 
     fun pointAt(height: Double): Vec3 = surfacePoint(height)

@@ -14,6 +14,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 
 /**
@@ -32,8 +33,8 @@ internal fun Body.stoppedSquare(edge: Edge, radius: Double, name: String, asked:
             Booleans.subtract(wedge, edge.beyond(end, wedge.bounds to radius, "$name.$tag", tolerance), tolerance).orFail()
         }
         Booleans.union(this, square, tolerance).orFail().takeIf { made ->
-            BodyCheck.wholeSince(made, listOf(this), tolerance) &&
-                made.faces.none { face -> SIDES.any { face.name.value.startsWith(name + it) } }
+            made.facesSince(this).none { face -> SIDES.any { face.name.value.startsWith(name + it) } } &&
+                BodyCheck.wholeSince(made, listOf(this), tolerance)
         }
     }.orNull()
 }
@@ -44,7 +45,7 @@ private val SIDES = listOf(".first", ".second")
 /** Whether every other face at the [end] of [edge] falls away from the way the edge runs out there. */
 private fun Body.fallsAwayPast(edge: Edge, end: Vertex, tolerance: Tolerance): Boolean {
     val beside = facesOn(edge)
-    val rims = beside.flatMap { it.edges }.filter { it !== edge && (it.startVertex === end || it.endVertex === end) }
+    val rims = edgesEnding(end).filter { it !== edge && facesOn(it).any { face -> face in beside } }
     val past = rims.flatMap(::facesOn).distinct() - beside.toSet()
     return past.isNotEmpty() && past.all { (it.normalAt(end.position) dot edge.awayFrom(end)) < -tolerance.angular }
 }

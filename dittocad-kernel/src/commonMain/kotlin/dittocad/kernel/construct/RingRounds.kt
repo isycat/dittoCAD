@@ -148,7 +148,12 @@ internal object RingRounds {
         private fun cutFrom(run: Run, ring: TouchedRing): TouchingCut? {
             val uses = run.loop.coedges
             val starts = ring.open.mapTo(LinkedHashSet()) { it.uses.first() }
-            val kept = generateSequence(run.after) { uses[(uses.indexOf(it) + 1) % uses.size] }.takeWhile { it !in starts }.toList()
+            val kept = ArrayList<Coedge>()
+            var idx = uses.indexOf(run.after)
+            while (idx >= 0 && uses[idx] !in starts && kept.size < uses.size) {
+                kept += uses[idx]
+                idx = (idx + 1) % uses.size
+            }
             val walls = wallsBetween(across(kept.last(), ring.side), across(kept.first(), ring.side)) ?: return null
             val ends = endsOf(walls, ring.side, kept.last().endVertex to kept.first().startVertex) ?: return null
             val made = walls.withIndex().associate { (at, wall) -> wall to ended(runs.single { it.face === wall }, ends, at) }
@@ -236,8 +241,9 @@ internal object RingRounds {
                 else -> return null
             }
             val near = use.edge.midpoint
+            val filletEdges = fillet.edges.toSet()
             return fillet.edges.flatMap { owners.getValue(it) }.filter { it.name in other && it !in fillets }.distinct()
-                .minByOrNull { candidate -> candidate.edges.filter { it in fillet.edges }.minOf { it.midpoint.distanceTo(near) } }
+                .minByOrNull { candidate -> candidate.edges.filter { it in filletEdges }.minOf { it.midpoint.distanceTo(near) } }
         }
 
         /** The faces [run] crosses fillets to, each with where along the run it does. */
@@ -321,7 +327,8 @@ internal object RingRounds {
         }
 
         private fun meeting(first: Face, second: Face): List<Curve> = met.getOrPut(setOf(first, second)) {
-            val shared = first.edges.filter { it in second.edges }.map { it.curve }
+            val secondEdges = second.edges.toSet()
+            val shared = first.edges.filter { it in secondEdges }.map { it.curve }
             val crossing = intersect(first.surface, second.surface, tolerance, box.grown(reach)) as? SurfaceIntersection.Curves
             shared + crossing?.curves.orEmpty()
         }

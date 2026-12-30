@@ -69,12 +69,9 @@ internal class UnequalInTurn(
         return steps
     }
 
-    private fun inTurn(steps: List<List<Edge>>): Body {
-        val own = body.faces.mapTo(LinkedHashSet(), Face::name)
-        return steps.fold(body) { made, edges ->
-            val stopping = edges.flatMapTo(LinkedHashSet()) { stops(made, it) }
-            fillet(made, edges.flatMap { left(made, it) }.carriedRound(made, own, stopping), radii.getValue(edges.first()))
-        }
+    private fun inTurn(steps: List<List<Edge>>): Body = steps.fold(body) { made, edges ->
+        val stopping = edges.flatMapTo(LinkedHashSet()) { stops(made, it) }
+        fillet(made, edges.flatMap { left(made, it) }.carriedRound(made, stopping), radii.getValue(edges.first()))
     }
 
     /** What the fillets made so far leave of [edge] in [made]. */
@@ -91,13 +88,13 @@ internal class UnequalInTurn(
         }
 
     /**
-     * These edges of [made] and those they run on into round its fillets, whose faces are not among the body's [own];
+     * These edges of [made] and those they run on into round its fillets, whose faces are not among the body's own;
      * not on past the ends in [stopping].
      */
-    private fun List<Edge>.carriedRound(made: Body, own: Set<FaceName>, stopping: Set<Vertex>): List<Edge> =
-        tangentChains(made, this) { edge ->
-            made.facesOn(edge).any { it.name !in own } && edge.startVertex !in stopping && edge.endVertex !in stopping
-        }
+    private fun List<Edge>.carriedRound(made: Body, stopping: Set<Vertex>): List<Edge> = tangentChains(made, this) { edge ->
+        made.facesOn(edge).any { body.faceCalled(it.name) == null } &&
+            edge.startVertex !in stopping && edge.endVertex !in stopping
+    }
 }
 
 /** What a corner where fillets of different radii meet that no order makes is refused with. */

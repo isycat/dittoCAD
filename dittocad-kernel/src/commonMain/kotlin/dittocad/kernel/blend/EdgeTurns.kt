@@ -1,15 +1,16 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Curve
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** How a chamfer's edge and those after it turn at their ends, read a [step] in from them. */
@@ -29,8 +30,9 @@ internal class EdgeTurns(private val ctx: CarriedChamferContext) {
         val bend = Bend.onwards(own) ?: Bend.straightOn(own).takeIf { ctx.joints.isNotEmpty() } ?: return null
         var (edge, from, gone) = Triple(next, end, 0.0)
         while (gone * bend.tightness < PI) {
-            Bend.leaving(own, bend.turned(gone), at(edge, from), ctx.size * 2, gone to lengthOf(edge))?.let { return it }
-            gone += lengthOf(edge)
+            val span = lengthOf(edge)
+            Bend.leaving(own, bend.turned(gone), at(edge, from), ctx.size * 2, gone to span)?.let { return it }
+            gone += span
             from = if (from === edge.startVertex) edge.endVertex else edge.startVertex
             edge = ctx.onwardFrom(edge, from) ?: return null
         }
@@ -92,7 +94,7 @@ internal class Bend private constructor(private val turning: Turning, parting: D
     private val centre = if (bends) turning.at + turning.curvature / (tightness * tightness) else turning.at
     private val axis = if (bends) (turning.along cross turning.curvature).normalized() else along
 
-    fun carried(p: Vec3, by: Double): Vec3 = if (bends) Transform.rotation(axis, by * tightness, centre).point(p) else p + along * by
+    fun carried(p: Vec3, by: Double): Vec3 = if (bends) rotateAbout(p, by * tightness, centre) else p + along * by
 
     fun direction(p: Vec3): Vec3 = if (bends) (axis cross (p - centre)) * tightness else along
 
@@ -103,7 +105,24 @@ internal class Bend private constructor(private val turning: Turning, parting: D
     fun sunkBy(depth: Double): Double = acos(1.0 / (1.0 + depth * tightness)) / tightness
 
     /** The curvature [by] further on round the bend. */
-    fun turned(by: Double): Vec3 = Transform.rotation(axis, by * tightness, Vec3.ZERO).point(turning.curvature)
+    fun turned(by: Double): Vec3 = rotateAbout(turning.curvature, by * tightness, Vec3.ZERO)
+
+    private fun rotateAbout(p: Vec3, angle: Double, pivot: Vec3): Vec3 {
+        val c = cos(angle)
+        val s = sin(angle)
+        val rx = p.x - pivot.x
+        val ry = p.y - pivot.y
+        val rz = p.z - pivot.z
+        val alongAxis = (axis.x * rx + axis.y * ry + axis.z * rz) * (1.0 - c)
+        val cx = axis.y * rz - axis.z * ry
+        val cy = axis.z * rx - axis.x * rz
+        val cz = axis.x * ry - axis.y * rx
+        return Vec3(
+            pivot.x + rx * c + cx * s + axis.x * alongAxis,
+            pivot.y + ry * c + cy * s + axis.y * alongAxis,
+            pivot.z + rz * c + cz * s + axis.z * alongAxis,
+        )
+    }
 
     companion object {
         /** The bend of [own] followed as far as asked; null where it runs straight. */

@@ -29,8 +29,11 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.edgesWhere
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -150,7 +153,7 @@ internal object SweptVolumes {
         val made = (if (sweep.out) Booleans.union(body, volume.body, worked) else Booleans.subtract(body, volume.body, worked)).orFail()
         if (made.isEmpty) rightThrough(face, distance)
         // Closed up whole going out, the end stops a hair short of the far flank's edge: the hair it leaves there goes.
-        val named = named(made, face, volume.end).let { if (sweep.out && volume.swallowed) unhaired(it, body, worked) else it }
+        val named = named(made, body, face, volume.end).let { if (sweep.out && volume.swallowed) unhaired(it, body, worked) else it }
         if (sweep.out && !volume.swallowed && named?.facesAnswering(face)?.isEmpty() == true) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -196,7 +199,7 @@ internal object SweptVolumes {
     private fun pieced(body: Body, moved: Face, tolerance: Tolerance): Boolean {
         val outward = moved.normalAt(moved.edges.first().midpoint)
         val corners = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-        return corners.flatMap(body::edgesEnding).flatMapTo(LinkedHashSet(), body::facesOn).any { piece ->
+        return corners.flatMapTo(LinkedHashSet()) { body.facesAt[it].orEmpty() }.any { piece ->
             piece !== moved && coincident(piece, moved, tolerance) && (piece.normalAt(piece.edges.first().midpoint) dot outward) > 0.0
         }
     }
@@ -256,7 +259,7 @@ internal object SweptVolumes {
         private val standing: Set<Loop> by lazy {
             val plane = moved.surface as Plane
             val to = plane.copy(frame = plane.frame.copy(origin = plane.frame.origin + shift))
-            StepsPassed.of(body, users, { if (it === moved) to else it.surface }, { it !== moved }, tolerance)
+            StepsPassed.of(listOf(moved), users, { if (it === moved) to else it.surface }, { it !== moved }, tolerance)
                 .filter { it.stands }.mapTo(LinkedHashSet()) { it.rim }
         }
 
@@ -314,8 +317,11 @@ internal object SweptVolumes {
             val at = moved.edges.first().midpoint
             if (boxCorners().any { ((it - at) dot normal) > tolerance.linear }) return false
             val own = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-            if (body.vertices.any { it !in own && ((it.position - at) dot normal) > -tolerance.linear }) return false
-            return Rounds.withSwept(body, tolerance).none { moved.name in it.sides.first || moved.name in it.sides.second }
+            val hasFront = body.edgesWhere { maxProjection(it, at, normal) > -tolerance.linear }.any { edge ->
+                edge.hasVertexOtherThan(own) { ((it.position - at) dot normal) > -tolerance.linear }
+            }
+            if (hasFront) return false
+            return body.facesBeside(moved).none(::filleted)
         }
 
         /** Whether the face, pushed in, goes past the far side of the body's box behind it. */
@@ -332,9 +338,12 @@ internal object SweptVolumes {
 
         /** Whether a corner of the body other than the face's own lies between where the face was and where it goes. */
         fun pastCorners(): Boolean {
+            if (distance > 0.0) return false
             val at = moved.edges.first().midpoint
             val own = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-            return body.vertices.any { it !in own && ((it.position - at) dot normal) in distance..0.0 }
+            return body.edgesWhere { maxProjection(it, at, normal) >= distance && minProjection(it, at, normal) <= 0.0 }.any { edge ->
+                edge.hasVertexOtherThan(own) { ((it.position - at) dot normal) in distance..0.0 }
+            }
         }
 
         /**
@@ -590,14 +599,22 @@ internal object SweptVolumes {
      * other face of the volume under the name of the wall it lies on where it became one with it; a side left on its own,
      * where the face went past the end of a wall, is named after the face and the wall.
      */
-    private fun named(made: Body, face: FaceName, end: FaceName): Body {
-        val (pieces, others) = made.faces.partition { end in it.origins }
+    private fun named(made: Body, before: Body, face: FaceName, end: FaceName): Body {
+        val changed = made.facesSince(before)
+        val pieces = changed.filter { end in it.origins }
         val nameOf = { index: Int -> if (pieces.size == 1) face else FaceName("${face.value}#$index") }
-        val ends = pieces.mapIndexed { index, piece ->
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        pieces.forEachIndexed { index, piece ->
             val name = nameOf(index)
-            Face(piece.surface, piece.forward, piece.loops, name, piece.origins.filterTo(LinkedHashSet()) { !it.isVolume() } + name + face)
+            val origins = piece.origins.filterTo(LinkedHashSet()) { !it.isVolume() } + name + face
+            replaced[piece] = listOf(Face(piece.surface, piece.forward, piece.loops, name, origins))
         }
-        return Body(others.map { it.asItsWall(face) } + ends, null)
+        changed.forEach { current ->
+            if (current !in replaced && current.name.isVolume()) {
+                replaced[current] = listOf(current.asItsWall(face))
+            }
+        }
+        return if (replaced.isEmpty()) made else carriedBody(made, replaced, emptyList())
     }
 
     /** [this] under the name of the body's face it became one with, or named after [face] where it is the volume's own. */
@@ -641,6 +658,21 @@ private fun widthOf(face: Face): Double =
  */
 private fun unhaired(made: Body, before: Body, worked: Tolerance): Body? {
     val hair = 2.0 * worked.linear
-    val hairs = made.faces.filter { face -> widthOf(face) <= hair && before.faceCalled(face.name)?.let { widthOf(it) > hair } != false }
+    val hairs = made.facesSince(before).filter { face ->
+        widthOf(face) <= hair && before.faceCalled(face.name)?.let { widthOf(it) > hair } != false
+    }
     return if (hairs.isEmpty()) made else Heals.deleteFaces(made, hairs.mapTo(LinkedHashSet()) { it.name }, worked).orNull()
 }
+
+private fun maxProjection(box: Aabb, at: Vec3, normal: Vec3): Double = (if (normal.x >= 0.0) box.maxX else box.minX) * normal.x +
+    (if (normal.y >= 0.0) box.maxY else box.minY) * normal.y +
+    (if (normal.z >= 0.0) box.maxZ else box.minZ) * normal.z -
+    (at dot normal)
+
+private fun minProjection(box: Aabb, at: Vec3, normal: Vec3): Double = (if (normal.x >= 0.0) box.minX else box.maxX) * normal.x +
+    (if (normal.y >= 0.0) box.minY else box.maxY) * normal.y +
+    (if (normal.z >= 0.0) box.minZ else box.maxZ) * normal.z -
+    (at dot normal)
+
+private fun Edge.hasVertexOtherThan(own: Set<Vertex>, predicate: (Vertex) -> Boolean): Boolean =
+    (startVertex !in own && predicate(startVertex)) || (endVertex !in own && predicate(endVertex))

@@ -8,7 +8,9 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.withFaces
 import kotlin.math.abs
 
 /**
@@ -63,22 +65,18 @@ internal object ChamferedSlabs {
         }
         val cut = sharp
             ?.let(moved)
-            ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance) }
-        return cut?.let {
-            named(it, walls)
+            ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance)?.let { slab to it } }
+        return cut?.let { (slab, chamfered) ->
+            named(chamfered, slab, walls)
         }?.takeIf { kept == null || keepsAll(kept, it) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }
     }
 
     /** Whether [kept] has a face under a name [body] has none of. */
-    private fun madeFaces(body: Body, kept: Body): Boolean {
-        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
-        return kept.faces.any { it.name !in names }
-    }
+    private fun madeFaces(body: Body, kept: Body): Boolean = kept.facesSince(body).any { body.faceCalled(it.name) == null }
 
     /** Whether [ridden] has every face [kept] has, as many times: a chamfer closed further than it is cut again loses some. */
-    private fun keepsAll(kept: Body, ridden: Body): Boolean {
-        val had = ridden.faces.groupingBy { it.name }.eachCount()
-        return kept.faces.groupingBy { it.name }.eachCount().all { (name, count) -> (had[name] ?: 0) >= count }
+    private fun keepsAll(kept: Body, ridden: Body): Boolean = kept.facesSince(ridden).mapTo(LinkedHashSet()) { it.name }.all { name ->
+        ridden.facesCalled(name).size >= kept.facesCalled(name).size
     }
 
     /** Whether [name] stands in [body] with width across it, and is read there as no chamfer. */
@@ -109,20 +107,20 @@ internal object ChamferedSlabs {
      * [cut] with each face cut anew named for the chamfer of the wall it stands on in [walls]; null where one stands on
      * none. A chamfer the move parted, as a hole opening into the face parts it, goes on in pieces under its name.
      */
-    private fun named(cut: Body, walls: Map<FaceName, FaceName>): Body? {
-        val users = facesOfEdges(cut)
-        val (fresh, kept) = cut.faces.partition { it.name.value.startsWith(CUT) }
+    private fun named(cut: Body, slab: Body, walls: Map<FaceName, FaceName>): Body? {
+        val fresh = cut.facesSince(slab).filter { it.name.value.startsWith(CUT) }
         val owners = fresh.groupBy { new ->
-            val wall = new.edges.flatMap { users.getValue(it) }.firstOrNull { it.name in walls } ?: return null
+            val wall = new.edges.flatMap(cut::facesOn).firstOrNull { it.name in walls } ?: return null
             walls.getValue(wall.name)
         }
-        val named = owners.flatMap { (name, pieces) ->
-            pieces.mapIndexed { index, new ->
+        val renamed = LinkedHashMap<Face, List<Face>>()
+        owners.forEach { (name, pieces) ->
+            pieces.forEachIndexed { index, new ->
                 val piece = if (pieces.size == 1) name else FaceName("${name.value}#$index")
-                Face(new.surface, new.forward, new.loops, piece, setOf(piece, name))
+                renamed[new] = listOf(Face(new.surface, new.forward, new.loops, piece, setOf(piece, name)))
             }
         }
-        return Body(kept + named, null)
+        return cut.withFaces(renamed)
     }
 
     /**

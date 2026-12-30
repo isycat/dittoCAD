@@ -35,8 +35,7 @@ class PlacedSolid(val body: Body, val at: Transform) {
         val local = back.placed(box)
         val along = back.direction(axis)
         val shift = at.translation dot axis
-        return body.faceTree.overlapping(local, 0.0).flatMap { index ->
-            val face = body.faces[index]
+        return body.facesHoldingMeeting(local, 0.0).filter { it.extent.overlaps(local, 0.0) }.flatMap { face ->
             val span = face.spanAlong(along)
             if (span == null) {
                 val placed = at.placed(face.extent)

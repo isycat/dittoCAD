@@ -9,23 +9,37 @@ import kotlin.concurrent.Volatile
  * its keys hash by identity, so any order it held would change from run to run.
  */
 internal class Trie<K : Any, V : Any> private constructor(private val root: Node, val size: Int) {
-    operator fun get(key: K): V? = find(root, key, key.hashCode(), 0)?.let(::valueOf)
+    operator fun get(key: K): V? = findEntry(key, key.hashCode())?.let(::valueOf)
 
-    private tailrec fun find(node: Node, key: Any, hash: Int, shift: Int): Entry? = when (node) {
-        is Collision -> node.entries.firstOrNull { it.key == key }
-        is Branch -> {
+    private fun findEntry(key: Any, hash: Int): Entry? {
+        var node: Node = root
+        var shift = 0
+        var found: Entry? = null
+        while (node is Branch) {
             val bit = bitOf(hash, shift)
-            val slot = if (node.bitmap and bit == 0) null else node.slots[node.indexOf(bit)]
-            if (slot is Node) find(slot, key, hash, shift + BITS) else (slot as? Entry)?.takeIf { it.key == key }
+            if (node.bitmap and bit == 0) break
+            val slot = node.slots[node.indexOf(bit)]
+            if (slot is Branch) {
+                node = slot
+                shift += BITS
+            } else if (slot is Entry) {
+                if (slot.key == key) found = slot
+                break
+            } else {
+                node = slot as Node
+            }
         }
+        return found ?: (node as? Collision)?.entries?.firstOrNull { it.key == key }
     }
 
     /** This map with [key] at [value]. */
     fun put(key: K, value: V): Trie<K, V> {
         TrieWork.entries++
-        val added = BooleanArray(1)
-        val made = put(root, Entry(key, value, key.hashCode()), 0, added)
-        return if (made === root) this else Trie(made, if (added[0]) size + 1 else size)
+        val hash = key.hashCode()
+        val existing = findEntry(key, hash)
+        if (existing != null && existing.value === value) return this
+        val made = put(root, Entry(key, value, hash), 0)
+        return if (made === root) this else Trie(made, if (existing == null) size + 1 else size)
     }
 
     /** This map without [key]. */
@@ -47,12 +61,13 @@ internal class Trie<K : Any, V : Any> private constructor(private val root: Node
 
     private class Collision(val hash: Int, val entries: List<Entry>) : Node
 
-    private fun put(node: Node, entry: Entry, shift: Int, added: BooleanArray): Node = when (node) {
+    private fun put(node: Node, entry: Entry, shift: Int): Node = when (node) {
         is Collision -> {
             val at = node.entries.indexOfFirst { it.key == entry.key }
             if (at < 0) {
-                added[0] = true
                 made(Collision(node.hash, node.entries + entry))
+            } else if (node.entries[at].value === entry.value) {
+                node
             } else {
                 made(Collision(node.hash, node.entries.toMutableList().also { it[at] = entry }))
             }
@@ -62,21 +77,20 @@ internal class Trie<K : Any, V : Any> private constructor(private val root: Node
             val bit = bitOf(entry.hash, shift)
             val index = node.indexOf(bit)
             if (node.bitmap and bit == 0) {
-                added[0] = true
                 made(Branch(node.bitmap or bit, node.slots.inserted(index, entry)))
             } else {
                 val slot = node.slots[index]
-                val replaced = putInto(slot, entry, shift, added)
+                val replaced = putInto(slot, entry, shift)
                 if (replaced === slot) node else made(Branch(node.bitmap, node.slots.copyOf().also { it[index] = replaced }))
             }
         }
     }
 
     // What a branch's [slot] becomes with [entry] put in it.
-    private fun putInto(slot: Any, entry: Entry, shift: Int, added: BooleanArray): Any = when (slot) {
-        is Node -> put(slot, entry, shift + BITS, added)
-        is Entry if slot.key == entry.key -> entry
-        is Entry -> joined(slot, entry, shift + BITS).also { added[0] = true }
+    private fun putInto(slot: Any, entry: Entry, shift: Int): Any = when (slot) {
+        is Node -> put(slot, entry, shift + BITS)
+        is Entry if slot.key == entry.key -> if (slot.value === entry.value) slot else entry
+        is Entry -> joined(slot, entry, shift + BITS)
         else -> error("a trie's slot is an entry or a node")
     }
 
@@ -133,17 +147,16 @@ internal class Trie<K : Any, V : Any> private constructor(private val root: Node
 
     private fun <T : Node> made(node: T): T = node.also { TrieWork.nodes++ }
 
-    private fun Array<Any>.inserted(index: Int, slot: Any): Array<Any> = Array(size + 1) { i ->
-        if (i < index) {
-            this[i]
-        } else if (i == index) {
-            slot
-        } else {
-            this[i - 1]
-        }
-    }
+    private fun Array<Any>.inserted(index: Int, slot: Any): Array<Any> = arrayOfNulls<Any>(size + 1).also { copy ->
+        copyInto(copy, 0, 0, index)
+        copy[index] = slot
+        copyInto(copy, index + 1, index, size)
+    } as Array<Any>
 
-    private fun Array<Any>.removed(index: Int): Array<Any> = Array(size - 1) { i -> if (i < index) this[i] else this[i + 1] }
+    private fun Array<Any>.removed(index: Int): Array<Any> = arrayOfNulls<Any>(size - 1).also { copy ->
+        copyInto(copy, 0, 0, index)
+        copyInto(copy, index, index + 1, size)
+    } as Array<Any>
 
     private fun bitOf(hash: Int, shift: Int): Int = 1 shl ((hash ushr shift) and MASK)
 

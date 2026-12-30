@@ -113,8 +113,10 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
 
     /** The distance the solid's context says its geometry is accurate to, in millimetres: how far a B-spline edge may stray. */
     private var accuracy = 0.0
+    private class ReadEdge(val edge: Edge, val first: Vertex, val sense: Boolean)
+
     private val vertices = LinkedHashMap<Int, Vertex>()
-    private val edges = LinkedHashMap<Int, Edge>()
+    private val edges = LinkedHashMap<Int, ReadEdge>()
     private val surfaces = LinkedHashMap<Int, StepSwept.Swept>()
 
     /** The file's solids, in the order it numbers them; a file of none says what it holds instead. */
@@ -309,18 +311,18 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private fun coedge(use: StepEntity): Coedge {
         val attributes = use.attributes("ORIENTED_EDGE")
         val edgeEntity = file[attributes[ORIENTED_ELEMENT]]
-        val curveEdge = edgeEntity.attributes("EDGE_CURVE")
-        val edge = edges.getOrPut(edgeEntity.id) { edge(edgeEntity) }
+        val read = edges.getOrPut(edgeEntity.id) { edge(edgeEntity) }
         // The kernel's edge runs up its curve; STEP's from its first vertex to its last, along or against the curve.
-        val alike = if (edge.isClosed) curveEdge[EDGE_SENSE].flag() else edge.startVertex === vertex(file[curveEdge[EDGE_FIRST]])
-        return Coedge(edge, attributes[ORIENTED_ORIENTATION].flag() == alike)
+        val alike = if (read.edge.isClosed) read.sense else read.edge.startVertex === read.first
+        return Coedge(read.edge, attributes[ORIENTED_ORIENTATION].flag() == alike)
     }
 
-    private fun edge(entity: StepEntity): Edge {
+    private fun edge(entity: StepEntity): ReadEdge {
         val attributes = entity.attributes("EDGE_CURVE")
         val curve = curve(file[attributes[EDGE_GEOMETRY]], entity)
         val (first, last) = endVertices(file[attributes[EDGE_FIRST]], file[attributes[EDGE_LAST]], curve)
-        val (start, end) = if (attributes[EDGE_SENSE].flag()) first to last else last to first
+        val sense = attributes[EDGE_SENSE].flag()
+        val (start, end) = if (sense) first to last else last to first
         val period = curve.period
         val parameterOf = endsOf(curve)
         val upFrom = { a: Vertex, b: Vertex ->
@@ -331,7 +333,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                         ?: parameterOf(b)
                     )
         }
-        return when {
+        val built = when {
             period != null && start === end -> curve.parameter(start.position).let { Edge(curve, it, it + period, start, end) }
             // A closed B-spline runs once round its knots' span from its one vertex: where the knots begin, or, where a
             // writer put the vertex elsewhere on it, from there, the curve begun anew at that point.
@@ -340,6 +342,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
             }
         }
+        return ReadEdge(built, first, sense)
     }
 
     /**
@@ -475,10 +478,16 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
      */
     private val reach = StepSwept.Reach { origin, direction ->
         val unit = direction dot direction
-        val along = vertexPoints.map { ((it - origin) dot direction) / unit }
-        val (low, high) = (along.minOrNull() ?: 0.0) to (along.maxOrNull() ?: 0.0)
-        val margin = maxOf((high - low) / 2, 1.0 / kotlin.math.sqrt(unit))
-        (low - margin)..(high + margin)
+        var low = Double.POSITIVE_INFINITY
+        var high = Double.NEGATIVE_INFINITY
+        for (p in vertexPoints) {
+            val t = ((p - origin) dot direction) / unit
+            if (t < low) low = t
+            if (t > high) high = t
+        }
+        val (minT, maxT) = if (vertexPoints.isEmpty()) 0.0 to 0.0 else low to high
+        val margin = maxOf((maxT - minT) / 2, 1.0 / kotlin.math.sqrt(unit))
+        (minT - margin)..(maxT + margin)
     }
 
     /** Every vertex the file places, in the units of the solid being read. */
@@ -514,11 +523,9 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         return Frame.fromZ(origin, z, x)
     }
 
-    private fun point(entity: StepEntity): Vec3 =
-        entity.attributes("CARTESIAN_POINT")[1].items().map { it.number() * scale }.let { Vec3(it[0], it[1], it.getOrElse(2) { 0.0 }) }
+    private fun point(entity: StepEntity): Vec3 = entity.readTriple("CARTESIAN_POINT", scale)
 
-    private fun direction(entity: StepEntity): Vec3 =
-        entity.attributes("DIRECTION")[1].items().map { it.number() }.let { Vec3(it[0], it[1], it.getOrElse(2) { 0.0 }).normalized() }
+    private fun direction(entity: StepEntity): Vec3 = entity.readTriple("DIRECTION").normalized()
 
     private fun length(value: StepValue): Double = value.number() * scale
 

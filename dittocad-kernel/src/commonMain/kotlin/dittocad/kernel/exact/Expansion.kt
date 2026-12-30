@@ -15,6 +15,8 @@ internal class Expansion private constructor(private val terms: DoubleArray) {
 
     /** This with [other] times [sign], each of its terms grown into this one's in turn in one array: a term's carry ends as the sum's next component. */
     private fun sum(other: Expansion, sign: Double): Expansion {
+        if (other.terms.isEmpty()) return this
+        if (terms.isEmpty()) return if (sign > 0.0) other else -other
         val sum = terms.copyOf(terms.size + other.terms.size)
         var size = terms.size
         for (term in other.terms) {
@@ -29,31 +31,40 @@ internal class Expansion private constructor(private val terms: DoubleArray) {
         return Expansion(sum.withoutZeros())
     }
 
-    operator fun unaryMinus() = Expansion(DoubleArray(terms.size) { -terms[it] })
+    operator fun unaryMinus() = if (terms.isEmpty()) ZERO else Expansion(DoubleArray(terms.size) { -terms[it] })
 
     operator fun minus(other: Expansion): Expansion = sum(other, -1.0)
 
-    operator fun times(factor: Double) = Expansion(scale(terms, factor).withoutZeros())
+    operator fun times(factor: Double) = if (factor == 0.0 || terms.isEmpty()) ZERO else Expansion(scale(terms, factor).withoutZeros())
 
     operator fun times(other: Expansion): Expansion {
-        var product = ZERO
-        for (term in other.terms) product += this * term
+        if (terms.isEmpty() || other.terms.isEmpty()) return ZERO
+        var product = this * other.terms[0]
+        for (index in 1 until other.terms.size) product += this * other.terms[index]
         return product
     }
 
     companion object {
         private val ZERO = Expansion(DoubleArray(0))
 
-        fun of(value: Double) = Expansion(doubleArrayOf(value).withoutZeros())
+        fun of(value: Double) = if (value == 0.0) ZERO else Expansion(doubleArrayOf(value))
 
         fun product(a: Double, b: Double): Expansion {
             val high = a * b
-            return Expansion(doubleArrayOf(productError(a, b, high), high).withoutZeros())
+            if (high == 0.0 && (a == 0.0 || b == 0.0)) return ZERO
+            val low = productError(a, b, high)
+            return when {
+                high == 0.0 && low == 0.0 -> ZERO
+                low == 0.0 -> Expansion(doubleArrayOf(high))
+                high == 0.0 -> Expansion(doubleArrayOf(low))
+                else -> Expansion(doubleArrayOf(low, high))
+            }
         }
 
         private fun DoubleArray.withoutZeros(): DoubleArray {
             val kept = count { it != 0.0 }
             if (kept == size) return this
+            if (kept == 0) return ZERO.terms
             val result = DoubleArray(kept)
             var next = 0
             for (term in this) if (term != 0.0) result[next++] = term

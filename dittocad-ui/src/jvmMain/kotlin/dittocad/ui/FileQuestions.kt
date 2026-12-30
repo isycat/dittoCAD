@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import toolkit.files.FilePath
 import toolkit.files.filePath
 import toolkit.files.path
 import toolkit.ui.dittoWords
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 import com.isycat.compose.ditto.Field as SharedField
@@ -56,16 +58,23 @@ class FileDialogState(val work: FileWork, val directory: Path?, val rows: List<S
  * file dialog drawn in the window over everything else, never the system's. One question at a time; a second waits for
  * the first to be answered.
  */
-class FileQuestions(private val disk: Disk = FileDisk(), private val io: CoroutineContext = offWindowFiles) : HostDialogs {
+class FileQuestions(
+    private val disk: Disk = FileDisk(),
+    private val io: CoroutineContext = offWindowFiles,
+    private val gitBackend: GitBackend = DesktopGitBackend(),
+) : HostDialogs {
     /** What is being asked now, shown while it waits for an answer. */
-    private class Asking(val request: FileQuestion, val browser: FileBrowser) {
+    private class Asking(val request: FileQuestion, val browser: FileBrowser, alreadyInGit: Boolean = false) {
         val answer = CompletableDeferred<Path?>()
         val kinds = request.types.zip(browser.kinds)
+
+        /** Whether the directory currently shown is already inside a Git repository, so `git init` is off. */
+        var alreadyInGit by mutableStateOf(alreadyInGit)
 
         /** Whether a project saved is set up for git, and the address of its repository elsewhere, if any. */
         var setUpGit by mutableStateOf(false)
         var gitRemote by mutableStateOf("")
-        val gitFits get() = !setUpGit || ProjectGit.parseRemote(gitRemote) !is RemoteInput.Invalid
+        val gitFits get() = alreadyInGit || !setUpGit || ProjectGit.parseRemote(gitRemote) !is RemoteInput.Invalid
     }
 
     private var asking by mutableStateOf<Asking?>(null)
@@ -92,17 +101,32 @@ class FileQuestions(private val disk: Disk = FileDisk(), private val io: Corouti
     /** Asks [request] in the window, and waits: what is chosen, or null where it is cancelled. */
     suspend fun ask(request: FileQuestion): ChosenFile? = one.withLock {
         val at = withContext(io) { FileDisk.startDirectory(request.start, last) }
-        val now = Asking(request, FileBrowser(disk, at?.toString(), request.types.map { it.kind }, words = dittoWords))
+        val inGit = request.offerGit && inGitRepo(at)
+        val now = Asking(request, FileBrowser(disk, at?.toString(), request.types.map { it.kind }, words = dittoWords), inGit)
         asking = now
         try {
             now.answer.await()?.let { chosen ->
                 last = if (request.work == FileWork.Directory) chosen else chosen.parent
                 val type = now.kinds.firstOrNull { (_, kind) -> kind === now.browser.kind }?.first
-                ChosenFile(chosen, type, ProjectGitSetup(ProjectGit.remoteUrlOf(now.gitRemote)).takeIf { now.setUpGit })
+                val setup = if (request.offerGit && now.setUpGit && !inGitRepo(chosen.parent)) {
+                    ProjectGitSetup(ProjectGit.remoteUrlOf(now.gitRemote))
+                } else {
+                    null
+                }
+                ChosenFile(chosen, type, setup)
             }
         } finally {
             asking = null
         }
+    }
+
+    /** Whether [directory], or its nearest existing ancestor, is already inside a Git repository. */
+    private suspend fun inGitRepo(directory: Path?): Boolean {
+        val existing = withContext(io) {
+            val start = directory?.toAbsolutePath()?.normalize() ?: return@withContext null
+            generateSequence(start) { it.parent }.firstOrNull { Files.isDirectory(it) }
+        } ?: return false
+        return gitBackend.findRepoRoot(existing.toString()) != null
     }
 
     /** Answers what is being asked as cancelled, as the window closes. */
@@ -147,7 +171,23 @@ class FileQuestions(private val disk: Disk = FileDisk(), private val io: Corouti
     /** Whether the project is put under git as it is saved, and where its repository is. */
     @Composable
     private fun GitSetup(now: Asking) {
-        SwitchRow(Language.spoken.pickerSetUpGit(), now.setUpGit, { now.setUpGit = it }, Modifier.testTag(FILE_DIALOG_GIT))
+        val currentDirectory = now.browser.directory
+        LaunchedEffect(now, currentDirectory) {
+            val inRepo = !currentDirectory.isNullOrBlank() && inGitRepo(Path.of(currentDirectory))
+            now.alreadyInGit = inRepo
+            if (inRepo) now.setUpGit = false
+        }
+        SwitchRow(
+            Language.spoken.pickerSetUpGit(),
+            now.setUpGit && !now.alreadyInGit,
+            { if (!now.alreadyInGit) now.setUpGit = it },
+            Modifier.testTag(FILE_DIALOG_GIT),
+            !now.alreadyInGit,
+        )
+        if (now.alreadyInGit) {
+            Text(Language.spoken.pickerGitAlreadyInRepo(), style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+            return
+        }
         if (!now.setUpGit) return
         val remote = ProjectGit.parseRemote(now.gitRemote)
         PropertyRow(Language.spoken.pickerGitRemoteUrl()) {

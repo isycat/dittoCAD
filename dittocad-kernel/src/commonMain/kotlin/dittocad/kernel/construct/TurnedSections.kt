@@ -43,6 +43,11 @@ class TurnedSection(
     val angle: Double = TWO_PI,
 )
 
+/** Candidate face comparisons made when matching faces of a turned section: work, counted and never timed. */
+internal object TurnedSectionWork {
+    var matchChecks = 0L
+}
+
 /** Finds where a solid is a solid of revolution, every face turned about one axis, and its half section. */
 object TurnedSections {
     /**
@@ -117,7 +122,8 @@ object TurnedSections {
         return read.faces.associate { face ->
             val inside = face.interiorPoints().firstOrNull()
             face.name to inside?.let { p ->
-                made.faces.firstOrNull {
+                made.holdTree.holding(p, linear).sorted().asSequence().map(made.faces::get).firstOrNull {
+                    TurnedSectionWork.matchChecks++
                     it.surface.coincidesWith(face.surface, tolerance, p) &&
                         it.locate(p, tolerance) != Containment.OUTSIDE
                 }

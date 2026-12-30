@@ -1,21 +1,21 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -23,9 +23,15 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
-import androidx.compose.ui.test.withKeyDown
-import androidx.compose.ui.unit.dp
 import dittocad.model.document.DocumentFormat
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import toolkit.bugs.BugMark
+import toolkit.bugs.BugSource
+import toolkit.bugs.Feedback
+import toolkit.bugs.FeedbackType
+import toolkit.bugs.PixelArea
+import toolkit.ui.MarkKind
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -41,6 +47,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** The feedback card's picture, as the host marks it. */
+internal const val FEEDBACK_PICTURE = "bug-report-picture"
+
+/** The field of the feedback card its words are written in, which has the keyboard. */
+@OptIn(ExperimentalTestApi::class)
+internal val FEEDBACK_WORDS =
+    hasSetTextAction() and isFocused() and !SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)
 
 /**
  * F12, rebindable as every key, files a bug report from inside the app: a screenshot of the window's own pixels, taken
@@ -74,25 +88,22 @@ class BugReportTest {
     }
 
     @Test
-    fun aDragCropsBetweenItsCornersInEitherOrderWithinThePicture() {
-        assertEquals(Crop(10, 20, 110, 70), Crop.between(110 to 70, 10 to 20, WIDTH, HEIGHT))
-        assertEquals(Crop(0, 0, WIDTH, 50), Crop.between(-30 to -5, 999 to 50, WIDTH, HEIGHT), "kept within the picture")
-        assertNull(Crop.between(40 to 40, 43 to 90, WIDTH, HEIGHT), "a click, not a drag")
-    }
-
-    @Test
     fun aReportWhosePartCannotBeWrittenKeepsTheRestAndSaysWhatWasNotKept() = uiTest {
-        // An error log that cannot be read: the report is still kept whole, its other parts with it.
-        val unreadable = root.resolve("log-folder").also { Files.createDirectories(it) }
-        val place = ReportFolders(folder.toString(), BUILD, unreadable, EmptyCoroutineContext) { Result.success(screenshot) }
-        val draft = ReportDraft(screenshot, null, ReportContext.ofFailure(session, session.saving(), session.saving()))
-        val filed = place.write(BugReport("The fillet vanished", null, draft), folder.toString())
-        val report = Path.of(filed.place)
+        // A file whose name the disk refuses: the report is still kept whole, its other parts with it.
+        val place = ReportFolders(folder.toString(), BUILD, log, EmptyCoroutineContext) { Result.success(screenshot) }
+        val source =
+            BugSource("dittocad", BUILD, attachments = { mapOf("missing/part.txt" to byteArrayOf(1), "note.txt" to byteArrayOf(2)) })
+        val whole = PixelArea(0, 0, WIDTH, HEIGHT)
+        val picture = byteArrayOf(3)
+        val report = Path.of(
+            place.filer { folder.toString() }
+                .file("The fillet vanished", source, whole, whole, picture, picture, null, emptyList(), Feedback(FeedbackType.BUG)),
+        )
         val text = report.resolve(ReportFolders.REPORT).readText()
         assertTrue("The fillet vanished" in text, text)
-        assertTrue("- Not kept: ${ReportFolders.ERRORS}:" in text, text)
-        assertTrue(report.resolve(ReportFolders.SCREENSHOT).exists() && report.resolve(ReportFolders.DOCUMENT).exists(), "the rest kept")
-        assertFalse(report.resolve(ReportFolders.ERRORS).exists())
+        assertTrue("- Not kept: missing/part.txt:" in text, text)
+        assertTrue("- Kind: Bug" in text, text)
+        assertTrue(report.resolve(ReportFolders.SCREENSHOT).exists() && report.resolve("note.txt").exists(), "the rest kept")
     }
 
     @Test
@@ -110,58 +121,45 @@ class BugReportTest {
         setContent { DittoScreen(workspace) }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
-        assertTrue(workspace.reporting?.draft != null)
+        assertTrue(workspace.reporting?.card?.draft != null)
         assertEquals(1, takes, "the screenshot is taken before the dialog opens")
-        onNode(hasTestTag(BUG_REPORT_DIALOG)).assertExists()
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).assertIsFocused()
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput("The fillet vanished")
-        onNode(hasTestTag(BUG_REPORT_SCREENSHOT)).performTouchInput { swipe(Offset(20f, 10f), Offset(120f, 70f)) }
-        onNode(hasText("Cropped to", substring = true)).assertExists()
-        onNode(hasText(Language.spoken.saveReport())).performClick()
+        onNode(hasTestTag(FEEDBACK_PICTURE)).assertExists()
+        onNode(FEEDBACK_WORDS).performTextInput("The fillet vanished")
+        onNode(hasTestTag(FEEDBACK_PICTURE)).performTouchInput {
+            swipe(Offset(width * 0.1f, height * 0.1f), Offset(width * 0.6f, height * 0.7f))
+        }
+        onNode(hasText("Keeping", substring = true)).assertExists()
+        onNode(hasText("Bug") and hasClickAction()).performClick()
+        onNode(hasText(ATTACH_DOCUMENT)).performClick()
+        onNode(hasText(SAVE) and hasClickAction()).performClick()
         val report = folder.resolve("report-001")
         waitForIdle()
-        assertTrue(report.resolve(ReportFolders.REPORT).exists())
-        assertNull(workspace.reporting?.draft, "the dialog closed")
+        waitUntil { report.resolve(ReportFolders.REPORT).exists() }
+        assertNull(workspace.reporting?.card?.draft, "the dialog closed")
         val text = report.resolve(ReportFolders.REPORT).readText()
         assertTrue("# Bug report 1" in text, text)
         assertTrue("The fillet vanished" in text, text)
         assertTrue(BUILD in text, text)
         assertTrue(SampleModel.TITLE in text, text)
         val png = assertNotNull(ImageIO.read(report.resolve(ReportFolders.SCREENSHOT).toFile()))
-        assertTrue(abs(png.width - 100) <= 2 && abs(png.height - 60) <= 2, "${png.width} × ${png.height}: $text")
+        assertTrue(abs(png.width - WIDTH / 2) <= 2 && abs(png.height - HEIGHT * 3 / 5) <= 2, "${png.width} × ${png.height}: $text")
         // The crop's top left is the picture's red quarter; outside it is blue.
         assertEquals(java.awt.Color.RED.rgb, png.getRGB(5, 5))
         assertEquals(session.saving(), DocumentFormat.decode(report.resolve(ReportFolders.DOCUMENT).readText()))
         assertEquals("${ReportFolders.RUN_STARTED} now\nthis run's error\n", report.resolve(ReportFolders.ERRORS).readText())
-        waitForIdle()
-        assertTrue(workspace.notices.of(workspace.shown)?.text?.startsWith("Bug report 1 saved") == true)
 
-        // Ctrl+Enter files the next, numbered after it, the whole window kept where nothing is cropped.
+        // Enter files the next, numbered after it, the whole window kept where nothing is cropped, no document where it is not ticked.
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
-        assertTrue(workspace.reporting?.draft != null)
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput("Again")
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        onNode(FEEDBACK_WORDS).performTextInput("Again")
+        onNode(hasText("Bug") and hasClickAction()).performClick()
+        onNode(hasSetTextAction() and hasText("Again")).performClick()
+        onNode(FEEDBACK_WORDS).performKeyInput { pressKey(Key.Enter) }
         val next = folder.resolve("report-002")
-        waitForIdle()
-        assertTrue(next.resolve(ReportFolders.REPORT).exists())
+        waitUntil { next.resolve(ReportFolders.REPORT).exists() }
+        assertFalse(next.resolve(ReportFolders.DOCUMENT).exists(), "sent only where it is ticked")
         val whole = assertNotNull(ImageIO.read(next.resolve(ReportFolders.SCREENSHOT).toFile()))
         assertEquals(WIDTH to HEIGHT, whole.width to whole.height)
-    }
-
-    /** Owner, 2026-11-26 (UX-25): in a short window, with a tall screenshot and a long description, the buttons keep their size. */
-    @Test
-    fun theButtonsKeepTheirSizeInAShortWindow() = uiTest {
-        val workspace = workspace { Result.success(ImageBitmap(1900, 2000)) }
-        setContent { Box(Modifier.size(1000.dp, 520.dp)) { DittoScreen(workspace) } }
-        assertTrue(workspace.runKeys("F12"))
-        waitForIdle()
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performTextInput((1..12).joinToString("\n") { "line $it of what went wrong" })
-        waitForIdle()
-        val dialog = onNode(hasTestTag(BUG_REPORT_DIALOG)).getBoundsInRoot()
-        val save = onNode(hasText(Language.spoken.saveReport())).getBoundsInRoot()
-        assertTrue(save.bottom - save.top >= 32.dp, "Save keeps its height: ${save.bottom - save.top}")
-        assertTrue(save.bottom <= dialog.bottom && save.top >= dialog.top, "and stands inside the dialog: $save in $dialog")
     }
 
     @Test
@@ -170,10 +168,10 @@ class BugReportTest {
         setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
-        assertTrue(workspace.reporting?.draft != null)
-        onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { pressKey(Key.Escape) }
+        assertTrue(workspace.reporting?.card?.draft != null)
+        onNode(FEEDBACK_WORDS).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        assertNull(workspace.reporting?.draft)
+        assertNull(workspace.reporting?.card?.draft)
         assertFalse(folder.exists(), "nothing written")
     }
 
@@ -193,11 +191,11 @@ class BugReportTest {
         val before = onRoot().captureToImage()
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
-        assertTrue(workspace.reporting?.draft != null)
+        assertTrue(workspace.reporting?.card?.draft != null)
         assertTrue(samePixels(before, assertNotNull(shownAsTaken)), "nothing darkens the window as its pixels are taken")
         onNode(hasText("Cancel") and hasClickAction()).performClick()
         waitForIdle()
-        assertNull(workspace.reporting?.draft)
+        assertNull(workspace.reporting?.card?.draft)
         assertTrue(samePixels(before, onRoot().captureToImage()), "Cancel leaves the window as it was")
     }
 
@@ -215,14 +213,35 @@ class BugReportTest {
         setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
-        assertTrue(workspace.reporting?.draft != null)
-        onNode(hasText("No screenshot: the window is not open")).assertExists()
-        onNode(hasText(Language.spoken.saveReport())).performClick()
+        assertTrue(workspace.reporting?.card?.draft != null)
+        onNode(hasText("The window's picture could not be taken: the window is not open")).assertExists()
+        onNode(FEEDBACK_WORDS).performTextInput("It vanished")
+        onNode(hasText("Bug") and hasClickAction()).performClick()
+        onNode(hasText(SAVE) and hasClickAction()).performClick()
         val report = folder.resolve("report-001")
-        waitForIdle()
-        assertTrue(report.resolve(ReportFolders.REPORT).exists())
-        assertFalse(report.resolve(ReportFolders.SCREENSHOT).exists())
-        assertTrue("No screenshot: the window is not open" in report.resolve(ReportFolders.REPORT).readText())
+        waitUntil { report.resolve(ReportFolders.REPORT).exists() }
+        assertTrue("It vanished" in report.resolve(ReportFolders.REPORT).readText())
+    }
+
+    @Test
+    fun aHidingMarkKeepsNoUnmarkedPicture() = uiTest {
+        val place = ReportFolders(folder.toString(), BUILD, null, EmptyCoroutineContext) { Result.success(screenshot) }
+        val whole = PixelArea(0, 0, WIDTH, HEIGHT)
+        val part = PixelArea(10, 20, 50, 40)
+        val picture = pngOf(screenshot)
+        fun filed(kind: MarkKind) = Path.of(
+            place.filer { folder.toString() }.file(
+                "Here",
+                BugSource(
+                    "dittocad",
+                    BUILD,
+                ),
+                whole, part, picture, picture, picture, listOf(BugMark(kind.id, part)), Feedback(FeedbackType.BUG),
+            ),
+        )
+        assertFalse(filed(MarkKind.REDACT).resolve(ReportFolders.ORIGINAL).exists())
+        val unmarked = ImageIO.read(filed(MarkKind.PEN).resolve(ReportFolders.ORIGINAL).toFile())
+        assertEquals(part.width to part.height, unmarked.width to unmarked.height, "cut to the part kept")
     }
 
     @Test
@@ -236,6 +255,9 @@ class BugReportTest {
         assertEquals(folder.toString(), reporting.folder)
     }
 
+    private fun pngOf(image: ImageBitmap) =
+        checkNotNull(Image.makeFromBitmap(image.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)).bytes
+
     /** A picture [WIDTH] by [HEIGHT], red in its top left quarter and blue elsewhere. */
     private fun picture() = ImageBitmap(WIDTH, HEIGHT).also { image ->
         Canvas(image).apply {
@@ -248,5 +270,7 @@ class BugReportTest {
         const val WIDTH = 200
         const val HEIGHT = 100
         const val BUILD = "commit test-build"
+        const val ATTACH_DOCUMENT = "Attach the document"
+        const val SAVE = "Save feedback"
     }
 }

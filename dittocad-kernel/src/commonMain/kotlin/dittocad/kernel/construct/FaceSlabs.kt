@@ -33,14 +33,12 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.facesCalledAll
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.withLoops
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -423,7 +421,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
             region.takeIf { it.size > 1 }?.let { outcomeOf { spread(it, "slab$i") }.orNull() }?.let(::listOf)
                 ?: region.mapIndexedNotNull { k, face -> outcomeOf { of(face, "slab$i.$k") }.orNull() }
         } + sequence {
-            yieldAll(outcomeOf { fills(body, kept.map { it.name }.toSet()) }.orNull().orEmpty())
+            yieldAll(outcomeOf { fills(body, kept) }.orNull().orEmpty())
             yieldAll(outcomeOf { runOns(body, open) }.orNull().orEmpty())
         }
     }
@@ -453,7 +451,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 ?: (outcomeOf { spread(region, "slab$i") } as? Outcome.Done)?.value?.let { listOf(it) }
                 ?: region.mapIndexed { k, face -> of(face, "slab$i.$k") }
         }
-        val others = fills(body, kept.map { it.name }.toSet()) + runOns(body, open)
+        val others = fills(body, kept) + runOns(body, open)
         return joined(regions.map(::joined) + others)
     }
 
@@ -462,7 +460,11 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
      * to where the hollow meets the opened face, so the hollow opens only where it reaches that face.
      */
     private fun runOns(body: Body, open: Set<FaceName>): List<Body> {
-        return body.faces.filter { it.name !in open }.flatMap { a ->
+        val besideOpen = body.facesCalledAll(open)
+            .flatMapTo(LinkedHashSet()) { opened -> opened.edges.flatMap(body::facesOn) }
+            .filter { it.name !in open }
+            .sortedWith(body.inBodyOrder)
+        return besideOpen.flatMapIndexed { index, a ->
             a.loops.flatMap { it.coedges }.mapNotNull { use ->
                 val o = body.facesOn(use.edge).firstOrNull { it.name in open } ?: return@mapNotNull null
                 // Beside a face it runs smoothly into, the wall ends square to its face, where the hollow reaches the opening.
@@ -472,7 +474,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 ) {
                     null
                 } else {
-                    runOn(a, use, o, "past.${a.name.value}.${body.faces.indexOf(a)}")
+                    runOn(a, use, o, "past.${a.name.value}.$index")
                 }
             }
         }
@@ -499,26 +501,29 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
      * The fills at the edges where two faces of [kept] meet inside a corner of the body: what lies between the two
      * slabs and the corner their inner faces, run on, make. Without them the slabs only touch along the edge.
      */
-    private fun fills(body: Body, kept: Set<FaceName>): List<Body> = body.faces.filter { it.name in kept }.flatMap { a ->
-        a.loops.flatMap { it.coedges }.mapNotNull { use ->
-            val b = body.facesOn(use.edge).singleOrNull { it !== a && it.name in kept } ?: return@mapNotNull null
-            if (a.name > b.name) return@mapNotNull null
-            val e = use.edge
-            val t = (e.start + e.end) / 2
-            val m = e.curve.point(t)
-            val na = a.normalAt(m)
-            val nb = b.normalAt(m)
-            val bUse = b.loops.flatMap { it.coedges }.first { it.edge === e }
-            val intoB = nb cross (e.curve.derivative(t) * (if (bUse.forward) 1.0 else -1.0))
-            if ((na dot intoB.normalized()) <= tolerance.angular) return@mapNotNull null
-            // Faces that meet within the tolerance of smoothly leave a wedge between their slabs no wider than it.
-            val reach = List(OffsetMove.EDGE_SAMPLES + 1) { e.start + (e.end - e.start) * it / OffsetMove.EDGE_SAMPLES }.maxOf { s ->
-                val p = e.curve.point(s)
-                val c = a.normalAt(p) dot b.normalAt(p)
-                thickness * sqrt(2.0 / (1.0 + c)) - thickness
+    private fun fills(body: Body, keptFaces: List<Face>): List<Body> {
+        val kept = keptFaces.mapTo(LinkedHashSet()) { it.name }
+        return keptFaces.flatMap { a ->
+            a.loops.flatMap { it.coedges }.mapNotNull { use ->
+                val b = body.facesOn(use.edge).singleOrNull { it !== a && it.name in kept } ?: return@mapNotNull null
+                if (a.name > b.name) return@mapNotNull null
+                val e = use.edge
+                val t = (e.start + e.end) / 2
+                val m = e.curve.point(t)
+                val na = a.normalAt(m)
+                val nb = b.normalAt(m)
+                val bUse = b.loops.flatMap { it.coedges }.first { it.edge === e }
+                val intoB = nb cross (e.curve.derivative(t) * (if (bUse.forward) 1.0 else -1.0))
+                if ((na dot intoB.normalized()) <= tolerance.angular) return@mapNotNull null
+                // Faces that meet within the tolerance of smoothly leave a wedge between their slabs no wider than it.
+                val reach = List(OffsetMove.EDGE_SAMPLES + 1) { e.start + (e.end - e.start) * it / OffsetMove.EDGE_SAMPLES }.maxOf { s ->
+                    val p = e.curve.point(s)
+                    val c = a.normalAt(p) dot b.normalAt(p)
+                    thickness * sqrt(2.0 / (1.0 + c)) - thickness
+                }
+                if (reach <= tolerance.linear) return@mapNotNull null
+                fill(use, a, b, "fill.${a.name.value}.${b.name.value}")
             }
-            if (reach <= tolerance.linear) return@mapNotNull null
-            fill(use, a, b, "fill.${a.name.value}.${b.name.value}")
         }
     }
 

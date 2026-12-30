@@ -1,6 +1,5 @@
 package dittocad.kernel.check
 
-import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -11,13 +10,17 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.anyFaceMeeting
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 
 /**
@@ -39,38 +42,53 @@ internal class Rings(private val tolerance: Tolerance) {
         val axes = LinkedHashMap<Face, Axis?>()
         val axis = { face: Face -> axes.getOrPut(face) { axisOf(face.surface) } }
         val pairs = if (fresh == null) {
-            val turned = body.faces.filter { axis(it) != null }
-            val index = turned.withIndex().associate { (at, face) -> face to at }
-            overlapping(turned, turned, tolerance.linear, Face::box, Face::box).asSequence()
-                .map { (a, b) -> if (index.getValue(a) < index.getValue(b)) a to b else b to a }
+            turnedPairs(body.faces.filter { axis(it) != null })
         } else {
             // The fresh faces in the body's order, each with the turned faces its box meets in that order, as the boxes
             // of every pair would give them.
             val order = body.inBodyOrder
             fresh.asSequence().filter { axis(it) != null }.flatMap { a ->
-                body.facesMeeting(a.box, tolerance.linear).asSequence().filter { axis(it) != null }
+                body.facesMeeting(a.box, tolerance.linear).asSequence().filter { it !== a && axis(it) != null }
                     .map { b -> if (order.compare(a, b) < 0) a to b else b to a }
-            }
+            }.distinct()
         }
-        val across = body.facesOf
+        val across by lazy(LazyThreadSafetyMode.NONE) { body.facesOf }
         // Whether two faces share an edge, asked of the edges of the one with fewer: a plate's face of many holes is not
         // gone over for each hole's wall it is paired with.
         val apart = { a: Face, b: Face ->
+            RingsWork.adjacencyChecks++
             val (fewer, other) = if (a.edges.size <= b.edges.size) a to b else b to a
             fewer.edges.none { edge -> across[edge]?.any { it === other } == true }
         }
         return pairs
-            .filter { (a, b) -> a !== b && shellOf(a) == shellOf(b) && apart(a, b) }
-            .distinct()
-            .filter { (a, b) -> coaxial(checkNotNull(axis(a)), checkNotNull(axis(b))) }
+            .filter { (a, b) -> (shellOf == null || shellOf(a) == shellOf(b)) && coaxial(checkNotNull(axis(a)), checkNotNull(axis(b))) }
+            .filter { (a, b) -> apart(a, b) }
             .firstNotNullOfOrNull { pair ->
                 ringOf(pair)?.let { Ring(it, pair) }?.takeUnless { ring -> before.any { crossedIn(it, ring) } }
             }
     }
 
+    // One BoxTree walk emitting each unordered overlapping pair i < j once, in body-index order.
+    private fun turnedPairs(turned: List<Face>): Sequence<Pair<Face, Face>> {
+        if (turned.size < 2) return emptySequence()
+        val tree = BoxTree(turned.map(Face::box))
+        val hits = ArrayList<Pair<Int, Int>>()
+        tree.overlapping(tree, tolerance.linear) { a, b ->
+            if (a < b) hits.add(a to b)
+            false
+        }
+        hits.sortWith(compareBy({ it.first }, { it.second }))
+        return hits.asSequence().map { (a, b) -> turned[a] to turned[b] }
+    }
+
     /** Whether [solid] holds faces on the surfaces of [ring]'s two, both reaching a point of it. */
-    private fun crossedIn(solid: Body, ring: Ring): Boolean = ring.faces.toList().all { face ->
-        solid.faces.any { it.surface === face.surface && it.locate(ring.at.first(), tolerance) != Containment.OUTSIDE }
+    private fun crossedIn(solid: Body, ring: Ring): Boolean {
+        val at = ring.at.first()
+        val point = Aabb(at, at)
+        val margin = maxOf(tolerance.linear, solid.strayMost)
+        return ring.faces.toList().all { face ->
+            solid.anyFaceMeeting(point, margin) { it.surface === face.surface && it.locate(at, tolerance) != Containment.OUTSIDE }
+        }
     }
 
     /** The points of a ring the surfaces of [faces] cross along that lies inside both faces; null where none does. */
@@ -122,4 +140,10 @@ internal class Rings(private val tolerance: Tolerance) {
         /** At how many points round a ring it is asked to lie inside both faces. */
         const val SAMPLES = 16
     }
+}
+
+/** Counted edge-adjacency checks in [Rings] for non-coaxial filtering scale tests. */
+internal object RingsWork {
+    @Volatile
+    var adjacencyChecks = 0L
 }

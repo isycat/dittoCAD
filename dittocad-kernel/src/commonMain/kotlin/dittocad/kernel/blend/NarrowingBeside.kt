@@ -35,8 +35,11 @@ internal class NarrowingBeside(private val next: Edge, private val end: Vertex, 
 
 /** The faces the edge ends at whose surfaces, carried on, would cut the bevel narrower there: it runs on over them instead. */
 internal fun CarriedChamferContext.facesAcrossTheBevel(): Set<Face> {
-    val sides = BevelPiece(this, edge.start, edge.end).rails
+    val piece = BevelPiece(this, edge.start, edge.end)
+    val near = max(fit.linear, body.fit)
     return listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).flatMapTo(LinkedHashSet()) { (t, end) ->
-        body.facesAt[end].orEmpty().filter { face -> sides.any { face.isPassedBy(it.point(t), max(fit.linear, body.fit)) } }
+        val at = body.facesAt[end].orEmpty().ifEmpty { return@flatMapTo emptyList() }
+        val feet = piece.feetAt(t)
+        at.filter { face -> feet.any { face.isPassedBy(it, near) } }
     }
 }

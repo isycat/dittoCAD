@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
@@ -202,32 +203,76 @@ internal class ArmRunAnew(private val body: Body, private val face: Face, privat
             return if (carried.isEmpty()) body else carriedBody(body, carried, emptyList())
         }
 
-        /** [made] with each face under the name it had: the walls joined with what they ran on by, each fillet by what it rounds. */
-        private fun named(made: Body, landing: Double): Body {
+        private fun localChanged(made: Body): Set<Face> {
+            val fresh = made.facesSince(body)
+            val local = LinkedHashSet<Face>(fresh)
+            val queue = ArrayDeque<Face>(fresh)
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                for (neighbour in made.facesBeside(current)) {
+                    val joins = neighbour.surface == current.surface &&
+                        (current.isNew() || neighbour.isNew() || neighbour.name == current.name)
+                    if (joins && local.add(neighbour)) queue.addLast(neighbour)
+                }
+            }
+            return local
+        }
+
+        private fun simplifyLocal(made: Body): Pair<Body, List<Face>> {
+            val local = localChanged(made)
             val across = { a: Face, b: Face -> a.isNew() || b.isNew() || a.name == b.name }
-            val joined = Body(Simplifier(worked, across = across, bySurface = true).run(made.faces))
+            val simplified = Simplifier(worked, across = across, bySurface = true).run(local.toList())
+            val unchanged = simplified.filterTo(LinkedHashSet()) { it in local }
+            val removed = local.filter { it !in unchanged }
+            val added = simplified.filter { it !in unchanged }
+            val joined = if (removed.isEmpty() && added.isEmpty()) {
+                made
+            } else {
+                carriedBody(made, removed.associateWith { emptyList() }, added)
+            }
+            return joined to simplified
+        }
+
+        private fun claimUnique(joined: Body, simplifiedSet: Set<Face>, taken: MutableSet<FaceName>, name: FaceName): FaceName =
+            generateSequence(1) { it + 1 }
+                .map { if (it == 1) name else FaceName("${name.value}#$it") }
+                .first { cand -> cand !in taken && joined.facesCalled(cand).all { it in simplifiedSet } && taken.add(cand) }
+
+        private fun assignNames(joined: Body, simplified: List<Face>, landing: Double): Map<Face, FaceName> {
+            val simplifiedSet = simplified.toSet()
             val names = LinkedHashMap<Face, FaceName>()
             val sources = LinkedHashMap<Face, FaceName>()
             val taken = LinkedHashSet<FaceName>()
             fun call(of: Face, name: FaceName) {
                 sources[of] = name
-                names[of] = generateSequence(1) { it + 1 }.map { if (it == 1) name else FaceName("${name.value}#$it") }.first(taken::add)
+                names[of] = claimUnique(joined, simplifiedSet, taken, name)
             }
-            val (known, fresh) = joined.faces.partition { it.isBodys() }
+            val (known, novel) = simplified.partition { it.isBodys() }
             known.sortedBy { it.isNew() }.forEach { call(it, (it.origins + it.name).first { name -> body.faceCalled(name) != null }) }
-            val (blends, others) = fresh.partition { it.name.value.startsWith(RIM) || it.name.value.startsWith(COVE) }
+            val (blends, others) = novel.partition { it.name.value.startsWith(RIM) || it.name.value.startsWith(COVE) }
             others.forEach { of -> call(of, if (of.lies(normal, landing, ::height)) face.name else balls.firstOrNull()?.name ?: hub.name) }
             blends.sortedByDescending { it.name.value.startsWith(RIM) }.forEach { of ->
-                val met = joined.facesBeside(of).mapNotNull(sources::get).toSet()
+                val met = joined.facesBeside(of).mapNotNull { sources[it] ?: it.name.takeIf { _ -> it !in simplifiedSet } }.toSet()
                 val was = rounds.filter { it.sides.first.any(met::contains) && it.sides.second.any(met::contains) }.map { it.face }
                 call(of, was.firstOrNull { it !in taken } ?: was.firstOrNull() ?: cove.face)
             }
-            return Body(
-                joined.faces.map { of ->
-                    val origins = of.origins.filterNot { it.value.startsWith(ARM) }.toSet()
-                    Face(of.surface, of.forward, of.loops, names.getValue(of), origins + names.getValue(of))
-                },
-            )
+            return names
+        }
+
+        /** [made] with each face under the name it had: the walls joined with what they ran on by, each fillet by what it rounds. */
+        private fun named(made: Body, landing: Double): Body {
+            val (joined, simplified) = simplifyLocal(made)
+            val names = assignNames(joined, simplified, landing)
+            val renamed = simplified.mapNotNull { of ->
+                val target = names.getValue(of)
+                val origins = of.origins.filterNot { it.value.startsWith(ARM) }.toSet() + target
+                if (of.name == target && of.origins == origins) {
+                    null
+                } else {
+                    of to listOf(Face(of.surface, of.forward, of.loops, target, origins))
+                }
+            }.toMap()
+            return if (renamed.isEmpty()) joined else carriedBody(joined, renamed, emptyList())
         }
 
         private fun Face.isNew(): Boolean = body.faceCalled(name) == null
@@ -238,7 +283,7 @@ internal class ArmRunAnew(private val body: Body, private val face: Face, privat
         private fun sound(made: Body): Boolean {
             val fillets = (replaced + coves).flatMapTo(LinkedHashSet()) { it.chain + it.face }
             val reshaped = fillets + (walls + hub + face).map { it.name } + ends.map { it.face }
-            val whole = body.faces.filter { it.name !in fillets }.all { was ->
+            val whole = body.facesSince(made).filter { it.name !in fillets }.all { was ->
                 val now = made.faceCalled(was.name)
                 now != null && (was.name in reshaped || now.loops === was.loops || abs(now.area() - was.area()) <= worked.linear * size)
             }

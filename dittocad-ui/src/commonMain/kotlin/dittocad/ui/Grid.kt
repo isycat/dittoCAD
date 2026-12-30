@@ -32,10 +32,31 @@ internal class Grids {
     private var made: Pair<Lattice, List<GridLine>>? = null
 
     private var carried = Transform.IDENTITY to Transform.IDENTITY
+    private var viewFrame = Transform.IDENTITY
+    private var viewInverse = Transform.IDENTITY
+    private var lastShown: GridShown? = null
+
+    /** How many times a view frame was inverted to carry the grid into it: counted, never timed. */
+    var inversesMade = 0
+        private set
+
+    /** How the world's frame is carried into [frame], kept while the frame stays the same. */
+    fun drawnFrom(frame: Transform): Transform {
+        if (frame != viewFrame) {
+            viewFrame = frame
+            viewInverse = frame.inverse()
+            carried = viewInverse to frame
+            inversesMade++
+        }
+        return viewInverse
+    }
 
     // How what is drawn is carried onto the world's ground, found once for each way the world is carried there.
     private fun toGround(drawnFrom: Transform): Transform {
-        if (carried.first != drawnFrom) carried = drawnFrom to drawnFrom.inverse()
+        if (carried.first != drawnFrom) {
+            carried = drawnFrom to drawnFrom.inverse()
+            inversesMade++
+        }
         return carried.second
     }
 
@@ -60,18 +81,29 @@ internal class Grids {
     fun of(framing: Framing, style: GridStyle, field: GroundField?, drawnFrom: Transform = Transform.IDENTITY): GridLines {
         val (camera, width, height) = framing
         val ray = camera.ray(width / 2.0, height / 2.0, width, height)
-        val (origin, direction) = ray.origin to ray.direction
+        val origin = ray.origin
+        val direction = ray.direction
         val meets = direction.z.takeIf { abs(it) > GRAZING }?.let { -origin.z / it }?.takeIf { it >= ray.from }
         val under = Vec3(camera.eye.x, camera.eye.y, 0.0)
         val centre = if (field == null) under else meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
         val step = gridStep(camera, height, style.apart, groundDepth(origin, direction))
         val start = Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0)
-        val lattice = Lattice(start, step, style, drawnFrom, if (field == null) 1 else RINGS)
-        val lines = made?.takeIf { it.first == lattice }?.second ?: linesOf(lattice).also {
-            made = lattice to it
-            linesMade++
+        val rings = if (field == null) 1 else RINGS
+        val cached = made
+        val lines = if (cached != null && cached.first.matches(start, step, style, drawnFrom, rings)) {
+            cached.second
+        } else {
+            val lattice = Lattice(start, step, style, drawnFrom, rings)
+            linesOf(lattice).also {
+                made = lattice to it
+                linesMade++
+            }
         }
-        val shown = field?.let { GridShown(it, toGround(drawnFrom)) }
+        val shown = field?.let { groundField ->
+            val ground = toGround(drawnFrom)
+            lastShown?.takeIf { it.field === groundField && it.ground == ground }
+                ?: GridShown(groundField, ground).also { lastShown = it }
+        }
         return GridLines(lines, drawnFrom.point(centre), step * LINES, style.lineWidth, shown)
     }
 }
@@ -87,7 +119,10 @@ internal fun groundDepth(origin: Vec3, direction: Vec3): Double = abs(origin.z) 
  * Where a grid's lattice starts on the world's ground ([start]), how far apart its lines are, its style, how the world
  * is carried to where the model is drawn ([drawnFrom]), and in how many [rings] they lie: all its lines depend on.
  */
-private data class Lattice(val start: Vec3, val step: Double, val style: GridStyle, val drawnFrom: Transform, val rings: Int)
+private data class Lattice(val start: Vec3, val step: Double, val style: GridStyle, val drawnFrom: Transform, val rings: Int) {
+    fun matches(start: Vec3, step: Double, style: GridStyle, drawnFrom: Transform, rings: Int): Boolean =
+        this.start == start && this.step == step && this.style == style && this.drawnFrom == drawnFrom && this.rings == rings
+}
 
 /** Each ring's lines, the first's first: a ring's lattice starts where the first's does, to its own spacing. */
 private fun linesOf(lattice: Lattice): List<GridLine> = (0 until lattice.rings).flatMap { level ->
@@ -138,8 +173,13 @@ private fun roundStep(millimetres: Float): Double {
     val unit = Units.millimetresPerLength
     val inUnits = (millimetres / unit).coerceAtLeast(MIN_STEP)
     val decade = 10.0.pow(floor(log10(inUnits)))
-    val nice = listOf(1.0, 2.0, 5.0, 10.0).first { it * decade >= inUnits } * decade
-    return nice * unit
+    val factor = when {
+        decade >= inUnits -> 1.0
+        STEP_TWO * decade >= inUnits -> STEP_TWO
+        STEP_FIVE * decade >= inUnits -> STEP_FIVE
+        else -> STEP_TEN
+    }
+    return factor * decade * unit
 }
 
 // The grid's lines, about this far apart on the screen; this many either side of the middle; every this many stronger.
@@ -160,3 +200,6 @@ private const val LEVEL = 0.02
 // however near the eye the view's middle meets it, and the same for every view, so turning makes no lines.
 private const val RINGS = 3
 private const val MIN_STEP = 1e-6
+private const val STEP_TWO = 2.0
+private const val STEP_FIVE = 5.0
+private const val STEP_TEN = 10.0

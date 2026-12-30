@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.WorkCounted
 import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.fitsOffset
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.wrapped
@@ -221,8 +222,9 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
         private fun passed(run: Run, radius: Double, convex: Boolean, name: String, fit: Tolerance): ChainPass? {
             seamPasses.add()
             val offset = if (convex) -radius else radius
+            val fits = listOf(run.chainA.first, run.chainB.second).all { it.surface.fitsOffset(offset * if (it.forward) 1.0 else -1.0) }
             // Onto B2 first: the ball on the seam B1|B2 touches A1, and the one on the seam A1|A2 touches B2.
-            val ontoB = passOver(run.chainB, run.chainA.first, offset, fit)
+            val ontoB = if (fits) passOver(run.chainB, run.chainA.first, offset, fit) else null
             val ontoA = ontoB?.let { passOver(run.chainA, run.chainB.second, offset, fit) } ?: return null
             val path = middlePath(run, offset, ontoB.centre, ontoA.centre, fit) ?: return null
             val reference = run.chainA.first.surface

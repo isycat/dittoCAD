@@ -24,6 +24,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.holds
+import dittocad.kernel.topology.localUses
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.sqrt
@@ -61,7 +62,7 @@ private class RimBuilder(
 
     // A tangent chain has exactly one next use of the same flat face at each internal post.
     private fun chain(edges: List<Edge>): List<Coedge>? {
-        val uses = edges.map { edge -> body.usesOf[edge]?.singleOrNull { it.first === top }?.second ?: return null }
+        val uses = edges.map { edge -> body.localUses(edge).singleOrNull { it.first === top }?.second ?: return null }
         val byStart = uses.associateBy { it.startVertex }
         val ends = uses.map { it.endVertex }.toSet()
         val first = uses.singleOrNull { it.startVertex !in ends } ?: return null

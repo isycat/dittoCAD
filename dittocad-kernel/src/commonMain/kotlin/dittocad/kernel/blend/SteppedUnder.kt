@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -167,7 +168,7 @@ private class HopAndBackCut(
         Face(end.plane, (end.plane.frame.z dot ((b - a) cross (c - a))) > 0.0, listOf(Loop(round)), end.name)
     }
 
-    val made = Body(body.faces.map { rebuilt[it] ?: it } + stepFaces)
+    val made = carriedBody(body, rebuilt.mapValues { listOf(it.value) }, stepFaces)
 
     /** Each of the run's edges as it is in [made]: an end's kept part and its wall's foot, or the foot alone. */
     val blended: Map<Edge, List<Edge>> = along.indices.associate { i ->

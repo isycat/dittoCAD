@@ -36,7 +36,7 @@ internal fun faceMoveSize(session: Session, shown: Pair<FeatureId?, List<Handle>
                 Problem(
                     Language.spoken.theFaceCannotMoveFromWhere(startingSize(length - handle.length)),
                     at = listOf(handle.at),
-                    remedy = REACHABLE,
+                    remedy = reachableFrom(handle, length),
                 ),
             )
         } else {
@@ -76,7 +76,11 @@ internal fun tappedSize(
             val changes = handle.drag(length)?.takeIf { handle.reach == null || length in checkNotNull(handle.reach) }
             if (changes == null) {
                 session.refuse(
-                    Problem(Language.spoken.cannotBe(handle.name, handle.written(length)), at = listOf(handle.at), remedy = REACHABLE),
+                    Problem(
+                        Language.spoken.cannotBe(handle.name, handle.written(length)),
+                        at = listOf(handle.at),
+                        remedy = reachableFrom(handle, length),
+                    ),
                 )
             } else {
                 session.dragTo(feature, changes)
@@ -164,3 +168,13 @@ internal val FACE_RADIUS: String get() = Language.spoken.faceRadius()
 
 // What a size refused for being out of reach offers to try.
 internal val REACHABLE: String get() = Language.spoken.typeASizeItCanReach()
+
+/**
+ * What to type where [length] lies past where [handle] can go: the furthest it moves that way from where it stands, said
+ * as a distance to move, where that is known; never the length changed to it unasked.
+ */
+internal fun reachableFrom(handle: Handle, length: Double): String {
+    val reach = handle.reach ?: return REACHABLE
+    val end = if (length > reach.endInclusive) reach.endInclusive else reach.start
+    return if (end.isFinite()) Language.spoken.moveItAtMost(startingSize(end - handle.length)) else REACHABLE
+}

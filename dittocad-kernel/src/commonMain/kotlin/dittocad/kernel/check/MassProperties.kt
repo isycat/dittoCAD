@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
@@ -60,16 +61,15 @@ import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /** Volume, surface area and centroid of a solid, integrated over its exact faces. */
 data class MassProperties(val volume: Double, val area: Double, val centroid: Vec3) {
     companion object {
         /**
          * Each face integrates over its parameter region by Green's theorem as `-∮ H du`, with `H` the integral of the
-         * integrand along v. Both integrals are Gauss–Legendre, which converges spectrally for the trigonometric
-         * integrands of curved surfaces. On a surface linear in v (planes, cylinders, cones) the integrands are
-         * polynomials of degree three at most along v, and on a plane along a straight edge as well, so two points
-         * integrate them exactly there.
+         * integrand along v. Planes and cylinders use a closed form for `H`. Two Gauss points integrate `H` on a
+         * regular cone and its counterpart along a straight edge in a plane, both polynomials of degree at most three.
          */
         fun of(body: Body): MassProperties {
             val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.measure }
@@ -79,7 +79,7 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
             // off, are 97 slivers of 5·10⁻⁷ mm³ whose faces each summed to near a cubic millimetre, and their areas,
             // good to a part in a thousand on faces so thin, left the cut's volume twenty times its own either way.
             val volume = body.shells.sumOf { shell ->
-                val middle = shell.map { it.bounds }.reduce(Aabb::union).let { (it.min + it.max) / 2.0 }
+                val middle = shellMiddle(shell)
                 shell.fold(0.0) { sum, face -> face.measure.let { sum + it.volume - (middle dot it.facing) / SPACE_DIMENSIONS } }
             }
             val centroid = if (total.volume == 0.0) Vec3.ZERO else total.moment / total.volume
@@ -93,10 +93,12 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          * opened measures the faces it changed, not every face of the part. Nor is the small difference of two large
          * volumes taken, each good only to a part of its own size.
          */
-        fun taken(from: Body, left: Body, near: Aabb): Double {
+        fun taken(from: Body, left: Body, near: Aabb): Double = difference(left.facesSince(from), from.facesSince(left), near)
+
+        internal fun difference(added: List<Face>, removed: List<Face>, near: Aabb): Double {
             val middle = (near.min + near.max) / 2.0
             fun about(face: Face) = face.measure.let { it.volume - (middle dot it.facing) / SPACE_DIMENSIONS }
-            return left.facesSince(from).sumOf(::about) - from.facesSince(left).sumOf(::about)
+            return added.sumOf(::about) - removed.sumOf(::about)
         }
     }
 }
@@ -131,7 +133,9 @@ internal fun Face.boundsClearlyMoreThan(least: Double): Boolean {
     if (tiled || surface.splineBase != null || roundsATube()) return false
     val base = baseLevel()
     val rough = Rough()
-    for (loop in loops) {
+    val disks = diskTotals()
+    val remaining = if (disks == null) loops else loops.subList(0, 1)
+    for (loop in remaining) {
         val kept = if (keepsItsArea()) loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, null) else null
         if (kept != null) {
             rough.exactly(kept)
@@ -140,6 +144,7 @@ internal fun Face.boundsClearlyMoreThan(least: Double): Boolean {
         }
         rough.exactly(closedSides(loop, base))
     }
+    if (disks != null) rough.exactly(disks)
     // There a ring that runs more than half a turn bounds no band ([boundedArea]): the full sum tells which.
     if (surface.isEndless && abs(rough.sweep) + ROUGH_MARGIN * rough.sweepSpread >= PI) return false
     // A box no smaller than the face's, its traced edges not searched along for their extremes ([box]).
@@ -301,7 +306,7 @@ internal fun measureOf(face: Face): Integrals = if (face.tiled) {
 }
 
 // How near its face's surface an edge lies on it, along all of it, for its strip to be nothing.
-private const val ON_SURFACE = 1e-9
+internal const val ON_SURFACE = 1e-9
 
 /** How many faces' volume integrals have been worked out, over the process's life: counted, never timed. */
 @kotlin.concurrent.Volatile
@@ -371,20 +376,30 @@ internal data class Integrals(
 }
 
 /** The integrands at the parameters [at] gives ([FaceIntegrand]). */
-private fun Face.integrand(at: ParametersAt): Integrand = FaceIntegrand(this, at)
+private fun Face.integrand(at: ParametersAt): Integrand = FaceIntegrand(this).set(at.runsU, at.held)
 
 /**
  * The divergence theorem with the fields `p / 3` for volume and `x² / 2`, `y² / 2`, `z² / 2` for the moment, at the
- * parameters [at] gives on [face]'s surface. Worked out number by number into the point a rule sums ([AtPoint]): a
+ * parameters along u or v on [face]'s surface. Worked out number by number into the point a rule sums ([AtPoint]): a
  * face is summed at thousands of points, and the vectors and integrals each made were a fifth of a collision search's garbage.
  */
-private class FaceIntegrand(private val face: Face, private val at: ParametersAt) : Integrand {
+private class FaceIntegrand(private val face: Face) : Integrand {
     private val frame = DoubleArray(Framed.SIZE)
+    private var runsU = false
+    private var held = 0.0
+
+    fun set(alongU: Boolean, at: Double): FaceIntegrand {
+        runsU = alongU
+        held = at
+        return this
+    }
 
     override fun invoke(t: Double): Integrals = AtPoint().also { into(t, it) }.integrals
 
     override fun into(t: Double, point: AtPoint) {
-        face.surface.framed(at.u(t), at.v(t), frame)
+        val u = if (runsU) t else held
+        val v = if (runsU) held else t
+        face.surface.framed(u, v, frame)
         val px = frame[Framed.POINT]
         val py = frame[Framed.POINT + 1]
         val pz = frame[Framed.POINT + 2]
@@ -428,7 +443,16 @@ private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
     }
     val crossing = surface.splineBase?.let(::crossing)
     val base = crossing?.base ?: baseLevel()
-    return loops.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
+    val disks = diskTotals() ?: return loopSum(loops, areaAlone, crossing, base)
+    val outline = loopSum(loops.subList(0, 1), areaAlone, crossing, base)
+    val total = outline + disks
+    // Each summation order rounds once per addition. Use the original order when cancellation leaves a thin face.
+    val rounding = (abs(outline.area) + disks.area) * loops.size * (2 * 1.0.ulp)
+    return if (rounding < ROUNDED * abs(total.area)) total else loopSum(loops, areaAlone, crossing, base)
+}
+
+private fun Face.loopSum(rings: List<Loop>, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals =
+    rings.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
         val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + keptIntegral(coedge, areaAlone, crossing, base) } }
         val own = if (areaAlone && keepsItsArea()) {
             checkNotNull(loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, round))
@@ -437,7 +461,6 @@ private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
         }
         sum + own + closedSides(loop, base)
     }
-}
 
 /**
  * Whether what a loop adds to this face's area is the same wherever `H` is integrated from: on a plane. `H` from
@@ -474,7 +497,7 @@ private fun Face.boxed(point: Vec3): Boolean =
 
 /**
  * The v from which `H` is integrated. On a surface that runs straight along v or round a circle, where the face reaches
- * no point the surface closes to, it is the v of the face's first vertex: `H` is then no larger than the face, however
+ * no point the surface closes to, the level lies within the rim's range. `H` is then no larger than the face, however
  * far from it the surface is framed or its apex lies. Integrated from a cone's apex half a kilometre away, a small
  * face's area was the difference of two sums each thousands of times larger, and lost a hundredth of itself; and
  * integrated from the outside of a torus, a face at its inside one of whose edges stopped a fiftieth of a millimetre
@@ -486,15 +509,21 @@ private fun Face.baseLevel(): Double {
     // A face that holds a point the surface closes to, as a dome holds its pole, with no edge there, is integrated from
     // it: its box holds the other pole too where it is near all of its sphere.
     closings.singleOrNull { holds(it) }?.let { return it.level }
-    // A face reaches such a point where its edges come to it, or where its rings round the axis leave one unpaired.
-    val reached = {
-        closings.isNotEmpty() && (closings.any { boxed(it.point) } || turnsRound() != 0)
-    }
-    val own = edges.firstOrNull()?.takeIf { (surface.linearInV || surface is Sphere || surface is Torus) && !reached() }
+    val own = if (surface.linearInV || surface is Sphere || surface is Torus) rimLevel(closings) else null
     // A sphere closes at both poles; a face whose loop runs round it once, as a dome's rim, reaches the one it holds.
-    return own?.let { surface.parameters(it.startVertex.position).y }
-        ?: (closings.singleOrNull { boxed(it.point) } ?: closings.singleOrNull())?.level
-        ?: 0.0
+    return own ?: (closings.singleOrNull { boxed(it.point) } ?: closings.singleOrNull())?.level ?: 0.0
+}
+
+private fun Face.rimLevel(closings: List<Closing>): Double? {
+    val first = loops.firstOrNull()?.coedges?.firstOrNull()?.edge ?: edges.firstOrNull() ?: return null
+    if (closings.any { boxed(it.point) }) return null
+    val rim = if (closings.isNotEmpty() && surface.periodU != null) sampled() else emptyList()
+    return when {
+        turnsRound(rim) != 0 -> null
+        // A cone spanning its reference circle keeps that level after a local trim, so its unchanged edges keep their sums.
+        surface is Cone && spansZero(rim) -> 0.0
+        else -> surface.parameters(first.startVertex.position).y
+    }
 }
 
 /**
@@ -506,6 +535,7 @@ private fun Face.baseLevel(): Double {
 private fun Face.closedSides(loop: Loop, base: Double): Integrals {
     val period = surface.periodU ?: return Integrals.ZERO
     val sides = surface.closings().filter { it.level != base }
+    if (sides.isEmpty()) return Integrals.ZERO
     val atVertices = loop.coedges.indices.map { index ->
         val (arriving, leaving) = loop.coedges[index] to loop.coedges[(index + 1) % loop.coedges.size]
         Triple(arriving.endVertex.position, travel(arriving, arriving.endParameter), travel(leaving, leaving.startParameter))
@@ -539,19 +569,48 @@ private fun Face.pieces(coedge: Coedge): List<Double> {
 }
 
 /** The way [coedge] travels at parameter [t] of its curve. */
-private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
+private fun travel(coedge: Coedge, t: Double): Vec3 {
+    MeasureWork.closureTangents++
+    return coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
+}
 
 /**
- * [coedgeIntegral], kept with the coedge's edge where it turns on nothing of the face but its surface and its way: given
- * again from the same base, or from another where the surface's formula says what the shift adds along the edge.
+ * [coedgeIntegral] kept with the edge, used again for the same surface, directions and quadrature precision.
+ * A change of base requires a new integral unless the surface's formula gives the correction along the edge.
  */
 private fun Face.keptIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
-    if (crossing != null) return coedgeIntegral(coedge, areaAlone, crossing, base)
-    val summing = Summing(surface, forward, coedge.forward, areaAlone)
-    coedge.edge.summed(summing)?.let { kept -> from(kept, base) }?.let {
+    val acrossU = crossing?.acrossU == true
+    // On a repeating patch the loop determines which turn of u each point lies on.
+    if (acrossU && surface.periodU != null) return coedgeIntegral(coedge, areaAlone, crossing, base)
+    val edge = coedge.edge
+    // Adaptive edge rules use the trimmed face's bounds to decide when their sums agree.
+    val adaptive = if (crossing != null && edge.curve.adaptiveOnPatch()) bounds else null
+    // patchAcrossU sums the volume and moments even when only the area was requested.
+    val summing = Summing(surface, forward, coedge.forward, areaAlone && !acrossU, acrossU = acrossU, adaptiveBounds = adaptive)
+    edge.summed(summing)?.let { kept -> from(kept, base) }?.let {
         Kept.count()
         return it
     }
+    return if (crossing != null) {
+        keepPatchIntegral(coedge, areaAlone, crossing, base, summing)
+    } else {
+        keepCurveIntegral(coedge, areaAlone, base, summing)
+    }
+}
+
+private fun Face.keepPatchIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing, base: Double, summing: Summing): Integrals {
+    var strip = false
+    val sum = coedgeIntegral(coedge, areaAlone, crossing, base) { strip = true }
+    val kept = EdgeSum(base, sum, null)
+    coedge.edge.keep(summing, kept)
+    // Across v the two rules on a spline are identical until a point adds its strip to the edge.
+    if (!summing.acrossU && !strip) {
+        coedge.edge.keep(Summing(surface, forward, coedge.forward, !areaAlone, adaptiveBounds = summing.adaptiveBounds), kept)
+    }
+    return sum
+}
+
+private fun Face.keepCurveIntegral(coedge: Coedge, areaAlone: Boolean, base: Double, summing: Summing): Integrals {
     val edge = coedge.edge
     val (from, to) = coedge.startParameter to coedge.endParameter
     val asked = Summed(surface, forward, areaAlone, base, edge.curve, from, to, coedge.startVertex.position, coedge.endVertex.position)
@@ -559,6 +618,44 @@ private fun Face.keptIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cros
     val formula = areaAlone && surface.areaAcross(base, Vec2(0.0, base)) != null
     return (sums[asked]?.also { Kept.count() } ?: coedgeIntegral(coedge, areaAlone, null, base).also { sums[asked] = it })
         .also { edge.keep(summing, EdgeSum(base, it, it.sweep.takeIf { formula })) }
+}
+
+private fun Curve.adaptiveOnPatch(): Boolean = this is BSplineCurve || this is TubeSeam || this is IntersectionCurve
+
+// A proof may remake an edge on the same patch with new vertices at the very same points.
+private data class ProofEdge(val curve: Curve, val from: Double, val to: Double, val start: Vec3, val end: Vec3, val forward: Boolean)
+
+private fun Coedge.proofEdge() = ProofEdge(edge.curve, edge.start, edge.end, edge.startVertex.position, edge.endVertex.position, forward)
+
+/** The full area's edge sums also serve an exactly matching trim of this proof's patch. */
+internal fun Face.preparePatchProof(other: Face): Double? {
+    val patch = surface.splineBase ?: return null
+    val same = surface == other.surface && forward == other.forward && surface.periodU == null
+    if (!same || tiled || other.tiled) return null
+    val area = other.boundedArea()
+    val known = other.loops.flatMap { it.coedges }.associateBy { it.proofEdge() }
+    val crossing = crossing(patch)
+    loops.asSequence().flatMap { it.coedges }.forEach { use ->
+        val old = known[use.proofEdge()] ?: return@forEach
+        if (use.edge.isClosed != old.edge.isClosed) return@forEach
+        if (use.edge !== old.edge || surface !== other.surface) {
+            takePatchSum(use, old, other, crossing, alone = false)
+            if (!crossing.acrossU) takePatchSum(use, old, other, crossing, alone = true)
+        }
+    }
+    return area
+}
+
+private fun Face.takePatchSum(use: Coedge, old: Coedge, other: Face, crossing: Crossing, alone: Boolean) {
+    val adaptive = if (use.edge.curve.adaptiveOnPatch()) bounds else null
+    fun key(on: Surface) = Summing(on, forward, use.forward, alone, acrossU = crossing.acrossU, adaptiveBounds = adaptive)
+    val held = old.edge.summed(key(other.surface)) ?: return
+    if (held.base.toBits() != crossing.base.toBits()) return
+    val current = key(surface)
+    if (use.edge.summed(current)?.base != crossing.base) {
+        use.edge.keep(current, held)
+        MeasureWork.borrowed++
+    }
 }
 
 /** What a coedge sums to on a face, by all it turns on: its surface and way, its curve's span and its ends' places. */
@@ -594,9 +691,15 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
     }
 }
 
-private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
+private fun Face.coedgeIntegral(
+    coedge: Coedge,
+    areaAlone: Boolean,
+    crossing: Crossing?,
+    base: Double,
+    strip: (() -> Unit)? = null,
+): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
-    val at = pointSums(coedge.edge.curve, areaAlone, crossing, base)
+    val at = pointSums(coedge.edge.curve, areaAlone, crossing, base, strip)
     val branch = coedge.edge.curve as? TouchingBranch
     val pipe = surface as? Pipe
     val traced = pipe != null && !pipe.varies && pipe.spine is IntersectionCurve
@@ -630,12 +733,19 @@ private fun Face.alongBranch(branch: TouchingBranch, coedge: Coedge, areaAlone: 
 }
 
 /** What a coedge adds at each point it passes, the integrand [coedgeIntegral] sums along its curve. */
-private fun Face.pointSums(curve: Curve, areaAlone: Boolean, crossing: Crossing?, base: Double): (Passing) -> Integrals {
+private fun Face.pointSums(
+    curve: Curve,
+    areaAlone: Boolean,
+    crossing: Crossing?,
+    base: Double,
+    strip: (() -> Unit)? = null,
+): (Passing) -> Integrals {
     val feet = Feet(surface, curve)
-    val sums = PieceSums()
+    val sums = PieceSums(this)
     return { passing: Passing ->
         val uv = feet.of(passing)
         val foot = surface.footRate(uv, passing.point, passing.rate)
+        if (foot != null) strip?.invoke()
         val du = foot?.x ?: surface.uRate(uv, passing.rate)
         val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
         val held = when {
@@ -643,7 +753,8 @@ private fun Face.pointSums(curve: Curve, areaAlone: Boolean, crossing: Crossing?
             // patch drawn to a point its parameters have no rate.
             du == 0.0 || du.isNaN() || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
             area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
-            else -> across(base, uv, crossing?.patch, sums) * du
+            uv.y == base -> Integrals.ZERO
+            else -> across(base, uv, crossing?.patch, sums, foot) * du
         }
         // The area alone has no strip to the edge: nothing is added, and no sum made of it.
         if (areaAlone) held else held + surface.stripAt(uv, passing, foot)
@@ -689,7 +800,7 @@ private fun bridge(from: Vec3, to: Vec3, piece: PieceSum, at: (Passing) -> Integ
 // How far a curve's end may lie from its vertex for the gap to add nothing worth summing: as near as an edge lies on its
 // surface for its strip to be nothing. A bridge of half a nanometre along a patch's collapsed side, where its parameters
 // have no rate, summed to no number at all.
-private const val BRIDGED = ON_SURFACE
+internal const val BRIDGED = ON_SURFACE
 
 /**
  * The parameters on [surface] of the points an edge is summed at, each searched for first from those of the nearest of
@@ -699,7 +810,13 @@ private const val BRIDGED = ON_SURFACE
  * of MiniSB's collision search.
  */
 private class Feet(private val surface: Surface, curve: Curve) {
-    private val kept = ArrayDeque<Pair<Vec3, Vec2>>()
+    private val px = DoubleArray(FEET_KEPT)
+    private val py = DoubleArray(FEET_KEPT)
+    private val pz = DoubleArray(FEET_KEPT)
+    private val us = DoubleArray(FEET_KEPT)
+    private val vs = DoubleArray(FEET_KEPT)
+    private var head = 0
+    private var count = 0
 
     /** On a pipe round the spine the curve is the foot of, each of its own points lies on the spine's ring at its parameter. */
     private val ring = (surface as? Pipe)?.ringAlong(curve)
@@ -709,10 +826,34 @@ private class Feet(private val surface: Surface, curve: Curve) {
         if (passing.own) ring?.let { return it(passing.t, p) }
         if (surface.splineBase == null) return surface.parameters(p)
         // The foot as found is kept, as a search starts from: one carried past a side lies off the patch.
-        val found = surface.parametersBeside(p, kept.minByOrNull { it.first.distanceTo(p) }?.second)
-        if (kept.size == FEET_KEPT) kept.removeFirst()
-        kept.addLast(p to found)
+        val before = nearestKept(p)
+        val found = surface.parametersBeside(p, before)
+        val slot = (head + count) % FEET_KEPT
+        px[slot] = p.x
+        py[slot] = p.y
+        pz[slot] = p.z
+        us[slot] = found.x
+        vs[slot] = found.y
+        if (count == FEET_KEPT) head = (head + 1) % FEET_KEPT else count++
         return surface.carriedPastItsSide(p, found)
+    }
+
+    private fun nearestKept(p: Vec3): Vec2? {
+        if (count == 0) return null
+        var bestSlot = -1
+        var bestDist = Double.POSITIVE_INFINITY
+        for (i in 0 until count) {
+            val slot = (head + i) % FEET_KEPT
+            val dx = px[slot] - p.x
+            val dy = py[slot] - p.y
+            val dz = pz[slot] - p.z
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestSlot = slot
+            }
+        }
+        return if (bestSlot >= 0) Vec2(us[bestSlot], vs[bestSlot]) else null
     }
 }
 
@@ -729,16 +870,26 @@ private fun Surface.carriedPastItsSide(p: Vec3, uv: Vec2): Vec2 {
     val patch = splineBase ?: return uv
     val heldU = patch.periodU == null && (uv.x == patch.breaksU.first() || uv.x == patch.breaksU.last())
     val heldV = patch.periodV == null && (uv.y == patch.breaksV.first() || uv.y == patch.breaksV.last())
+    if (!heldU && !heldV) return uv
     var at = uv
-    var steps = if (heldU || heldV) SIDE_STEPS else 0
+    var steps = SIDE_STEPS
+    val f = footScratch.get().frame
     while (steps > 0) {
-        val (su, sv) = derivatives(at)
-        val gap = p - point(at)
-        val a = su dot su
-        val b = su dot sv
-        val d = sv dot sv
-        val x = gap dot su
-        val y = gap dot sv
+        framed(at.x, at.y, f)
+        val ux = f[Framed.ALONG_U]
+        val uy = f[Framed.ALONG_U + 1]
+        val uz = f[Framed.ALONG_U + 2]
+        val vx = f[Framed.ALONG_V]
+        val vy = f[Framed.ALONG_V + 1]
+        val vz = f[Framed.ALONG_V + 2]
+        val gx = p.x - f[Framed.POINT]
+        val gy = p.y - f[Framed.POINT + 1]
+        val gz = p.z - f[Framed.POINT + 2]
+        val a = ux * ux + uy * uy + uz * uz
+        val b = ux * vx + uy * vy + uz * vz
+        val d = vx * vx + vy * vy + vz * vz
+        val x = gx * ux + gy * uy + gz * uz
+        val y = gx * vx + gy * vy + gz * vz
         val det = a * d - b * b
         if (abs(x) <= ON_SURFACE * sqrt(a) && abs(y) <= ON_SURFACE * sqrt(d)) {
             steps = -1
@@ -794,29 +945,57 @@ private fun Surface.parametersBeside(p: Vec3, before: Vec2?): Vec2 = when {
  */
 private fun Surface.stripAt(uv: Vec2, passing: Passing, foot: Vec2?): Integrals {
     if (foot == null) return Integrals.ZERO
-    val (su, sv) = derivatives(uv)
-    val gap = point(uv) - passing.point
-    return gauss(0.0, 1.0, TWO_POINT, StripIntegrand(passing, gap, su * foot.x + sv * foot.y))
+    val scratch = footScratch.get()
+    framed(uv.x, uv.y, scratch.frame)
+    scratch.strip.set(passing, scratch.frame, foot)
+    return gauss(0.0, 1.0, TWO_POINT, scratch.strip)
 }
 
 /**
- * What the strip from where an edge runs, at [passing], across [gap] to its foot running at [footRate], adds at [s]
- * across it ([stripAt]): worked out number by number into the point a rule sums, as [Vec3]'s operators work each.
+ * What the strip from where an edge runs, across the gap to its foot, adds at `t` across it ([stripAt]): worked out
+ * number by number into the point a rule sums, as [Vec3]'s operators work each.
  */
-private class StripIntegrand(private val passing: Passing, private val gap: Vec3, private val footRate: Vec3) : Integrand {
+private class StripIntegrand : Integrand {
+    private var px0 = 0.0
+    private var py0 = 0.0
+    private var pz0 = 0.0
+    private var rx0 = 0.0
+    private var ry0 = 0.0
+    private var rz0 = 0.0
+    private var gx = 0.0
+    private var gy = 0.0
+    private var gz = 0.0
+    private var fx = 0.0
+    private var fy = 0.0
+    private var fz = 0.0
+
+    fun set(passing: Passing, frame: DoubleArray, foot: Vec2) {
+        px0 = passing.point.x
+        py0 = passing.point.y
+        pz0 = passing.point.z
+        rx0 = passing.rate.x
+        ry0 = passing.rate.y
+        rz0 = passing.rate.z
+        gx = frame[Framed.POINT] - px0
+        gy = frame[Framed.POINT + 1] - py0
+        gz = frame[Framed.POINT + 2] - pz0
+        fx = frame[Framed.ALONG_U] * foot.x + frame[Framed.ALONG_V] * foot.y
+        fy = frame[Framed.ALONG_U + 1] * foot.x + frame[Framed.ALONG_V + 1] * foot.y
+        fz = frame[Framed.ALONG_U + 2] * foot.x + frame[Framed.ALONG_V + 2] * foot.y
+    }
+
     override fun invoke(t: Double): Integrals = AtPoint().also { into(t, it) }.integrals
 
     override fun into(t: Double, point: AtPoint) {
-        val px = passing.point.x + gap.x * t
-        val py = passing.point.y + gap.y * t
-        val pz = passing.point.z + gap.z * t
-        val rate = passing.rate
-        val rx = rate.x + (footRate.x - rate.x) * t
-        val ry = rate.y + (footRate.y - rate.y) * t
-        val rz = rate.z + (footRate.z - rate.z) * t
-        val ex = gap.y * rz - gap.z * ry
-        val ey = gap.z * rx - gap.x * rz
-        val ez = gap.x * ry - gap.y * rx
+        val px = px0 + gx * t
+        val py = py0 + gy * t
+        val pz = pz0 + gz * t
+        val rx = rx0 + (fx - rx0) * t
+        val ry = ry0 + (fy - ry0) * t
+        val rz = rz0 + (fz - rz0) * t
+        val ex = gy * rz - gz * ry
+        val ey = gz * rx - gx * rz
+        val ez = gx * ry - gy * rx
         point.volume = (px * ex + py * ey + pz * ez) / SPACE_DIMENSIONS
         point.area = 0.0
         point.mx = px * px * ex / 2.0
@@ -832,6 +1011,14 @@ private class StripIntegrand(private val passing: Passing, private val gap: Vec3
     }
 }
 
+private class FootScratch {
+    val frame = DoubleArray(Framed.SIZE)
+    val normals = DoubleArray(2 * COORDINATES)
+    val strip = StripIntegrand()
+}
+
+private val footScratch = perThread { FootScratch() }
+
 /**
  * How fast the foot on this surface of a point running off it at [rate] runs in the surface's parameters, the foot at
  * [uv]: null where the point lies on the surface, or where the surface's parameters have no rate there, as at a pole.
@@ -841,18 +1028,38 @@ private class StripIntegrand(private val passing: Passing, private val gap: Vec3
  * thousand, each side of every edge, what the strips to the edges ([stripAt]) carried out to them did not make up.
  */
 internal fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
-    val (su, sv) = derivatives(uv)
-    val across = su cross sv
-    val off = if (across.length <= crossRounding) 0.0 else (point - point(uv)) dot across.normalized()
+    val scratch = footScratch.get()
+    val frame = scratch.frame
+    framed(uv.x, uv.y, frame)
+    val ux = frame[Framed.ALONG_U]
+    val uy = frame[Framed.ALONG_U + 1]
+    val uz = frame[Framed.ALONG_U + 2]
+    val vx = frame[Framed.ALONG_V]
+    val vy = frame[Framed.ALONG_V + 1]
+    val vz = frame[Framed.ALONG_V + 2]
+    val ax = uy * vz - uz * vy
+    val ay = uz * vx - ux * vz
+    val az = ux * vy - uy * vx
+    val acrossLen = sqrt(ax * ax + ay * ay + az * az)
+    val off = if (acrossLen <= crossRounding) {
+        0.0
+    } else {
+        val gx = point.x - frame[Framed.POINT]
+        val gy = point.y - frame[Framed.POINT + 1]
+        val gz = point.z - frame[Framed.POINT + 2]
+        gx * (ax / acrossLen) + gy * (ay / acrossLen) + gz * (az / acrossLen)
+    }
     if (abs(off) <= ON_SURFACE) return null
-    val frame = DoubleArray(Framed.SIZE)
-    val normals = DoubleArray(2 * COORDINATES)
+    val normals = scratch.normals
     val nu = normalRate(uv, true, frame, normals)
     val nv = normalRate(uv, false, frame, normals)
-    val (a, b) = (su dot su) + off * (nu dot su) to (sv dot su) + off * (nv dot su)
-    val (c, d) = (su dot sv) + off * (nu dot sv) to (sv dot sv) + off * (nv dot sv)
+    val a = (ux * ux + uy * uy + uz * uz) + off * (nu.x * ux + nu.y * uy + nu.z * uz)
+    val b = (vx * ux + vy * uy + vz * uz) + off * (nv.x * ux + nv.y * uy + nv.z * uz)
+    val c = (ux * vx + uy * vy + uz * vz) + off * (nu.x * vx + nu.y * vy + nu.z * vz)
+    val d = (vx * vx + vy * vy + vz * vz) + off * (nv.x * vx + nv.y * vy + nv.z * vz)
     val det = a * d - b * c
-    val (x, y) = rate dot su to (rate dot sv)
+    val x = rate.x * ux + rate.y * uy + rate.z * uz
+    val y = rate.x * vx + rate.y * vy + rate.z * vz
     return if (det == 0.0) null else Vec2((x * d - b * y) / det, (a * y - c * x) / det)
 }
 
@@ -912,16 +1119,70 @@ private fun Surface.unitNormal(u: Double, v: Double, frame: DoubleArray, into: D
     into[at + 2] = z / length
 }
 
-/** `H` at [uv] from [base], by a rule across the surface. */
-private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?, sums: PieceSums): Integrals = when {
-    surface.linearInV -> gauss(base, uv.y, TWO_POINT, integrand(ParametersAt.alongV(uv.x)))
-    patch != null -> sums.apply {
-        across.clear()
-        val f = integrand(ParametersAt.alongV(uv.x))
-        forEachPiece(patch.breaksV, base, uv.y) { low, high -> add(exactAlongV(patch), low, high, f) }
-    }.across.integrals
-    else -> acrossFrom(base, uv.y, EIGHT_POINT, integrand(ParametersAt.alongV(uv.x)))
+private data class PatchPoint(val face: Face, val base: Double, val uv: Vec2)
+
+// A proof keeps one sum per point on a spline trim with a gap. The strip to the edge is summed separately.
+private class ProofPoints {
+    private var held: MutableMap<PatchPoint, Integrals>? = null
+
+    fun <T> within(check: () -> T): T {
+        val previous = held
+        held = mutableMapOf()
+        return try {
+            check()
+        } finally {
+            held = previous
+        }
+    }
+
+    inline fun at(face: Face, base: Double, uv: Vec2, measure: () -> Integrals): Integrals {
+        val saved = held ?: return measure()
+        val key = PatchPoint(face, base, uv)
+        return saved[key]?.also { MeasureWork.sharedAcross++ } ?: measure().also { saved[key] = it }
+    }
 }
+
+private val proofPoints = perThread { ProofPoints() }
+
+internal fun <T> sharingPatchPoints(check: () -> T): T = proofPoints.get().within(check)
+
+// The normal stays constant along v. A coordinate's mean square is its midpoint squared plus its variance.
+private fun Face.straightStrip(base: Double, uv: Vec2): Integrals {
+    val width = uv.y - base
+    val middle = Vec2(uv.x, (base + uv.y) / 2)
+    MeasureWork.points++
+    val point = surface.point(middle)
+    val (du, dv) = surface.derivatives(middle)
+    val normal = du cross dv
+    val area = (if (forward) normal.length else -normal.length) * width
+    fun meanSquare(at: Double, along: Double): Double {
+        val span = along * width
+        val variance = span * span / 12
+        return at * at + variance
+    }
+    val moment = Vec3(
+        meanSquare(point.x, dv.x) * normal.x,
+        meanSquare(point.y, dv.y) * normal.y,
+        meanSquare(point.z, dv.z) * normal.z,
+    ) * (width / 2)
+    return Integrals((point dot normal) / SPACE_DIMENSIONS * width, area, moment, point * area, facing = normal * width)
+}
+
+/** `H` at [uv] from [base], by a rule across the surface. */
+private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?, sums: PieceSums, foot: Vec2?): Integrals = when {
+    surface is Plane || surface is Cylinder -> straightStrip(base, uv)
+    surface.linearInV -> sums.gaussRule(base, uv.y, TWO_POINT, sums.alongV(uv.x))
+    patch == null -> (surface as? Pipe)?.ringIntegral(base, uv, forward)
+        ?: sums.acrossRule(base, uv.y, EIGHT_POINT, sums.alongV(uv.x))
+    foot == null -> acrossPatch(base, uv, patch, sums)
+    else -> proofPoints.get().at(this, base, uv) { acrossPatch(base, uv, patch, sums) }
+}
+
+private fun Face.acrossPatch(base: Double, uv: Vec2, patch: BSplineSurface, sums: PieceSums): Integrals = sums.apply {
+    across.clear()
+    val f = alongV(uv.x)
+    forEachPiece(patch.breaksV, base, uv.y) { low, high -> add(exactAlongV(patch), low, high, f) }
+}.across.integrals
 
 /**
  * Whether the 8-point rule sums a piece of the face's [patch] exactly along u: where the face lies on the patch itself,
@@ -956,11 +1217,30 @@ private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: Integran
  * What the pieces across a patch add at one point of an edge, summed in place ([across]), with the scratch the rule sums
  * each piece's nodes in: one for all the points of a coedge, as each runs the rule over every piece between it and the base.
  */
-private class PieceSums {
+private class PieceSums(face: Face) {
     private val nodes = Adding()
     private val above = AtPoint()
     private val below = AtPoint()
+    private val integrand = FaceIntegrand(face)
     val across = Adding()
+
+    fun alongU(v: Double): FaceIntegrand = integrand.set(true, v)
+
+    fun alongV(u: Double): FaceIntegrand = integrand.set(false, u)
+
+    fun gaussRule(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals =
+        nodeSum(a, b, rule, f, nodes, above, below).times((b - a) / 2.0)
+
+    fun acrossRule(from: Double, to: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
+        val pieces = max(1, ceil(abs(to - from) / MAX_PIECE_ANGLE).toInt())
+        val step = (to - from) / pieces
+        val half = step * 0.5
+        across.clear()
+        for (k in 0 until pieces) {
+            across.add(nodeSum(from + step * k, from + step * (k + 1), rule, f, nodes, above, below), half)
+        }
+        return across.integrals
+    }
 
     /** Adds [pieceSum] to [across]. */
     fun add(polynomial: Boolean, low: Double, high: Double, f: Integrand) {
@@ -1110,7 +1390,7 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
     val feet = Feet(surface, curve)
-    val sums = PieceSums()
+    val sums = PieceSums(this)
     return bridged(coedge, pieces, areaAlone = false) { passing ->
         val uv = feet.of(passing)
         val (du, dv) = surface.derivatives(uv)
@@ -1126,17 +1406,19 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         } else {
             sums.apply {
                 across.clear()
-                val f = integrand(ParametersAt.alongU(uv.y))
+                val f = alongU(uv.y)
                 forEachPiece(patch.breaksU, crossing.base, to, patch.periodU) { low, high -> add(exactAlongU(patch), low, high, f) }
             }.across.times(-vRate)
         }
     }
 }
 
+private fun spansZero(rim: List<List<Vec2>>): Boolean =
+    rim.any { loop -> loop.any { it.y <= 0.0 } } && rim.any { loop -> loop.any { it.y >= 0.0 } }
+
 /** How many times this face's loops run round its surface along u, all told: none for a face bounded on every side. */
-private fun Face.turnsRound(): Int {
-    if (surface.periodU == null) return 0
-    val climb = sampled().sumOf { uvs -> (uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.x - a.x, -PI, TWO_PI) }.sum() }
+private fun turnsRound(rim: List<List<Vec2>>): Int {
+    val climb = rim.sumOf { uvs -> (uvs + uvs.first()).zipWithNext { a, b -> wrapped(b.x - a.x, -PI, TWO_PI) }.sum() }
     return round(climb / TWO_PI).toInt()
 }
 
@@ -1190,6 +1472,7 @@ internal fun emptiestGap(loops: List<List<Vec2>>, turn: Double, forward: Boolean
  */
 private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean): Integrals {
     val torus = surface as Torus
+    val sums = PieceSums(this)
     return bridged(coedge, pieces(coedge), areaAlone) { passing ->
         val uv = torus.parameters(passing.point)
         val (du, dv) = torus.derivatives(uv)
@@ -1204,7 +1487,7 @@ private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean):
                 val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)
                 Integrals(0.0, (if (forward) width else -width) * -vRate, Vec3.ZERO)
             }
-            else -> acrossFrom(from, u, EIGHT_POINT, integrand(ParametersAt.alongU(uv.y))) * -vRate
+            else -> sums.acrossRule(from, u, EIGHT_POINT, sums.alongU(uv.y)) * -vRate
         }
     }
 }
@@ -1548,7 +1831,12 @@ private class NestedSums {
 
 /** What working out mass properties has done since the kernel was loaded: what a test counts that work by. */
 internal object MeasureWork {
-    /** The points an integrand was asked at by a rule, across and along alike. */
+    var disks: Long = 0L
+    var borrowed: Long = 0L
+    var sharedAcross: Long = 0L
+    var closureTangents: Long = 0L
+
+    /** Points evaluated along and across, including the midpoint of each straight strip. */
     var points: Long = 0L
 
     /** The pieces summed, each asking first whether the work is still wanted. */
@@ -1561,7 +1849,7 @@ private const val OFFSET_EDGE_FIT = 10 * LOOSEST_FIT
 private const val APEX_REACH = 1e-6
 
 /** Two rules this near, as a share of what a face could add, have converged: rounding alone leaves them a thousandth of this apart. */
-private const val AGREED = 1e-12
+internal const val AGREED = 1e-12
 
 /**
  * A Gauss rule and its Kronrod rule this near leave the Kronrod rule within about a ten-thousandth of that where what
@@ -1586,6 +1874,27 @@ private const val MEETING = 1e-9
 /** Points of each edge a face's boundary is sampled at to count how it runs round its surface. */
 private const val TUBE_SAMPLES = 8
 
+/** The middle of [shell]'s combined bounds, worked out in one pass with no intermediate boxes made. */
+private fun shellMiddle(shell: List<Face>): Vec3 {
+    val first = shell.first().bounds
+    var minX = first.minX
+    var minY = first.minY
+    var minZ = first.minZ
+    var maxX = first.maxX
+    var maxY = first.maxY
+    var maxZ = first.maxZ
+    for (i in 1 until shell.size) {
+        val b = shell[i].bounds
+        if (b.minX < minX) minX = b.minX
+        if (b.minY < minY) minY = b.minY
+        if (b.minZ < minZ) minZ = b.minZ
+        if (b.maxX > maxX) maxX = b.maxX
+        if (b.maxY > maxY) maxY = b.maxY
+        if (b.maxZ > maxZ) maxZ = b.maxZ
+    }
+    return Vec3((minX + maxX) / 2.0, (minY + maxY) / 2.0, (minZ + maxZ) / 2.0)
+}
+
 /**
  * The integral of [f] from [from] to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a
  * sphere's latitude can run most of a turn, further than one rule integrates their sines and cosines exactly.
@@ -1593,14 +1902,51 @@ private const val TUBE_SAMPLES = 8
 private fun acrossFrom(from: Double, to: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
     val pieces = max(1, ceil(abs(to - from) / MAX_PIECE_ANGLE).toInt())
     val step = (to - from) / pieces
-    return (0 until pieces).fold(Integrals.ZERO) { sum, k -> sum + gauss(from + step * k, from + step * (k + 1), rule, f) }
+    val half = step * 0.5
+    val scratch = gaussScratch.get()
+    val frame = scratch.take()
+    return try {
+        frame.total.clear()
+        for (k in 0 until pieces) {
+            frame.total.add(nodeSum(from + step * k, from + step * (k + 1), rule, f, frame.nodes, frame.above, frame.below), half)
+        }
+        frame.total.integrals
+    } finally {
+        scratch.give()
+    }
 }
 
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */
 private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
     val half = (b - a) * 0.5
-    return nodeSum(a, b, rule, f).times(half)
+    val scratch = gaussScratch.get()
+    val frame = scratch.take()
+    return try {
+        nodeSum(a, b, rule, f, frame.nodes, frame.above, frame.below).times(half)
+    } finally {
+        scratch.give()
+    }
 }
+
+private class GaussFrame {
+    val total = Adding()
+    val nodes = Adding()
+    val above = AtPoint()
+    val below = AtPoint()
+}
+
+private class GaussScratch {
+    private val made = ArrayList<GaussFrame>()
+    private var depth = 0
+
+    fun take(): GaussFrame = (made.getOrNull(depth) ?: GaussFrame().also { made += it }).also { depth++ }
+
+    fun give() {
+        depth--
+    }
+}
+
+private val gaussScratch = perThread { GaussScratch() }
 
 /** What [gauss] sums at the nodes of [rule], weighed, before it is scaled to the piece from [a] to [b]. */
 private fun nodeSum(
@@ -1616,7 +1962,9 @@ private fun nodeSum(
     val mid = (a + b) * 0.5
     sum.clear()
     for (node in rule.indices) {
-        val (x, w) = rule[node]
+        val pair = rule[node]
+        val x = pair.first
+        val w = pair.second
         f.into(mid + half * x, above)
         f.into(mid - half * x, below)
         sum.add(above, below, w)
@@ -1670,11 +2018,7 @@ private class AtPoint {
  * Where along a piece a parameter is on its face's surface: u runs with it and v is [held] there, or the other way
  * round ([runsU]). Asked with the number itself, as an [Integrand] is, for both parameters as numbers.
  */
-private class ParametersAt private constructor(private val runsU: Boolean, private val held: Double) {
-    fun u(t: Double): Double = if (runsU) t else held
-
-    fun v(t: Double): Double = if (runsU) held else t
-
+private class ParametersAt private constructor(val runsU: Boolean, val held: Double) {
     companion object {
         /** u running, v held at [v]. */
         fun alongU(v: Double) = ParametersAt(true, v)

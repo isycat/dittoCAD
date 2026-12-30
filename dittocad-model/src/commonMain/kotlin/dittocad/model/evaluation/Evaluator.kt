@@ -292,6 +292,9 @@ class Evaluator(
     /** The keys each part's results are kept by: what a test of their size reads. */
     internal val keptBy: Map<PartId, Set<String>> get() = parts.mapValues { it.value.cache.keys }
 
+    /** Every cache key held across a part's feature, element, sketch and solve caches: what a test of their size reads. */
+    internal val allKeptKeys: Map<PartId, Set<String>> get() = parts.mapValues { it.value.allKeptKeys }
+
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
     /**
@@ -512,6 +515,15 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     val cachedResults: Int get() = cache.values.sumOf { it.size } + elementResults.size
 
+    val allKeptKeys: Set<String>
+        get() = buildSet {
+            addAll(cache.keys)
+            cache.values.forEach { results -> results.forEach { add(it.key) } }
+            addAll(elementResults.keys)
+            addAll(sketchResults.keys)
+            addAll(usedSolves.keys)
+        }
+
     /** What this one did rather than kept, counted over its life. */
     val did = Did()
     val colours = ColoursKept()
@@ -523,6 +535,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     val statesWalked: Int get() = steps.walked
     private val skips = Skips(tolerance, steps) { ++states }
     private var states = 0
+    private val stateOwner = Any()
 
     val instructionsBuilt: Int get() = instructions.builds + did.builtAhead
 
@@ -1006,7 +1019,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val used = usedOf(sketch, bodies)?.places.orEmpty()
                 val holds = holdsOf(sketch, bodies)
                 if (used.isEmpty() && holds.isEmpty) return solve
-                val key = "${computed.key}|used $used|held $holds"
+                val key = digestKey("used ${computed.key}", "$used|$holds")
                 usedKeys += key
                 fun again() = drawnOf(sketch)?.let {
                     runCatching { solveSketch(it, parameters, used, holds = holds) }.getOrNull()
@@ -1189,6 +1202,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             .map { "$it=${parameters.getValue(it).key}" }
         val key = fronts.sketchKeys.written(
             id,
+            "sketch $id",
             listOf("sketch", id, fronts.sketchTexts.of(id, sketch), read, on, parent?.key, scope, later),
         )
         return sketchResults[key] ?: lender?.sketchResults?.get(key) ?: sketchResults.getOrPut(key) {
@@ -1471,7 +1485,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          */
         private fun Ledger.acting(step: OrderStep.Include, made: Model, operation: Operation, run: Run): Took? {
             val element = step.element
-            val given = "acts $element|$operation|" + made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }
+            val given = digestKey(
+                "acts $element",
+                "$operation|" + made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" },
+            )
             run.checkWanted()
             val results = cache[given].orEmpty()
             val result = known(results, tolerance.linear) { did.resultsChecked++ } ?: watching(tolerance.linear).let { watched ->
@@ -1487,7 +1504,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     val said = Message.of("the composite element \"${run.part.element(element).name}\" could not act with its volume: ")
                     Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(problem.copy(said = said + problem.said)))
                 }
-                Remembered("$given|${watched.seen.joinToString()}", watched.seen.toList(), computed).also {
+                Remembered(digestKey(given, watched.seen.joinToString()), watched.seen.toList(), computed).also {
                     if (!run.provisional) cache.getOrPut(given, ::ArrayList).add(it)
                 }
             }
@@ -1532,7 +1549,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val around = features.flatMap(run::linksRead).map { it.body }.filter { it in outside.bodies }.distinct().sorted()
             .map { "$it=${outside.identities[it]}" }
         val (unnamed, named) = unnamedLevel(features, run.part.elements.filter { it.id in inside }) { fronts.namesOf(run.part, it) }
-        val key = fronts.levelKeys.written(element, listOf("element $element", unnamed, read, swept, around, run.placements.of(element)))
+        val key = fronts.levelKeys.written(
+            element,
+            "element $element",
+            listOf("element $element", unnamed, read, swept, around, run.placements.of(element)),
+        )
         run.consulted += key
         val result = (elementResults[key] ?: lender?.elementResults?.get(key))
             ?.takeIf { (said, made) -> made.problems.isEmpty() || said == named }?.second
@@ -1578,7 +1599,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             run.datumKeyOf(feature),
             repeated, around, placed, standingOf(feature), joined, feature.definition is BlendFeature && run.driven(feature),
         )
-        return fronts.stepKeys.written(feature.id, parts)
+        return fronts.stepKeys.written(feature.id, feature.id.toString(), parts)
     }
 
     /** What [feature] makes of the volumes so far, as [given] decides it: a kept result that holds of them, or one computed. */
@@ -1590,13 +1611,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // The names of what it reads decide only what it says: a result that says nothing stands through a rename.
         val known = known(results.filter { it.made.saysNothing || it.named == names }, tolerance.linear) { did.resultsChecked++ }
             ?: lent(given, names, this)
-        return known ?: watching(tolerance.linear).let { watched ->
+        val input = if (run.preview != null && feature.definition is BlendFeature) PreviewBodies.Source(stateOwner, state) else null
+        return known ?: watching(tolerance.linear, input).let { watched ->
             did.computations++
             val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies, outcomes).result().let {
                 if (feature.apart) it.apart(feature.id, bodies.laidOutView(), tolerance) else it
             }.namingAmong(bodies)
             val said = if (computed.saysNothing) "" else "|$names"
-            Remembered("$given|${watched.seen.joinToString()}$said", watched.seen.toList(), computed, names).also {
+            Remembered(digestKey(given, "${watched.seen.joinToString()}$said"), watched.seen.toList(), computed, names).also {
                 // A refit and everything made after it belong only to this run, even if it is superseded.
                 if (!run.provisional) cache.getOrPut(given, ::ArrayList).add(it)
             }
@@ -1865,7 +1887,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // A full round the row asks at the file's own size follows its walls where an edit moved them.
             val files = { run.part.fileSolidsNamedBy(definition) { stepFiles.solidsOf(it) } }
             val heldIn = HeldBlends(definition, tolerance, run.blendRows, files)
-            val standing = bodies.havingVolumes("edges or held blends of $definition") { id, volume ->
+            val scope = run.preview?.volumesFor(feature.id)?.takeIf { definition.shape == BlendShape.FILLET && definition.edgeFillet }
+            val names = if (scope == null) emptySet() else heldIn.facesRead()
+            val standing = bodies.havingVolumes("edges or held blends of $definition", scope, names) { id, volume ->
                 blendedEdges(definition, id, volume.solid).isNotEmpty() || heldIn.of(volume.solid).isNotEmpty() ||
                     volume.closed?.appliesTo(volume.solid, id, definition) == true
             }
@@ -2818,7 +2842,7 @@ private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance)
 private fun Ledger.joined(all: JoinedAll): Map<BodyId, Set<BodyId>> {
     if (all.absorbed.isEmpty()) return emptyMap()
     val taking = all.kept.filter { (id, body) -> bodies[id]?.laidOut() !== body }.keys
-    val identity = "joined:" + bodies.keys.sorted().joinToString(",") { identities[it].orEmpty() }
+    val identity = digestKey("joined", bodies.keys.sorted().joinToString(",") { identities[it].orEmpty() })
     all.absorbed.forEach {
         bodies.remove(it)?.let(reach::remove)
         identities.remove(it)
@@ -2859,7 +2883,7 @@ private fun linkedResult(
         else -> null
     }
     if (problem != null || made == null || place == null) return emptyModel(listOfNotNull(problem))
-    val key = "link $element|${made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }}|$place"
+    val key = digestKey("link $element", "${made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }}|$place")
     elementResults[key]?.second?.let { return it.copy(used = it.used + key) }
     val bodies = made.bodies.entries.sortedBy { it.key }.associate { (body, volume) ->
         BodyId.of(FeatureId(element.value), body.value) to carriedVolume(volume, place) { FaceName("${element.value}.${it.value}") }
@@ -4310,7 +4334,8 @@ private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolea
 }
 
 /** The bodies so far for a feature's computation to read, noting what it reads of them. */
-private fun Ledger.watching(linear: Double) = Watched(bodies, identities, linear, around, joins) { allBox() }
+private fun Ledger.watching(linear: Double, input: PreviewBodies.Source? = null) =
+    Watched(bodies, identities, linear, around, joins, input) { allBox() }
 
 /**
  * Boxes all the volumes lie between in the turn of a step that [measured] the box they lay in then, where it measures as it
@@ -4648,8 +4673,8 @@ private fun BlendFeature.blendOf(
     resized: Boolean = false,
     preview: PreviewRun.Step? = null,
 ): Outcome<Body> = when (shape) {
-    BlendShape.FILLET -> if (preview != null && !resized && singleFillet(edges)) {
-        preview.fillet(body, edges.single(), size.first, name)
+    BlendShape.FILLET -> if (preview != null && edges.isNotEmpty() && edgeFillet) {
+        preview.fillet(body, edges, size.first, name, tangentFromOldFile, resized)
     } else {
         Blends.filletMade(body, edges, size.first, name, tolerance, tangentFromOldFile, corner = corner, resized = resized)
     }
@@ -4666,9 +4691,8 @@ private fun BlendFeature.blendOf(
     )
 }
 
-private fun BlendFeature.singleFillet(resolved: List<Edge>): Boolean =
-    resolved.size == 1 && edges.size == 1 && faces.isEmpty() && bodies.isEmpty() && chains.isEmpty() && forks.isEmpty() &&
-        corner == BlendCorner.TOOL_ACCURATE && !tangentFromOldFile
+private val BlendFeature.edgeFillet: Boolean
+    get() = corner == BlendCorner.TOOL_ACCURATE && faces.isEmpty() && bodies.isEmpty() && forks.isEmpty()
 
 /** What a blend is sized by: its radius or first distance, and a chamfer's second distance (the first for a fillet). */
 private data class BlendSizes(val first: Double, val second: Double)

@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.ulp
@@ -54,7 +55,7 @@ internal fun Body.laidBeside(touched: Collection<Face>, tolerance: Tolerance): N
         // Made from this solid, so what was read of the faces that keep their edges is not read again.
         val remade = changed.keys.flatMapTo(LinkedHashSet(), ::facesOn).associateWith { listOf(it.withEdges(changed)) }
         val laid = if (remade.isEmpty()) this else carriedBody(this, remade, emptyList())
-        val beside = edges.maxOf { laid.strayBy[changed[it]?.first ?: it] ?: 0.0 }
+        val beside = edges.maxOf { laid.edgeGap(changed[it]?.first ?: it) }
         NearEdit(laid, tolerance.copy(beside = beside), changed)
     }
 }
@@ -94,12 +95,11 @@ internal fun Body.editedOn(
 }
 
 /** Whether an edit of this comes out as one of [other]: the same solid, with every accuracy [watched] saw unchanged. */
-private fun NearEdit.isWorkedOnAs(other: NearEdit, watched: BesideWatch): Boolean = body === other.body &&
-    tolerance.over(body).linear == other.tolerance.over(body).linear &&
-    (
-        tolerance.meeting(body).linear == other.tolerance.meeting(body).linear ||
-            watched.maxHeld <= maxOf(tolerance.linear, tolerance.beside ?: 0.0)
-        )
+private fun NearEdit.isWorkedOnAs(other: NearEdit, watched: BesideWatch): Boolean =
+    body === other.body && (sameFitAs(other) || watched.maxHeld <= maxOf(tolerance.linear, tolerance.beside ?: 0.0))
+
+private fun NearEdit.sameFitAs(other: NearEdit): Boolean = tolerance.over(body).linear == other.tolerance.over(body).linear &&
+    tolerance.meeting(body).linear == other.tolerance.meeting(body).linear
 
 /**
  * Whether the edges [made] has new keep nearer their faces than the file's own round [touched] ([strayNear]), or than any
@@ -120,14 +120,41 @@ private fun Body.betterMade(laid: Body, written: Body): Boolean {
     return fewer > 0 || (fewer == 0 && laid.faces.size <= written.faces.size)
 }
 
+/** How many faces and edges [EdgesNearEdit] inspected while settling laid edges: counted, never timed. */
+internal object EdgesNearEditWork {
+    @Volatile
+    var edgesTouched = 0L
+        internal set
+
+    @Volatile
+    var strayFacesChecked = 0L
+        internal set
+}
+
 /** How far the edges that [made] of this solid has and this one does not lie off their faces at most, their vertices off them too. */
-private fun Body.strayOfMade(made: Body): Double =
-    if (made === this) 0.0 else made.strayBy.maxOfOrNull { (edge, stray) -> if (holds(edge)) 0.0 else stray } ?: 0.0
+internal fun Body.strayOfMade(made: Body): Double = when {
+    made === this -> 0.0
+    made.faces !is RunFaces -> made.strayBy.maxOfOrNull { (edge, stray) -> if (holds(edge)) 0.0 else stray } ?: 0.0
+    else -> {
+        // Every edge absent before belongs only to faces made anew.
+        val edges = LinkedHashSet<Edge>()
+        for (face in made.facesSince(this)) {
+            EdgesNearEditWork.strayFacesChecked++
+            edges.addAll(face.edges)
+        }
+        edges.maxOfOrNull { edge -> if (holds(edge)) 0.0 else made.edgeGap(edge) } ?: 0.0
+    }
+}
+
+private fun Body.edgeGap(edge: Edge): Double {
+    val beside = facesOn(edge).maxOfOrNull { it.strays[edge] ?: 0.0 } ?: return 0.0
+    return maxOf(edge.endGap, beside).takeIf { it > 0.0 } ?: 0.0
+}
 
 /** How far the edges of [touched] and of the faces beside them lie off their faces at most: no less than the model's resolution. */
 private fun Body.strayNear(touched: Collection<Face>): Double {
     val near = touched.flatMapTo(LinkedHashSet(touched), ::facesBeside)
-    return maxOf(Tolerance.DEFAULT.linear, near.maxOf { face -> face.edges.maxOfOrNull { strayBy[it] ?: 0.0 } ?: 0.0 })
+    return maxOf(Tolerance.DEFAULT.linear, near.maxOf { face -> face.edges.maxOfOrNull(::edgeGap) ?: 0.0 })
 }
 
 /**
@@ -137,7 +164,7 @@ private fun Body.strayNear(touched: Collection<Face>): Double {
  */
 fun Body.startOfMoving(face: FaceName, made: Body, tolerance: Tolerance = Tolerance.DEFAULT): Body {
     val laid = laidAmong.kept(facesCalled(face).toSet() to tolerance)?.body ?: return this
-    return if (made.edges.any { laid.holds(it) && !holds(it) }) laid else this
+    return if (laid.facesSince(this).any { it.edges.any { edge -> !holds(edge) && made.holds(edge) } }) laid else this
 }
 
 /** The faces called one of [names]. */
@@ -152,7 +179,7 @@ private fun Body.laidAndSettled(edges: Set<Edge>, tolerance: Tolerance): Map<Edg
     val strayAt = { edge: Edge -> strays.getOrPut(edge) { strayOf(edge) } }
     val loose = LinkedHashMap<Edge, Double>()
     for (edge in edges) {
-        if (edge !in looseness) continue
+        if (edgeGap(edge) <= Tolerance.DEFAULT.linear) continue
         val stray = strayAt(edge) ?: continue
         if (stray > tolerance.linear && (edge.curve is BSplineCurve || stray <= LOOSEST_FIT)) loose[edge] = stray
     }
@@ -171,11 +198,9 @@ private class Settling(
     private val strays: (Edge) -> Double?,
     private val tolerance: Tolerance,
 ) {
-    private val at = LinkedHashMap<Vertex, MutableList<Edge>>().also { at ->
-        body.edges.forEach { edge ->
-            listOf(edge.startVertex, edge.endVertex).distinct().forEach { at.getOrPut(it) { ArrayList() }.add(edge) }
-        }
-    }
+    private val at: Map<Vertex, List<Edge>> = candidates.keys
+        .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+        .associateWith { vertex -> body.edgesAround(vertex).also { EdgesNearEditWork.edgesTouched += it.size } }
     private val meetings = LinkedHashMap<Vertex, Vec3?>()
 
     /** Where the surfaces round [vertex] meet, no further from it than its edges stray; null where they meet nowhere that near. */
@@ -203,7 +228,10 @@ private class Settling(
 
     private fun changedBy(laid: Map<Edge, Pair<Edge, Boolean>>): Map<Edge, Pair<Edge, Boolean>> {
         val moved = at.mapNotNull { (vertex, around) -> movedTo(vertex, around, laid)?.let { vertex to Vertex(it) } }.toMap()
-        return body.edges.filter { it in laid || it.startVertex in moved || it.endVertex in moved }.associateWith { edge ->
+        val affected = LinkedHashSet<Edge>(laid.keys)
+        moved.keys.forEach { vertex -> affected += at.getValue(vertex) }
+        EdgesNearEditWork.edgesTouched += affected.size
+        return affected.associateWith { edge ->
             val (base, turned) = laid[edge] ?: (edge to false)
             between(base, moved[base.startVertex], moved[base.endVertex]) to turned
         }

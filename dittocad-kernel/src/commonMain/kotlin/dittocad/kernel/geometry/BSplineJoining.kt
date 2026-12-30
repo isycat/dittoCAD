@@ -91,6 +91,9 @@ internal class Laying private constructor(private val swapped: Boolean, private 
 internal object JoiningWork {
     @kotlin.concurrent.Volatile
     var laid = 0L
+
+    @kotlin.concurrent.Volatile
+    var turnKnotReads = 0L
 }
 
 /**
@@ -99,13 +102,7 @@ internal object JoiningWork {
  * than this surface does over its span. Both are clamped.
  */
 internal fun BSplineSurface.followedBy(next: BSplineSurface, tolerance: Tolerance): BSplineSurface? {
-    if (next.degreeU != degreeU || next.degreeV != degreeV || next.net.first().size != net.last().size) return null
-    if (net.last().indices.any { net.last()[it].distanceTo(next.net.first()[it]) > tolerance.linear }) return null
-    // Along v the next piece runs by the same knots, scaled to this one's span.
-    val (from, to) = knotsV.first() to knotsV.last()
-    val (nextFrom, nextTo) = next.knotsV.first() to next.knotsV.last()
-    val scaled = next.knotsV.map { from + (it - nextFrom) / (nextTo - nextFrom) * (to - from) }
-    if (scaled.indices.any { abs(scaled[it] - knotsV[it]) > KNOT_MATCH * (to - from) }) return null
+    if (!matchesJoinStart(next, tolerance)) return null
     val ratio = joinedWeights(next) ?: return null
     val end = knotsU.last()
     val shift = end - next.knotsU.first()
@@ -121,15 +118,43 @@ internal fun BSplineSurface.followedBy(next: BSplineSurface, tolerance: Toleranc
     return BSplineSurface(degreeU, degreeV, knots, knotsV, points, weighted)
 }
 
+private fun BSplineSurface.matchesJoinStart(next: BSplineSurface, tolerance: Tolerance): Boolean {
+    if (next.degreeU != degreeU || next.degreeV != degreeV || next.net.first().size != net.last().size) return false
+    val lastRow = net.last()
+    val nextFirstRow = next.net.first()
+    for (i in lastRow.indices) if (lastRow[i].distanceTo(nextFirstRow[i]) > tolerance.linear) return false
+    // Along v the next piece runs by the same knots, scaled to this one's span.
+    val from = knotsV.first()
+    val to = knotsV.last()
+    val nextFrom = next.knotsV.first()
+    val nextTo = next.knotsV.last()
+    val spanV = to - from
+    val scale = spanV / (nextTo - nextFrom)
+    val knotLimit = KNOT_MATCH * spanV
+    for (i in next.knotsV.indices) {
+        val scaled = from + (next.knotsV[i] - nextFrom) * scale
+        if (abs(scaled - knotsV[i]) > knotLimit) return false
+    }
+    return true
+}
+
 /**
  * How much [next]'s weights are scaled to meet this surface's on the row they share: one number, as scaling a rational
  * surface's weights all alike leaves its points; null where the row's weights are not in one proportion.
  */
 private fun BSplineSurface.joinedWeights(next: BSplineSurface): Double? {
-    val own = weights?.last() ?: List(net.last().size) { 1.0 }
-    val theirs = next.weights?.first() ?: List(next.net.first().size) { 1.0 }
-    val ratio = own.first() / theirs.first()
-    return ratio.takeIf { own.indices.all { abs(own[it] / theirs[it] - ratio) <= WEIGHT_MATCH * ratio } }
+    val own = weights?.last()
+    val theirs = next.weights?.first()
+    if (own == null && theirs == null) return 1.0
+    val size = net.last().size
+    val ratio = (own?.get(0) ?: 1.0) / (theirs?.get(0) ?: 1.0)
+    val limit = WEIGHT_MATCH * ratio
+    for (i in 0 until size) {
+        val wOwn = own?.get(i) ?: 1.0
+        val wTheirs = theirs?.get(i) ?: 1.0
+        if (abs(wOwn / wTheirs - ratio) > limit) return null
+    }
+    return ratio
 }
 
 /**
@@ -162,19 +187,57 @@ internal fun BSplineSurface.smoothAcross(at: Double, tolerance: Tolerance, after
  * closes to a point, as a dome's pole, every such knot too: a curve is not followed round a pole, but piece by piece.
  */
 internal fun BSplineSurface.turnsAlongU(): List<Double> {
-    val written = knotsU.distinct().drop(1).dropLast(1).filter { k -> knotsU.count { it == k } >= degreeU }
+    val written = interiorKnotsOfDegree(knotsU, degreeU)
+    if (written.isEmpty()) return emptyList()
     val seamTurns = periodU != null && !smoothAcross(knotsU.last(), Tolerance.DEFAULT, after = knotsU.first(), bends = false)
-    val pole = listOf(net.first(), net.last(), net.map { it.first() }, net.map { it.last() })
-        .any { side -> side.all { it.distanceTo(side.first()) <= Tolerance.DEFAULT.linear } }
+    val pole = hasPole(net, Tolerance.DEFAULT.linear)
     return if (seamTurns || pole) written else written.filter { !smoothAcross(it, Tolerance.DEFAULT, bends = false) }
+}
+
+private fun interiorKnotsOfDegree(knots: List<Double>, degree: Int): List<Double> {
+    if (knots.isEmpty()) return emptyList()
+    val first = knots.first()
+    val last = knots.last()
+    val found = mutableListOf<Double>()
+    var i = 0
+    while (i < knots.size) {
+        val k = knots[i]
+        var count = 0
+        while (i < knots.size && knots[i] == k) {
+            JoiningWork.turnKnotReads++
+            count++
+            i++
+        }
+        if (k > first && k < last && count >= degree) found.add(k)
+    }
+    return found
+}
+
+private fun hasPole(net: List<List<Vec3>>, tolerance: Double): Boolean =
+    hasCollapsedRow(net, tolerance) || hasCollapsedColumn(net, tolerance)
+
+private fun hasCollapsedRow(net: List<List<Vec3>>, tolerance: Double): Boolean {
+    val firstRow = net.first()
+    val lastRow = net.last()
+    return firstRow.all { it.distanceTo(firstRow[0]) <= tolerance } || lastRow.all { it.distanceTo(lastRow[0]) <= tolerance }
+}
+
+private fun hasCollapsedColumn(net: List<List<Vec3>>, tolerance: Double): Boolean {
+    val firstRow = net.first()
+    val firstCol0 = firstRow.first()
+    val lastCol0 = firstRow.last()
+    return net.all { it.first().distanceTo(firstCol0) <= tolerance } || net.all { it.last().distanceTo(lastCol0) <= tolerance }
 }
 
 /** How sharply the surface bends at [at] along the way across its row, square to dv on the surface. */
 private fun acrossBend(at: BSplineSurface.Curved, normal: Vec3): Double {
     val way = normal cross at.dv
     // The way across in parts of du and dv: by the metric's inverse.
-    val (e, f, g) = Triple(at.du dot at.du, at.du dot at.dv, at.dv dot at.dv)
-    val (p, q) = (way dot at.du) to (way dot at.dv)
+    val e = at.du dot at.du
+    val f = at.du dot at.dv
+    val g = at.dv dot at.dv
+    val p = way dot at.du
+    val q = way dot at.dv
     val det = e * g - f * f
     val a = (p * g - q * f) / det
     val b = (q * e - p * f) / det

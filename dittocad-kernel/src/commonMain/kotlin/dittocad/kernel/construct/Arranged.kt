@@ -58,20 +58,23 @@ internal object Arranged {
         rims: Map<Edge, Edge>,
         face: Face,
         supports: MoveSupports,
-    ): List<SupportOutlines.Region> = regions.filter { region ->
-        val band = supports.passed(region.face, region.inside)
-        if (region.inWall) !band else band && region.face.edges.any { rims[it] in face.edges }
-    }.also { chosen ->
-        // A piece reaching the rim of the surface run on has nothing there to close it: the wall's support is missing.
-        val artificial = supports.continued[wall]?.edges.orEmpty().toSet()
-        if (chosen.any { piece -> piece.face.edges.any { rims[it] in artificial } }) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a wall beside the face has no surface where the face lands",
-                faces = listOf(wall.name),
-            )
-        }
-    }.ifEmpty { fail(FailureKind.UNSUPPORTED_GEOMETRY, "nothing is left of a wall beside the face", faces = listOf(wall.name)) }
+    ): List<SupportOutlines.Region> {
+        val faceEdges = face.edges.toSet()
+        return regions.filter { region ->
+            val band = supports.passed(region.face, region.inside)
+            if (region.inWall) !band else band && region.face.edges.any { rims[it] in faceEdges }
+        }.also { chosen ->
+            // A piece reaching the rim of the surface run on has nothing there to close it: the wall's support is missing.
+            val artificial = supports.continued[wall]?.edges.orEmpty().toSet()
+            if (chosen.any { piece -> piece.face.edges.any { rims[it] in artificial } }) {
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "a wall beside the face has no surface where the face lands",
+                    faces = listOf(wall.name),
+                )
+            }
+        }.ifEmpty { fail(FailureKind.UNSUPPORTED_GEOMETRY, "nothing is left of a wall beside the face", faces = listOf(wall.name)) }
+    }
 
     /** [wall] made again of [pieces] of its surface: each edge two of them share, run both ways, is no longer a boundary. */
     private fun rebuilt(wall: Face, pieces: List<SupportOutlines.Region>, rims: Map<Edge, Edge>, tolerance: Tolerance): Face {

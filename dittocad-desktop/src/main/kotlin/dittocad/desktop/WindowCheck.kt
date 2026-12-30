@@ -234,6 +234,7 @@ private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: Des
             PREFERENCES_REPORT -> preferencesReport(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             OWNER_LOOK -> ownerLook(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
             REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
+            VIEW_CUBE_EDIT -> viewCube(workspace, window, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             DIALOG_TYPING -> dialogTyping(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             GRAPHICS_LOST -> {
                 val picture = { windowPicture(window).getOrElse { stop("$edit: the window's pixels could not be taken: ${it.message}") } }

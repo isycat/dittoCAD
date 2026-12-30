@@ -100,7 +100,7 @@ internal class WallsPastSeams(
             val normal = if (side.forward) plane.frame.z else -plane.frame.z
             (plane.frame.origin - normal * wall) to normal
         }
-        val block = DeMorganShell.junctionBox(box, offsets, fit) ?: return null
+        val block = DeMorganShell.junctionBox(box, offsets, fit)?.takeUnless { clearOf(tool, it, box, curved) } ?: return null
         val limits = block.faces.filter { it.onBoundary(box) }
         val sides = limits.map(Face::surface).toSet()
         val core = curved.fold(block) { left, side ->
@@ -110,6 +110,28 @@ internal class WallsPastSeams(
             } ?: return null
         }
         return subtract(tool, core)?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
+    }
+
+    // The corner cut lies inside the clipped block and behind every curved wall.
+    private fun clearOf(tool: Body, block: Body, box: Aabb, curved: List<Face>): Boolean {
+        val margin = fit.meeting(tool, block).linear * FIT_MARGIN
+        if (!block.bounds.overlaps(tool.bounds, margin)) return true
+        val shared = block.bounds.intersection(tool.bounds.grown(margin))
+        return curved.any { beyond(shared, box, it, margin) }
+    }
+
+    private fun beyond(shared: Aabb, box: Aabb, side: Face, margin: Double): Boolean {
+        val shape = side.surface
+        if (shape !is Cylinder && shape !is Cone) return false
+        // The signed distance is convex. Its tangent bounds it below and its largest corner value bounds it above.
+        if (side.forward) {
+            val centre = shared.center
+            val distance = shape.signedDistance(centre) + wall
+            val normal = shape.normal(shape.parameters(centre))
+            return shared.corners.all { distance + ((it - centre) dot normal) > margin }
+        }
+        // The tube or frustum extends a wall thickness past the box in both axial directions.
+        return wall > margin && shared.corners.all { box.contains(it) && shape.signedDistance(it) < wall - margin }
     }
 
     private fun Face.onBoundary(box: Aabb): Boolean = (0..2).any { axis ->
@@ -287,7 +309,7 @@ internal class WallsPastSeams(
     }
 
     private fun floor(face: Face, box: Aabb): BSplineSurface? =
-        (face.surface as? BSplineSurface)?.let { OffsetSplineFitter(fit).fit(it, inward(face)) }?.runOnPastBorders(box.size.length, fit)
+        (face.surface as? BSplineSurface)?.let { fitOffsetSpline(it, inward(face), fit) }?.runOnPastBorders(box.size.length, fit)
 
     private fun subtract(target: Body, tool: Body): Body? = Booleans.subtract(target, tool, fit).orNull()?.takeUnless { it.isEmpty }
 }

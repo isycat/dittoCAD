@@ -5,11 +5,13 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.spans
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.math.distanceTo
 import dittocad.kernel.math.nearest
 import dittocad.kernel.math.nearestPairs
+import dittocad.kernel.math.whereWithin
 
 data class SurfaceGap(val from: Vec3, val to: Vec3) {
     val distance = from.distanceTo(to)
@@ -95,45 +97,52 @@ class SurfaceClearance(private val tolerance: Tolerance = Tolerance.DEFAULT) {
     }
 
     private inner class Patch(val face: Face, val at: Transform) {
-        val box = at.placed(face.extent)
-        private val back = at.inverse()
+        private val identity = at == Transform.IDENTITY
+        val box = if (identity) face.extent else at.placed(face.extent)
+        private val back = if (identity) Transform.IDENTITY else at.inverse()
+
+        private fun toWorld(point: Vec3): Vec3 = if (identity) point else at.point(point)
+        private fun toLocal(point: Vec3): Vec3 = if (identity) point else back.point(point)
+        private fun toLocalDir(dir: Vec3): Vec3 = if (identity) dir else back.direction(dir)
+        private fun toLocalBox(other: Aabb): Aabb = if (identity) other else back.placed(other)
 
         fun foot(point: Vec3): Vec3 {
-            val p = back.point(point)
+            val p = toLocal(point)
             val surface = face.surface
             val q = surface.point(surface.parameters(p))
-            if (face.locate(q, tolerance) != Containment.OUTSIDE) return at.point(q)
+            if (face.locate(q, tolerance) != Containment.OUTSIDE) return toWorld(q)
             val index = checkNotNull(face.edgeTree.nearest(p) { face.edges[it].distanceTo(p) })
             val edge = face.edges[index]
-            return at.point(edge.curve.point(edge.parameterOf(p)))
+            return toWorld(edge.curve.point(edge.parameterOf(p)))
         }
 
-        fun furthest(axis: Vec3): Double? = face.spanAlong(back.direction(axis))?.let { it.endInclusive + (at.translation dot axis) }
+        fun furthest(axis: Vec3): Double? =
+            face.spanAlong(toLocalDir(axis))?.let { if (identity) it.endInclusive else it.endInclusive + (at.translation dot axis) }
 
         fun starts(other: Patch, limit: Double): Sequence<Vec3> = sequence {
             val surface = other.face.surface
-            if (surface is Sphere) yield(foot(other.at.point(surface.frame.origin)))
-            val axis = (surface as? Plane)?.let { back.direction(other.at.direction(it.frame.z)) }
-            val toward = back.direction(other.box.center - box.center)
+            if (surface is Sphere) yield(foot(other.toWorld(surface.frame.origin)))
+            val axis = (surface as? Plane)?.let { toLocalDir(if (other.identity) it.frame.z else other.at.direction(it.frame.z)) }
+            val toward = toLocalDir(other.box.center - box.center)
             val normal = axis ?: toward.takeIf { it.length > tolerance.linear }?.normalized()
             if (normal != null) {
-                for (turn in face.turnsAlong(normal, tolerance.linear, tolerance)) yield(at.point(turn))
+                for (turn in face.turnsAlong(normal, tolerance.linear, tolerance)) yield(toWorld(turn))
             }
             yield(foot(box.center))
-            val near = back.placed(other.box)
+            val near = toLocalBox(other.box)
             for (patch in (face.surface as? BSplineSurface)?.spans.orEmpty()) {
                 if (patch.hull().distanceTo(near) >= limit) continue
                 val point = patch.point(patch.span.middleU, patch.span.middleV)
-                if (face.locate(point, tolerance) != Containment.OUTSIDE) yield(at.point(point))
+                if (face.locate(point, tolerance) != Containment.OUTSIDE) yield(toWorld(point))
             }
-            for (index in face.edgeTree.where { it.distanceTo(near) < limit }) {
+            for (index in face.edgeTree.whereWithin(near, limit)) {
                 val edge = face.edges[index]
                 if (normal != null) {
-                    for (t in edge.extremes(normal)) yield(at.point(edge.curve.point(t)))
+                    for (t in edge.extremes(normal)) yield(toWorld(edge.curve.point(t)))
                 }
-                yield(at.point(edge.startVertex.position))
-                yield(at.point(edge.endVertex.position))
-                yield(at.point(edge.midpoint))
+                yield(toWorld(edge.startVertex.position))
+                yield(toWorld(edge.endVertex.position))
+                yield(toWorld(edge.midpoint))
             }
         }
     }

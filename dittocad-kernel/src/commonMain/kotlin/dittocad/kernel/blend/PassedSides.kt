@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -16,6 +17,7 @@ import kotlin.math.sqrt
 /** The chamfer of an inside edge whose side passes over a face narrower than it onto those that one runs on into smoothly. */
 internal class PassedSides(private val ctx: CarriedChamferContext) {
     private val edge = ctx.edge
+    private val setback = Setback(ctx.fit)
 
     /** For each of the two faces beside the edge those its side of the bevel lies on past that one, anywhere along the edge. */
     private val onward: Map<Face, List<Face>> by lazy {
@@ -37,8 +39,9 @@ internal class PassedSides(private val ctx: CarriedChamferContext) {
 
     /** The chamfer of [on], by a wedge gone straight on into the solid past both ends, wider there until no side of it is left bare. */
     fun applyTo(on: Body): Body? {
-        if (ctx.convex || edge.isClosed || onward.values.all { it.isEmpty() }) return null
+        if (ctx.convex || edge.isClosed) return null
         val reaches = listOf(edge.startVertex, edge.endVertex).associateWith { reachPast(it) ?: return null }
+        if (onward.values.all { it.isEmpty() }) return null
         return generateSequence(1.0) { it * 2 }.takeWhile { it * ctx.size < ctx.body.bounds.size.length }
             .mapNotNull { ChamferCurveSweep(ctx, Wedge(it)).straightWedge(reaches::getValue) }
             .firstNotNullOfOrNull { outcomeOf { filled(on, it) }.orNull() }
@@ -68,14 +71,22 @@ internal class PassedSides(private val ctx: CarriedChamferContext) {
         val smooth = face.edges.filter { it !== edge }.flatMap { border ->
             ctx.body.facesOn(border).filter { it !== face && smoothAlong(border, face, it, ctx.fit) }
         }.distinct()
+        if (smooth.isEmpty()) return emptyList()
         val past = listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map { footAt(it, face, distance, smooth) }
             .filter { face.locate(it, ctx.fit) == Containment.OUTSIDE }
         return smooth.filter { next -> past.any { next.locate(it, ctx.fit) != Containment.OUTSIDE } }
     }
 
     private fun footAt(t: Double, face: Face, distance: Double, smooth: List<Face>): Vec3 {
+        PassedSidesWork.footChecks++
         val (at, travel) = edge.curve.point(t) to edge.curve.derivative(t).normalized()
         val into = face.normalAt(at) cross travel
-        return Setback(ctx.fit).at(face, at, travel, (if (face === ctx.first) into else -into).normalized(), distance, smooth)
+        return setback.at(face, at, travel, (if (face === ctx.first) into else -into).normalized(), distance, smooth)
     }
+}
+
+/** Counted setback evaluations in [PassedSides], deterministic on every machine. */
+internal object PassedSidesWork {
+    @Volatile
+    var footChecks = 0L
 }

@@ -70,7 +70,7 @@ class LostGpuTest {
             window = made()
         }
 
-        override suspend fun renderFrame() = window.renderFrame()
+        override suspend fun renderFrame(drawn: DrawnFrame?) = window.renderFrame()
 
         override fun showing() = true
 

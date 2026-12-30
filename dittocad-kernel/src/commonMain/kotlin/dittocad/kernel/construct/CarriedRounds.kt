@@ -28,7 +28,7 @@ internal class CarriedRounds(private val body: Body, private val tolerance: Tole
         val place = { point: Vec3 -> (point - axis.origin) dot axis.z }
         val reach = { high: Boolean ->
             face.edges.filter { it !in round.rails && (place(it.midpoint) > middle) == high }
-                .flatMap { edge -> body.facesOf[edge].orEmpty().filter { it.name !in off && on(edge, face, it) } }
+                .flatMap { edge -> body.facesOn(edge).filter { it.name !in off && on(edge, face, it) } }
                 .flatMap { it.edges.flatMap(Wedges::samples) }
                 .maxOfOrNull { if (high) place(it) - along.endInclusive else along.start - place(it) }
                 ?.coerceAtLeast(0.0) ?: 0.0

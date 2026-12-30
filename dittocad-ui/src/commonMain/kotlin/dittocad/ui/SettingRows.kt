@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -24,6 +25,7 @@ import com.isycat.compose.components.inFrameOfItsOwn
 import com.isycat.compose.ditto.ButtonGroup
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Keycaps
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.Setting
@@ -110,22 +112,36 @@ internal class SettingRows(private val workspace: Workspace, private val group: 
     }
 
     /** What was collected, as the page's section, [action] at the end of its heading and the [notes] standing under it. */
-    fun section(notes: List<String>, action: (@Composable () -> Unit)?): SettingsSection = SettingsSection(
-        group,
-        rows,
-        action = action?.let { shown -> { DittoLocals(workspace, shown) } },
-        more = if (notes.isEmpty()) null else ({ DittoLocals(workspace) { Column { notes.forEach { Caption(it) } } } }),
-    )
+    fun section(notes: List<String>, action: (@Composable () -> Unit)?, keys: List<String> = emptyList()): SettingsSection =
+        SettingsSection(
+            group,
+            rows,
+            action = action?.let { shown -> { DittoLocals(workspace, shown) } },
+            more = if (notes.isEmpty() && keys.isEmpty()) {
+                null
+            } else {
+                {
+                    DittoLocals(workspace) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            notes.forEach { Caption(it) }
+                            // Keys are only ever shown as keycaps, never written into a sentence.
+                            if (keys.isNotEmpty()) Keycaps(keys)
+                        }
+                    }
+                }
+            },
+        )
 }
 
-/** The settings [rows] adds under the heading [group], with [action] at its end and [notes] under them. */
+/** The settings [rows] adds under the heading [group], with [action] at its end and [notes] under them, then [keys] as keycaps. */
 internal fun settingsUnder(
     workspace: Workspace,
     group: String,
     notes: List<String> = emptyList(),
     action: (@Composable () -> Unit)? = null,
+    keys: List<String> = emptyList(),
     rows: SettingRows.() -> Unit,
-): SettingsSection = SettingRows(workspace, group).apply(rows).section(notes, action)
+): SettingsSection = SettingRows(workspace, group).apply(rows).section(notes, action, keys)
 
 /**
  * The [control] of the setting [title]: where the settings were opened to show it, as its command does

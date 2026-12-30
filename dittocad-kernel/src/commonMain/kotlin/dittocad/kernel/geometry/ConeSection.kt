@@ -1,15 +1,16 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.sign
 
-internal fun coneSection(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection.Curves? {
+internal fun coneSection(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection.Curves? {
     val cone = a as? Cone ?: b as? Cone ?: return null
     val strip = a as? BSplineSurface ?: b as? BSplineSurface ?: return null
     val fit = minOf(tolerance.linear, Tolerance.DEFAULT.linear)
     val d = strip.generator(cone, fit, tolerance.angular) ?: return null
-    return ConeSection(cone, d, fit).meeting(strip)
+    return ConeSection(cone, d, fit).meeting(strip, region)
 }
 
 private fun BSplineSurface.generator(cone: Cone, fit: Double, angular: Double): Vec3? {
@@ -44,11 +45,14 @@ private class ConeSection(private val cone: Cone, private val step: Vec3, privat
         return t.takeIf { it in 0.0..1.0 }
     }
 
-    fun meeting(strip: BSplineSurface): SurfaceIntersection.Curves? {
+    fun meeting(strip: BSplineSurface, region: Aabb?): SurfaceIntersection.Curves? {
         val t = share(strip) ?: return null
         val spans = strip.bezierPatches ?: return null
         val pieces = spans.map { row -> row.single().map { it.first().between(it.last(), t).movedBy { p -> p - origin } } }
-        if (!pieces.all(::onCone)) return null
+        // The radius is affine, so either the search box or the strip can keep the meeting clear of the apex.
+        val positive = region?.corners?.all { radius(it - origin) > fit } == true
+        val fall = if (positive) 0.0 else maxOf(t * rise, (t - 1.0) * rise)
+        if (!pieces.all { onCone(it, fall) }) return null
         val hits = contacts(pieces) ?: return null
         val points = strip.net.map { it.first() + (it.last() - it.first()) * t }
         val section = BSplineCurve(strip.degreeU, strip.knotsU, points, strip.weights?.map { it.first() })
@@ -64,9 +68,9 @@ private class ConeSection(private val cone: Cone, private val step: Vec3, privat
     }
 
     // Bound the squared radial error on the whole span by its weighted Bernstein coefficients.
-    private fun onCone(piece: List<Homogeneous>): Boolean {
+    private fun onCone(piece: List<Homogeneous>, fall: Double): Boolean {
         val least = piece.minOf { radius(it.point) }
-        if (least <= fit + abs(rise)) return false
+        if (least <= fit + fall) return false
         val weight = piece.minOf { it.w }
         val bound = fit * least * weight * weight
         val values = product(piece.map { listOf(it) }) { a, b ->

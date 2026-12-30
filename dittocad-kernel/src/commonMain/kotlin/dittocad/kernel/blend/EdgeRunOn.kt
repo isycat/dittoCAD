@@ -16,7 +16,7 @@ internal class EdgeRunOn(private val first: Surface, private val second: Surface
             val other = second.signedDistance(point)
             val along = (point - near) dot travel
             val miss = maxOf(abs(one), abs(other), abs(along))
-            if (!(miss < missed / 2)) return point.takeIf { miss <= fit.linear }
+            if (miss == 0.0 || !(miss < missed / 2)) return point.takeIf { miss <= fit.linear }
             missed = miss
             val up = first.normalBy(point)
             val aside = second.normalBy(point)

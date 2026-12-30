@@ -6,6 +6,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.IndexTest
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.ValueTest
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.max
@@ -25,7 +26,7 @@ internal class SurfaceBends private constructor(
     private val pieces: SpanPieces,
     private val reading: Offset,
     private val ownClosings: List<Vec3>,
-    private val into: Transform? = null,
+    internal val into: Transform? = null,
 ) {
     val identity = Any()
 
@@ -53,25 +54,42 @@ internal class SurfaceBends private constructor(
      */
     fun bound(p: Vec3, reach: Double): Double = bound(p, reach, towardBase = false)
 
+    /** A proven bound on the principal curvatures of the surface over the parameter box [low]..[high]. */
+    fun boundOver(low: Vec2, high: Vec2, reach: Double): Double {
+        stillWanted()
+        TracingWork.bendSearches++
+        return BendWalk(reading, pieces).mostInSpans(PatchWindow(low, high, reach))
+    }
+
     fun bound(p: Vec3, reach: Double, towardBase: Boolean): Double {
         stillWanted()
         TracingWork.bendSearches++
-        val walk = Bound(reading, pieces, towardBase, read(p), reach)
-        pieces.lookup.any(walk.at, walk.near, walk)
-        return if (walk.best > 0.0) walk.best else 0.0
-    }
-
-    private class Bound(reading: Offset, pieces: SpanPieces, towardBase: Boolean, val at: Vec3, val reach: Double) :
-        BendWalk(reading, pieces, towardBase),
-        IndexTest {
-        val near = reach + reading.reach
-        var best = Double.NEGATIVE_INFINITY
-            private set
-
-        override fun of(index: Int): Boolean {
-            val box = pieces.hulls[index]
-            if (box.contains(at, near) && nearestSq(box, at) <= near * near) best = most(root(index), at, reach, best)
-            return best == Double.POSITIVE_INFINITY
+        val at = read(p)
+        val scratch = boundScratch.get().takeUnless { it.busy }
+        if (scratch == null) {
+            val walk = Bound().apply { reset(reading, pieces, towardBase, at, reach) }
+            pieces.lookup.any(walk.at, walk.near, walk)
+            return if (walk.best > 0.0) walk.best else 0.0
+        }
+        scratch.busy = true
+        try {
+            val record = !towardBase && reading.distance == 0.0
+            val walk = scratch.walk
+            if (record) {
+                scratch.window.reset()
+                scratch.safe.reset()
+                scratch.spanSafe.reset()
+                walk.reset(reading, pieces, towardBase, at, reach, scratch)
+                val stopped = pieces.lookup.searchBounds(walk.at, walk.near, walk, scratch.window)
+                val result = if (walk.best > 0.0) walk.best else 0.0
+                if (!stopped && result.isFinite()) walk.recordCovering(identity, scratch.window, result)
+                return result
+            }
+            walk.reset(reading, pieces, towardBase, at, reach)
+            pieces.lookup.any(walk.at, walk.near, walk)
+            return if (walk.best > 0.0) walk.best else 0.0
+        } finally {
+            scratch.busy = false
         }
     }
 
@@ -154,11 +172,80 @@ internal class SurfaceBends private constructor(
                 }
             }
             val piecing = Piecing(surface.edgeFit, 1.0 / surface.hull.size.length)
-            return SurfaceBends(SpanPieces(spans, piecing), Offset(piecing, 0.0), closings)
+            return SurfaceBends(SpanPieces(spans, surface.breaksU, surface.breaksV, piecing), Offset(piecing, 0.0), closings)
         }
 
         /** How many times a search's reach a point the net closes to lies clear of it, for the bend to be measured and not without bound. */
         private const val CLOSING_CLEAR = 2.0
+    }
+}
+
+/** A proven upper bound covering [p] within [reach] from a recent search on this thread, or [Double.NaN]. */
+internal fun SurfaceBends.coveringBound(p: Vec3, reach: Double): Double =
+    coveringBends.get()[identity]?.covering(into?.point(p) ?: p, reach) ?: Double.NaN
+
+private class BoundScratch {
+    val window = BoxBounds()
+    val safe = BoxBounds()
+    val spanSafe = BoxBounds()
+    val walk = Bound()
+    var busy = false
+}
+
+private val boundScratch = perThread { BoundScratch() }
+
+private class Bound :
+    BendWalk(),
+    IndexTest {
+    var at: Vec3 = Vec3.ZERO
+        private set
+    var reach: Double = 0.0
+        private set
+    var near: Double = 0.0
+        private set
+    var best = Double.NEGATIVE_INFINITY
+        private set
+    var coarse = 0.0
+        private set
+    var spanSafe: BoxBounds? = null
+        private set
+
+    fun reset(reading: Offset, pieces: SpanPieces, towardBase: Boolean, at: Vec3, reach: Double, scratch: BoundScratch? = null) {
+        resetWalk(reading, pieces, towardBase, scratch?.safe)
+        this.at = at
+        this.reach = reach
+        this.near = reach + reading.reach
+        this.best = Double.NEGATIVE_INFINITY
+        this.coarse = 0.0
+        this.spanSafe = scratch?.spanSafe
+    }
+
+    override fun of(index: Int): Boolean {
+        val box = pieces.hulls[index]
+        val sq = nearestSq(box, at)
+        if (box.contains(at, near) && sq <= near * near) {
+            val rootPiece = root(index)
+            if (spanSafe != null) coarse = max(coarse, reading.bend(rootPiece))
+            best = most(rootPiece, at, reach, best)
+        } else {
+            safe?.let { if (!it.tighten(box, at, reading.reach)) it.invalidate() }
+            spanSafe?.let { if (!it.tighten(box, at, reading.reach)) it.invalidate() }
+        }
+        return best == Double.POSITIVE_INFINITY
+    }
+
+    fun recordCovering(identity: Any, window: BoxBounds, result: Double) {
+        val fine = safe ?: return
+        val span = spanSafe ?: return
+        fine.intersectPadded(window, reading.reach)
+        span.intersectPadded(window, reading.reach)
+        val addFine = fine.nonEmpty
+        val addCoarse = coarse.isFinite() && span.nonEmpty && (!addFine || span.extendsBeyond(fine))
+        if (!addFine && !addCoarse) return
+        val cache = coveringBends.get()
+        val boxes = cache[identity] ?: CoveringBoxes(MEETINGS_KEPT).also { cache[identity] = it }
+        if (addFine) boxes.add(fine, result)
+        if (addCoarse) boxes.add(span, max(result, coarse))
     }
 }
 
@@ -167,7 +254,7 @@ internal class SurfaceBends private constructor(
  * first time a search reaches the span: by whichever thread reaches it first, each the same. The spans' hulls are held
  * in a tree, the few near a point found without measuring to every one.
  */
-private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecing) {
+private class SpanPieces(private val spans: List<SpanPatch>, val breaksU: List<Double>, val breaksV: List<Double>, val piecing: Piecing) {
     val hulls = spans.map { it.hull() }
     val tree = BoxTree(hulls)
     val lookup = BendLookup.Spans(tree, hulls)
@@ -180,8 +267,38 @@ private class SpanPieces(private val spans: List<SpanPatch>, val piecing: Piecin
     }
 }
 
-private open class BendWalk(val reading: Offset, val pieces: SpanPieces, val towardBase: Boolean = false) {
-    private var left = pieces.tree.leafSize
+private open class BendWalk() {
+    lateinit var reading: Offset
+        private set
+    lateinit var pieces: SpanPieces
+        private set
+    var towardBase: Boolean = false
+        private set
+    private var left = 0
+    var safe: BoxBounds? = null
+        private set
+
+    constructor(reading: Offset, pieces: SpanPieces, towardBase: Boolean = false) : this() {
+        resetWalk(reading, pieces, towardBase, safe = null)
+    }
+
+    protected fun resetWalk(reading: Offset, pieces: SpanPieces, towardBase: Boolean, safe: BoxBounds?) {
+        this.reading = reading
+        this.pieces = pieces
+        this.towardBase = towardBase
+        this.left = pieces.tree.leafSize
+        this.safe = safe
+    }
+
+    fun tightenPiece(piece: Piece, p: Vec3) {
+        val target = safe ?: return
+        if (target.tighten(piece.box, p, reading.reach)) return
+        val facing = if (reading.distance == 0.0) null else piece.curvatures
+        val normal = facing?.normal
+        if (normal == null || !target.tighten(piece.box, p, reading.reach * facing.turn, normal * reading.distance)) {
+            target.invalidate()
+        }
+    }
 
     // Poll once per leaf of cached work. Creating a root or a pair of children checks separately.
     private fun visit() {
@@ -214,18 +331,20 @@ private open class BendWalk(val reading: Offset, val pieces: SpanPieces, val tow
  */
 private fun BendWalk.most(piece: Piece, p: Vec3, reach: Double, best: Double): Double {
     val bend = if (towardBase) reading.towardBase(piece) else reading.bend(piece)
-    return when {
-        reading.clear(piece, p, reach) || bend <= best -> best
-        reading.settled(piece) || piece.size <= reach -> bend
-        else -> min(bend, mostOfHalves(piece, p, reach, best))
+    if (bend <= best) return best
+    if (reading.clear(piece, p, reach)) {
+        tightenPiece(piece, p)
+        return best
     }
+    return if (reading.settled(piece) || piece.size <= reach) bend else min(bend, mostOfHalves(piece, p, reach, best))
 }
 
 /** The larger of [best] and the most of [piece]'s halves' settled pieces ([most]), the more sharply bent read first. */
 private fun BendWalk.mostOfHalves(piece: Piece, p: Vec3, reach: Double, best: Double): Double {
     val halves = halves(piece)
     val sharper = if (halves[1].found > halves[0].found) 1 else 0
-    return most(halves[1 - sharper], p, reach, most(halves[sharper], p, reach, best))
+    val first = if (reading.clear(halves[sharper], p, reach)) 1 - sharper else sharper
+    return most(halves[1 - first], p, reach, most(halves[first], p, reach, best))
 }
 
 /**
@@ -315,10 +434,155 @@ private fun Offset.clear(piece: Piece, p: Vec3, reach: Double): Boolean {
     return nearestSq(piece.box, p - normal * distance) > turned * turned
 }
 
+private val emptyDoubles = DoubleArray(0)
+
+private class CoveringBoxes(private val maxSlots: Int) {
+    private val lowYOffset = 1
+    private val lowZOffset = 2
+    private val highXOffset = 3
+    private val highYOffset = 4
+    private val highZOffset = 5
+    private val bendOffset = 6
+    private val slotWidth = 7
+    private var data = emptyDoubles
+    private var capacity = 0
+    private var count = 0
+    private var next = 0
+
+    fun add(box: BoxBounds, value: Double) {
+        for (i in 0 until count) {
+            val base = i * slotWidth
+            val kept = data[base + bendOffset]
+            val subsumed = kept <= value && slotContains(base, box)
+            val replaces = value <= kept && boxContainsSlot(box, base)
+            if (subsumed || replaces) {
+                if (replaces) store(base, box, value)
+                return
+            }
+        }
+        val slot = if (count < maxSlots) {
+            if (count == capacity) grow()
+            count++
+        } else {
+            next.also { next = (next + 1) % maxSlots }
+        }
+        store(slot * slotWidth, box, value)
+    }
+
+    private fun grow() {
+        val nextCap = minOf(maxSlots, maxOf(1, capacity * 2))
+        data = data.copyOf(nextCap * slotWidth)
+        capacity = nextCap
+    }
+
+    private fun slotContains(base: Int, box: BoxBounds): Boolean =
+        data[base] <= box.lowX && data[base + highXOffset] >= box.highX && data[base + lowYOffset] <= box.lowY &&
+            data[base + highYOffset] >= box.highY && data[base + lowZOffset] <= box.lowZ && data[base + highZOffset] >= box.highZ
+
+    private fun boxContainsSlot(box: BoxBounds, base: Int): Boolean =
+        box.lowX <= data[base] && box.highX >= data[base + highXOffset] && box.lowY <= data[base + lowYOffset] &&
+            box.highY >= data[base + highYOffset] && box.lowZ <= data[base + lowZOffset] && box.highZ >= data[base + highZOffset]
+
+    private fun store(base: Int, box: BoxBounds, value: Double) {
+        data[base] = box.lowX
+        data[base + lowYOffset] = box.lowY
+        data[base + lowZOffset] = box.lowZ
+        data[base + highXOffset] = box.highX
+        data[base + highYOffset] = box.highY
+        data[base + highZOffset] = box.highZ
+        data[base + bendOffset] = value
+    }
+
+    fun covering(p: Vec3, reach: Double): Double {
+        var best = Double.POSITIVE_INFINITY
+        var base = 0
+        for (i in 0 until count) {
+            val b = data[base + bendOffset]
+            if (b < best && slotCovers(base, p, reach)) best = b
+            base += slotWidth
+        }
+        return if (best.isFinite()) best else Double.NaN
+    }
+
+    private fun slotCovers(base: Int, p: Vec3, reach: Double): Boolean {
+        val inX = p.x - reach > data[base] && p.x + reach < data[base + highXOffset]
+        val inY = p.y - reach > data[base + lowYOffset] && p.y + reach < data[base + highYOffset]
+        val inZ = p.z - reach > data[base + lowZOffset] && p.z + reach < data[base + highZOffset]
+        return inX && inY && inZ
+    }
+}
+
+private val coveringBends = perThread { Recent<Any, CoveringBoxes>(MEETINGS_KEPT) }
+
 /** Squared distance from the point of [box] nearest [p] to [p]: zero inside it. */
 private fun nearestSq(box: Aabb, p: Vec3): Double {
     val x = maxOf(box.minX - p.x, 0.0, p.x - box.maxX)
     val y = maxOf(box.minY - p.y, 0.0, p.y - box.maxY)
     val z = maxOf(box.minZ - p.z, 0.0, p.z - box.maxZ)
     return x * x + y * y + z * z
+}
+
+private class PatchWindow(val low: Vec2, val high: Vec2, val reach: Double) {
+    val du = high.x - low.x
+    val dv = high.y - low.y
+
+    fun overlaps(span: ParameterSpan): Boolean {
+        val uHit = if (du > 0.0) span.fromU < high.x && span.toU > low.x else span.fromU <= high.x && span.toU >= low.x
+        val vHit = if (dv > 0.0) span.fromV < high.y && span.toV > low.y else span.fromV <= high.y && span.toV >= low.y
+        return uHit && vHit
+    }
+
+    fun contains(span: ParameterSpan): Boolean = span.fromU >= low.x && span.toU <= high.x && span.fromV >= low.y && span.toV <= high.y
+
+    fun narrow(span: ParameterSpan, size: Double): Boolean = size <= reach ||
+        (du > 0.0 && dv > 0.0 && span.toU - span.fromU <= du && span.toV - span.fromV <= dv)
+}
+
+private fun BendWalk.mostInSpans(window: PatchWindow): Double {
+    var best = 0.0
+    val columns = pieces.breaksV.size - 1
+    for (u in spanStart(pieces.breaksU, window.low.x)..spanEnd(pieces.breaksU, window.high.x)) {
+        for (v in spanStart(pieces.breaksV, window.low.y)..spanEnd(pieces.breaksV, window.high.y)) {
+            best = mostOver(root(u * columns + v), window, best)
+            if (best == Double.POSITIVE_INFINITY) return best
+        }
+    }
+    return best
+}
+
+private fun spanStart(breaks: List<Double>, low: Double): Int {
+    var lo = 0
+    var hi = breaks.size - 2
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (breaks[mid + 1] <= low) lo = mid + 1 else hi = mid
+    }
+    return lo
+}
+
+private fun spanEnd(breaks: List<Double>, high: Double): Int {
+    var lo = 0
+    var hi = breaks.size - 2
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (breaks[mid] >= high) hi = mid - 1 else lo = mid
+    }
+    return lo
+}
+
+private fun BendWalk.mostOver(piece: Piece, window: PatchWindow, best: Double): Double {
+    if (!window.overlaps(piece.span)) return best
+    val bend = reading.bend(piece)
+    return when {
+        bend <= best -> best
+        piece.fixed || window.narrow(piece.span, piece.size) -> bend
+        reading.settled(piece) && (bend.isFinite() || window.contains(piece.span)) -> bend
+        else -> min(bend, mostOverHalves(piece, window, best))
+    }
+}
+
+private fun BendWalk.mostOverHalves(piece: Piece, window: PatchWindow, best: Double): Double {
+    val halves = halves(piece)
+    val sharper = if (reading.bend(halves[1]) > reading.bend(halves[0])) 1 else 0
+    return mostOver(halves[1 - sharper], window, mostOver(halves[sharper], window, best))
 }

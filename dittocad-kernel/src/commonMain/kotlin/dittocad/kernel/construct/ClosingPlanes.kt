@@ -65,7 +65,9 @@ internal class ClosingPlanes(private val body: Body, asked: Tolerance, private v
     private fun normal(face: Face) = face.normalAt(face.edges.first().midpoint)
 
     private fun samePlane(a: Face, b: Face): Boolean {
-        val parallel = (normal(a) cross normal(b)).length <= tolerance.angular && (normal(a) dot normal(b)) > 0.0
+        val na = normal(a)
+        val nb = normal(b)
+        val parallel = (na cross nb).length <= tolerance.angular && (na dot nb) > 0.0
         return parallel && abs(a.surface.signedDistance(b.edges.first().midpoint)) <= tolerance.linear
     }
 

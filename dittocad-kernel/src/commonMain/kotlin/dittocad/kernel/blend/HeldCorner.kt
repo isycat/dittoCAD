@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * A fillet's ball held in a corner by two rounds of its own radius: at a corner of three faces, [F1, F2 and F3], where
@@ -45,13 +46,60 @@ internal class HeldCorner private constructor(
         fun among(body: Body, chosen: List<Edge>, radiusOf: (Edge) -> Double?, name: String, fit: Tolerance): List<HeldCorner> {
             val holdings = chosen.mapNotNull { edge -> radiusOf(edge)?.let { holding(body, edge, it, fit) } }
             if (holdings.isEmpty()) return emptyList()
-            val groups = holdings.fold(emptyList<List<Holding>>()) { groups, holding ->
-                val near = groups.indexOfFirst { it.first().centre.distanceTo(holding.centre) <= fit.linear }
-                if (near < 0) groups + listOf(listOf(holding)) else groups.mapIndexed { i, g -> if (i == near) g + holding else g }
-            }
+            val groups = groupHoldings(holdings, fit.linear)
+            val chosenSet = chosen.toSet()
             return groups.mapNotNull { group ->
-                corner(body, chosen, group, checkNotNull(radiusOf(group.first().edge)), fit)?.held(body, name)
+                corner(body, chosenSet, group, checkNotNull(radiusOf(group.first().edge)), fit)?.held(body, name)
             }
+        }
+
+        private fun groupHoldings(holdings: List<Holding>, tol: Double): List<List<Holding>> {
+            val groups = ArrayList<ArrayList<Holding>>()
+            val cells = LinkedHashMap<Triple<Long, Long, Long>, ArrayList<ArrayList<Holding>>>()
+            for (holding in holdings) {
+                val existing = nearestGroup(cells, holding.centre, tol)
+                if (existing != null) {
+                    existing.add(holding)
+                } else {
+                    val created = ArrayList<Holding>()
+                    created.add(holding)
+                    groups.add(created)
+                    cells.getOrPut(cellOf(holding.centre, tol)) { ArrayList(2) }.add(created)
+                }
+            }
+            return groups
+        }
+
+        private fun cellOf(p: Vec3, tol: Double): Triple<Long, Long, Long> =
+            Triple(floor(p.x / tol).toLong(), floor(p.y / tol).toLong(), floor(p.z / tol).toLong())
+
+        private fun nearestGroup(
+            cells: Map<Triple<Long, Long, Long>, List<ArrayList<Holding>>>,
+            centre: Vec3,
+            tol: Double,
+        ): ArrayList<Holding>? {
+            val (x, y, z) = cellOf(centre, tol)
+            for (i in -1L..1L) {
+                val hit = nearestInSlice(cells, Triple(x + i, y, z), centre, tol)
+                if (hit != null) return hit
+            }
+            return null
+        }
+
+        private fun nearestInSlice(
+            cells: Map<Triple<Long, Long, Long>, List<ArrayList<Holding>>>,
+            base: Triple<Long, Long, Long>,
+            centre: Vec3,
+            tol: Double,
+        ): ArrayList<Holding>? {
+            for (j in -1L..1L) {
+                for (k in -1L..1L) {
+                    val bucket = cells[Triple(base.first, base.second + j, base.third + k)] ?: continue
+                    val hit = bucket.firstOrNull { it.first().centre.distanceTo(centre) <= tol }
+                    if (hit != null) return hit
+                }
+            }
+            return null
         }
 
         /** [edge] as one a ball of [radius] is held on: one of its faces a round of that radius, the ball touching three faces. */
@@ -81,23 +129,23 @@ internal class HeldCorner private constructor(
         }
 
         /** The corner [group] holds its ball in, where its edges and the rim chosen beside them make one; null otherwise. */
-        private fun corner(body: Body, chosen: List<Edge>, group: List<Holding>, radius: Double, fit: Tolerance): Placed? {
+        private fun corner(body: Body, chosen: Set<Edge>, group: List<Holding>, radius: Double, fit: Tolerance): Placed? {
             val faces = facesOf(body, group) ?: return null
             val held = group.mapTo(LinkedHashSet()) { it.edge }
             val vertices = held.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
             val centre = group.first().centre
+            val incident = vertices.flatMap { body.edgesEnding(it) }.distinct()
             // The rounds' ends on F3 meet where the ball touches it: the one end of the held edges on F3.
             val onWall = vertices.singleOrNull { faces.f3 in body.facesAt[it].orEmpty() }
                 ?.takeIf { it.position.distanceTo(foot(faces.f3, centre)) <= fit.linear }
             // Rounds that bend the other way than the rim's, as those over an inside upright, hold no ball: it rolls on over them.
-            val rim = chosen.filter { it !in held }.singleOrNull { edge ->
-                body.facesOn(edge).toSet() == setOf(faces.f1, faces.f2) && (edge.startVertex in vertices || edge.endVertex in vertices)
+            val rim = incident.singleOrNull { edge ->
+                edge in chosen && edge !in held && body.facesOn(edge).toSet() == setOf(faces.f1, faces.f2)
             }?.takeIf { convexAlong(it, body.facesOn(it)) == faces.convex }
             // Where the ball touches F1 and F2, on the edges the rounds leave there: a round's tangent edge lies only as
             // nearly as the body's fit, and the vertex must lie on the edge it ends.
             val onEdge = { face: Face, round: Face ->
-                vertices.flatMap { body.edgesEnding(it) }.distinct()
-                    .singleOrNull { it !in held && body.facesOn(it).toSet() == setOf(face, round) }
+                incident.singleOrNull { it !in held && body.facesOn(it).toSet() == setOf(face, round) }
                     ?.let { edge -> edge to Vertex(edge.curve.point(edge.curve.parameter(foot(face, centre)))) }
                     ?.takeIf { (_, at) -> at.position.distanceTo(foot(face, centre)) <= fit.linear }
             }
@@ -168,10 +216,20 @@ internal class HeldCorner private constructor(
          * first of those it reaches from the rim: its boundary is walked on from there, whichever way round it runs.
          */
         fun held(body: Body, name: String): HeldCorner {
-            val order = generateSequence(atRim to emptySet<Edge>()) { (at, passed) ->
-                held.firstOrNull { it !in passed && (it.startVertex === at || it.endVertex === at) }
-                    ?.let { edge -> (if (edge.startVertex === at) edge.endVertex else edge.startVertex) to passed + edge }
-            }.map { it.first }.filter { it !== onWall }.toList()
+            val order = ArrayList<Vertex>()
+            val passed = LinkedHashSet<Edge>(held.size)
+            var current: Vertex? = atRim
+            while (current != null) {
+                val at = current
+                if (at !== onWall) order.add(at)
+                val nextEdge = held.firstOrNull { it !in passed && (it.startVertex === at || it.endVertex === at) }
+                if (nextEdge != null) {
+                    passed.add(nextEdge)
+                    current = if (nextEdge.startVertex === at) nextEdge.endVertex else nextEdge.startVertex
+                } else {
+                    current = null
+                }
+            }
             val cutAt = cuts.keys.associateWith { round -> order.first { round in body.facesAt[it].orEmpty() } }
             val ends = mapOf(along.first, along.second)
             // A round of the radius only as nearly as the body fits: the ball meets it, F1, F2 and F3 as nearly as that.

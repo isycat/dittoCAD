@@ -205,14 +205,11 @@ internal class RimRound(private val body: Body, private val low: LowWall, privat
             low.root to (pieces.map { it.onFloor } to asRoot),
             low.rim to (pieces.map { it.onTop } to runs(low.rim, pieces.first().onTop)),
         )
-        val kept = body.faces.filter { it !== low.wall }.map { face ->
-            if (face.edges.none { it in swaps }) {
-                face
-            } else {
-                Face(face.surface, face.forward, face.loops.map { swapped(it, swaps) }, face.name, face.origins)
+        val replaced = mapOf(low.wall to emptyList<Face>()) +
+            swaps.keys.flatMapTo(LinkedHashSet(), body::facesOn).filter { it !== low.wall }.associateWith { face ->
+                listOf(Face(face.surface, face.forward, face.loops.map { swapped(it, swaps) }, face.name, face.origins))
             }
-        }
-        return Body(kept + faces, body.motion)
+        return body.replacingFaces(replaced, faces)
     }
 
     /** The round in one [piece] all the way round, running along its contact as it is laid where [ahead]. */

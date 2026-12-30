@@ -6,7 +6,6 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -96,7 +95,7 @@ internal class RadiusSections(
 
         // The new end is the unique point of the new ruling on the cone's positive nappe.
         private fun connect(v: Vertex, section: Edge, cone: Cone): Coedge? {
-            val rail = body.edgesEnding(v).singleOrNull { it in walls && it.curve is Line } ?: return null
+            val rail = walls.keys.singleOrNull { (it.startVertex === v || it.endVertex === v) && it.curve is Line } ?: return null
             val p = v.position
             val foot = moved.point(old.parameters(p))
             if (((foot - p) dot (section.midpoint - p)) <= 0.0) return null

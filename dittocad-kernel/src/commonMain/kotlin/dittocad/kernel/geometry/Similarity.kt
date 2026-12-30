@@ -16,7 +16,8 @@ internal class Similarity(val factor: Double, val about: Vec3) {
         require(factor > 0.0) { "a similarity grows by a positive factor" }
     }
 
-    fun point(p: Vec3): Vec3 = about + (p - about) * factor
+    fun point(p: Vec3): Vec3 =
+        Vec3(about.x + (p.x - about.x) * factor, about.y + (p.y - about.y) * factor, about.z + (p.z - about.z) * factor)
 
     fun frame(frame: Frame): Frame = frame.copy(origin = point(frame.origin))
 

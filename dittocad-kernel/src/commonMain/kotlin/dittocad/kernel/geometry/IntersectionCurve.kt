@@ -9,6 +9,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.math.nearest
+import dittocad.kernel.math.whereProjected
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -83,10 +85,14 @@ class IntersectionCurve internal constructor(
 
     private fun knotsBox(from: Double, to: Double): Aabb {
         val lengths = trace.lengths
-        val first = lengths.indexOfLast { it <= from }.coerceAtLeast(0)
-        val last = lengths.indexOfFirst { it >= to }.takeIf { it >= 0 } ?: lengths.lastIndex
+        val first = (trace.numbers.firstKnot { it > from } - 1).coerceAtLeast(0)
+        val last = trace.numbers.firstKnot { it >= to }.coerceAtMost(lengths.lastIndex)
         // A closed trace's last length is the turn's, back at its first knot.
-        return Aabb.of((first..last).map { trace.points[it % trace.points.size] }).grown(errorBound)
+        val points = (first..last).map {
+            TraceWork.boxReads++
+            trace.points[it % trace.points.size]
+        }
+        return Aabb.of(points).grown(errorBound)
     }
 
     /**
@@ -97,7 +103,11 @@ class IntersectionCurve internal constructor(
         val lengths = trace.lengths
         val within = from >= 0.0 && to <= lengths.last()
         if (trace.closed || from > to || !within) return null
-        return (0 until lengths.size - 1).filter { lengths[it + 1] >= from && lengths[it] <= to }.map { index ->
+        // A point at a knot touches both pieces.
+        val first = (trace.numbers.firstKnot { it >= from } - 1).coerceAtLeast(0)
+        val end = trace.numbers.firstKnot { it > to }.coerceAtMost(trace.numbers.pieceCount)
+        return (first until end).map { index ->
+            TraceWork.boxReads++
             maxOf(lengths[index], from)..minOf(lengths[index + 1], to) to
                 Aabb.of(listOf(trace.points[index], trace.points[index + 1])).grown(errorBound)
         }
@@ -115,10 +125,16 @@ class IntersectionCurve internal constructor(
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = onCurveSheets(t, at, piece).point
 
+    private fun knotIndex(t: Double, piece: TracePiece): Int? = when {
+        t == piece.from && piece.index < trace.numbers.count -> piece.index
+        t == piece.to && piece.index + 1 < trace.numbers.count -> piece.index + 1
+        else -> null
+    }
+
     private fun onCurveSheets(t: Double, at: Double, piece: TracePiece): Found {
         val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
         found[slot]?.takeIf { it.t == t }?.let { return it }
-        val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
+        val knot = knotIndex(t, piece)
         knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { point ->
             return Found(t, point, knotUv(first, knot, point), knotUv(second, knot, point)).also { found[slot] = it }
         }
@@ -252,8 +268,12 @@ class IntersectionCurve internal constructor(
         val turn = trace.period
         val turns = if (turn == null) 0..0 else floor(low / turn).toInt()..floor(high / turn).toInt()
         val within = turns.asSequence().flatMap { round ->
-            (0 until trace.numbers.count).asSequence().map { index -> index to along[index] + round * (turn ?: 0.0) }
-        }.filter { (_, t) -> t > low && t < high }.take(most + 1).map { (index, t) -> kept(index)?.let { t to it } }.toList()
+            val shift = round * (turn ?: 0.0)
+            trace.numbers.innerKnots(low, high, shift).asSequence().map { index ->
+                TraceWork.drawnReads++
+                kept(index)?.let { along[index] + shift to it }
+            }
+        }.take(most + 1).toList()
         return within.takeIf { it.size <= most && null !in it }?.filterNotNull()?.let { if (from <= to) it else it.asReversed() }
     }
 
@@ -293,6 +313,8 @@ class IntersectionCurve internal constructor(
     }
 
     override fun point(t: Double): Vec3 {
+        val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
+        found[slot]?.takeIf { it.t == t }?.let { return it.point }
         val at = trace.within(t)
         val piece = trace.pieceAt(at)
         return onCurve(t, at, piece)
@@ -593,8 +615,11 @@ class IntersectionCurve internal constructor(
         if (from == to) return emptyList()
         val sense = if (from <= to) 1.0 else -1.0
         val turns = period?.let { listOf(-it, 0.0, it) } ?: listOf(0.0)
-        val inner = knots.indices.flatMap { index ->
-            turns.map { Passing(knots[index] + it, trace.points[index], trace.tangents[index] * sense) }
+        val inner = turns.flatMap { shift ->
+            trace.numbers.innerKnots(minOf(from, to), maxOf(from, to), shift).map { index ->
+                TraceWork.runReads++
+                Passing(knots[index] + shift, trace.points[index], trace.tangents[index] * sense)
+            }
         }.filter { (it.t - from) * (it.t - to) < 0.0 }.sortedBy { it.t * sense }
         val met = listOf(passing(from, sense)) + inner + passing(to, sense)
         val starts = generateSequence(0) { start ->
@@ -631,6 +656,8 @@ class IntersectionCurve internal constructor(
      */
     private val extremesKnown = arrayOfNulls<Pair<Triple<Vec3, Double, Double>, List<Double>>>(1 shl EXTREMES_SLOT_BITS)
 
+    private val outermostKnown = arrayOfNulls<Pair<Triple<Vec3, Double, Double>, List<Double>>>(1 shl EXTREMES_SLOT_BITS)
+
     private fun extremesWithin(axis: Vec3, from: Double, to: Double): List<Double> = Triple(axis, from, to).let { asked ->
         val slot = slotFor(asked.hashCode(), EXTREMES_SLOT_BITS)
         extremesKnown[slot]?.takeIf { it.first == asked }?.second
@@ -646,9 +673,7 @@ class IntersectionCurve internal constructor(
         val stretches = if (trace.closed && from.isFinite() && to.isFinite()) {
             stretchesOf(from, to)
         } else {
-            trace.pieces.filter { it.to > from && it.from < to }.map { piece ->
-                Triple(piece, 0.0, maxOf(piece.from, from) to minOf(piece.to, to))
-            }
+            stretchesInTurn(from, to, 0.0)
         }
         return stretches.flatMap { extremesOnStretch(it, axis, along, rate, whole) }
     }
@@ -692,7 +717,9 @@ class IntersectionCurve internal constructor(
     private fun outermostAlong(axis: Vec3, from: Double, to: Double): List<Double> {
         val asked = Triple(axis, from, to)
         val slot = slotFor(asked.hashCode(), EXTREMES_SLOT_BITS)
-        extremesKnown[slot]?.takeIf { it.first == asked }?.let { (_, all) -> return all.filter { it > from && it < to } }
+        val cached = extremesKnown[slot]?.takeIf { it.first == asked }?.second?.filter { it > from && it < to }
+            ?: outermostKnown[slot]?.takeIf { it.first == asked }?.second
+        if (cached != null) return cached
         val along = shareInPlane(axis)
         if (along == 0.0) return emptyList()
         val search = Outermost(axis)
@@ -704,9 +731,10 @@ class IntersectionCurve internal constructor(
                 if (search.pieceWhole && isWhole && known != null) known[piece.index] = roots.map { it - shift }
             }
         }
+        val inside = found.filter { it > from && it < to }
         // Where no stretch was left unsearched, these are all the extremes there, as [extremes] would find them.
-        if (search.whole) extremesKnown[slot] = asked to found
-        return found.filter { it > from && it < to }
+        if (search.whole) extremesKnown[slot] = asked to found else outermostKnown[slot] = asked to inside
+        return inside
     }
 
     /**
@@ -723,10 +751,16 @@ class IntersectionCurve internal constructor(
     private fun stretchesOf(from: Double, to: Double): List<Triple<TracePiece, Double, Pair<Double, Double>>> {
         val period = trace.period
         val shifts = if (period == null) listOf(0.0) else (floor(from / period).toInt()..floor(to / period).toInt()).map { it * period }
-        return shifts.flatMap { shift ->
-            trace.pieces.filter { it.to + shift > from && it.from + shift < to }.map { piece ->
-                Triple(piece, shift, maxOf(piece.from + shift, from) to minOf(piece.to + shift, to))
-            }
+        return shifts.flatMap { shift -> stretchesInTurn(from, to, shift) }
+    }
+
+    private fun stretchesInTurn(from: Double, to: Double, shift: Double): List<Triple<TracePiece, Double, Pair<Double, Double>>> {
+        val first = (trace.numbers.firstKnot { it + shift > from } - 1).coerceAtLeast(0)
+        val end = trace.numbers.firstKnot { it + shift >= to }.coerceAtMost(trace.numbers.pieceCount)
+        return (first until end).map { index ->
+            TraceWork.stretchReads++
+            val piece = trace.pieces[index]
+            Triple(piece, shift, maxOf(piece.from + shift, from) to minOf(piece.to + shift, to))
         }
     }
 
@@ -750,7 +784,8 @@ class IntersectionCurve internal constructor(
         /** Whether a stretch from [low] to [high], turning by [bend] along the axis over its [arc], may reach past the points found. */
         private fun reaches(low: Double, high: Double, bend: Double, arc: Double, slope: Double): Boolean {
             val bulge = minOf(arc * bend / 4, arc / 2, arc * (slope + bend))
-            val (a, b) = level(low) to level(high)
+            val a = level(low)
+            val b = level(high)
             val reaches = max(a, b) + bulge > most || min(a, b) - bulge < least
             if (!reaches) {
                 whole = false
@@ -808,10 +843,8 @@ class IntersectionCurve internal constructor(
         val shifts = trace.period?.let { period -> floor(from / period).let { turns -> listOf(turns * period, (turns + 1) * period) } }
             ?: listOf(0.0)
         // Only chords whose boxes reach near the plane are read: the rest keep to one side of it, as their ends do.
-        val near = trace.chords.where { box ->
-            val half = box.size * 0.5
-            val across = abs(normal.x) * half.x + abs(normal.y) * half.y + abs(normal.z) * half.z
-            abs(offset(box.center)) <= across + reach + Tolerance.DEFAULT.linear
+        val near = trace.chords.whereProjected(normal) { x, y, z, across ->
+            abs(offset(Vec3(x, y, z))) <= across + reach + Tolerance.DEFAULT.linear
         }.map { trace.pieces[it] }
         val stops = shifts.flatMap { shift ->
             near.filter { it.to + shift > from && it.from + shift < to }.flatMap { piece ->
@@ -1022,6 +1055,13 @@ private const val FLAT_LENGTH = 1e-9
 /** A point of a traced curve with its unit tangent. */
 internal class Knot(val point: Vec3, val tangent: Vec3)
 
+// Shift the knot before comparing so repeated turns use the same rounding as their points.
+private fun TraceNumbers.innerKnots(low: Double, high: Double, shift: Double): IntRange {
+    val first = firstKnot { it + shift > low }
+    val end = firstKnot { it + shift >= high }
+    return first until minOf(count, end)
+}
+
 /**
  * A trace's knots, tangents, chord lengths, bends and parameters on a surface drawn over them, as plain numbers: a
  * knot's three coordinates and its tangent's side by side, and no object for a knot, a piece or a length. A branch
@@ -1091,6 +1131,10 @@ internal class TraceNumbers(
     /** The bends, a list made as it is asked. */
     val curvatures: List<Double> get() = bends.toList()
 
+    /** The piece last looked up, tried first with its neighbours so sequential reads skip binary search. */
+    @Volatile
+    internal var lastPiece: Int = 0
+
     companion object {
         const val AXES = 3
     }
@@ -1099,9 +1143,25 @@ internal class TraceNumbers(
 /** Knot [index] with its tangent. */
 private fun TraceNumbers.knot(index: Int): Knot = Knot(point(index), tangent(index))
 
+private fun TraceNumbers.pieceHolds(index: Int, t: Double): Boolean {
+    if (index !in 0 until pieceCount || t < along[index]) return false
+    return t < along[index + 1] || (index == pieceCount - 1 && t == along[index + 1])
+}
+
 /** The piece holding [t], a parameter within the trace; outside an open trace, its end piece. */
-private fun TraceNumbers.pieceIndexAt(t: Double): Int =
-    searched(along, t, pieceCount + 1).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieceCount - 1)
+private fun TraceNumbers.pieceIndexAt(t: Double): Int {
+    val h = lastPiece
+    return when {
+        pieceHolds(h, t) -> h
+        pieceHolds(h + 1, t) -> (h + 1).also { lastPiece = it }
+        pieceHolds(h - 1, t) -> (h - 1).also { lastPiece = it }
+        else -> {
+            TraceWork.pieceSearches++
+            searched(along, t, pieceCount + 1).let { if (it >= 0) it else -it - 2 }
+                .coerceIn(0, pieceCount - 1).also { lastPiece = it }
+        }
+    }
+}
 
 /** As [List.binarySearch] over the first [size] of [sorted], in the same steps, reading numbers that are never boxed. */
 internal fun searched(sorted: DoubleArray, t: Double, size: Int): Int {
@@ -1216,10 +1276,24 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
     }
 
     /** The largest distance from a chord to its arc: the sagitta of a circle of the bounding curvature over the chord. */
-    val errorBound: Double = numbers.along.let { along ->
-        (1 until numbers.pieceCount).fold(sagitta(numbers.curvatureOf(0), along[1] - along[0])) { most, index ->
-            maxOf(most, sagitta(numbers.curvatureOf(index), along[index + 1] - along[index]))
+    val errorBound: Double
+    val regularChords: Boolean
+
+    init {
+        var most = Double.NEGATIVE_INFINITY
+        var regular = true
+        for (index in 0 until numbers.pieceCount) {
+            val start = numbers.along[index]
+            val length = numbers.along[index + 1] - start
+            val curvature = numbers.curvatureOf(index)
+            most = maxOf(most, sagitta(curvature, length))
+            val squared = length * length
+            // The largest parameter reconstructed by chordDistance must still give a share no greater than one.
+            val bounded = squared > 0.0 && squared.isFinite() && start + length - start <= length
+            regular = regular && bounded && curvature * length * ARC_PER_CHORD <= PIECE_BEND
         }
+        errorBound = most
+        regularChords = regular
     }
 
     val leastRadius: Double = 1.0 / max(numbers.mostBent, Double.MIN_VALUE)
@@ -1306,8 +1380,23 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
 
 /** The work traces are asked for, counted the same on every machine. */
 internal object TraceWork {
+    /** How many knots or pieces of a trace were read to bound a stretch. */
+    var boxReads = 0L
+
+    /** How many knots were read for runs along a stretch. */
+    var runReads = 0L
+
+    /** How many pieces were read for extremes along a stretch. */
+    var stretchReads = 0L
+
+    /** How many knots were read to draw a stretch. */
+    var drawnReads = 0L
+
     /** How many times a point has been measured against a chord. */
     var chordsRead: Long = 0L
+
+    /** How many binary searches [TraceNumbers.pieceIndexAt] fell back to past its last-piece hint. */
+    var pieceSearches: Long = 0L
 
     var bendsRead: Long = 0L
 

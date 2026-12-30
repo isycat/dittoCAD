@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.NetDisplacements
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -431,7 +432,9 @@ internal class BlendPatchAnew(
         }
 
         private fun smoothed(g0: BSplineSurface, pinBoundary: Pinned, problem: PatchFit): BSplineSurface? {
-            val zeroTargets = problem.targets.map { (uv, _) -> uv to Vec3.ZERO }
+            val samples = problem.targets.map { it.first } + problem.rimNormals.map { it.uvIn }
+            val system = NetDisplacements(g0, samples)
+            val fixed = List(problem.targets.size) { Vec3.ZERO }
             var cur = g0
             var best: BSplineSurface? = null
             var bestErr = problem.maxNormalError(g0)
@@ -441,10 +444,9 @@ internal class BlendPatchAnew(
                     val atIn = cur.point(rn.uvIn)
                     val nCur = cur.normal(rn.uv).let { if ((it dot rn.normal) < 0.0) it * -1.0 else it }
                     val dIn = atIn - at
-                    val corr = rn.normal * ((dIn dot nCur) - (dIn dot rn.normal))
-                    rn.uvIn to corr
+                    rn.normal * ((dIn dot nCur) - (dIn dot rn.normal))
                 }
-                val shifted = cur.displaced(zeroTargets + ribbon) { Vec3.ZERO }
+                val shifted = system.moved(cur, fixed + ribbon) { Vec3.ZERO }
                 val next = restoreBoundary(shifted, g0, pinBoundary)
                 val err = problem.maxNormalError(next)
                 if (problem.fits(next)) {

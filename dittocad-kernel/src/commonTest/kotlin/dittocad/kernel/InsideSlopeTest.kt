@@ -14,6 +14,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.EdgesWeighed
 import dittocad.kernel.topology.Face
 import kotlin.math.PI
 import kotlin.test.Test
@@ -52,6 +53,26 @@ class InsideSlopeTest {
                 assertEquals(emptyList(), BodyCheck.findings(result))
                 assertEquals(volume, result.properties.volume - body.properties.volume, fit.linear)
             }
+        }
+    }
+
+    @Test
+    fun aContactClearOfTheSlopeNeedsNoFaceSearch() {
+        val bracket = bracket(0.0)
+        val edge = inside(bracket)
+        val (first, second) = bracket.facesOn(edge)
+        val start = edge.startVertex.position
+        fun on(face: Face) = start + if (face.normalAt(start).x > 0.5) Vec3.Y else Vec3.X
+        val wedge = Wedge(edge, first, second, on(first) to on(second), 1.0, null, concave = true)
+        for (count in listOf(10, 1000)) {
+            val blocks = (1..count).flatMap { index ->
+                val at = Frame.WORLD.copy(origin = Vec3(20.0 + index * 2, 0.0, 0.0))
+                Solids.box(Vec3(1.0, 1.0, 1.0), "box$index", at).orThrow().faces
+            }
+            val body = Body(bracket.faces + blocks)
+            val before = EdgesWeighed.count
+            assertEquals(emptyList(), body.overrun(wedge, fit))
+            assertEquals(0L, EdgesWeighed.count - before)
         }
     }
 

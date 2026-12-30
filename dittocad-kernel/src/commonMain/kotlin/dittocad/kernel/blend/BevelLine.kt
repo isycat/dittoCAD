@@ -4,8 +4,16 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.hermitesThrough
 import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -34,6 +42,11 @@ internal class BevelLine private constructor(val ctx: CarriedChamferContext, val
     // To the angle the kernel tells apart across the chamfer: a side read only to its length tolerance and then fitted strays past that.
     private val setback = Setback(fit.copy(linear = fit.angular * ctx.size))
     private val shared = stretches.map { EdgeRunOn(it.faces[0].surface, it.faces[1].surface, fit) }
+    private val otherFaces: List<Map<Face, List<Face>>> = listOf(0, 1).map { i ->
+        val all = stretches.map { it.faces[i] }.distinct()
+        all.associateWith { face -> all - face }
+    }
+    private val atCache = LinkedHashMap<Double, Pair<Vec3, Vec3>>()
     private val own = stretches.indexOfFirst { it.edge === ctx.edge }
     private val middle = stretches[own].let { (it.from + it.to) / 2 }
 
@@ -50,12 +63,12 @@ internal class BevelLine private constructor(val ctx: CarriedChamferContext, val
     private fun stretchAt(u: Double): Int = joints.count { it < u }
 
     /** The line's point at [u], and the way it runs there. */
-    fun at(u: Double): Pair<Vec3, Vec3> {
+    fun at(u: Double): Pair<Vec3, Vec3> = atCache.getOrPut(u) {
         val k = stretchAt(u)
         val (near, way) = near(k, u)
         val point = shared[k].pointBy(near, way)
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces beside an edge part past its end", listOf(near))
-        return point to shared[k].travel(point, way)
+        point to shared[k].travel(point, way)
     }
 
     private fun near(k: Int, u: Double): Pair<Vec3, Vec3> {
@@ -80,7 +93,32 @@ internal class BevelLine private constructor(val ctx: CarriedChamferContext, val
         val face = stretches[stretchAt(u)].faces[i]
         val normal = face.normalAt(point)
         val into = if (i == 0) normal cross travel else travel cross normal
-        return setback.at(face, point, travel, into.normalized(), distances[i] * share, stretches.map { it.faces[i] }.distinct() - face)
+        return setback.at(face, point, travel, into.normalized(), distances[i] * share, otherFaces[i].getValue(face))
+    }
+
+    /** Whether side [inner] can turn back against the line: false on straight planar lines or coaxial circles wider than its setback. */
+    fun canTurnBack(inner: Int): Boolean {
+        val owned = stretches.filter { it.edge != null }
+        if (owned.isEmpty() || owned.all { stretch -> stretch.faces.all { it.surface is Plane } }) return false
+        val circles = owned.mapNotNull { it.edge?.curve as? Circle }
+        if (circles.size != owned.size) return true
+        val lead = circles.first().frame
+        val margin = distances[inner] + fit.linear
+        val wideCoaxial = circles.all { circle ->
+            circle.radius > margin &&
+                (circle.frame.z cross lead.z).length <= fit.angular &&
+                lead.offAxis(circle.frame.origin) <= fit.linear
+        } && owned.all { stretch -> stretch.faces.all { face -> isCoaxial(face.surface, lead) } }
+        return !wideCoaxial
+    }
+
+    private fun isCoaxial(surface: Surface, axis: Frame): Boolean = when (surface) {
+        is Plane -> (surface.frame.z cross axis.z).length <= fit.angular
+        is Cylinder -> (surface.frame.z cross axis.z).length <= fit.angular && axis.offAxis(surface.frame.origin) <= fit.linear
+        is Cone -> (surface.frame.z cross axis.z).length <= fit.angular && axis.offAxis(surface.frame.origin) <= fit.linear
+        is Sphere -> axis.offAxis(surface.frame.origin) <= fit.linear
+        is Torus -> (surface.frame.z cross axis.z).length <= fit.angular && axis.offAxis(surface.frame.origin) <= fit.linear
+        else -> false
     }
 
     /** Where the bevel's side on side [i] passes from face to face before the edge's middle, or after it. */

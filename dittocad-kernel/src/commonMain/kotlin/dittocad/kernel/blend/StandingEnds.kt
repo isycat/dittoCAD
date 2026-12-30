@@ -2,13 +2,17 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.anyFaceWhere
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * The flat ends a chamfer's wedge would leave standing as walls in the solid, seen before it is cut: the solid goes on past
@@ -45,7 +49,7 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
         val end = named(tag) ?: return false
         val bevel = named(bevelTag)?.edges.orEmpty()
         val corners = end.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
-        val along = corners.mapNotNull { corner -> tool.edges.singleOrNull { it !in end.edges && it.endsAt(corner) } }
+        val along = corners.mapNotNull { corner -> tool.edgesEnding(corner).singleOrNull { it !in end.edges } }
         val (sides, third) = along.partition { it in bevel }
         // The rails share their parameter, so a corner at another than the rest is one a wall cut off.
         val at = along.map { if (it.startVertex in corners) it.start else it.end }.distinct().singleOrNull()
@@ -63,10 +67,37 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
         }
     }
 
-    private fun Edge.endsAt(corner: Vertex): Boolean = startVertex === corner || endVertex === corner
-
-    private fun isInAFaceOf(on: Body, corners: List<Vertex>): Boolean = on.faces.any { face ->
+    private fun isInAFaceOf(on: Body, corners: List<Vertex>): Boolean = on.anyFaceWhere(planeSlab(corners)) { face ->
+        StandingEndsWork.faceChecks++
         (face.surface as? Plane)?.let { plane -> corners.all { abs(plane.signedDistance(it.position)) <= fit.linear } } == true
+    }
+
+    // Any plane passing within fit.linear of all three corners tilts by at most 2 * fit.linear * (|e1| + |e2|) / |e1 x e2|.
+    private fun planeSlab(corners: List<Vertex>): (Aabb) -> Boolean {
+        val p0 = corners[0].position
+        val e1 = corners[1].position - p0
+        val e2 = corners[2].position - p0
+        val cross = e1 cross e2
+        val area2 = cross.length
+        if (area2 <= fit.linear * fit.linear) return { true }
+        val tilt = 2.0 * fit.linear * (e1.length + e2.length) / area2
+        if (2.0 * tilt >= 1.0) return { true }
+        val unit = cross / area2
+        val offset = p0 dot unit
+        val slope = 2.0 * tilt
+        return { box ->
+            val minDot = (if (unit.x >= 0.0) box.minX else box.maxX) * unit.x +
+                (if (unit.y >= 0.0) box.minY else box.maxY) * unit.y +
+                (if (unit.z >= 0.0) box.minZ else box.maxZ) * unit.z - offset
+            val maxDot = (if (unit.x >= 0.0) box.maxX else box.minX) * unit.x +
+                (if (unit.y >= 0.0) box.maxY else box.minY) * unit.y +
+                (if (unit.z >= 0.0) box.maxZ else box.minZ) * unit.z - offset
+            val dx = max(abs(box.minX - p0.x), abs(box.maxX - p0.x))
+            val dy = max(abs(box.minY - p0.y), abs(box.maxY - p0.y))
+            val dz = max(abs(box.minZ - p0.z), abs(box.maxZ - p0.z))
+            val reach = fit.linear + slope * sqrt(dx * dx + dy * dy + dz * dz)
+            minDot <= reach && maxDot >= -reach
+        }
     }
 }
 
@@ -74,4 +105,9 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
 internal enum class WedgeNames(val low: String, val high: String, val bevel: String) {
     RULED("low", "high", "face"),
     EXTRUDED("bottom", "top", "side0"),
+}
+
+internal object StandingEndsWork {
+    @Volatile
+    var faceChecks = 0L
 }

@@ -1,6 +1,6 @@
 // It finds keys again on solids where they stand ([InPart]).
 // It finds keys on the meshes drawn, where they are drawn from where they stand.
-@file:OptIn(MeshPlacing::class, InPart::class)
+@file:OptIn(MeshPlacing::class, InPart::class, ExperimentalAtomicApi::class)
 
 package dittocad.ui
 
@@ -32,7 +32,13 @@ import dittocad.viewport.Work
 import dittocad.viewport.current
 import dittocad.viewport.inPlaceOrder
 import dittocad.viewport.keyOf
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.yield
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.tan
 
 /** What the pointer is on in the viewport: a vertex, an edge, a face, or construction geometry. */
@@ -67,37 +73,108 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val corners: CornerPoints? = null,
     )
 
+    /** How a [Solid] reports work done and records itself when loaded in its owning [Run]. */
+    private class Track(val work: Work, val onLoad: (Solid) -> Unit, val onCarry: (Solid) -> Unit)
+
+    /** Lock-free node for tracking only the solids currently holding an expanded [Solid.Found]. */
+    private class LoadedNode(val solid: Solid, var next: LoadedNode?)
+
     /**
      * A solid's edges and vertices as one mesh draws them, shared by every body drawn of that solid and mesh wherever it
-     * is placed: found by [find] when first asked for, ahead of the pointer by [warm] off the window's thread, so a step
-     * of a drag that changes a body finds none of them on it. Its keys are those of body [id], the first drawn of it;
-     * each other body's are its own ([BodyPicks]). The RC buggy's 644 placed parts drew 198 solids, and each part found
-     * its own edges, vertices and trees (2026-12-02).
+     * is placed: found when first asked for, ahead of the pointer by [warm] or on demand off the window's thread, and
+     * unloadable at rest ([unload]) to re-expand cleanly on demand with identical results. Its keys are those of body
+     * [id], the first drawn of it; each other body's are its own ([BodyPicks]). The RC buggy's 644 placed parts drew
+     * 198 solids, and each part found its own edges, vertices and trees (2026-12-02).
      */
-    private class Solid(val id: String, val of: Body, val mesh: BodyMesh, find: () -> Finding) {
-        // All it finds hangs off this one lazy: each of a large file's bodies made eight of its own as each new result
-        // was drawn, for bodies the pointer never came near (the RC buggy's, 2026-11-19).
-        private val finding = lazy { Found(find()) }
-        private val found by finding
+    private class Solid(val id: String, val of: Body, val mesh: BodyMesh, first: (() -> Finding)?, track: Track) {
+        // Pending incremental finder (if built from a previous edit step), cleared once run or unloaded so earlier
+        // findings are never pinned in memory.
+        private val pending = AtomicReference(first)
+
+        // All derived edges, vertices, lookup maps and trees hang off this one clearable holder.
+        private val foundRef = AtomicReference<Found?>(null)
+        private val listed = AtomicBoolean(false)
+        private val queued = AtomicBoolean(false)
+        private val tracker = AtomicReference(track)
+
+        private fun recordIn(track: Track) {
+            if (listed.compareAndSet(false, true)) track.onLoad(this)
+        }
+
+        fun trackIn(next: Track) {
+            tracker.store(next)
+            if (foundRef.load() != null) next.onCarry(this)
+        }
+
+        private fun found(): Found {
+            foundRef.load()?.let { return it }
+            val current = tracker.load()
+            val find = pending.exchange(null)
+            val made = Found(find?.invoke() ?: findSolid(of, mesh, id, current.work))
+            return if (foundRef.compareAndSet(null, made)) {
+                recordIn(current)
+                made
+            } else {
+                foundRef.load() ?: made
+            }
+        }
+
+        /** Drops cached edges, vertices, lookup maps and pick trees; returns whether anything was held. */
+        fun unload(): Boolean {
+            pending.store(null)
+            queued.store(false)
+            val had = foundRef.exchange(null) != null
+            listed.store(false)
+            return had
+        }
+
+        /** Claims a spot in the on-demand warm queue if not already built or queued. */
+        fun tryQueue(): Boolean = !built && queued.compareAndSet(false, true)
+
+        /** Expands edges, vertices and both trees off-window unless an unload ran since [expected] generation. */
+        fun warmNow(expected: Int, current: AtomicInt) {
+            queued.store(false)
+            val made = loadIfCurrent(expected, current) ?: return
+            if (current.load() == expected) made.corners
+            if (current.load() == expected) made.pieces
+        }
+
+        private fun loadIfCurrent(expected: Int, current: AtomicInt): Found? {
+            if (current.load() != expected) return null
+            foundRef.load()?.let { return it }
+            val track = tracker.load()
+            val find = pending.exchange(null)
+            val fresh = Found(find?.invoke() ?: findSolid(of, mesh, id, track.work))
+            if (current.load() != expected) return null
+            return if (foundRef.compareAndSet(null, fresh)) {
+                recordIn(track)
+                fresh
+            } else {
+                foundRef.load()
+            }
+        }
 
         /**
          * What has been found of it so far, for the body drawn after it in its place to start from: its edges and
-         * vertices and the trees made of them; null where none has been asked for.
+         * vertices and the trees made of them; null where none has been asked for or it was unloaded.
          */
-        fun foundSoFar(): Finding? = if (finding.isInitialized()) found.soFar() else null
+        fun foundSoFar(): Finding? = foundRef.load()?.soFar()
+
+        /** Whether its [Found] is currently loaded in memory. */
+        val loaded: Boolean get() = foundRef.load() != null
 
         /** Whether its edges, vertices and both their trees are made: what the pointer may ask of without making any. */
-        val built: Boolean get() = finding.isInitialized() && found.treesMade
-        val edges: List<Drawn> get() = found.edges
-        val vertices: Map<VertexKey, List<FaceKey>> get() = found.vertices
-        val byEdge: Map<EdgeKey, Drawn> get() = found.byEdge
-        val pieces: EdgePieces get() = found.pieces
-        val corners: CornerPoints get() = found.corners
-        val edgesByFaces: Map<Set<FaceName>, List<EdgeKey>> get() = found.edgesByFaces
-        val verticesByFaces: Map<Set<FaceName>, List<VertexKey>> get() = found.verticesByFaces
+        val built: Boolean get() = foundRef.load()?.treesMade == true
+        val edges: List<Drawn> get() = found().edges
+        val vertices: Map<VertexKey, List<FaceKey>> get() = found().vertices
+        val byEdge: Map<EdgeKey, Drawn> get() = found().byEdge
+        val pieces: EdgePieces get() = found().pieces
+        val corners: CornerPoints get() = found().corners
+        val edgesByFaces: Map<Set<FaceName>, List<EdgeKey>> get() = found().edgesByFaces
+        val verticesByFaces: Map<Set<FaceName>, List<VertexKey>> get() = found().verticesByFaces
 
         /** A box holding its edges where the solid stands: lowest x, y, z, then highest; null without edges. */
-        val box: DoubleArray? get() = found.box
+        val box: DoubleArray? get() = found().box
 
         private class Found(finding: Finding) {
             val edges = finding.edges
@@ -206,6 +283,14 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     internal var solidsFound = 0
         private set
 
+    /** How many loaded solid entries [unloadIdle] has inspected: counted, never timed. */
+    internal var unloadVisited = 0L
+        private set
+
+    // Solids hovered while unloaded, warmed one at a time off the window's thread.
+    private val needed = Channel<Solid>(Channel.UNLIMITED)
+    private val generation = AtomicInt(0)
+
     /**
      * A run of the scene's bodies' edges and vertices, each body's taken from [previous] where the body is drawn there as
      * here, and the bodies with edges in a tree of their boxes: a pick asks after the bodies near the pointer, not every
@@ -222,12 +307,94 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         // Each solid drawn in it by the mesh drawn of it, found once however many bodies place it.
         val solids = HashMap<BodyMesh, Solid>()
 
+        // Only the solids currently holding an expanded [Solid.Found], so unloading never walks unloaded parts.
+        private val loadedHead = AtomicReference<LoadedNode?>(null)
+        private val loadedSolids = AtomicInt(0)
+        val track = Track(work, ::recordLoaded, ::recordCarried)
+
+        // Those taken over already loaded from the scene before, in one list: a node each cost every edit and every
+        // rest 24 bytes for each volume it left as it was.
+        private var carried: ArrayList<Solid>? = null
+        private val bodiesDrawn = bodies.size
+
+        private fun pushLoaded(node: LoadedNode) {
+            while (true) {
+                val was = loadedHead.load()
+                node.next = was
+                if (loadedHead.compareAndSet(was, node)) return
+            }
+        }
+
+        private fun recordLoaded(solid: Solid) {
+            pushLoaded(LoadedNode(solid, null))
+            loadedSolids.fetchAndAdd(1)
+        }
+
+        private fun recordCarried(solid: Solid) {
+            (carried ?: ArrayList<Solid>(bodiesDrawn).also { carried = it }).add(solid)
+            loadedSolids.fetchAndAdd(1)
+        }
+
+        val loadedCount: Int get() = loadedSolids.load()
+
+        /** Unloads loaded solids not matched by [keep], returning `(visited, dropped)`. */
+        fun unload(keep: (BodyMesh) -> Boolean): Pair<Int, Int> {
+            var at: LoadedNode? = loadedHead.exchange(null)
+            val taken = carried
+            if (at == null && taken == null) return 0 to 0
+            var visited = 0
+            var dropped = 0
+            var kept = 0
+
+            // Whether [solid] stays loaded, unloading it where it is not kept.
+            fun stays(solid: Solid): Boolean {
+                visited++
+                if (!solid.loaded) return false
+                if (keep(solid.mesh)) {
+                    kept++
+                    return true
+                }
+                if (solid.unload()) dropped++
+                return false
+            }
+            while (at != null) {
+                // Read before the node is listed again, which links it anew.
+                val next = at.next
+                if (stays(at.solid)) pushLoaded(at)
+                at = next
+            }
+            taken?.let { keepCarried(it, ::stays) }
+            val removed = visited - kept
+            if (removed > 0) loadedSolids.fetchAndAdd(-removed)
+            if (dropped > 0) {
+                warmed = false
+                edgesCache = null
+                edgesBeforeCache = null
+            }
+            return visited to dropped
+        }
+
+        /** Keeps of [taken], in place, those that [stays]. */
+        private fun keepCarried(taken: ArrayList<Solid>, stays: (Solid) -> Boolean) {
+            var held = 0
+            for (index in taken.indices) {
+                val solid = taken[index]
+                if (stays(solid)) taken[held++] = solid
+            }
+            while (taken.size > held) taken.removeAt(taken.lastIndex)
+            if (held == 0) carried = null
+        }
+
         /** Where the body at [at] is among those the run's are of. */
         fun placeOf(at: Int): Int = places?.get(at) ?: at
 
         val byBody: List<BodyPicks> = bodies.map { body ->
-            previous?.keptFor(body)?.also { kept -> if (body.mesh !in solids) solids[body.mesh] = kept.solid }
-                ?: picksOf(body, listOf(this) + beside, previous)
+            previous?.keptFor(body)?.also { kept ->
+                if (body.mesh !in solids) {
+                    solids[body.mesh] = kept.solid
+                    if (beside.none { body.mesh in it.solids }) kept.solid.trackIn(track)
+                }
+            } ?: picksOf(body, this, beside, previous)
         }
         val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
         val drawn: IntArray by lazy { byBody.indices.filter { byBody[it].box != null }.toIntArray() }
@@ -241,12 +408,23 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             }
             SightTree(lows, highs)
         }
-        val edges: List<Drawn> by lazy { byBody.flatMap { it.edges } }
+
+        @Volatile
+        private var edgesCache: List<Drawn>? = null
+
+        @Volatile
+        private var edgesBeforeCache: IntArray? = null
+
+        val edges: List<Drawn> get() = edgesCache ?: byBody.flatMap { it.edges }.also { edgesCache = it }
 
         // Where each body's edges start among [edges], and past the last.
-        val edgesBefore: IntArray by lazy { byBody.runningFold(0) { at, body -> at + body.edges.size }.toIntArray() }
+        val edgesBefore: IntArray
+            get() = edgesBeforeCache ?: byBody.runningFold(0) { at, body -> at + body.edges.size }.toIntArray().also {
+                edgesBeforeCache = it
+            }
 
         // Whether every body's edges and trees have been found ahead of the pointer.
+        @Volatile
         var warmed = false
     }
 
@@ -326,12 +504,25 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * those whose edges and trees are made already, so the pointer makes none of them on the window's thread.
      */
     private inline fun nearBodies(aim: Aim, pixel: Offset, within: Float, builtOnly: Boolean, each: (Run, BodyPicks) -> Unit) {
+        val corner = FloatArray(2)
         val near = { run: Run ->
             val bodies = Gathered()
             work.add(run.tree.near(screenOf(run, aim), pixel, within, bodies, bodies.stackFor(run.tree)))
             bodies.sorted()
         }
-        val ask = { run: Run, at: Int -> run.byBody[at].takeIf { shown(run, at) && (!builtOnly || it.built) } }
+        val ask = { run: Run, at: Int ->
+            val screen = screenOf(run, aim)
+            run.byBody[at].takeIf { body ->
+                shown(run, at) && body.box?.let { bodyNearPixel(screen, pixel, within, it, corner) } == true
+            }?.let { body ->
+                if (!builtOnly || body.built) {
+                    body
+                } else {
+                    requestWarm(body.solid)
+                    null
+                }
+            }
+        }
         val new = come
         inPlaceOrder(near(base), {
             base.drawn[it]
@@ -345,77 +536,57 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** The edges drawn of the body [body], in the order drawn: looked up, never found among every body's. */
     fun edgesOf(body: String): List<Drawn> = keptOf(body)?.edges.orEmpty()
 
+    @Volatile
+    private var edgesCache: List<Drawn>? = null
+
+    @Volatile
+    private var verticesCache: Map<VertexKey, List<FaceKey>>? = null
+
     /** Every edge as drawn, the scene's own bodies' then the rest's, read through, never copied into one list. */
-    val edges: List<Drawn> by lazy {
-        val own = if (come == null) base.edges else ownByBody.flatMap { it.edges }
-        tail?.let { Joined(own, tailDrawn(it.edges) { at -> it.edgesBefore[at] }) } ?: own
-    }
+    val edges: List<Drawn>
+        get() = edgesCache ?: run {
+            val own = if (come == null) base.edges else ownByBody.flatMap { it.edges }
+            tail?.let { Joined(own, tailDrawn(it.edges) { at -> it.edgesBefore[at] }) } ?: own
+        }.also { edgesCache = it }
 
     /** Every vertex, with the faces that meet at it. */
-    val vertices: Map<VertexKey, List<FaceKey>> by lazy {
-        byBody.fold(LinkedHashMap()) { all, body -> all.apply { putAll(body.vertices) } }
-    }
+    val vertices: Map<VertexKey, List<FaceKey>>
+        get() = verticesCache ?: byBody.fold(LinkedHashMap<VertexKey, List<FaceKey>>()) { all, body ->
+            all.apply { putAll(body.vertices) }
+        }.also { verticesCache = it }
 
     // A body drawn anew where one of its id was drawn before starts from what was found of that one: an edit changes
     // a few of a body's faces, and the rest's edges and vertices are named as they were (a chamfer on a plate of 247
     // faces named every edge and vertex of it again at each step, 2026-11-24).
     // A body placing a solid drawn already, here or in the scene before, shares what is found of it: only a solid drawn
     // anew is found.
-    private fun picksOf(body: SceneBody, runs: List<Run>, previous: Pickables?): BodyPicks {
-        val solid = solidOf(body, runs, previous) ?: newSolid(body, previous?.keptOf(body.id)).also { runs.first().solids[body.mesh] = it }
+    private fun picksOf(body: SceneBody, own: Run, beside: List<Run>, previous: Pickables?): BodyPicks {
+        val here = solidOf(body, listOf(own) + beside)?.also { own.solids[body.mesh] = it }
+        val solid = here ?: previous?.let { solidOf(body, it.runs) }?.also { reused ->
+            own.solids[body.mesh] = reused
+            reused.trackIn(own.track)
+        } ?: newSolid(body, previous?.keptOf(body.id), own.track).also { own.solids[body.mesh] = it }
         return BodyPicks(body, solid)
     }
 
-    // The solid [body] draws, found already in [runs], this scene's so far, or in [previous].
-    private fun solidOf(body: SceneBody, runs: List<Run>, previous: Pickables?): Solid? =
-        (runs + previous?.runs.orEmpty()).firstNotNullOfOrNull { run ->
-            run.solids[body.mesh]?.takeIf { it.of === body.body }
-        }
+    // The solid [body] draws, found already in [runs].
+    private fun solidOf(body: SceneBody, runs: List<Run>): Solid? =
+        runs.firstNotNullOfOrNull { run -> run.solids[body.mesh]?.takeIf { it.of === body.body } }
 
-    private fun newSolid(body: SceneBody, before: BodyPicks?): Solid {
+    private fun newSolid(body: SceneBody, before: BodyPicks?, track: Track): Solid {
         val earlier = before?.solid?.let { solid -> solid.foundSoFar()?.let { solid to it } }
         val id = earlier?.first?.id ?: body.id
         solidsFound++
-        return Solid(id, body.body, body.mesh) {
-            earlier?.let { (was, found) -> foundAgain(body, was, found, id) } ?: found(body, id)
-        }
+        val first = earlier?.let { (was, found) -> { foundAgain(body, was, found, id) } }
+        return Solid(id, body.body, body.mesh, first, track)
     }
 
-    private fun found(body: SceneBody, id: String): Finding {
-        // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
-        val facesOf = facesOfEdges(body.body.faces)
-        val keys = HashMap<Face, FaceKey>()
-        work.add(body.mesh.edges.size)
-        val edges = body.mesh.edges.map { line -> drawnOf(id, line.edge, line.points, facesOf[line.edge].orEmpty(), keys) }
-        val vertices = edges.also { work.add(it.size) }.flatMap { drawn ->
-            listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
-        }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
-            val all = faces.flatten().distinct()
-            VertexKey(id, at, FaceNames.held(all.map { it.name }.toSet())) to all
-        }
-        return Finding(edges, vertices)
-    }
-
-    private fun facesOfEdges(faces: List<Face>): Map<Edge, List<Face>> =
-        faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }.groupBy({ it.first }, { it.second })
-
-    // [keys] holds one key for each face of the body, shared by every edge that bounds it.
-    private fun drawnOf(id: String, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
-        val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(id, face) } }
-        return Drawn(EdgeKey(id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.name })), points, bounded)
-    }
-
-    /**
-     * [body]'s edges and vertices from those [found] of [was], drawn before in its place: an edge or vertex whose faces
-     * are all still the body's and none new is named as it was, and only those of the faces gone and come are named
-     * anew. The kernel keeps the faces, edges and vertices an edit leaves alone.
-     */
     private fun foundAgain(body: SceneBody, was: Solid, found: Finding, id: String): Finding {
         val faces = body.body.faces
         val now = HashSet(faces)
         val before = HashSet(was.of.faces)
         val facesGone = was.of.faces.filterNotTo(HashSet()) { it in now }
-        val come = facesOfEdges(faces.filterNot { it in before })
+        val come = facesOfEdges(faces.filterNot { it in before }, work)
         val earlier = found.edges.associateByTo(HashMap()) { it.key.edge }
         // The keys of the faces kept, shared by the edges named anew as by those kept.
         val faceKeys = found.edges.flatMap { it.faces }.filterNot { it.face in facesGone }.associateByTo(HashMap()) { it.face }
@@ -491,23 +662,84 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** [key] as it is drawn, or null where it is not in the scene. */
     fun drawn(key: EdgeKey): Drawn? = keptOf(key.body)?.drawn(key)
 
+    /** How many solids currently hold expanded pick details in memory. */
+    internal val loadedSolids: Int get() = runs.sumOf { it.loadedCount }
+
+    /** Whether [mesh] belongs to the open part's own runs (`base` or `come`). */
+    private fun inOpen(mesh: BodyMesh): Boolean = mesh in base.solids || come?.solids?.containsKey(mesh) == true
+
+    private fun requestWarm(solid: Solid) {
+        if (solid.tryQueue()) needed.trySend(solid)
+    }
+
     /**
-     * Makes every body's corner and edge trees ahead of the pointer, a body at a time, letting other work run between:
-     * the first hover after a change finds them made.
+     * Unloads cached edge lists, vertex maps and pick trees for idle solids, returning how many solids were unloaded.
+     * With `keepOpen = true`, solids of the open part stay loaded while other parts' solids are unloaded. Body-level
+     * trees stay intact, and unloaded solids re-expand on demand with identical pick results. Scales with loaded solids.
      */
-    suspend fun warm() {
-        // A run kept warm from the scene before, as the bodies after a scene's own are, asked nothing.
-        for (run in runs.filterNot { it.warmed }) {
-            run.byBody.forEach { body ->
-                body.solid.edges
-                yield()
-                body.corners
-                body.pieces
-                yield()
-            }
-            run.tree
-            run.warmed = true
+    internal val unloadIdle: (Boolean) -> Int = ::doUnloadIdle
+
+    private fun doUnloadIdle(keepOpen: Boolean): Int {
+        generation.fetchAndAdd(1)
+        while (needed.tryReceive().isSuccess) Unit
+        val keep: (BodyMesh) -> Boolean = if (keepOpen) ::inOpen else { _ -> false }
+        var unloaded = 0
+        for (run in runs) {
+            val (visited, dropped) = run.unload(keep)
+            unloadVisited += visited
+            unloaded += dropped
         }
+        if (unloaded > 0) {
+            edgesCache = null
+            verticesCache = null
+        }
+        return unloaded
+    }
+
+    /**
+     * Makes body trees and pick details ahead of the pointer, a body at a time, letting other work run between. With
+     * [openOnly], builds every run's body-level bounding tree and warms only the open part's solids when [inPart] is
+     * true, leaving other parts' heavy details unloaded until the pointer approaches them; when [runOff] is given, runs
+     * initial warming through it and then serves on-demand hover requests off the window's thread.
+     */
+    suspend fun warm(openOnly: Boolean = false, inPart: Boolean = true, runOff: (suspend (suspend () -> Unit) -> Unit)? = null) {
+        val initial: suspend () -> Unit = {
+            val toWarm = when {
+                !openOnly -> runs
+                inPart -> listOfNotNull(base, come)
+                else -> emptyList()
+            }
+            for (run in toWarm.filterNot { it.warmed }) warmRun(run)
+            if (openOnly) {
+                for (run in runs) {
+                    run.tree
+                    yield()
+                }
+            }
+        }
+        if (runOff == null) {
+            initial()
+            return
+        }
+        runOff(initial)
+        for (solid in needed) {
+            val gen = generation.load()
+            runOff {
+                if (generation.load() == gen && !solid.built) solid.warmNow(gen, generation)
+            }
+        }
+    }
+
+    private suspend fun warmRun(run: Run) {
+        run.byBody.forEach { body ->
+            body.solid.edges
+            yield()
+            body.corners
+            body.pieces
+            yield()
+        }
+        run.tree
+        run.warmed = true
     }
 
     /** The faces [edge] bounds. */
@@ -651,8 +883,11 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                 run.tree.nearest(screen, pixel, within) { entry ->
                     if (!shown(run, run.drawn[entry])) return@nearest
                     val body = run.byBody[run.drawn[entry]]
-                    // A body not yet warmed is passed by: the pivot makes nothing on the window's thread.
-                    if (!body.built) return@nearest
+                    // A body not yet warmed is queued off-window and passed by: the pivot makes nothing on the window's thread.
+                    if (!body.built) {
+                        requestWarm(body.solid)
+                        return@nearest
+                    }
                     val pieces = body.pieces
                     val own = screenOf(body, screen)
                     for (piecesRun in pieces.runs) {
@@ -676,6 +911,32 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             )
         }
         return nearest
+    }
+
+    private companion object {
+        private fun findSolid(of: Body, mesh: BodyMesh, id: String, work: Work): Finding {
+            // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
+            val facesOf = facesOfEdges(of.faces, work)
+            val keys = HashMap<Face, FaceKey>()
+            work.add(mesh.edges.size)
+            val edges = mesh.edges.map { line -> drawnOf(id, line.edge, line.points, facesOf[line.edge].orEmpty(), keys) }
+            val vertices = edges.also { work.add(it.size) }.flatMap { drawn ->
+                listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
+            }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
+                val all = faces.flatten().distinct()
+                VertexKey(id, at, FaceNames.held(all.map { it.name }.toSet())) to all
+            }
+            return Finding(edges, vertices)
+        }
+
+        private fun facesOfEdges(faces: List<Face>, work: Work): Map<Edge, List<Face>> =
+            faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }.groupBy({ it.first }, { it.second })
+
+        // [keys] holds one key for each face of the body, shared by every edge that bounds it.
+        private fun drawnOf(id: String, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
+            val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(id, face) } }
+            return Drawn(EdgeKey(id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.name })), points, bounded)
+        }
     }
 }
 
@@ -983,3 +1244,24 @@ private fun placedBox(own: DoubleArray, body: SceneBody): DoubleArray =
     body.placed(Aabb(Vec3(own[0], own[1], own[2]), Vec3(own[AXES], own[AXES + 1], own[AXES + 2]))).let {
         doubleArrayOf(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ)
     }
+
+/** Whether [box]'s projected screen bounds lie within [within] pixels of [pixel] (or reach behind the eye). */
+private fun bodyNearPixel(screen: Projector, pixel: Offset, within: Float, box: DoubleArray, corner: FloatArray): Boolean {
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for (which in 0 until (1 shl AXES)) {
+        val x = if (which and 1 == 0) box[0] else box[AXES]
+        val y = if (which and 2 == 0) box[1] else box[AXES + 1]
+        val z = if (which and (1 shl 2) == 0) box[2] else box[AXES + 2]
+        if (!screen.projectInto(x, y, z, corner, 0)) return true
+        left = minOf(left, corner[0])
+        right = maxOf(right, corner[0])
+        top = minOf(top, corner[1])
+        bottom = maxOf(bottom, corner[1])
+    }
+    val across = maxOf(maxOf(left - pixel.x, pixel.x - right), 0f)
+    val down = maxOf(maxOf(top - pixel.y, pixel.y - bottom), 0f)
+    return across * across + down * down <= within * within
+}

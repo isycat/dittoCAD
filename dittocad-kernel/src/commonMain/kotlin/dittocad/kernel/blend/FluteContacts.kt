@@ -206,40 +206,83 @@ internal class FluteContacts(val cone: Cone, val bore: Cylinder, section: Sectio
 
         private fun parameter(t: Double) = start + turn * fraction(t)
 
-        fun rate(t: Double): Vec3 {
+        private var lastT = Double.NaN
+        private var lastPoint: Vec3? = null
+        private var lastRuling: Ruling? = null
+
+        private fun pointAt(t: Double): Vec3 {
+            val cached = lastPoint
+            if (t == lastT && cached != null) return cached
             val p = circle.point(parameter(t))
+            lastT = t
+            lastPoint = p
+            lastRuling = null
+            return p
+        }
+
+        private fun rulingAt(t: Double, p: Vec3): Ruling {
+            val cached = lastRuling
+            if (t == lastT && cached != null) return cached
+            val found = ruling(p)
+            lastT = t
+            lastPoint = p
+            lastRuling = found
+            return found
+        }
+
+        fun rate(t: Double): Vec3 {
+            val p = pointAt(t)
             val along = circle.derivative(parameter(t)) * turn
             fun contact() = Ruling(angle(p - origin))
             return when {
-                !rolled -> ruling(p).liftedRate(p, along)
+                !rolled -> rulingAt(t, p).liftedRate(p, along)
                 rail -> contact().run { speed * ((along dot u) / bore.radius) }
                 from && t == 0.0 -> contact().tangentRate(along)
                 to && t == 1.0 -> -contact().tangentRate(along)
-                from -> ruling(p).rolledRate(p, along * (2 * t))
-                to -> ruling(p).rolledRate(p, along * (2 * (1 - t)))
-                else -> ruling(p).rolledRate(p, along)
+                from -> rulingAt(t, p).rolledRate(p, along * (2 * t))
+                to -> rulingAt(t, p).rolledRate(p, along * (2 * (1 - t)))
+                else -> rulingAt(t, p).rolledRate(p, along)
             }
         }
 
         fun lifted(t: Double): Vec3 {
-            val p = circle.point(parameter(t))
+            val p = pointAt(t)
             return when {
-                !rolled -> lift(p)
+                !rolled -> rulingAt(t, p).lift(p)
                 t == 0.0 -> a.position
                 t == 1.0 -> b.position
                 rail -> Ruling(angle(p - origin)).start
-                else -> ruling(p).rolledPoint(p)
+                else -> rulingAt(t, p).rolledPoint(p)
             }
         }
     }
 
-    private fun last(from: Double, to: Double): BSplineCurve = hermiteThrough(
-        { Ruling(it).run { start + span } },
-        { Ruling(it).run { speed + change } },
-        from,
-        to,
-        fit,
-    )
+    private fun cachedRuling(): (Double) -> Ruling {
+        var lastT = Double.NaN
+        var lastRuling: Ruling? = null
+        return { t ->
+            val cached = lastRuling
+            if (t == lastT && cached != null) {
+                cached
+            } else {
+                Ruling(t).also {
+                    lastT = t
+                    lastRuling = it
+                }
+            }
+        }
+    }
+
+    private fun last(from: Double, to: Double): BSplineCurve {
+        val at = cachedRuling()
+        return hermiteThrough(
+            { at(it).run { start + span } },
+            { at(it).run { speed + change } },
+            from,
+            to,
+            fit,
+        )
+    }
 
     private fun last(a: End, b: End) = Edge(last(a.station, b.station), a.station, b.station, a.tip, b.tip)
 
@@ -260,7 +303,16 @@ internal class FluteContacts(val cone: Cone, val bore: Cylinder, section: Sectio
         fun rim(t: Double) = Ruling(t).run { start + span }
         val low = Vertex(rim(-angle))
         val high = Vertex(rim(angle))
-        fun section(t: Double) = Ruling(t).section(level)
+        var secT = Double.NaN
+        var secVal: Pair<Vec3, Vec3>? = null
+        fun section(t: Double): Pair<Vec3, Vec3> {
+            val cached = secVal
+            if (t == secT && cached != null) return cached
+            return Ruling(t).section(level).also {
+                secT = t
+                secVal = it
+            }
+        }
         val middle = hermiteThrough({ section(it).first }, { section(it).second }, -angle, angle, fit)
         return listOf(
             Edge(last(a.station, -angle), a.station, -angle, a.tip, low),
@@ -271,11 +323,12 @@ internal class FluteContacts(val cone: Cone, val bore: Cylinder, section: Sectio
 
     fun surface(): Surface {
         val range = -PI / 2..PI / 2
+        val at = cachedRuling()
         if (rolled) {
-            val spine = hermiteThrough({ Ruling(it).hub }, { Ruling(it).velocity }, range.start, range.endInclusive, fit)
+            val spine = hermiteThrough({ at(it).hub }, { at(it).velocity }, range.start, range.endInclusive, fit)
             return Pipe(spine, ball, cone, -PI)
         }
-        val first = hermiteThrough({ Ruling(it).start }, { Ruling(it).speed }, range.start, range.endInclusive, fit)
+        val first = hermiteThrough({ at(it).start }, { at(it).speed }, range.start, range.endInclusive, fit)
         return Ruled(first, last(range.start, range.endInclusive), range)
     }
 }

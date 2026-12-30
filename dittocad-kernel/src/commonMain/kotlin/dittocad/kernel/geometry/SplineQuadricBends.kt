@@ -88,15 +88,18 @@ internal class SplineQuadricBends private constructor(private val spline: BSplin
         val weighted = piece.patch.weighted
         // Each point's x·w, y·w, z·w and w, one after another.
         val stride = 4
-        val at = (0 until weighted.size / stride).map { k ->
-            val from = k * stride
-            nappe(Homogeneous(weighted[from], weighted[from + 1], weighted[from + 2], weighted[from + stride - 1]).movedBy(levels.frame))
+        var allPos = true
+        var allNeg = true
+        var from = 0
+        while (from < weighted.size) {
+            val h = Homogeneous(weighted[from], weighted[from + 1], weighted[from + 2], weighted[from + stride - 1])
+            val v = nappe(h.movedBy(levels.frame))
+            if (!(v > 0.0)) allPos = false
+            if (!(v < 0.0)) allNeg = false
+            if (!allPos && !allNeg) return null
+            from += stride
         }
-        return when {
-            at.all { it > 0.0 } -> true
-            at.all { it < 0.0 } -> false
-            else -> null
-        }
+        return allPos
     }
 
     /** The piece of [patch], a patch of this spline's or of what it carries on to past its border ([slopeStrips]), made anew. */
@@ -182,13 +185,28 @@ internal class SpanSplits {
 /** The box of the points of the patch's side where u ([acrossU]) or v is its [index]-th line of points. */
 private fun SpanPatch.side(acrossU: Boolean, index: Int): Aabb {
     val stride = 4
-    val count = if (acrossU) degreeV + 1 else degreeU + 1
-    val points = List(count) { k ->
-        val at = (if (acrossU) index * (degreeV + 1) + k else k * (degreeV + 1) + index) * stride
+    val across = degreeV + 1
+    val count = if (acrossU) across else degreeU + 1
+    var minX = Double.POSITIVE_INFINITY
+    var minY = Double.POSITIVE_INFINITY
+    var minZ = Double.POSITIVE_INFINITY
+    var maxX = Double.NEGATIVE_INFINITY
+    var maxY = Double.NEGATIVE_INFINITY
+    var maxZ = Double.NEGATIVE_INFINITY
+    for (k in 0 until count) {
+        val at = (if (acrossU) index * across + k else k * across + index) * stride
         val w = weighted[at + stride - 1]
-        Vec3(weighted[at] / w, weighted[at + 1] / w, weighted[at + 2] / w)
+        val x = weighted[at] / w
+        val y = weighted[at + 1] / w
+        val z = weighted[at + 2] / w
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+        if (z < minZ) minZ = z
+        if (z > maxZ) maxZ = z
     }
-    return points.drop(1).fold(Aabb(points.first(), points.first())) { box, point -> box.including(point) }
+    return Aabb(minX, minY, minZ, maxX, maxY, maxZ)
 }
 
 /**
@@ -284,12 +302,24 @@ internal class QuadricLevels(
             // Each square's coefficients are weighted means of forms no larger than its largest size, each rounded once a
             // term; the products' are weighted means of products of those, rounded once a term again.
             val rounding = { points: List<List<Homogeneous>> ->
-                val all = points.flatten()
-                val sizeA = all.maxOf { it.x * it.x + it.y * it.y + it.z * it.z + abs(shift) * it.w * it.w }
-                val sizeB = all.maxOf { it.x * it.x + it.y * it.y }
-                val sizeC = all.maxOf { it.w * it.w }
+                var sizeA = 0.0
+                var sizeB = 0.0
+                var sizeC = 0.0
+                val absShift = abs(shift)
+                for (row in points) {
+                    for (pt in row) {
+                        val xy = pt.x * pt.x + pt.y * pt.y
+                        val w2 = pt.w * pt.w
+                        val aSize = xy + pt.z * pt.z + absShift * w2
+                        if (aSize > sizeA) sizeA = aSize
+                        if (xy > sizeB) sizeB = xy
+                        if (w2 > sizeC) sizeC = w2
+                    }
+                }
                 val terms = (2 * points.size - 1) * (2 * points.first().size - 1) * (points.size + points.first().size + 2).toDouble()
-                val (ra, rb, rc) = Triple(sizeA.ulp * terms, sizeB.ulp * terms, sizeC.ulp * terms)
+                val ra = sizeA.ulp * terms
+                val rb = sizeB.ulp * terms
+                val rc = sizeC.ulp * terms
                 val most = sizeA * sizeA + ring * sizeB * sizeC
                 (2 * sizeA * ra + ra * ra + ring * (sizeB * rc + sizeC * rb + rb * rc) + most.ulp * terms * terms) * 2
             }
@@ -324,7 +354,7 @@ internal class QuadricLevels(
  */
 internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, val rounding: Double, val touching: Boolean = false) {
     val box: Aabb = patch.hull()
-    val size = (box.max - box.min).length
+    val size: Double
     val crossed: Boolean
 
     /** Whether every coefficient of [f] is within the rounding of nought: the piece lies on the quadric. */
@@ -336,11 +366,16 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
 
     init {
         TracingWork.pieces++
-        var (low, high) = Double.POSITIVE_INFINITY to Double.NEGATIVE_INFINITY
+        val dx = box.maxX - box.minX
+        val dy = box.maxY - box.minY
+        val dz = box.maxZ - box.minZ
+        size = sqrt(dx * dx + dy * dy + dz * dz)
+        var low = Double.POSITIVE_INFINITY
+        var high = Double.NEGATIVE_INFINITY
         for (row in f) {
             for (value in row) {
-                low = min(low, value)
-                high = max(high, value)
+                if (value < low) low = value
+                if (value > high) high = value
             }
         }
         crossed = low <= rounding && high >= -rounding
@@ -394,12 +429,32 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
     }
 
     /** Whether none of F's coefficients is told below nought, or none above: F keeps one sign, or none is told. */
-    val oneSided: Boolean get() = f.all { row -> row.all { it >= -rounding } } || f.all { row -> row.all { it <= rounding } }
+    val oneSided: Boolean
+        get() {
+            var hasPos = false
+            var hasNeg = false
+            for (row in f) {
+                for (v in row) {
+                    if (v > rounding) hasPos = true
+                    if (v < -rounding) hasNeg = true
+                    if (hasPos && hasNeg) return false
+                }
+            }
+            return true
+        }
 
     /** Whether F is told above nought at one corner and below nought at another: the curve crosses the piece. */
     val toldAcross: Boolean
-        get() = listOf(f.first(), f.last()).flatMap { listOf(it.first(), it.last()) }.let { corners ->
-            corners.any { it > rounding } && corners.any { it < -rounding }
+        get() {
+            val firstRow = f.first()
+            val lastRow = f.last()
+            val c00 = firstRow.first()
+            val c01 = firstRow.last()
+            val c10 = lastRow.first()
+            val c11 = lastRow.last()
+            val hasPos = (c00 > rounding || c01 > rounding).let { it || c10 > rounding || c11 > rounding }
+            val hasNeg = (c00 < -rounding || c01 < -rounding).let { it || c10 < -rounding || c11 < -rounding }
+            return hasPos && hasNeg
         }
 
     /**
@@ -464,57 +519,69 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
     // Worked here and let go: a piece kept for its halves would otherwise hold them all its life.
     val k = Numerators(patch)
     val d = k.atMiddle
-    val (su, sv) = d[1][0] to d[0][1]
+    val su = d[1][0]
+    val sv = d[0][1]
     val r11 = su.length
     val r12 = if (r11 > 0.0) (su dot sv) / r11 else 0.0
     val r22 = sqrt(max(0.0, (sv dot sv) - r12 * r12))
     if (!(r11 > 0.0 && r22 > 0.0)) return Double.POSITIVE_INFINITY
-    // R⁻¹ = [[a, β], [0, c]], b = |β|.
-    val (a, beta, c) = Triple(1.0 / r11, -r12 / (r11 * r22), 1.0 / r22)
+    val a = 1.0 / r11
+    val beta = -r12 / (r11 * r22)
+    val c = 1.0 / r22
     val b = abs(beta)
-    val (hu, hv) = (span.toU - span.fromU) / 2 to (span.toV - span.fromV) / 2
-    val m = k.quotientBounds()
-    // How far J R⁻¹ lies from the middle's, an isometry, anywhere on the piece.
-    val firstOff = m.of(2, 0) * hu + m.of(1, 1) * hv
-    val secondOff = m.of(1, 1) * hu + m.of(0, 2) * hv
+    val hu = (span.toU - span.fromU) / 2
+    val hv = (span.toV - span.fromV) / 2
+    val lenOff = k.off(null)
+    val m20 = d[2][0].length + lenOff[index(2, 0)]
+    val m11 = d[1][1].length + lenOff[index(1, 1)]
+    val m02 = d[0][2].length + lenOff[index(0, 2)]
+    val firstOff = m20 * hu + m11 * hv
+    val secondOff = m11 * hu + m02 * hv
     val off = hypot(firstOff * a, firstOff * b + secondOff * c)
     if (!(off < 1.0)) return Double.POSITIVE_INFINITY
     val forms = SecondForms(f, 2 * hu, 2 * hv, rounding)
-    // F's gradient in y at the middle, R⁻ᵀ ∇_w F, and its second derivatives' sizes in y, R⁻ᵀ H R⁻¹ by entries' sizes.
-    val (gu, gv) = a * forms.u to beta * forms.u + c * forms.v
-    val gradientOff = (a + b) * forms.uOff + c * forms.vOff
-    val (uu, uv, vv) = Triple(
-        a * a * forms.uu,
-        a * (b * forms.uu + c * forms.uv),
-        b * b * forms.uu + 2 * b * c * forms.uv + c * c * forms.vv,
+    return curveBendInY(
+        BendFrame(a, beta, c, hypot(r11 * hu + abs(r12) * hv, r22 * hv), off),
+        forms,
+        m20,
+        m11,
+        m02,
     )
+}
+
+private class BendFrame(val a: Double, val beta: Double, val c: Double, val reach: Double, val off: Double)
+
+private fun curveBendInY(frame: BendFrame, forms: SecondForms, m20: Double, m11: Double, m02: Double): Double {
+    val a = frame.a
+    val beta = frame.beta
+    val c = frame.c
+    val b = abs(beta)
+    val gu = a * forms.u
+    val gv = beta * forms.u + c * forms.v
+    val gradientOff = (a + b) * forms.uOff + c * forms.vOff
+    val uu = a * a * forms.uu
+    val uv = a * (b * forms.uu + c * forms.uv)
+    val vv = b * b * forms.uu + 2 * b * c * forms.uv + c * c * forms.vv
     // The largest eigenvalue of the entries' sizes bounds every matrix within them (Perron).
     val hessian = (uu + vv) / 2 + hypot((uu - vv) / 2, uv)
-    val reach = hypot(r11 * hu + abs(r12) * hv, r22 * hv)
     val gradient = hypot(gu, gv)
-    val taken = hessian * reach
-    val round = (gradient + taken) * f.size * f.first().size * 1.0.ulp
-    // Bound each slope over the parameter rectangle before applying the inverse transpose.
-    val drift = forms.uu * hu + forms.uv * hv + forms.uOff
+    val taken = hessian * frame.reach
+    val round = (gradient + taken) * forms.gridUlp
+    val drift = forms.uu * forms.hu + forms.uv * forms.hv + forms.uOff
     val errorU = a * drift + round
-    val errorV = b * drift + c * (forms.uv * hu + forms.vv * hv + forms.vOff) + round
+    val errorV = b * drift + c * (forms.uv * forms.hu + forms.vv * forms.hv + forms.vOff) + round
     val isotropic = gradient - taken - gradientOff - round
     val least = max(isotropic, hypot(max(0.0, abs(gu) - errorU), max(0.0, abs(gv) - errorV)))
-    // |S_yy(t, t)| for the curve's unit tangent t in y, square to F's gradient there: (−g₂, g₁) over its length, each
-    // part of the gradient within what it strays over the piece of the middle's. w = R⁻¹ t has |w_u| ≤ a |t₁| + b |t₂|
-    // and |w_v| ≤ c |t₂|: a curve along a straight ruling bends by none of the surface's bend across it.
-    return if (!(least > 0.0)) {
-        Double.POSITIVE_INFINITY
-    } else {
-        val stray = taken + gradientOff + round
-        val (t1, t2) = min(1.0, (abs(gv) + min(stray, errorV)) / least) to min(1.0, (abs(gu) + min(stray, errorU)) / least)
-        val (wu, wv) = a * t1 + b * t2 to c * t2
-        val second = m.of(2, 0) * wu * wu + 2 * m.of(1, 1) * wu * wv + m.of(0, 2) * wv * wv
-        // The level curve bends by |t·H t| over the gradient, H taken along that same tangent alone.
-        val along = min(hessian, uu * t1 * t1 + 2 * uv * t1 * t2 + vv * t2 * t2)
-        val bend = ((1.0 + off) * along / least + second) / ((1.0 - off) * (1.0 - off))
-        if (isotropic <= 0.0 && along >= hessian) Double.POSITIVE_INFINITY else bend * (1.0 + f.size * f.first().size * 1.0.ulp)
-    }
+    if (!(least > 0.0)) return Double.POSITIVE_INFINITY
+    val stray = taken + gradientOff + round
+    val t1 = min(1.0, (abs(gv) + min(stray, errorV)) / least)
+    val t2 = min(1.0, (abs(gu) + min(stray, errorU)) / least)
+    val wu = a * t1 + b * t2
+    val wv = c * t2
+    val second = m20 * wu * wu + 2 * m11 * wu * wv + m02 * wv * wv
+    val along = min(hessian, uu * t1 * t1 + 2 * uv * t1 * t2 + vv * t2 * t2)
+    val bend = ((1.0 + frame.off) * along / least + second) / ((1.0 - frame.off) * (1.0 - frame.off))
+    return if (isotropic <= 0.0 && along >= hessian) Double.POSITIVE_INFINITY else bend * (1.0 + forms.gridUlp)
 }
 
 /**
@@ -523,6 +590,9 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
  * by [wideV], each within [rounding].
  */
 private class SecondForms(f: Array<DoubleArray>, wideU: Double, wideV: Double, rounding: Double) {
+    val hu: Double = wideU / 2
+    val hv: Double = wideV / 2
+    val gridUlp: Double = f.size * f.first().size * 1.0.ulp
     val u: Double
     val v: Double
     val uOff: Double
@@ -532,8 +602,10 @@ private class SecondForms(f: Array<DoubleArray>, wideU: Double, wideV: Double, r
     val vv: Double
 
     init {
-        val (p, q) = f.lastIndex to f.first().lastIndex
-        val (du, dv) = p / wideU to q / wideV
+        val p = f.lastIndex
+        val q = f.first().lastIndex
+        val du = p / wideU
+        val dv = q / wideV
         val bp = binomials(p)
         val bq = binomials(q)
         val scaleU = 1.0 / pow2(p)
@@ -605,10 +677,16 @@ private fun diffMiddleV(f: Array<DoubleArray>, p: Int, q: Int, bp: DoubleArray, 
  * over the product's.
  */
 internal fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
-    val (m, n) = a.lastIndex to a.first().lastIndex
-    val (p, q) = b.lastIndex to b.first().lastIndex
-    val (bm, bn, bp, bq) = listOf(binomials(m), binomials(n), binomials(p), binomials(q))
-    val (bu, bv) = binomials(m + p) to binomials(n + q)
+    val m = a.lastIndex
+    val n = a.first().lastIndex
+    val p = b.lastIndex
+    val q = b.first().lastIndex
+    val bm = binomials(m)
+    val bn = binomials(n)
+    val bp = binomials(p)
+    val bq = binomials(q)
+    val bu = binomials(m + p)
+    val bv = binomials(n + q)
     val sharesV = Array(n + q + 1) { l ->
         val lo = maxOf(0, l - q)
         val hi = minOf(n, l)
@@ -641,10 +719,12 @@ internal fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Arr
 
 /** A patch's Bernstein coefficients halved at the middle of u ([alongU]) or of v, by de Casteljau's steps: each half's. */
 private fun halvedGrid(f: Array<DoubleArray>, alongU: Boolean): Pair<Array<DoubleArray>, Array<DoubleArray>> {
-    val (rows, columns) = f.size to f.first().size
-    val (low, high) = Array(rows) { DoubleArray(columns) } to Array(rows) { DoubleArray(columns) }
+    val rows = f.size
+    val columns = f.first().size
+    val low = Array(rows) { DoubleArray(columns) }
+    val high = Array(rows) { DoubleArray(columns) }
     val count = if (alongU) rows else columns
-    val work = DoubleArray(count)
+    val work = evaluationScratch(count)
     for (line in 0 until if (alongU) columns else rows) {
         for (k in 0 until count) work[k] = if (alongU) f[k][line] else f[line][k]
         // De Casteljau's triangle: its left side the low half's, its right side read backwards the high half's.

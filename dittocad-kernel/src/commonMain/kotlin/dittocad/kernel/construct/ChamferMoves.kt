@@ -25,11 +25,11 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesHoldingWhere
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamedFrom
-import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -388,15 +388,15 @@ object ChamferMoves {
         val candidates = (picked.surface as? Plane)?.frame?.takeIf { body.bounded }?.let { frame ->
             val normal = frame.z.normalized()
             val offset = normal dot frame.origin
-            body.faceTree.where { box ->
+            body.facesHoldingWhere { box ->
                 val span = box.max - box.min
                 val reach = (abs(normal.x) * span.x + abs(normal.y) * span.y + abs(normal.z) * span.z) / 2.0
                 abs((box.center dot normal) - offset) <= reach + fine.linear
-            }.map { body.faces[it] }
+            }
         } ?: (picked.surface as? Cone)?.takeIf { body.bounded }?.let { cone ->
-            body.faceTree.where { box ->
+            body.facesHoldingWhere { box ->
                 abs(cone.signedDistance(box.center)) <= box.size.length / 2 + fine.linear
-            }.map { body.faces[it] }
+            }
         } ?: body.faces
         val pieces = candidates.filter { it === picked || sameSurface(picked, it, fine) }.let { found ->
             if (picked in found) found else listOf(picked) + found

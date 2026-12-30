@@ -28,18 +28,23 @@ internal class KeptEdges(
     private val tolerance: Tolerance,
     private val fileLoose: (Curve) -> Double = { 0.0 },
 ) {
-    /** The curves of [whole]'s edges, each with the names of the two faces it lay between. */
-    private val curvesBetween: Map<Curve, List<Set<FaceName>>> by lazy {
-        val users = whole.facesOf
-        whole.edges.groupBy({ it.curve }, { edge -> users.getValue(edge).mapTo(LinkedHashSet()) { it.name } })
-    }
+    private val wasBetweenKept = LinkedHashMap<Edge, Boolean>()
 
     /**
      * Whether [edge] lies on the curve an edge of [whole] lay on, between the same two faces: one a face closed up beside
      * left between them, only its ends to be found again.
      */
-    private fun wasBetween(edge: Edge): Boolean =
-        curvesBetween[edge.curve]?.contains(facesOf.getValue(edge).mapTo(LinkedHashSet()) { it.name }) == true
+    private fun wasBetween(edge: Edge): Boolean = wasBetweenKept.getOrPut(edge) {
+        val names = facesOf.getValue(edge).mapTo(LinkedHashSet()) { it.name }
+        val anchor = names.minByOrNull { whole.facesCalled(it).size } ?: return@getOrPut false
+        val users = whole.facesOf
+        whole.facesCalled(anchor).any { face ->
+            face.edges.any { original ->
+                KeptEdgesWork.edgesChecked++
+                original.curve == edge.curve && users[original]?.mapTo(LinkedHashSet()) { it.name } == names
+            }
+        }
+    }
 
     /** Whether [edge] is one the move keeps on its curve between the faces it lay between. */
     private fun kept(edge: Edge): Boolean = edge !in made.rejoined || wasBetween(edge)
@@ -111,4 +116,9 @@ internal class KeptEdges(
     class MadeAnew(val stays: (Face) -> Boolean, val rejoined: Set<Edge>, val anew: Set<Edge>)
 
     private val stays = made.stays
+}
+
+/** How many original edges [KeptEdges] inspects when checking rejoined edges: stays constant as unrelated faces grow. */
+internal object KeptEdgesWork {
+    var edgesChecked: Long = 0L
 }

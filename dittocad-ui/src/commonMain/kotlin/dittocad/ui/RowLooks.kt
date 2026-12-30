@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,9 +54,11 @@ internal class RowLooks(
 
     /** The row [key] as the tree draws it: the same one for as long as it looks the same. */
     fun item(key: String): TreeItem<String> {
-        if (looks.size > MOST_KEPT) {
-            looks.clear()
-            items.clear()
+        // Rows gone from the list are dropped once they outnumber those in it. Read without being watched: a row draws
+        // again for what it says, not for the list's length.
+        if (looks.size > 2 * Snapshot.withoutReadObservation { rows.size }) {
+            looks.keys.retainAll { it == key || it in Snapshot.withoutReadObservation { rows } }
+            items.keys.retainAll(looks.keys)
         }
         val look = looks.getOrPut(key) { derivedStateOf(structuralEqualityPolicy()) { rows[key]?.let(::lookOf) } }.value
         val was = items[key]
@@ -301,11 +304,6 @@ internal class RowLooks(
             RowRelation.BUILDS_ON -> colors.tertiary
             null -> Color.Unspecified
         }
-    }
-
-    private companion object {
-        // Far more rows than are ever in view.
-        const val MOST_KEPT = 2000
     }
 }
 

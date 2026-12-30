@@ -89,7 +89,8 @@ private class ConeOpening(private val slot: Face, private val name: String, priv
         fun border(outer: Coedge): PortBorder? {
             val side = part.facesOn(outer.edge).singleOrNull { it !== slot } ?: return null
             val back = core.faceNamed(behind(side)) ?: return null
-            return inside.singleOrNull { it.edge in back.edges }?.let { PortBorder(outer, side, it, back) }
+            return inside.singleOrNull { use -> back.loops.any { loop -> loop.coedges.any { it.edge == use.edge } } }
+                ?.let { PortBorder(outer, side, it, back) }
         }
         val borders = slot.loops.single().coedges.mapNotNull(::border)
         val turns = borders.filter { it.back.surface is Cylinder }

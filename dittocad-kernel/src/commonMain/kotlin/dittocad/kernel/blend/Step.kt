@@ -74,18 +74,32 @@ private class Passing(val body: Body, val wedge: Wedge, val face: Face, val on: 
     /** The stretches of [from] to [to] along which the contact lies off the face, between the contact line's crossings with its edges. */
     fun stretches(from: Double, to: Double): List<Pair<Double, Double>> {
         val across = Plane(Frame.fromZ(on, (outwardNormal(face) cross direction).normalized()))
-        val cuts = face.edges.filter { it !== wedge.edge }.flatMap { edge -> crossingsAlong(edge, across, tolerance).map { at(edge, it) } }
-        val marks = (listOf(from, to) + cuts.filter { it > from + tolerance.linear && it < to - tolerance.linear }).sorted()
-        return marks.zipWithNext()
-            .filter { (a, b) -> b - a > tolerance.linear && face.locate(on + direction * ((a + b) / 2), tolerance) == Containment.OUTSIDE }
-            .fold(emptyList()) { runs, (a, b) ->
-                val last = runs.lastOrNull()
-                if (last != null && abs(a - last.second) <= tolerance.linear) {
-                    runs.dropLast(1) + (last.first to b)
-                } else {
-                    runs + (a to b)
-                }
+        val marks = ArrayList<Double>()
+        marks.add(from)
+        marks.add(to)
+        for (edge in face.edges) {
+            if (edge === wedge.edge) continue
+            for (t in crossingsAlong(edge, across, tolerance)) {
+                val pos = at(edge, t)
+                if (pos > from + tolerance.linear && pos < to - tolerance.linear) marks.add(pos)
             }
+        }
+        marks.sort()
+        val runs = ArrayList<Pair<Double, Double>>()
+        for (i in 0 until marks.size - 1) {
+            val a = marks[i]
+            val b = marks[i + 1]
+            val offFace = b - a > tolerance.linear &&
+                face.locate(on + direction * ((a + b) / 2), tolerance) == Containment.OUTSIDE
+            if (!offFace) continue
+            val last = runs.lastOrNull()
+            if (last != null && abs(a - last.second) <= tolerance.linear) {
+                runs[runs.lastIndex] = last.first to b
+            } else {
+                runs.add(a to b)
+            }
+        }
+        return runs
     }
 
     /**
@@ -94,15 +108,33 @@ private class Passing(val body: Body, val wedge: Wedge, val face: Face, val on: 
      */
     fun beyond(a: Double, b: Double): Map<Face, List<Edge>> {
         val contact = on + direction * ((a + b) / 2)
-        val inside = { edge: Edge ->
-            val points = listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(edge.curve::point)
-            over(edge).let { it.min() < b - tolerance.linear && it.max() > a + tolerance.linear } &&
-                points.any { ((it - wedge.start) dot inward) <= reach + tolerance.linear }
+        val result = LinkedHashMap<Face, ArrayList<Edge>>()
+        for (edge in face.edges) {
+            if (edge === wedge.edge || !reachesStretch(edge, a, b)) continue
+            for (beyond in body.facesOn(edge)) {
+                val other = beyond !== face && beyond !== wedge.first && beyond !== wedge.second
+                if (other && !smoothAlong(edge, face, beyond, tolerance) && behind(beyond, contact)) {
+                    result.getOrPut(beyond) { ArrayList(2) }.add(edge)
+                }
+            }
         }
-        return face.edges.filter { it !== wedge.edge && inside(it) }
-            .flatMap { edge -> body.facesOn(edge).filter { it !== face && !smoothAlong(edge, face, it, tolerance) }.map { it to edge } }
-            .filter { (beyond, _) -> beyond !== wedge.first && beyond !== wedge.second && behind(beyond, contact) }
-            .groupBy({ it.first }, { it.second })
+        return result
+    }
+
+    private fun reachesStretch(edge: Edge, a: Double, b: Double): Boolean {
+        val p0 = edge.curve.point(edge.start)
+        val p1 = edge.curve.point((edge.start + edge.end) / 2)
+        val p2 = edge.curve.point(edge.end)
+        val a0 = (p0 - wedge.start) dot direction
+        val a1 = (p1 - wedge.start) dot direction
+        val a2 = (p2 - wedge.start) dot direction
+        val minAlong = minOf(a0, minOf(a1, a2))
+        val maxAlong = maxOf(a0, maxOf(a1, a2))
+        if (minAlong >= b - tolerance.linear || maxAlong <= a + tolerance.linear) return false
+        val limit = reach + tolerance.linear
+        return ((p0 - wedge.start) dot inward) <= limit ||
+            ((p1 - wedge.start) dot inward) <= limit ||
+            ((p2 - wedge.start) dot inward) <= limit
     }
 
     private fun behind(beyond: Face, contact: Vec3): Boolean =

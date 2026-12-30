@@ -85,7 +85,8 @@ data class Line(val origin: Vec3, val direction: Vec3) : Curve {
 
     override fun derivative(t: Double): Vec3 = direction
 
-    override fun parameter(p: Vec3): Double = (p - origin) dot direction
+    override fun parameter(p: Vec3): Double =
+        (p.x - origin.x) * direction.x + (p.y - origin.y) * direction.y + (p.z - origin.z) * direction.z
 
     override fun transformed(transform: Transform) = Line(transform.point(origin), transform.direction(direction))
 
@@ -114,11 +115,21 @@ data class Circle(val frame: Frame, val radius: Double) : Curve {
         return made(o.x + (x.x * c + y.x * s) * radius, o.y + (x.y * c + y.y * s) * radius, o.z + (x.z * c + y.z * s) * radius)
     }
 
-    override fun derivative(t: Double): Vec3 = (frame.y * cos(t) - frame.x * sin(t)) * radius
+    override fun derivative(t: Double): Vec3 {
+        val c = cos(t)
+        val s = sin(t)
+        val x = frame.x
+        val y = frame.y
+        return Vec3((y.x * c - x.x * s) * radius, (y.y * c - x.y * s) * radius, (y.z * c - x.z * s) * radius)
+    }
 
     override fun parameter(p: Vec3): Double {
-        val offset = p - frame.origin
-        return wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI)
+        val ox = p.x - frame.origin.x
+        val oy = p.y - frame.origin.y
+        val oz = p.z - frame.origin.z
+        val alongY = ox * frame.y.x + oy * frame.y.y + oz * frame.y.z
+        val alongX = ox * frame.x.x + oy * frame.x.y + oz * frame.x.z
+        return wrapped(atan2(alongY, alongX), 0.0, TWO_PI)
     }
 
     override fun transformed(transform: Transform) = Circle(frame.transformed(transform), radius)
@@ -149,12 +160,21 @@ data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Cur
         return made(o.x + x.x * a + y.x * b, o.y + x.y * a + y.y * b, o.z + x.z * a + y.z * b)
     }
 
-    override fun derivative(t: Double): Vec3 = frame.y * (minor * cos(t)) - frame.x * (major * sin(t))
+    override fun derivative(t: Double): Vec3 {
+        val b = minor * cos(t)
+        val a = major * sin(t)
+        val x = frame.x
+        val y = frame.y
+        return Vec3(y.x * b - x.x * a, y.y * b - x.y * a, y.z * b - x.z * a)
+    }
 
     override fun parameter(p: Vec3): Double {
-        val offset = p - frame.origin
+        val ox = p.x - frame.origin.x
+        val oy = p.y - frame.origin.y
+        val oz = p.z - frame.origin.z
         // Of a face moved past its own axis, both radii are below nought: its points lie across the centre.
-        val (x, y) = (offset dot frame.x) * sign(major) to (offset dot frame.y) * sign(minor)
+        val x = (ox * frame.x.x + oy * frame.x.y + oz * frame.x.z) * sign(major)
+        val y = (ox * frame.y.x + oy * frame.y.y + oz * frame.y.z) * sign(minor)
         val t = nearestInQuarter(abs(x), abs(y))
         val half = if (x < 0.0) PI - t else t
         return wrapped(if (y < 0.0) -half else half, 0.0, TWO_PI)
@@ -166,12 +186,16 @@ data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Cur
      * they swing past it.
      */
     private fun nearestInQuarter(x: Double, y: Double): Double {
-        val (a, b) = abs(major) to abs(minor)
-        var (low, high) = 0.0 to PI / 2
+        val a = abs(major)
+        val b = abs(minor)
+        var low = 0.0
+        var high = PI / 2
         var t = atan2(y / b, x / a)
         while (true) {
-            val (c, s) = cos(t) to sin(t)
-            val (dx, dy) = (a * c - x) to (b * s - y)
+            val c = cos(t)
+            val s = sin(t)
+            val dx = a * c - x
+            val dy = b * s - y
             val gradient = dy * b * c - dx * a * s
             val slope = a * a * s * s + b * b * c * c - dx * a * c - dy * b * s
             if (gradient > 0.0) high = t else low = t
@@ -218,26 +242,47 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
 
     private fun across(t: Double) = -cos(t / 2) * sqrt(spread(t))
 
-    override fun point(t: Double): Vec3 = origin + up * (minor * sin(t)) + toward * (major - minor) + along * across(t)
+    override fun point(t: Double): Vec3 = at(t, ::Vec3)
+
+    override fun pointInto(t: Double, into: DoubleArray) = at(t) { x, y, z -> into.put(x, y, z) }
+
+    private inline fun <R> at(t: Double, made: (Double, Double, Double) -> R): R {
+        val h = minor * sin(t)
+        val inPlane = major - minor
+        val side = across(t)
+        return made(
+            origin.x + up.x * h + toward.x * inPlane + along.x * side,
+            origin.y + up.y * h + toward.y * inPlane + along.y * side,
+            origin.z + up.z * h + toward.z * inPlane + along.z * side,
+        )
+    }
 
     override fun derivative(t: Double): Vec3 {
         val root = sqrt(spread(t))
-        return up * (minor * cos(t)) + along * (sin(t / 2) * root / 2 + cos(t / 2) * minor * minor * sin(t) / root)
+        val upScale = minor * cos(t)
+        val alongScale = sin(t / 2) * root / 2 + cos(t / 2) * minor * minor * sin(t) / root
+        return Vec3(up.x * upScale + along.x * alongScale, up.y * upScale + along.y * alongScale, up.z * upScale + along.z * alongScale)
     }
 
     /** The second derivative, differentiating [derivative] term by term. */
     internal fun secondDerivative(t: Double): Vec3 {
         val root = sqrt(spread(t))
         val squared = minor * minor
+        val upScale = -minor * sin(t)
         val across = cos(t / 2) * root / QUARTER_TURNS - sin(t / 2) * squared * sin(t) / root +
             cos(t / 2) * squared * cos(t) / root + cos(t / 2) * squared * squared * sin(t) * sin(t) / (root * root * root)
-        return up * (-minor * sin(t)) + along * across
+        return Vec3(up.x * upScale + along.x * across, up.y * upScale + along.y * across, up.z * upScale + along.z * across)
     }
 
     override fun parameter(p: Vec3): Double {
-        val offset = p - origin
-        val height = offset dot up
-        return wrapped(atan2(height, (offset - up * height).length - major), PI / 2, TWO_PI)
+        val ox = p.x - origin.x
+        val oy = p.y - origin.y
+        val oz = p.z - origin.z
+        val height = ox * up.x + oy * up.y + oz * up.z
+        val rx = ox - up.x * height
+        val ry = oy - up.y * height
+        val rz = oz - up.z * height
+        return wrapped(atan2(height, sqrt(rx * rx + ry * ry + rz * rz) - major), PI / 2, TWO_PI)
     }
 
     override fun transformed(transform: Transform) = TorusSection(
@@ -251,8 +296,17 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
 
     override fun extremes(axis: Vec3): List<Double> {
         val rate = OfNumber { t -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { PI / 2 + TWO_PI * it / EXTREME_SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> rate(a) * rate(b) < 0.0 }.map { (a, b) -> monotoneRoot(rate, a, b) }
+        val found = ArrayList<Double>()
+        var a = PI / 2
+        var ra = rate(a)
+        for (i in 1..EXTREME_SAMPLES) {
+            val b = PI / 2 + TWO_PI * i / EXTREME_SAMPLES
+            val rb = rate(b)
+            if (ra * rb < 0.0) found += monotoneRoot(rate, a, b, ra, rb)
+            a = b
+            ra = rb
+        }
+        return found
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other is TorusSection &&

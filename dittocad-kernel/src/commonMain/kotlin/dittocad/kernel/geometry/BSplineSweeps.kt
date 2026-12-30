@@ -2,8 +2,15 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
+
+/** Counted work inside [BSplineSweeps] profile meetings. */
+internal object SweepWork {
+    @Volatile
+    var gapEvaluations: Long = 0L
+}
 
 /**
  * Whether the surface is ruled: a straight line between its two rows one way, of one span and degree one. A line of it
@@ -50,13 +57,13 @@ internal fun sweepsMeeting(a: Surface, b: Surface, tolerance: Tolerance): Surfac
 /**
  * Where [plane], square to the way [surface] is swept, crosses it: along the surface's profile at the plane's height,
  * exactly, as a floor meets a wall a file writes as a B-spline standing on it, where tracing finds a curve only so near
- * and the floor's edges and the wall's crossings with other walls part from it. Null where the surface is not so swept
- * or the plane is not square to it.
+ * and the floor's edges and the wall's crossings with other walls part from it. A slanted plane can also take
+ * the whole profile where every line of the sweep crosses it.
  */
 internal fun sweepAcross(plane: Plane, surface: Surface, tolerance: Tolerance): SurfaceIntersection? {
     val swept = (surface as? BSplineSurface)?.openSwept(tolerance) ?: return null
     val along = swept.sweptAlong(tolerance) ?: return null
-    if ((plane.frame.z cross along).length > SAME_WAY) return null
+    if ((plane.frame.z cross along).length > SAME_WAY) return swept.slant(plane, along, tolerance)
     val height = plane.frame.origin dot along
     val heights = swept.net.flatten().map { it dot along }
     if (height < heights.min() - tolerance.linear ||
@@ -66,6 +73,59 @@ internal fun sweepAcross(plane: Plane, surface: Surface, tolerance: Tolerance): 
     }
     val profile = swept.profile(along)
     return SurfaceIntersection.Curves(listOf(profile.copy(points = profile.points.map { it + along * height })))
+}
+
+// Projection along the sweep is affine, so it carries the rational profile with its knots and weights unchanged.
+private fun BSplineSurface.slant(plane: Plane, along: Vec3, tolerance: Tolerance): SurfaceIntersection.Curves? {
+    if (abs(plane.frame.z dot along) <= tolerance.angular || !singleSweep()) return null
+    val fit = minOf(tolerance.linear, Tolerance.DEFAULT.linear)
+    val points = net.map { row -> plane.cutAlong(row, along, fit, tolerance.angular) ?: return null }
+    return if (advances(points, tolerance.linear) || around(points, plane.frame.z, tolerance.linear)) {
+        SurfaceIntersection.Curves(listOf(BSplineCurve(degreeU, knotsU, points, weights?.map { it.first() })))
+    } else {
+        null
+    }
+}
+
+private fun BSplineSurface.singleSweep(): Boolean = net.first().size == 2 && polynomialAlongV &&
+    knotsV[1] == knotsV.first() && knotsV[2] == knotsV.last() &&
+    periodU == null && knotsU.first() == spanU.start && knotsU.last() == spanU.endInclusive &&
+    (1 until net.size).none { knotsU[it] == knotsU[it + degreeU] }
+
+// Strictly ordered controls and positive weights keep the section on one open branch.
+private fun advances(points: List<Vec3>, fit: Double): Boolean {
+    val chord = points.last() - points.first()
+    val minimum = fit * chord.length
+    return (1 until points.size).all { ((points[it] - points[it - 1]) dot chord) > minimum }
+}
+
+// Ordered rays in one half-plane also stay ordered on a positive rational spline, including a half circle.
+private fun around(points: List<Vec3>, normal: Vec3, fit: Double): Boolean {
+    val chord = points.last() - points.first()
+    if (chord.length <= fit) return false
+    val centre = (points.first() + points.last()) / 2.0
+    val side = normal cross chord
+    val up = if (((points[1] - centre) dot side) > 0.0) normal else -normal
+    val inward = up cross chord
+    val inside = (1 until points.lastIndex).all { ((points[it] - centre) dot inward) > fit * chord.length }
+    return inside && (1 until points.size).all {
+        val a = points[it - 1] - centre
+        val b = points[it] - centre
+        ((b cross a) dot up) > fit * (a.length + b.length)
+    }
+}
+
+private fun Plane.cutAlong(row: List<Vec3>, along: Vec3, fit: Double, angular: Double): Vec3? {
+    val (a, b) = row
+    val rise = frame.z dot along
+    val side = if (rise > 0.0) 1.0 else -1.0
+    val from = signedDistance(a)
+    if (from * side >= -fit || signedDistance(b) * side <= fit) return null
+    // Projection can magnify a sideways displacement by at most the reciprocal of the normal component.
+    val rounding = PLACE_ROUNDING * (a.length + b.length + frame.origin.length)
+    val sideways = ((b - a) cross along).length
+    if (sideways > minOf(rounding, angular * a.distanceTo(b)) || sideways + rounding >= fit * abs(rise)) return null
+    return a - along * (from / rise)
 }
 
 /**
@@ -127,10 +187,18 @@ private class ProfileMeetings(
     private val along: Vec3,
     private val tolerance: Tolerance,
 ) {
+    private val oneStart by lazy { one.point(one.from) }
+    private val oneEnd by lazy { one.point(one.to) }
+    private val otherStart by lazy { other.point(other.from) }
+    private val otherEnd by lazy { other.point(other.to) }
+
     private fun nearest(t: Double): Pair<Vec3, Double> = one.point(t).let { p -> p to other.parameter(p) }
 
     /** How far [one]'s point at [t] lies from [other]. */
-    private fun gap(t: Double): Double = nearest(t).let { (p, s) -> p.distanceTo(other.point(s)) }
+    private fun gap(t: Double): Double {
+        SweepWork.gapEvaluations++
+        return nearest(t).let { (p, s) -> p.distanceTo(other.point(s)) }
+    }
 
     /** Which side of [other] [one]'s point at [t] lies, and how far. */
     private fun side(t: Double): Double = nearest(t).let { (p, s) -> (p - other.point(s)) dot (along cross other.derivative(s)) }
@@ -144,21 +212,12 @@ private class ProfileMeetings(
         val otherHull = if (positive) Aabb.of(other.points) else null
         if (otherHull != null && !Aabb.of(one.points).overlaps(otherHull, tolerance.linear)) return emptyList()
         val ts = SplineCrossings.samples(one)
-        val feet = ts.map(::nearest)
-        val sides = feet.map { (p, s) -> (p - other.point(s)) dot (along cross other.derivative(s)) }
-        val gaps = feet.map { (p, s) -> p.distanceTo(other.point(s)) }
-        val crossed = ts.indices.toList().dropLast(1).filter { sides[it] * sides[it + 1] < 0.0 }
+        val (sides, gaps) = sampleProfile(ts)
+        val crossed = (0 until ts.lastIndex).filter { sides[it] * sides[it + 1] < 0.0 }
             .map { i -> settled(SplineCrossings.halved(ts[i], ts[i + 1], sides[i] < 0.0, ::side)) }
-        val least = ts.indices.filter { i ->
-            (i == 0 || gaps[i] <= gaps[i - 1]) && (i == ts.lastIndex || gaps[i] <= gaps[i + 1])
-        }.mapNotNull { i ->
-            val from = ts[maxOf(i - 1, 0)]
-            val to = ts[minOf(i + 1, ts.lastIndex)]
-            val clear = otherHull != null && one.boxOver(from..to)?.let { !it.overlaps(otherHull, tolerance.linear) } == true
-            if (clear) null else least(from, to)
-        }
+        val least = localLeast(ts, gaps, otherHull)
         // Profiles that run along each other a stretch are one surface there, a coincidence and no meeting along lines.
-        if (gaps.zipWithNext().any { (a, b) -> a <= tolerance.linear && b <= tolerance.linear }) return null
+        if ((0 until gaps.lastIndex).any { gaps[it] <= tolerance.linear && gaps[it + 1] <= tolerance.linear }) return null
         // A crossing settled exactly comes before the least gap found near it, which golden steps find only so near; a
         // least gap with no crossing near, inside both profiles, is where they touch, keeping to one side. Where either
         // profile ends there, it is no touch: the wall ends on the other.
@@ -167,6 +226,28 @@ private class ProfileMeetings(
             val p = one.point(t)
             if (kept.any { it.second.distanceTo(p) <= tolerance.linear }) kept else kept + Triple(t, p, touching)
         }
+    }
+
+    private fun sampleProfile(ts: List<Double>): Pair<DoubleArray, DoubleArray> {
+        val sides = DoubleArray(ts.size)
+        val gaps = DoubleArray(ts.size)
+        for (i in ts.indices) {
+            val p = one.point(ts[i])
+            val s = other.parameter(p)
+            val diff = p - other.point(s)
+            sides[i] = diff dot (along cross other.derivative(s))
+            gaps[i] = diff.length
+        }
+        return sides to gaps
+    }
+
+    private fun localLeast(ts: List<Double>, gaps: DoubleArray, otherHull: Aabb?): List<Double> = ts.indices.filter { i ->
+        (i == 0 || gaps[i] <= gaps[i - 1]) && (i == ts.lastIndex || gaps[i] <= gaps[i + 1])
+    }.mapNotNull { i ->
+        val from = ts[maxOf(i - 1, 0)]
+        val to = ts[minOf(i + 1, ts.lastIndex)]
+        val clear = otherHull != null && one.boxOver(from..to)?.let { !it.overlaps(otherHull, tolerance.linear) } == true
+        if (clear) null else least(from, to)
     }
 
     /**
@@ -194,21 +275,53 @@ private class ProfileMeetings(
     }
 
     /** Whether [one]'s point at [t] is at an end of either profile. */
-    private fun atAnEnd(t: Double): Boolean = one.point(t).let { p ->
-        listOf(one.from, one.to).any { one.point(it).distanceTo(p) <= tolerance.linear } ||
-            listOf(other.from, other.to).any { other.point(it).distanceTo(p) <= tolerance.linear }
+    private fun atAnEnd(t: Double): Boolean {
+        val p = one.point(t)
+        val tol = tolerance.linear
+        val onOne = oneStart.distanceTo(p) <= tol || oneEnd.distanceTo(p) <= tol
+        val onOther = otherStart.distanceTo(p) <= tol || otherEnd.distanceTo(p) <= tol
+        return onOne || onOther
     }
 
-    /** Where [gap] is least between [from] and [to], by golden section. */
+    /** Where [gap] is least between [from] and [to], by golden section reusing the kept interior point each step. */
     private fun least(from: Double, to: Double): Double {
-        var (a, b) = from to to
+        var a = from
+        var b = to
+        var pointA = one.point(a)
+        var pointB = one.point(b)
+        var left = b - (b - a) * GOLDEN
+        var right = a + (b - a) * GOLDEN
+        var fLeft = Double.NaN
+        var fRight = Double.NaN
         // Narrowed until its ends lie within the resolution of each other, or doubles hold no point between.
-        while (one.point(a).distanceTo(one.point(b)) > tolerance.linear && a < (a + b) / 2 && (a + b) / 2 < b) {
-            val left = b - (b - a) * GOLDEN
-            val right = a + (b - a) * GOLDEN
-            if (gap(left) < gap(right)) b = right else a = left
+        while (pointA.distanceTo(pointB) > tolerance.linear && a < (a + b) / 2 && (a + b) / 2 < b) {
+            if (fLeft.isNaN()) fLeft = gap(left)
+            if (fRight.isNaN()) fRight = gap(right)
+            if (fLeft < fRight) {
+                b = right
+                pointB = one.point(b)
+                right = left
+                fRight = fLeft
+                left = b - (b - a) * GOLDEN
+                fLeft = Double.NaN
+            } else {
+                a = left
+                pointA = one.point(a)
+                left = right
+                fLeft = fRight
+                right = a + (b - a) * GOLDEN
+                fRight = Double.NaN
+            }
         }
-        return listOf(from, (a + b) / 2, to).minBy(::gap)
+        val mid = (a + b) / 2
+        val gFrom = gap(from)
+        val gMid = gap(mid)
+        val gTo = gap(to)
+        return when {
+            gFrom <= gMid && gFrom <= gTo -> from
+            gMid <= gTo -> mid
+            else -> to
+        }
     }
 }
 

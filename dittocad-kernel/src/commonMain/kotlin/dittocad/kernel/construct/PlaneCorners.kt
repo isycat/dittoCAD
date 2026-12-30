@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.localUses
 import kotlin.math.abs
 
 internal class PlaneCorners(private val thickness: Double, private val precision: Tolerance, private val body: Body) {
@@ -24,7 +25,7 @@ internal class PlaneCorners(private val thickness: Double, private val precision
     ): List<Body>? {
         val lines = local.asSequence().filter { it.surface is Plane && it.name !in open }.flatMap { it.edges }
             .filter { it.curve is Line }.distinct()
-        val sides = lines.mapNotNull { edge -> slabs.stepSides(edge, body.usesOf.getValue(edge), open)?.let { edge to it } }.toMap()
+        val sides = lines.mapNotNull { edge -> slabs.stepSides(edge, body.localUses(edge), open)?.let { edge to it } }.toMap()
         val reached = sides.filter { (edge, pair) -> reaches(edge, pair, nearby) }
         val vertices = reached.keys.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
         // The hollow can reach the corner three walls make and none of the slabs along one of its edges.

@@ -356,10 +356,12 @@ class WindowContentTest {
         setContent { DittoScreen(workspace) }
         assertEquals(Projection.PERSPECTIVE_WITH_ORTHO_FACES, session.view.camera.projection, "the default")
         onNodeWithTag(VIEW_MENU).performClick()
+        onNodeWithText(PROJECTION_TITLE).performClick()
         onNodeWithText("Orthographic").assertExists()
         onNodeWithText("Perspective").assertExists()
         onNodeWithText("Perspective with Ortho Faces").assertExists()
         onNodeWithText("Orthographic").performClick()
+        waitForIdle()
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection)
         assertTrue(session.view.camera.orthographic, "the view is parallel")
         session.view.frameAll()
@@ -371,9 +373,10 @@ class WindowContentTest {
         onNodeWithTag(VIEW_MENU).performClick()
         listOf("Show only significant sizes", "Handles", "Smooth edges", "Selection through objects")
             .forEach { onNodeWithText(it).assertDoesNotExist() }
-        onNodeWithText(ORBIT_TITLE).assertExists()
+        onNodeWithText(ORBIT_TITLE).performClick()
         ORBITS.forEach { (_, title) -> onNodeWithText(title).assertExists() }
         onNodeWithText(ORBITS.first { it.first == OrbitAbout.CURSOR }.second).performClick()
+        waitForIdle()
         assertEquals(OrbitAbout.CURSOR, session.view.orbitAbout, "the menu sets what the view orbits about")
         // A tick leaves the menu open, for the next.
         onNodeWithText(Language.spoken.grid()).assertExists()
@@ -381,6 +384,7 @@ class WindowContentTest {
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")
         assertTrue(session.view.grid, "the grid shows at first")
         onNodeWithText(Language.spoken.grid()).performClick()
+        waitForIdle()
         assertTrue(!session.view.grid, "the eye menu hides it")
         assertTrue(
             !checkNotNull(Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences).front).view.grid,

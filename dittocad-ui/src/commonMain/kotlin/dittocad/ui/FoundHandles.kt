@@ -42,6 +42,9 @@ internal class FoundHandles(
     private val sides: List<Pair<List<Handle>, List<Handle>>>,
     private val shownEmpty: Boolean = false,
 ) {
+    /** Whether any handle here moves an origin on the GPU move gizmo. */
+    val hasOrigin: Boolean = sides.any { (_, dragged) -> dragged.any { it.movesOrigin } }
+
     // Whether any is placed by the view; the last shown, and the view then: asked again for a view that places them
     // the same, they are not chosen again.
     private val turns = sides.any { (found, dragged) -> found.any { it.turning != null } || dragged.any { it.turning != null } }

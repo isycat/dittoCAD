@@ -17,6 +17,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.localUses
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
@@ -52,7 +53,7 @@ internal class LeanChamfer(
     }
 
     private fun sweep(edge: Edge): Sweep? {
-        val uses = body.usesOf.getValue(edge)
+        val uses = body.localUses(edge)
         if (uses.any { it.first.surface !is Plane }) return null
         return Sweep(edge, uses.single { it.second.forward }.first, uses.single { !it.second.forward }.first, section, tolerance)
     }
@@ -192,7 +193,7 @@ internal class LeanChamfer(
         }
 
         private fun span(surface: BSplineSurface, low: Edge, high: Edge?, ends: List<Edge>): Span {
-            val forward = body.usesOf.getValue(arc).single { it.first.surface is Plane }.second.forward
+            val forward = body.localUses(arc).single { it.first.surface is Plane }.second.forward
             return Span(arc, low, high, surface, forward, closedLoop(listOf(low) + ends, surface, forward))
         }
 

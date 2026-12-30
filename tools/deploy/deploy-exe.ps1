@@ -348,7 +348,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'graphics-lost', 'two-documents', 'interface-fails')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'view-cube', 'graphics-lost', 'two-documents', 'interface-fails')
 foreach ($w in $windowEdits) { $jobs += , (Edit-Job "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w)) @($w) (Blocks $w)) }
 Run-Pool $jobs $width
 # Judged here, in the script's own scope: a script block kept with a job sees none of the lists above where another script

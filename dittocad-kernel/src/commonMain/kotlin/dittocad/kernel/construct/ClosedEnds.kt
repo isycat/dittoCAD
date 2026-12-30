@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -50,8 +51,7 @@ internal class ClosedEnds(
     }
 
     private fun asItStands(): Closed? {
-        val users = facesOfEdges(body)
-        val tipped = hairs.any { edge -> users.getValue(edge).any { it.surface.ends().isNotEmpty() } }
+        val tipped = hairs.any { edge -> body.facesOn(edge).any { it.surface.ends().isNotEmpty() } }
         if (tipped || !Hairs.apart(hairs)) return null
         return Closed(if (hairs.isEmpty()) body else EdgeCollapses(body, hairs).result(), hairs, 0.0)
     }
@@ -88,19 +88,26 @@ internal class ClosedEnds(
         val top = checkNotNull(of.faceCalled(end))
         val corners = top.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
             .associateWith { raised(of, top, it, by) ?: return null }
-        val users = facesOfEdges(of)
         val made = LinkedHashMap<Edge, Edge>()
-        for (edge in top.edges) made[edge] = levelled(edge, users.getValue(edge).single { it !== top }, by, corners) ?: return null
+        for (edge in top.edges) made[edge] = levelled(edge, of.facesOn(edge).single { it !== top }, by, corners) ?: return null
         for (corner in corners.keys) {
             for (edge in of.edgesEnding(corner)) made.getOrPut(edge) { runOn(edge, corners) }
         }
         val plane = (top.surface as Plane).let { Plane(it.frame.copy(origin = it.frame.origin + normal * by)) }
-        return Body(
-            of.faces.map { face ->
-                val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(made[it.edge] ?: it.edge, it.forward) }) }
-                if (face === top) Face(plane, face.forward, loops, face.name, face.origins) else face.withLoops(loops)
-            },
-        )
+        val affected = LinkedHashSet<Face>().apply {
+            add(top)
+            made.keys.forEach { addAll(of.facesOn(it)) }
+        }
+        val changed = affected.associateWith { face ->
+            val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(made[it.edge] ?: it.edge, it.forward) }) }
+            val updated = if (face === top) Face(plane, face.forward, loops, face.name, face.origins) else face.withLoops(loops)
+            listOf(updated)
+        }
+        return if (of.motion == null) {
+            carriedBody(of, changed, emptyList())
+        } else {
+            Body(of.faces.flatMap { changed[it] ?: listOf(it) }, of.motion)
+        }
     }
 
     /** Where [corner] of [top] is [by] farther along the normal, run on along the sides' edges there; null where one is not straight. */

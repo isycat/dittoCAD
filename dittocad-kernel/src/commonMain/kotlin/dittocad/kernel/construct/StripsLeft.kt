@@ -15,16 +15,31 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
 
+// A corner can close during placement even when the move takes no input face down to zero radius.
+internal val SurfaceMove.mayCloseInitially: Boolean
+    get() = when (this) {
+        is ShiftMove, is TurnMove, is DraftMove -> false
+        is OffsetMove -> closing
+        is PartedMove -> partsMayClose
+        else -> true
+    }
+
 /**
  * The curved faces of [whole] this move closes up: those whose radius it takes to nothing, and with each a cone
  * that ends on it at its own widest, as a chamfer's turn round a rounded upright does: once the upright's fillet has
  * closed, nothing is left of the turn for the chamfer to go round.
  */
 internal fun SurfaceMove.closedIn(whole: Body, tolerance: Tolerance): Set<Face> {
-    val shut = whole.faces.filter(::closesUp).toSet()
+    if (!mayCloseInitially) return emptySet()
+    val shut = if (this is Unrounding) shutIn(whole) else whole.faces.filter(::closesUp).toSet()
     if (shut.isEmpty()) return shut
     val users = whole.facesOf
-    val cones = whole.faces.filter { face ->
+    val candidates = if (this is Unrounding) {
+        shut.flatMap { it.edges }.flatMap(whole::facesOn).distinct().sortedWith(whole.inBodyOrder)
+    } else {
+        whole.faces
+    }
+    val cones = candidates.filter { face ->
         val cone = face.surface as? Cone
         cone != null && face !in shut && run {
             val out = { p: Vec3 -> (p - cone.frame.origin).let { (it - cone.frame.z * (it dot cone.frame.z)).length } }

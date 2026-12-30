@@ -9,10 +9,19 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.FirstExit
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.holds
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.cos
+
+internal object DraftStepsWork {
+    @Volatile
+    var creaseScans = 0L
+        internal set
+}
 
 /**
  * A draft of one face that runs smoothly into faces left as they were. Tilted, the face no longer meets such a
@@ -21,6 +30,13 @@ import kotlin.math.cos
  * narrow wall steps from its old edge to the drafted face.
  */
 internal class DraftSteps(private val body: Body, private val tolerance: Tolerance) {
+    private val creaseCounts = LinkedHashMap<Body, Int>()
+
+    private fun creasesOf(made: Body): Int = creaseCounts.getOrPut(made) {
+        DraftStepsWork.creaseScans++
+        made.creasesSince(body).size
+    }
+
     /** Whether the face [name] runs smoothly into a face beside it. */
     fun wanted(name: FaceName): Boolean = body.faceCalled(name)?.hasSmoothNeighbour() == true
 
@@ -39,7 +55,7 @@ internal class DraftSteps(private val body: Body, private val tolerance: Toleran
      */
     fun followed(made: Body, laidBack: () -> Body?): Body? = try {
         laidBack()?.takeIf {
-            it.creasesSince(body).size <= made.creasesSince(body).size && BodyCheck.wholeSince(it, listOf(body), tolerance)
+            creasesOf(it) <= creasesOf(made) && BodyCheck.wholeSince(it, listOf(body), tolerance)
         }
     } catch (dropped: DroppedException) {
         throw dropped
@@ -52,14 +68,15 @@ internal class DraftSteps(private val body: Body, private val tolerance: Toleran
      * [made], the same draft with its neighbours stretched to meet it.
      */
     fun instead(made: Body, name: FaceName, angle: Double, neutral: Frame): Body? {
-        val creases = made.creasesSince(body).size
+        val creases = creasesOf(made)
         val stepped = DraftBoolean.draftedOrNull(body, name, angle, neutral, tolerance) ?: return null
-        return stepped.takeIf { it.creasesSince(body).size <= creases }
+        return stepped.takeIf { creasesOf(it) <= creases }
     }
 
     private fun Face.hasSmoothNeighbour(): Boolean = edges.any { edge ->
-        val normal = normalAt(edge.midpoint)
-        body.facesOn(edge).any { it !== this && it.normalAt(edge.midpoint).distanceTo(normal) <= SMOOTH_NORMALS }
+        val mid = edge.midpoint
+        val normal = normalAt(mid)
+        body.facesOn(edge).any { it !== this && it.normalAt(mid).distanceTo(normal) <= SMOOTH_NORMALS }
     }
 }
 
@@ -69,8 +86,8 @@ internal class DraftSteps(private val body: Body, private val tolerance: Toleran
  * face, or one beside it, made larger. Whatever is held by a face's name, as a fillet to be laid back, finds it again.
  */
 internal fun Body.calledAsBefore(before: Body, face: Face, target: Surface, tolerance: Tolerance): Body {
-    val old = before.faces.toSet()
-    val made = faces.filter { it !in old && it.name.value.startsWith("${face.name.value}.") }
+    val made = facesSince(before).filter { it.name.value.startsWith("${face.name.value}.") }
+    if (made.isEmpty()) return this
     val gone = face.edges.flatMap(before::facesOn).distinct().filter { it !== face && faceCalled(it.name) == null }
     val names = LinkedHashMap<Face, Face>()
     if (faceCalled(face.name) == null) made.singleOrNull { it.liesOn(target, tolerance) }?.let { names[it] = face }
@@ -78,11 +95,10 @@ internal fun Body.calledAsBefore(before: Body, face: Face, target: Surface, tole
         made.singleOrNull { it !in names && it.liesOn(was.surface, tolerance) && it.looksAs(was) }?.let { names[it] = was }
     }
     if (names.isEmpty()) return this
-    return Body(
-        faces.map { made ->
-            names[made]?.let { Face(made.surface, made.forward, made.loops, it.name, made.origins + it.origins + it.name) } ?: made
-        },
-    )
+    val renamed = names.mapValues { (made, old) ->
+        listOf(Face(made.surface, made.forward, made.loops, old.name, made.origins + old.origins + old.name))
+    }
+    return carriedBody(this, renamed, emptyList()).also { FirstExit.carry(this, it, renamed) }
 }
 
 private fun Face.liesOn(other: Surface, tolerance: Tolerance): Boolean =
@@ -109,10 +125,14 @@ internal fun Body.bowsBack(before: Body, name: FaceName, tolerance: Tolerance): 
 
 /** Whether this edge and [other] run between the same two corners, either way round. */
 private fun Edge.joins(other: Edge, tolerance: Tolerance): Boolean {
-    val (from, to) = other.startVertex.position to other.endVertex.position
-    return listOf(startVertex.position to endVertex.position, endVertex.position to startVertex.position).any { (a, b) ->
-        a.distanceTo(from) <= tolerance.linear && b.distanceTo(to) <= tolerance.linear
-    }
+    val a = startVertex.position
+    val b = endVertex.position
+    val from = other.startVertex.position
+    val to = other.endVertex.position
+    val tol = tolerance.linear
+    val same = a.distanceTo(from) <= tol && b.distanceTo(to) <= tol
+    val flipped = b.distanceTo(from) <= tol && a.distanceTo(to) <= tol
+    return same || flipped
 }
 
 /** The name of the face on the other side of [edge] of the one called [name]. */

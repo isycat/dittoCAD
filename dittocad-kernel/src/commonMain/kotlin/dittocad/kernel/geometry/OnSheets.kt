@@ -45,11 +45,22 @@ private val Surface.gradientOfPoint: Boolean get() = this is Plane || this is Cy
  */
 private inline fun Surface.gradientKept(p: Vec3, kept: Vec3?, keptAt: Vec2?, store: (Vec3, Vec2?) -> Unit): Vec3 {
     if (gradientOfPoint) return kept ?: gradient(p).also { store(it, null) }
+    if (this is Pipe && !varies) return pipeGradientKept(p, kept, keptAt, store)
     val uv = parameters(p)
     if (kept != null && keptAt == uv) return kept
     TracingWork.gradients++
     val taken = if (this is BSplineSurface) distanceGradient(p, uv = uv) else normal(uv)
     store(taken, uv)
+    return taken
+}
+
+private inline fun Pipe.pipeGradientKept(p: Vec3, kept: Vec3?, keptAt: Vec2?, store: (Vec3, Vec2?) -> Unit): Vec3 {
+    val u = spine.parameter(p)
+    val at = Vec2(u, 0.0)
+    if (kept != null && keptAt == at) return kept
+    TracingWork.gradients++
+    val taken = pipeNormalAt(u, p) ?: normal(parameters(p))
+    store(taken, at)
     return taken
 }
 
@@ -59,8 +70,10 @@ internal fun Meeting.crossingSine(at: OnSheets): Double = across(at).length
 /** [tangentAt] a point of the curve, from the gradients it keeps. */
 internal fun Meeting.tangentAt(at: OnSheets, along: Vec3): Vec3 {
     val across = across(at)
-    if (across.length == 0.0) touchingTangent(at.point)
-    return across.normalized().let { if ((it dot along) < 0.0) -it else it }
+    val len = across.length
+    if (len == 0.0) touchingTangent(at.point)
+    val scale = if ((across dot along) < 0.0) -1.0 / len else 1.0 / len
+    return Vec3(across.x * scale, across.y * scale, across.z * scale)
 }
 
 /** The failure where the curve's tangent is asked at [p], where the surfaces touch rather than cross. */

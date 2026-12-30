@@ -119,29 +119,67 @@ internal class Passed(
  * ball passes over as well, to the face across its other rail. [contactOn] is where the ball rolled between the edge's
  * own two faces touches one of them beside the edge's middle.
  */
-internal fun Body.passedBy(edge: Edge, size: Double, edges: Collection<Edge>, tolerance: Tolerance, contactOn: (Face) -> Vec3?): Passed? {
+internal fun Body.passedBy(edge: Edge, size: Double, edges: Collection<Edge>, tolerance: Tolerance, contactOn: (Face) -> Vec3?): Passed? =
+    passedBy(edge, size, edges, tolerance, smallerOnly = false, contactOn = contactOn)
+
+/** Like [passedBy], but only for a fillet passing over a strip onto a smaller round ([Passed.smaller]). */
+internal fun Body.passedBySmaller(
+    edge: Edge,
+    size: Double,
+    edges: Collection<Edge>,
+    tolerance: Tolerance,
+    contactOn: (Face) -> Vec3?,
+): Passed? = passedBy(edge, size, edges, tolerance, smallerOnly = true, contactOn = contactOn)?.takeIf { it.smaller }
+
+private fun Body.passedBy(
+    edge: Edge,
+    size: Double,
+    edges: Collection<Edge>,
+    tolerance: Tolerance,
+    smallerOnly: Boolean = false,
+    contactOn: (Face) -> Vec3?,
+): Passed? {
     if (edge.isClosed) return null
     val faces = facesOn(edge).takeIf { it.size == 2 } ?: return null
-    val ends = setOf(edge.startVertex, edge.endVertex)
+    if (!hasCornerEnds(edge)) return null
+    val smooth = faces.associateWith { strip -> smoothFarRims(edge, strip, faces.single { it !== strip }, edges, tolerance) }
+    if (smooth.values.all { it.isEmpty() }) return null
+    if (smallerOnly && smooth.values.none { rims -> rims.values.any { it.isSmallerRound(size, tolerance) } }) return null
     return faces.firstNotNullOfOrNull { strip ->
+        val rims = smooth.getValue(strip).ifEmpty { return@firstNotNullOfOrNull null }
         // Only the edge of the strip nearest where the ball would touch it, past it, is looked at.
         val at = contactOn(strip)?.takeIf { strip.locate(it, tolerance) == Containment.OUTSIDE } ?: return@firstNotNullOfOrNull null
         val rim = strip.edges.minBy { it.distanceTo(at) }
-            .takeIf { it !== edge && it !in edges && it.startVertex !in ends && it.endVertex !in ends } ?: return@firstNotNullOfOrNull null
-        val round = runsInto(this, strip, rim, tolerance) ?: return@firstNotNullOfOrNull null
+        val round = rims[rim] ?: return@firstNotNullOfOrNull null
         val other = faces.single { it !== strip }
-        if (!sideBySide(edge, strip, other, rim)) return@firstNotNullOfOrNull null
-        if (edge.cutsAcross(strip, other, at)) {
-            val pass = Passed(edge, strip, setOf(strip), round, rim)
-            return@firstNotNullOfOrNull pass.takeIf { it.onOutsideOfGroove(this, other, size, tolerance) }
-        }
-        val small = (round.surface as? Cylinder)?.let { it.radius < size - tolerance.linear } == true
-        when {
-            round === other -> null
-            !small -> Passed(edge, strip, setOf(strip), round, rim)
-            Rounds.roundOf(this, round.name, tolerance) != null -> Passed(edge, strip, setOf(strip), round, rim, smaller = true)
-            else -> overSmaller(this, edge, strip, round, rim)?.takeIf { it.beyond !== other }
-        }
+        passedOverRim(Passed(edge, strip, setOf(strip), round, rim), other, at, size, tolerance)
+    }
+}
+
+private fun Body.hasCornerEnds(edge: Edge): Boolean =
+    facesAt[edge.startVertex].orEmpty().size == CORNER_FACES && facesAt[edge.endVertex].orEmpty().size == CORNER_FACES
+
+private fun Body.smoothFarRims(edge: Edge, strip: Face, other: Face, edges: Collection<Edge>, tolerance: Tolerance): Map<Edge, Face> {
+    val ends = setOf(edge.startVertex, edge.endVertex)
+    return strip.edges.mapNotNull { rim ->
+        val far = rim !== edge && rim !in edges && rim.startVertex !in ends && rim.endVertex !in ends
+        if (!far || !sideBySide(edge, strip, other, rim)) return@mapNotNull null
+        runsInto(this, strip, rim, tolerance)?.takeIf { it !== other }?.let { rim to it }
+    }.toMap()
+}
+
+private fun Face.isSmallerRound(size: Double, tolerance: Tolerance): Boolean =
+    (surface as? Cylinder)?.let { it.radius < size - tolerance.linear } == true
+
+private fun Body.passedOverRim(pass: Passed, other: Face, at: Vec3, size: Double, tolerance: Tolerance): Passed? {
+    if (pass.edge.cutsAcross(pass.strip, other, at)) {
+        return pass.takeIf { it.onOutsideOfGroove(this, other, size, tolerance) }
+    }
+    return when {
+        !pass.beyond.isSmallerRound(size, tolerance) -> pass
+        Rounds.roundOf(this, pass.beyond.name, tolerance) != null ->
+            Passed(pass.edge, pass.strip, pass.gone, pass.beyond, pass.past, smaller = true)
+        else -> overSmaller(this, pass.edge, pass.strip, pass.beyond, pass.past)?.takeIf { it.beyond !== other }
     }
 }
 

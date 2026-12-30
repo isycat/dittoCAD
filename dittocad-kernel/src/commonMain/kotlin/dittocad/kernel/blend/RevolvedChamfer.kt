@@ -17,9 +17,11 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -53,8 +55,7 @@ internal object RevolvedChamfer {
     }
 
     /** The chamfer of [edge], a whole circle, where both its faces turn about the circle's axis; null where they do not. */
-    private fun bandOf(body: Body, edge: Edge, distance: Double, name: String, tolerance: Tolerance): ChamferBand? = body.facesOn(edge)
-        .map { face -> face to face.loops.flatMap { it.coedges }.first { it.edge === edge } }
+    private fun bandOf(body: Body, edge: Edge, distance: Double, name: String, tolerance: Tolerance): ChamferBand? = body.edgeUses(edge)
         .takeIf { uses -> uses.size == 2 && uses.all { (face, _) -> turnsAbout(face.surface, edge.curve as Circle, tolerance) } }
         ?.let { ChamferBand(edge, it, distance, name) }
 
@@ -83,15 +84,15 @@ internal object RevolvedChamfer {
         val chamferFace = cut?.faces?.singleOrNull { abs(it.surface.signedDistance(section.onFirst)) <= tolerance.linear } ?: return null
         val made = (if (band.convex) Booleans.subtract(body, cut, tolerance) else Booleans.union(body, cut, tolerance)).orNull()
         return made?.let {
-            Body(
-                it.faces.map { face ->
-                    if (chamferFace.name in face.origins || face.name == chamferFace.name) {
-                        Face(face.surface, face.forward, face.loops, band.faceName, face.origins)
-                    } else {
-                        face
-                    }
-                },
-            )
+            val matched = (it.facesAnswering(chamferFace.name) + listOfNotNull(it.faceOfName(chamferFace.name))).distinct()
+            if (matched.isEmpty()) {
+                it
+            } else {
+                val replaced = matched.associateWith { face ->
+                    listOf(Face(face.surface, face.forward, face.loops, band.faceName, face.origins))
+                }
+                carriedBody(it, replaced, emptyList())
+            }
         }
     }
 
@@ -106,7 +107,7 @@ internal object RevolvedChamfer {
 
     /** Whether the faces either side of [rim] meet in a ridge, the solid between them. */
     private fun ridge(body: Body, rim: Edge): Boolean {
-        val uses = body.facesOn(rim).map { face -> face to face.loops.flatMap { it.coedges }.first { it.edge === rim } }
+        val uses = body.edgeUses(rim)
         val first = uses.singleOrNull { it.second.forward }?.first ?: return false
         val second = uses.singleOrNull { !it.second.forward }?.first ?: return false
         val at = rim.curve.point(rim.start)
@@ -140,6 +141,21 @@ internal object RevolvedChamfer {
             is Cylinder -> onAxis(surface.frame)
             is Cone -> onAxis(surface.frame)
             else -> false
+        }
+    }
+}
+
+/** The uses of [edge] on [this] body's faces, in body order, looked up through [facesOn] instead of building [usesOf]. */
+internal fun Body.edgeUses(edge: Edge): List<Pair<Face, Coedge>> {
+    val out = ArrayList<Pair<Face, Coedge>>(2)
+    for (face in facesOn(edge)) appendUses(face, edge, out)
+    return out
+}
+
+private fun appendUses(face: Face, edge: Edge, out: MutableList<Pair<Face, Coedge>>) {
+    for (loop in face.loops) {
+        for (coedge in loop.coedges) {
+            if (coedge.edge === edge) out.add(face to coedge)
         }
     }
 }

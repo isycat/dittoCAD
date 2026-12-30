@@ -6,32 +6,164 @@ package dittocad.kernel.geometry
  * the edit left alone. A thread whose work is done for good lets go of all it kept ([forgetLately]); what its asks and
  * answers hold, as a traced curve its knots, is [weigh]ed to count it ([knotsKeptLately]).
  */
-internal class Recent<K : Any, V : Any>(private val kept: Int, private val weigh: (K, V) -> Long = { _, _ -> 0L }) {
-    private var last = LinkedHashMap<K, V>()
-    private var next = LinkedHashMap<K, V>()
+internal class Recent<K : Any, V : Any> private constructor(
+    private val kept: Int,
+    private val weigh: ((K, V) -> Long)?,
+    register: Boolean,
+) {
+    constructor(kept: Int, weigh: ((K, V) -> Long)? = null) : this(kept, weigh, true)
+
+    private var last = Table<K, V>()
+    private var next = Table<K, V>()
 
     init {
-        lately.get() += this
+        if (register) lately.get() += this
     }
 
-    operator fun get(asked: K): V? = next[asked] ?: if (last.isEmpty()) null else last[asked]?.also { set(asked, it) }
+    operator fun get(asked: K): V? = if (next.size == 0 && last.size == 0) {
+        null
+    } else {
+        val hash = asked.hashCode()
+        val spread = mixHash(hash)
+        next.find(asked, hash, spread) ?: if (last.size == 0) {
+            null
+        } else {
+            last.find(asked, hash, spread)?.also { putHashed(asked, hash, spread, it) }
+        }
+    }
 
     operator fun set(asked: K, answer: V) {
+        if (kept <= 0) return
+        val hash = asked.hashCode()
+        putHashed(asked, hash, mixHash(hash), answer)
+    }
+
+    private fun putHashed(asked: K, hash: Int, spread: Int, answer: V) {
         if (next.size >= kept) {
             val recycled = last
             recycled.clear()
             last = next
             next = recycled
         }
-        next[asked] = answer
+        next.put(asked, hash, spread, answer)
     }
 
     /** What its asks and answers hold, by [weigh]. */
-    fun held(): Long = (last.entries + next.entries).sumOf { (asked, answer) -> weigh(asked, answer) }
+    fun held(): Long = weigh?.let { last.weighAll(it) + next.weighAll(it) } ?: 0L
 
     fun forget() {
-        last = LinkedHashMap()
-        next = LinkedHashMap()
+        last = Table()
+        next = Table()
+    }
+
+    companion object {
+        // The edit owns the table and lets go of it when the edit ends.
+        fun <K : Any, V : Any> forEdit(kept: Int): Recent<K, V> = Recent(kept, null, false)
+    }
+}
+
+private val recentInitialSlots = Int.SIZE_BITS / 2
+private val recentHalfBits = Int.SIZE_BITS / 2
+private val emptyHashes = IntArray(0)
+
+private fun mixHash(hash: Int): Int = hash xor (hash ushr recentHalfBits)
+
+/**
+ * Flat open-addressed linear-probing table for one [Recent] generation: zero entry-node allocations once grown,
+ * zero tombstones (cleared whole on generation swap), and a single hash shared across both generations.
+ */
+private class Table<K : Any, V : Any> {
+    private var keys = ArrayList<K?>(0)
+    private var values = ArrayList<V?>(0)
+    private var hashes = emptyHashes
+    private var mask = 0
+    var size = 0
+        private set
+
+    fun find(asked: K, hash: Int, spread: Int): V? {
+        if (size == 0) return null
+        var slot = spread and mask
+        var key = keys[slot]
+        while (key !== null) {
+            if (matches(slot, key, asked, hash)) return values[slot]
+            slot = (slot + 1) and mask
+            key = keys[slot]
+        }
+        return null
+    }
+
+    fun put(asked: K, hash: Int, spread: Int, answer: V) {
+        if (keys.isEmpty()) {
+            allocate(recentInitialSlots)
+        } else if (size * 2 >= keys.size) {
+            grow()
+        }
+        var slot = spread and mask
+        var key = keys[slot]
+        while (key !== null && !matches(slot, key, asked, hash)) {
+            slot = (slot + 1) and mask
+            key = keys[slot]
+        }
+        if (key === null) {
+            keys[slot] = asked
+            hashes[slot] = hash
+            size++
+        }
+        values[slot] = answer
+    }
+
+    private fun matches(slot: Int, key: K, asked: K, hash: Int): Boolean = hashes[slot] == hash && (key === asked || key == asked)
+
+    fun clear() {
+        if (size == 0) return
+        for (i in keys.indices) {
+            keys[i] = null
+            values[i] = null
+        }
+        size = 0
+    }
+
+    fun weighAll(weigh: (K, V) -> Long): Long {
+        if (size == 0) return 0L
+        var total = 0L
+        for (i in keys.indices) {
+            val key = keys[i]
+            val value = values[i]
+            if (key != null && value != null) total += weigh(key, value)
+        }
+        return total
+    }
+
+    private fun allocate(capacity: Int) {
+        val nextKeys = ArrayList<K?>(capacity)
+        val nextValues = ArrayList<V?>(capacity)
+        repeat(capacity) {
+            nextKeys.add(null)
+            nextValues.add(null)
+        }
+        keys = nextKeys
+        values = nextValues
+        hashes = IntArray(capacity)
+        mask = capacity - 1
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldValues = values
+        val oldHashes = hashes
+        allocate(oldKeys.size * 2)
+        for (i in oldKeys.indices) {
+            val key = oldKeys[i]
+            val value = oldValues[i]
+            if (key != null && value != null) {
+                val hash = oldHashes[i]
+                var slot = mixHash(hash) and mask
+                while (keys[slot] !== null) slot = (slot + 1) and mask
+                keys[slot] = key
+                values[slot] = value
+                hashes[slot] = hash
+            }
+        }
     }
 }
 
@@ -43,7 +175,10 @@ private val lately = perThread { ArrayList<Recent<*, *>>() }
  * would otherwise keep it as long as it lives, idle or not. Four curves a collision search's worker traced, of near three
  * million knots each, were held so through the buggy's rest, over a gigabyte.
  */
-fun forgetLately() = lately.get().forEach { it.forget() }
+fun forgetLately() {
+    lately.get().forEach { it.forget() }
+    forgetKeptEvaluations()
+}
 
 /** How many knots the curves the calling thread kept of what it was asked lately hold. */
 fun knotsKeptLately(): Long = lately.get().sumOf { it.held() }

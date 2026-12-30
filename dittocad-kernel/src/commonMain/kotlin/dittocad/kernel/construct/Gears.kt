@@ -455,16 +455,17 @@ object Gears {
     }
 
     /** [this] without lines and arcs too short to bound a face, each from where the one before ends. */
-    private fun List<Stroke>.dropShort(start: Vec2, tolerance: Tolerance): List<Stroke> =
-        fold(start to emptyList<Stroke>()) { (from, kept), piece ->
-            if (piece !is Stroke.Curve &&
-                from.distanceTo(piece.endPoint) <= tolerance.linear
-            ) {
-                from to kept
-            } else {
-                piece.endPoint to kept + piece
+    private fun List<Stroke>.dropShort(start: Vec2, tolerance: Tolerance): List<Stroke> {
+        val kept = ArrayList<Stroke>(size)
+        var from = start
+        for (piece in this) {
+            if (piece is Stroke.Curve || from.distanceTo(piece.endPoint) > tolerance.linear) {
+                kept += piece
+                from = piece.endPoint
             }
-        }.second
+        }
+        return kept
+    }
 
     private fun invalid(message: String, remedy: String): Nothing = fail(FailureKind.INVALID_INPUT, message, remedy = remedy)
 

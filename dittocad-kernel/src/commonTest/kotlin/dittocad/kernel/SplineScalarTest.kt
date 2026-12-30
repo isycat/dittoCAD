@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.forgetKeptEvaluations
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.test.Test
@@ -65,11 +66,16 @@ class SplineScalarTest {
             val wall = BSplineSurface(1, 1, knots, listOf(0.0, 0.0, 1.0, 1.0), net)
             val p = Vec3(2.5, 0.5, 0.125)
             val uv = wall.parametersNear(p, Vec2(2.5, 0.5), 0.125)
-            wall.point(Vec2(1.5, 0.5))
+            forgetKeptEvaluations()
             val before = wall.evaluations
             assertEquals(tangent.x, wall.uRate(uv, tangent))
             assertEquals(p.z, wall.signedDistance(p))
             assertEquals(1L, wall.evaluations - before)
+            wall.point(Vec2(1.5, 0.5))
+            val warm = wall.evaluations
+            assertEquals(tangent.x, wall.uRate(uv, tangent))
+            assertEquals(p.z, wall.signedDistance(p))
+            assertEquals(0L, wall.evaluations - warm)
         }
     }
 }

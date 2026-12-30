@@ -50,7 +50,7 @@ fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
 // A loose trim can move a crossing onto the wrong branch of two touching cones.
 internal fun Body.refitConeTrims(other: Body, tolerance: Tolerance): Body {
     if (fit <= tolerance.linear) return this
-    val candidates = faceTree.overlapping(other.bounds, fit).map(faces::get).filter { it.surface is Cone }.flatMap { face ->
+    val candidates = facesMeeting(other.bounds, fit).filter { it.surface is Cone }.flatMap { face ->
         face.edgeTree.overlapping(other.bounds, fit).map(face.edges::get)
     }.distinct()
     val changed = candidates.mapNotNull { edge ->
@@ -61,7 +61,7 @@ internal fun Body.refitConeTrims(other: Body, tolerance: Tolerance): Body {
         if (walls.size != 2 || walls.none { it.splineBase != null }) return@mapNotNull null
         val gap = FIT_MARGIN * stray + tolerance.linear
         val region = edge.bounds.grown(gap)
-        if (other.faceTree.overlapping(region, tolerance.linear).isEmpty()) return@mapNotNull null
+        if (!other.anyFaceMeeting(region, tolerance.linear)) return@mapNotNull null
         val laid = outcomeOf {
             val path = branchNear(walls[0], walls[1], edge.midpoint, region, past = gap) ?: return@outcomeOf null
             stretch(edge, path, edge.gauges(), gap)
@@ -79,7 +79,8 @@ private fun Edge.gauges(): List<Vec3> = (0..GAUGES).map { curve.point(start + (e
 /** This solid with each of its edges in [changed] become the edge there, told whether that runs against the one it was. */
 private fun Body.withEdges(changed: Map<Edge, Pair<Edge, Boolean>>): Body {
     if (changed.isEmpty()) return this
-    return Body(faces.map { face -> if (face.edges.none(changed::containsKey)) face else face.withEdges(changed) })
+    val revised = changed.keys.flatMapTo(LinkedHashSet(), ::facesOn).associateWith { listOf(it.withEdges(changed)) }
+    return carriedBody(this, revised, emptyList())
 }
 
 /** This face with each of its edges in [changed] become the edge there, told whether that runs against the one it was. */
@@ -228,8 +229,12 @@ private fun stretch(edge: Edge, curve: Curve, gauges: List<Vec3>, within: Double
  * each and they run one way along it; null where it does not or they do not.
  */
 private fun alongOf(curve: Curve, points: List<Vec3>, within: Double): List<Double>? {
-    if (points.any { it.distanceTo(curve.point(curve.parameter(it))) > within }) return null
-    val raw = points.map(curve::parameter)
+    val raw = ArrayList<Double>(points.size)
+    for (point in points) {
+        val t = curve.parameter(point)
+        if (point.distanceTo(curve.point(t)) > within) return null
+        raw += t
+    }
     val along =
         curve.period?.let { period -> raw.drop(1).runningFold(raw.first()) { last, t -> t + period * round((last - t) / period) } } ?: raw
     val steps = along.zipWithNext { p, q -> q - p }

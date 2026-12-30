@@ -32,12 +32,17 @@ internal val Surface.crossRounding: Double
  * that they are more than rounding leaves of them. [curved] gives the surface's derivatives and their rates.
  */
 internal fun BSplineSurface.closingNormal(uv: Vec2, floor: Double, curved: (Vec2) -> BSplineSurface.Curved): Vec3 {
-    val inward = Vec2((spanU.start + spanU.endInclusive) / 2, (spanV.start + spanV.endInclusive) / 2) - uv
-    return INSIDE_STEPS.firstNotNullOfOrNull { step ->
-        val at = curved(uv + inward * step)
-        val turning = (at.du cross (at.duv * inward.x + at.dvv * inward.y)) + ((at.duu * inward.x + at.duv * inward.y) cross at.dv)
-        (at.du cross at.dv).takeIf { it.length > floor } ?: turning.takeIf { it.length > floor }
-    }?.normalized() ?: fail(
+    val inX = (spanU.start + spanU.endInclusive) / 2 - uv.x
+    val inY = (spanV.start + spanV.endInclusive) / 2 - uv.y
+    for (i in INSIDE_STEPS.indices) {
+        val step = INSIDE_STEPS[i]
+        val at = curved(Vec2(uv.x + inX * step, uv.y + inY * step))
+        val cross = at.du cross at.dv
+        if (cross.length > floor) return cross.normalized()
+        val turning = (at.du cross (at.duv * inX + at.dvv * inY)) + ((at.duu * inX + at.duv * inY) cross at.dv)
+        if (turning.length > floor) return turning.normalized()
+    }
+    fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
         "a B-spline surface has no normal where it closes to a point from every side",
         listOf(point(uv)),
@@ -45,7 +50,7 @@ internal fun BSplineSurface.closingNormal(uv: Vec2, floor: Double, curved: (Vec2
 }
 
 /** How far towards the middle of its parameters, in shares of the way, a normal is read where the derivatives cross to nothing. */
-private val INSIDE_STEPS = listOf(0.0, 1e-6, 1e-3)
+private val INSIDE_STEPS = doubleArrayOf(0.0, 1e-6, 1e-3)
 
 /** The share of what a net of its size crosses to under which derivatives crossed are rounding alone. */
 private const val CLOSED = 1e-9

@@ -58,11 +58,28 @@ internal class WallStroke(val a: Vec2, val b: Vec2, val radius: Double) {
 
 internal class Border(val trace: Traced, val length: Double) {
     fun coveredBy(stroke: WallStroke): List<ClosedFloatingPointRange<Double>> {
-        val cuts = stroke.curves.filterNot { it == trace }.flatMap { crossings(it, trace) }
-        val meetings = (cuts + stroke.tangentPoints(trace)).map(::parameter).filter { it > 0.0 && it < length }
-        return (listOf(0.0, length) + meetings).distinct().sorted().zipWithNext().mapNotNull { (a, b) ->
-            (a..b).takeIf { stroke.inside(point((a + b) / 2), trace) }
+        val meetings = ArrayList<Double>()
+        meetings.add(0.0)
+        meetings.add(length)
+        for (curve in stroke.curves) {
+            if (curve == trace) continue
+            for (p in crossings(curve, trace)) {
+                val t = parameter(p)
+                if (t > 0.0 && t < length) meetings.add(t)
+            }
         }
+        for (p in stroke.tangentPoints(trace)) {
+            val t = parameter(p)
+            if (t > 0.0 && t < length) meetings.add(t)
+        }
+        meetings.sort()
+        val covered = ArrayList<ClosedFloatingPointRange<Double>>()
+        for (i in 0 until meetings.lastIndex) {
+            val a = meetings[i]
+            val b = meetings[i + 1]
+            if (b > a && stroke.inside(point((a + b) / 2), trace)) covered.add(a..b)
+        }
+        return covered
     }
 
     fun point(t: Double): Vec2 = when (trace) {

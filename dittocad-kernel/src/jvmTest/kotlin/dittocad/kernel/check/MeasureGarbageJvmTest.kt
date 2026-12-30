@@ -95,11 +95,28 @@ class MeasureGarbageJvmTest {
     /** The bytes measuring [face] leaves behind for each evaluation of its surface, once the machine has settled on its code. */
     private fun leftByEach(face: Face): Long {
         val surface = face.surface as BSplineSurface
-        repeat(ROUNDS) { measureOf(face) }
+        fun forgetSums() = face.edges.forEach { it.readsHeld?.forget() }
+        repeat(ROUNDS) {
+            forgetSums()
+            measureOf(face)
+            measureOf(face)
+        }
+        forgetSums()
         val bean = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
-        val (bytes, evaluations) = bean.getThreadAllocatedBytes(Thread.currentThread().id) to surface.evaluations
-        measureOf(face)
-        return (bean.getThreadAllocatedBytes(Thread.currentThread().id) - bytes) / (surface.evaluations - evaluations)
+        val thread = Thread.currentThread().threadId()
+        val evaluations = surface.evaluations
+        val bytes = bean.getThreadAllocatedBytes(thread)
+        val measured = measureOf(face)
+        val after = bean.getThreadAllocatedBytes(thread)
+        val points = surface.evaluations - evaluations
+        val cached = measureOf(face)
+        val retained = bean.getThreadAllocatedBytes(thread) - after
+        assertTrue(points > 0, "measuring without the edge sums must evaluate the surface")
+        assertTrue(surface.evaluations - evaluations == points, "the second measurement must reuse all edge sums")
+        // Reading the sums uses at most one point's allowance per span (4,696 bytes measured for twenty spans).
+        assertTrue(retained <= BYTES_EACH * PIECES, "$retained bytes reading the saved edge sums")
+        assertTrue(measured == cached)
+        return (after - bytes) / points
     }
 
     @Test

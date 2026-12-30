@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.sharingShapeWith
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -39,9 +40,11 @@ fun Body.transformedAlike(transform: Transform, like: Body, boxes: List<Aabb>? =
 
 private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb>? = null): Body {
     MovedCopies.countBody()
+    val rigid = transform.isRigid
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
-        val (start, end) = movedVertices.getValue(edge.startVertex) to movedVertices.getValue(edge.endVertex)
+        val start = movedVertices.getValue(edge.startVertex)
+        val end = movedVertices.getValue(edge.endVertex)
         Edge(moving { edge.curve.transformed(transform) }, edge.start, edge.end, start, end)
     }
     return Body(
@@ -55,13 +58,13 @@ private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb
             }
             Face(surface, face.forward, loops, face.name, face.origins).also { moved ->
                 boxes?.let { moved.boundedAs(it[index]) }
-                if (transform.isRigid) moved.movedFrom(face, transform, movedEdges)
+                if (rigid) moved.movedFrom(face, transform, movedEdges)
             }
         },
-        if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
+        if (rigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
         // Unreflected, the same edges and vertices in the same order, moved: never found again from the moved faces.
         Body.Known(edges.map(movedEdges::getValue), vertices.map(movedVertices::getValue)).takeUnless { transform.reflects },
-        if (transform.isRigid) standing ?: this else null,
+        if (rigid) standing ?: this else null,
     )
 }
 
@@ -266,9 +269,13 @@ internal val Body.renamedFrom: Body?
     }
 
 /** Whether this moves without stretching or reflecting: its rows at right angles, each of length one, turning the right way. */
-private val Transform.isRigid: Boolean
-    get() = !reflects && listOf(row0, row1, row2).all { abs(it.length - 1.0) < RIGID } &&
-        abs(row0 dot row1) < RIGID && abs(row1 dot row2) < RIGID && abs(row0 dot row2) < RIGID
+internal val Transform.isRigid: Boolean get() = !reflects && hasUnitRows() && isOrthogonal()
+
+private fun Transform.hasUnitRows(): Boolean = isUnitLength(row0) && isUnitLength(row1) && isUnitLength(row2)
+
+private fun isUnitLength(row: Vec3): Boolean = abs(row.length - 1.0) < RIGID
+
+private fun Transform.isOrthogonal(): Boolean = abs(row0 dot row1) < RIGID && abs(row1 dot row2) < RIGID && abs(row0 dot row2) < RIGID
 
 // How near to right angles and unit length a rigid motion's rows are, far below anything a mesh shows.
 private const val RIGID = 1e-12

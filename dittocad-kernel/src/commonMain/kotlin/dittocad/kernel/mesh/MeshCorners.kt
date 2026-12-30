@@ -36,7 +36,7 @@ class MeshCorners private constructor(private val small: CharArray?, private val
     }
 
     /** The corners as an array of their own. */
-    fun toIntArray(): IntArray = IntArray(size, ::get)
+    fun toIntArray(): IntArray = small?.let { IntArray(it.size) { at -> it[at].code } } ?: checkNotNull(large).copyOf()
 
     fun toList(): List<Int> = toIntArray().asList()
 
@@ -46,7 +46,13 @@ class MeshCorners private constructor(private val small: CharArray?, private val
     fun copyOf(): IntArray = toIntArray()
 
     /** Whether [other] has the same corners in the same order. */
-    fun contentEquals(other: MeshCorners): Boolean = size == other.size && indices.all { get(it) == other[it] }
+    fun contentEquals(other: MeshCorners): Boolean = when {
+        this === other -> true
+        size != other.size -> false
+        small != null && other.small != null -> small.contentEquals(other.small)
+        large != null && other.large != null -> large.contentEquals(other.large)
+        else -> indices.all { get(it) == other[it] }
+    }
 
     override fun toString(): String = toList().toString()
 

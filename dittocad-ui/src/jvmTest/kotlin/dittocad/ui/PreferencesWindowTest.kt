@@ -86,11 +86,11 @@ class PreferencesWindowTest {
             val focused = SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)
             onAllNodes(focused)[0].performKeyInput { pressKey(Key.F12) }
             waitForIdle()
-            assertNotNull(workspace.reporting?.draft, "F12 in Preferences, on ${page ?: "General"}")
-            onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).assertIsDisplayed()
-            onNode(textOf(hasTestTag(BUG_REPORT_DESCRIPTION))).performKeyInput { pressKey(Key.Escape) }
+            assertNotNull(workspace.reporting?.card?.draft, "F12 in Preferences, on ${page ?: "General"}")
+            onNode(hasTestTag(FEEDBACK_PICTURE)).assertIsDisplayed()
+            onNode(FEEDBACK_WORDS).performKeyInput { pressKey(Key.Escape) }
             waitForIdle()
-            assertNull(workspace.reporting?.draft, "Escape closes the report alone")
+            assertNull(workspace.reporting?.card?.draft, "Escape closes the report alone")
         }
     }
 

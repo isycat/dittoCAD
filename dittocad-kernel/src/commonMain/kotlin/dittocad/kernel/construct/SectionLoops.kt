@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.sqrt
 
 /** What one face cuts in a plane it crosses square on: a line or a circle there. */
@@ -39,6 +40,12 @@ internal class SectionPiece(val trace: Traced, val ends: List<Vec2>, val inner: 
 /** A loop of a section: its [path], and the faces each of its pieces stands for. */
 internal class SectionLoop(val path: ProfileLoop.Path, val faces: List<List<FaceName>>)
 
+/** Corner proximity and loop walk checks in [SectionLoops]: work, counted and never timed. */
+internal object SectionLoopsWork {
+    var cornerChecks = 0L
+    var walkChecks = 0L
+}
+
 /**
  * The closed loops the pieces a solid's faces cut in a plane make: points within [linear] of each other are one, lines
  * within [angular] of each other's direction run alike, and [where] puts a point of the plane in the model, to say
@@ -46,15 +53,39 @@ internal class SectionLoop(val path: ProfileLoop.Path, val faces: List<List<Face
  */
 internal class SectionLoops(private val linear: Double, private val angular: Double, private val where: (Vec2) -> Vec3) {
     /** [pieces] with those that stand for one piece, as the halves of a face a file splits, made one. */
-    fun merged(pieces: List<SectionPiece>): List<SectionPiece> = pieces.fold(emptyList()) { kept, piece ->
-        val same = kept.indexOfFirst { it.trace.sameAs(piece.trace) && it.ends.sameAs(piece.ends) }
-        if (same < 0) kept + piece else kept.mapIndexed { i, one -> if (i == same) one.with(piece) else one }
+    fun merged(pieces: List<SectionPiece>): List<SectionPiece> {
+        val kept = ArrayList<SectionPiece>(pieces.size)
+        for (piece in pieces) {
+            val same = kept.indexOfFirst { it.trace.sameAs(piece.trace) && it.ends.sameAs(piece.ends) }
+            if (same < 0) kept += piece else kept[same] = kept[same].with(piece)
+        }
+        return kept
     }
 
     /** The corners [pieces]' ends meet at, each with the pieces that reach it. */
-    fun corners(pieces: List<SectionPiece>): List<Pair<Vec2, List<Int>>> = pieces.flatMap { it.ends }
-        .fold(emptyList<Vec2>()) { kept, end -> if (kept.any { it.distanceTo(end) <= linear }) kept else kept + end }
-        .map { corner -> corner to pieces.indices.filter { i -> pieces[i].ends.any { it.distanceTo(corner) <= linear } } }
+    fun corners(pieces: List<SectionPiece>): List<Pair<Vec2, List<Int>>> = indexedCorners(pieces).first
+
+    private fun indexedCorners(pieces: List<SectionPiece>): Pair<List<Pair<Vec2, List<Int>>>, List<List<Int>>> {
+        val grid = CornerGrid(linear, pieces.firstOrNull { it.ends.isNotEmpty() }?.ends?.first() ?: Vec2(0.0, 0.0))
+        for (piece in pieces) {
+            for (end in piece.ends) {
+                if (grid.firstNear(end) < 0) grid.add(end)
+            }
+        }
+        val incident = List(grid.places.size) { ArrayList<Int>(2) }
+        val links = pieces.mapIndexed { pieceIndex, piece ->
+            piece.ends.map { end ->
+                var first = -1
+                grid.forEachNear(end) { cornerIdx ->
+                    if (first < 0 || cornerIdx < first) first = cornerIdx
+                    val bucket = incident[cornerIdx]
+                    if (bucket.lastOrNull() != pieceIndex) bucket += pieceIndex
+                }
+                first
+            }
+        }
+        return grid.places.mapIndexed { idx, corner -> corner to incident[idx] } to links
+    }
 
     /**
      * The closed loops [pieces] make: each whole circle one of its own, the rest joined end to end at corners two pieces
@@ -62,7 +93,7 @@ internal class SectionLoops(private val linear: Double, private val angular: Dou
      */
     fun loops(pieces: List<SectionPiece>): List<SectionLoop> {
         val (whole, joined) = pieces.partition { it.ends.isEmpty() }
-        val corners = corners(joined)
+        val (corners, links) = indexedCorners(joined)
         corners.firstOrNull { it.second.size != 2 }?.let { (at, meeting) ->
             fail(
                 FailureKind.INVALID_INPUT,
@@ -72,9 +103,14 @@ internal class SectionLoops(private val linear: Double, private val angular: Dou
             )
         }
         val placed = corners.map { (at, meeting) -> place(meeting.map { joined[it].trace }, at) }
-        val links = joined.map { piece -> piece.ends.map { end -> corners.indexOfFirst { it.first.distanceTo(end) <= linear } } }
-        val walks = links.indices.fold(emptyList<List<Walked>>()) { found, first ->
-            if (found.any { walk -> walk.any { it.piece == first } }) found else found + listOf(walked(first, links, corners))
+        val visited = BooleanArray(joined.size)
+        val walks = ArrayList<List<Walked>>()
+        for (first in links.indices) {
+            SectionLoopsWork.walkChecks++
+            if (visited[first]) continue
+            val walk = walked(first, links, corners)
+            walk.forEach { visited[it.piece] = true }
+            walks += walk
         }
         return whole.map(::circle) + walks.map { walk ->
             val segments = walk.map { step ->
@@ -83,6 +119,61 @@ internal class SectionLoops(private val linear: Double, private val angular: Dou
             }
             SectionLoop(ProfileLoop.Path(placed[walk.first().from], segments), walk.map { joined[it.piece].faces })
         }
+    }
+
+    /** 2D cell index of width `2 * linear` for O(1) corner deduplication and lookup with exact first-index match. */
+    private class CornerGrid(private val linear: Double, private val origin: Vec2) {
+        val places = ArrayList<Vec2>()
+        private val cellSize = linear * 2.0
+        private val maxCoord = Long.MAX_VALUE.toDouble() / 2.0
+        private val cells = LinkedHashMap<Pair<Long, Long>, ArrayList<Int>>()
+        private val overflow = ArrayList<Int>()
+
+        fun firstNear(at: Vec2): Int {
+            var best = -1
+            forEachNear(at) { idx -> if (best < 0 || idx < best) best = idx }
+            return best
+        }
+
+        fun forEachNear(at: Vec2, visit: (Int) -> Unit) {
+            scan(overflow, at, visit)
+            val center = cellOf(at)
+            if (center == null) {
+                scan(places.indices, at, visit)
+                return
+            }
+            for (dx in -1..1) {
+                for (dy in -1..1) {
+                    val bucket = cells[(center.first + dx) to (center.second + dy)] ?: continue
+                    scan(bucket, at, visit)
+                }
+            }
+        }
+
+        fun add(at: Vec2): Int {
+            val index = places.size
+            places += at
+            val key = cellOf(at)
+            if (key == null) overflow += index else cells.getOrPut(key) { ArrayList() } += index
+            return index
+        }
+
+        private fun scan(indices: Iterable<Int>, at: Vec2, visit: (Int) -> Unit) {
+            for (idx in indices) {
+                SectionLoopsWork.cornerChecks++
+                if (places[idx].distanceTo(at) <= linear) visit(idx)
+            }
+        }
+
+        private fun cellOf(at: Vec2): Pair<Long, Long>? {
+            if (cellSize <= 0.0) return null
+            val gx = (at.x - origin.x) / cellSize
+            val gy = (at.y - origin.y) / cellSize
+            if (!inRange(gx) || !inRange(gy)) return null
+            return floor(gx).toLong() to floor(gy).toLong()
+        }
+
+        private fun inRange(value: Double): Boolean = value.isFinite() && abs(value) < maxCoord
     }
 
     /** One step of a walk round a loop: along [piece], from corner [from]. */

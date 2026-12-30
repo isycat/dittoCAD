@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Two tubes, each the points at one distance from a curve, its spine: a pipe of one radius, a cylinder or a torus. A
@@ -93,8 +94,16 @@ internal class TubePair private constructor(private val first: Tube, private val
             val least = 1.0 - farthest * bend
             // Its nearest point to a point of the ball lies within the farthest distance of that point: where an end
             // lies that near, the nearest point may be the end, about which the distance bends as about a point.
-            if (least <= 0.0 || ends.any { it.distanceTo(centre) <= farthest + radius }) return null
-            val along = normal?.let { (off - it * (off dot it)).length + radius * (1.0 + 1.0 / least) } ?: farthest
+            val reach = farthest + radius
+            if (least <= 0.0) return null
+            for (i in ends.indices) if (ends[i].distanceTo(centre) <= reach) return null
+            val along = normal?.let { n ->
+                val dot = off dot n
+                val px = off.x - n.x * dot
+                val py = off.y - n.y * dot
+                val pz = off.z - n.z * dot
+                sqrt(px * px + py * py + pz * pz) + radius * (1.0 + 1.0 / least)
+            } ?: farthest
             val spread = minOf(farthest, along) * bend
             return Nearest(off, spine.derivative(t).normalized(), bend / least, spread, t, least)
         }
@@ -127,7 +136,7 @@ internal class TubePair private constructor(private val first: Tube, private val
             is IntersectionCurve -> Tube(
                 spine,
                 radius,
-                listOf(spine.first, spine.second).firstNotNullOfOrNull { (it as? Plane)?.frame?.z },
+                (spine.first as? Plane)?.frame?.z ?: (spine.second as? Plane)?.frame?.z,
                 if (spine.trace.closed) emptyList() else spine.trace.points.let { listOf(it.first(), it.last()) },
             )
             else -> null
@@ -138,18 +147,25 @@ internal class TubePair private constructor(private val first: Tube, private val
 }
 
 /**
- * Whether a step of [length] from [here] may bend little enough to be proven where both surfaces are tubes: either's
- * bend there, [bends], and that of the level they meet on ([TubePair]) over the sine the two cross at.
+ * Whether a step from [here] fits the turn allowed on either tube's crossing with the level they meet on.
+ * The radius bounds the change of the level's gradient. Its value at the centre uses the same two spine feet at every radius.
  */
-internal fun Meeting.mayStepOnLevel(here: Vec3, length: Double, bendA: Double, bendB: Double): Boolean = tubes?.let { pair ->
-    pair.at(here, length)?.bendOfLevel?.let { level ->
-        length * (bendA + level) <= PIECE_BEND * pair.crossingSine(first, here) ||
-            length * (bendB + level) <= PIECE_BEND * pair.crossingSine(second, here)
-    }
-} == true
+internal fun Meeting.mayStepOnLevel(here: OnSheets, length: Double, bendA: Double, bendB: Double): Boolean {
+    val reading = tubes?.at(here.point, length) ?: return false
+    val normal = reading.normal ?: return false
+    val level = reading.bendOfLevel
+    // A pipe's gradient is reusable only at the same nearest parameters.
+    across(here)
+    val firstSine = (checkNotNull(here.firstGradient) cross normal).length
+    return length * (bendA + level) <= PIECE_BEND * firstSine ||
+        length * (bendB + level) <= PIECE_BEND * (checkNotNull(here.secondGradient) cross normal).length
+}
 
 /**
  * Where both surfaces are tubes, the sine at which either crosses the level they meet on ([TubePair]) at [p], the
  * greater: there the curve is clear of their touching, however gently they cross. Nothing for any other pair.
  */
-internal fun Meeting.levelSine(p: Vec3): Double = tubes?.let { maxOf(it.crossingSine(first, p), it.crossingSine(second, p)) } ?: 0.0
+internal fun Meeting.levelSine(p: Vec3): Double {
+    val normal = tubes?.at(p, 0.0)?.normal ?: return 0.0
+    return maxOf((first.gradient(p) cross normal).length, (second.gradient(p) cross normal).length)
+}

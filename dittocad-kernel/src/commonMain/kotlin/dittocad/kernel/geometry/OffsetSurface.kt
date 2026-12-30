@@ -8,6 +8,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * The points [distance] along the natural normal of [base] from each of its points, on the base's own parameters: a
@@ -20,14 +21,21 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     override val periodV: Double? get() = base.periodV
 
-    override fun point(uv: Vec2): Vec3 = evaluated?.takeIf { it.uv == uv }?.point
-        ?: (base.point(uv) + base.normal(uv) * distance)
+    override fun point(uv: Vec2): Vec3 = point(uv.x, uv.y)
+
+    /** As [point], taking the parameters as numbers so hot loops make no [Vec2]. */
+    internal fun point(u: Double, v: Double): Vec3 =
+        evaluated?.takeIf { it.uv.x == u && it.uv.y == v }?.point ?: base.offsetPointAt(u, v, distance)
 
     /** The offset's point, derivatives, normal and base point at the parameters last evaluated ([evaluated]). */
     private var evaluated: Evaluated? = null
 
     /** The base's normal, turned where the offset has passed a centre of curvature one way and not the other. */
     override fun normal(uv: Vec2): Vec3 = evaluated(uv).normal
+
+    /** As [normal], taking the parameters as numbers so hot loops make no [Vec2]. */
+    internal fun normal(u: Double, v: Double): Vec3 =
+        evaluated?.takeIf { it.uv.x == u && it.uv.y == v }?.normal ?: evaluated(Vec2(u, v)).normal
 
     /**
      * The nearest of the points a step search on the offset itself settles on from the nearest of a spread of its points
@@ -84,7 +92,16 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * of its distance a Newton search follows ([Meeting]). Kept as [p]'s own only where they lie on the offset at [p]
      * as nearly as [parameters] takes a point stepped to.
      */
-    internal fun followed(p: Vec3, near: Vec2): Vec2 = refined(near, p)
+    internal fun followed(p: Vec3, near: Vec2): Vec2 {
+        if (evaluated?.uv != near) {
+            val held = followedFrom
+            if (held?.uv == near) evaluated = held else followedFrom = evaluated(near)
+        }
+        return refined(near, p)
+    }
+
+    // Each projection on a trace piece starts at the same knot, then follows the last step's foot.
+    private var followedFrom: Evaluated? = null
 
     /** [p]'s parameters [uv] kept as its own where the offset's point there lies within the tolerance of it, as [searched] takes them. */
     internal fun settledAt(p: Vec3, uv: Vec2) {
@@ -198,37 +215,121 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     private val stepped = WorkCounted()
 
+    /** Writes the offset's point and derivatives at ([u], [v]) into [into] ([Framed]) without allocating vectors. */
+    internal fun framedInto(u: Double, v: Double, into: DoubleArray) {
+        evaluated?.takeIf { it.uv.x == u && it.uv.y == v }?.let { cached ->
+            into.put(Framed.POINT, cached.point).put(Framed.ALONG_U, cached.du).put(Framed.ALONG_V, cached.dv)
+            return
+        }
+        val frame = offsetFrameCurrent.get()
+        fillFrame(u, v, frame)
+        frame.writeFramed(into)
+    }
+
     /** Computes point, derivatives, normal and base point at [uv] in one second-order evaluation of [base]. */
     private fun evaluated(uv: Vec2): Evaluated {
         evaluated?.takeIf { it.uv == uv }?.let { return it }
-        val scratch = offsetCurvedScratch.get()
-        base.framed(uv.x, uv.y, scratch, secondOrder = true)
-        val basePoint = Vec3(scratch[CurvedAt.POINT], scratch[CurvedAt.POINT + 1], scratch[CurvedAt.POINT + 2])
-        val bdu = Vec3(scratch[CurvedAt.ALONG_U], scratch[CurvedAt.ALONG_U + 1], scratch[CurvedAt.ALONG_U + 2])
-        val bdv = Vec3(scratch[CurvedAt.ALONG_V], scratch[CurvedAt.ALONG_V + 1], scratch[CurvedAt.ALONG_V + 2])
-        val cross = bdu cross bdv
-        val length = cross.length
-        val baseNormal = if (length > crossFloor) cross / length else base.normal(uv)
-        val point = basePoint + baseNormal * distance
-        val du: Vec3
-        val dv: Vec3
-        if (length == 0.0) {
-            du = bdu
-            dv = bdv
+        val frame = offsetFrameCurrent.get()
+        fillFrame(uv.x, uv.y, frame)
+        return evaluatedFrom(uv, frame).also { evaluated = it }
+    }
+
+    private fun fillFrameOrCached(u: Double, v: Double, into: OffsetFrame) {
+        val cached = evaluated
+        if (cached != null && cached.uv.x == u && cached.uv.y == v) {
+            into.copyFrom(cached.basePoint, cached.point, cached.du, cached.dv, cached.normal)
         } else {
-            val bduu = Vec3(scratch[CurvedAt.UU], scratch[CurvedAt.UU + 1], scratch[CurvedAt.UU + 2])
-            val bduv = Vec3(scratch[CurvedAt.UV], scratch[CurvedAt.UV + 1], scratch[CurvedAt.UV + 2])
-            val bdvv = Vec3(scratch[CurvedAt.VV], scratch[CurvedAt.VV + 1], scratch[CurvedAt.VV + 2])
-            val unit = cross / length
-            val cu = (bduu cross bdv) + (bdu cross bduv)
-            val cv = (bduv cross bdv) + (bdu cross bdvv)
-            val turnU = (cu - unit * (cu dot unit)) / length
-            val turnV = (cv - unit * (cv dot unit)) / length
-            du = bdu + turnU * distance
-            dv = bdv + turnV * distance
+            fillFrame(u, v, into)
         }
-        val normal = if (((du cross dv) dot baseNormal) < 0.0) -baseNormal else baseNormal
-        return Evaluated(uv, basePoint, point, du, dv, normal).also { evaluated = it }
+    }
+
+    private fun fillFrame(u: Double, v: Double, into: OffsetFrame) {
+        val scratch = offsetCurvedScratch.get()
+        base.framed(u, v, scratch, secondOrder = true)
+        val bpx = scratch[CurvedAt.POINT]
+        val bpy = scratch[CurvedAt.POINT + 1]
+        val bpz = scratch[CurvedAt.POINT + 2]
+        val ux = scratch[CurvedAt.ALONG_U]
+        val uy = scratch[CurvedAt.ALONG_U + 1]
+        val uz = scratch[CurvedAt.ALONG_U + 2]
+        val vx = scratch[CurvedAt.ALONG_V]
+        val vy = scratch[CurvedAt.ALONG_V + 1]
+        val vz = scratch[CurvedAt.ALONG_V + 2]
+        val cx = uy * vz - uz * vy
+        val cy = uz * vx - ux * vz
+        val cz = ux * vy - uy * vx
+        val length = sqrt(cx * cx + cy * cy + cz * cz)
+        val bnx: Double
+        val bny: Double
+        val bnz: Double
+        if (length > crossFloor) {
+            bnx = cx / length
+            bny = cy / length
+            bnz = cz / length
+        } else {
+            val normal = base.normal(Vec2(u, v))
+            bnx = normal.x
+            bny = normal.y
+            bnz = normal.z
+        }
+        into.bpx = bpx
+        into.bpy = bpy
+        into.bpz = bpz
+        into.px = bpx + bnx * distance
+        into.py = bpy + bny * distance
+        into.pz = bpz + bnz * distance
+        if (length == 0.0) {
+            into.dux = ux
+            into.duy = uy
+            into.duz = uz
+            into.dvx = vx
+            into.dvy = vy
+            into.dvz = vz
+        } else {
+            fillOffsetDerivatives(scratch, length, into)
+        }
+        val odx = into.duy * into.dvz - into.duz * into.dvy
+        val ody = into.duz * into.dvx - into.dux * into.dvz
+        val odz = into.dux * into.dvy - into.duy * into.dvx
+        val flipped = odx * bnx + ody * bny + odz * bnz < 0.0
+        into.nx = if (flipped) -bnx else bnx
+        into.ny = if (flipped) -bny else bny
+        into.nz = if (flipped) -bnz else bnz
+    }
+
+    private fun fillOffsetDerivatives(scratch: DoubleArray, length: Double, into: OffsetFrame) {
+        val ux = scratch[CurvedAt.ALONG_U]
+        val uy = scratch[CurvedAt.ALONG_U + 1]
+        val uz = scratch[CurvedAt.ALONG_U + 2]
+        val vx = scratch[CurvedAt.ALONG_V]
+        val vy = scratch[CurvedAt.ALONG_V + 1]
+        val vz = scratch[CurvedAt.ALONG_V + 2]
+        val unx = (uy * vz - uz * vy) / length
+        val uny = (uz * vx - ux * vz) / length
+        val unz = (ux * vy - uy * vx) / length
+        val uux = scratch[CurvedAt.UU]
+        val uuy = scratch[CurvedAt.UU + 1]
+        val uuz = scratch[CurvedAt.UU + 2]
+        val uvx = scratch[CurvedAt.UV]
+        val uvy = scratch[CurvedAt.UV + 1]
+        val uvz = scratch[CurvedAt.UV + 2]
+        val vvx = scratch[CurvedAt.VV]
+        val vvy = scratch[CurvedAt.VV + 1]
+        val vvz = scratch[CurvedAt.VV + 2]
+        val cux = (uuy * vz - uuz * vy) + (uy * uvz - uz * uvy)
+        val cuy = (uuz * vx - uux * vz) + (uz * uvx - ux * uvz)
+        val cuz = (uux * vy - uuy * vx) + (ux * uvy - uy * uvx)
+        val cvx = (uvy * vz - uvz * vy) + (uy * vvz - uz * vvy)
+        val cvy = (uvz * vx - uvx * vz) + (uz * vvx - ux * vvz)
+        val cvz = (uvx * vy - uvy * vx) + (ux * vvy - uy * vvx)
+        val cuDot = cux * unx + cuy * uny + cuz * unz
+        val cvDot = cvx * unx + cvy * uny + cvz * unz
+        into.dux = ux + ((cux - unx * cuDot) / length) * distance
+        into.duy = uy + ((cuy - uny * cuDot) / length) * distance
+        into.duz = uz + ((cuz - unz * cuDot) / length) * distance
+        into.dvx = vx + ((cvx - unx * cvDot) / length) * distance
+        into.dvy = vy + ((cvy - uny * cvDot) / length) * distance
+        into.dvz = vz + ((cvz - unz * cvDot) / length) * distance
     }
 
     /**
@@ -267,8 +368,8 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         val r = toFoot dot frame.du
         val s = toFoot dot frame.dv
         val whole = Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant)
-        if (determinant <= 0.0 || heldAt(uv, whole.x, whole.y) != Held.NONE) return null
-        return generateSequence(whole) { Vec2((uv.x + it.x) / 2, (uv.y + it.y) / 2) }
+        if (determinant <= 0.0 || heldAt(uv.x, uv.y, whole.x, whole.y) != Held.NONE) return null
+        return offsetTrials(uv, whole)
             .map { heldUv(it.x, it.y) }
             .takeWhile { evaluated(it).point.distanceTo(frame.point) > Tolerance.DEFAULT.linear }
             .firstOrNull { evaluated(it).point.distanceTo(p) < toFoot.length }
@@ -276,62 +377,99 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     /** The parameters whole steps from [start] settle on ([refined]), or what [unsettled] makes of the last where they do not. */
     private inline fun settled(start: Vec2, p: Vec3, unsettled: (Vec2) -> Vec2): Vec2 {
-        var uv = start
-        var kept = start
+        var u = start.x
+        var v = start.y
+        var keptU = u
+        var keptV = v
         var before = Double.POSITIVE_INFINITY
-        var was: Vec3? = null
+        var hasWas = false
         var pinsBefore = Held.NONE
         var lastCorrection = 0.0
+        var curr = offsetFrameCurrent.get()
+        var prev = offsetFramePrevious.get()
         repeat(NEAREST_STEPS) {
             stepped.add()
-            val frame = evaluated(uv)
-            val du = frame.du
-            val dv = frame.dv
-            val at = frame.point
-            val mx = p.x - at.x
-            val my = p.y - at.y
-            val mz = p.z - at.z
-            val a = du.x * du.x + du.y * du.y + du.z * du.z
-            val b = du.x * dv.x + du.y * dv.y + du.z * dv.z
-            val c = dv.x * dv.x + dv.y * dv.y + dv.z * dv.z
+            fillFrameOrCached(u, v, curr)
+            val mx = p.x - curr.px
+            val my = p.y - curr.py
+            val mz = p.z - curr.pz
+            val a = curr.dux * curr.dux + curr.duy * curr.duy + curr.duz * curr.duz
+            val b = curr.dux * curr.dvx + curr.duy * curr.dvy + curr.duz * curr.dvz
+            val c = curr.dvx * curr.dvx + curr.dvy * curr.dvy + curr.dvz * curr.dvz
             val determinant = a * c - b * b
-            val r = mx * du.x + my * du.y + mz * du.z
-            val s = mx * dv.x + my * dv.y + mz * dv.z
-            val wholeU = uv.x + (c * r - b * s) / determinant
-            val wholeV = uv.y + (a * s - b * r) / determinant
-            val pins = heldAt(uv, wholeU, wholeV)
-            val toU = if (pins == Held.U || pins == Held.BOTH) uv.x else wholeU
-            val toV = if (pins == Held.V || pins == Held.BOTH) uv.y else wholeV
-            val stepU = toU - uv.x
-            val stepV = toV - uv.y
+            val r = mx * curr.dux + my * curr.duy + mz * curr.duz
+            val s = mx * curr.dvx + my * curr.dvy + mz * curr.dvz
+            val wholeU = u + (c * r - b * s) / determinant
+            val wholeV = v + (a * s - b * r) / determinant
+            val pins = heldAt(u, v, wholeU, wholeV)
+            val toU = pinnedAxis(pins, Held.U, u, wholeU)
+            val toV = pinnedAxis(pins, Held.V, v, wholeV)
+            val stepU = toU - u
+            val stepV = toV - v
             val off = if (pins == Held.NONE) r * r / a + s * s / c else stepU * stepU * a + 2 * stepU * stepV * b + stepV * stepV * c
             val sameSide = pins == pinsBefore
             if (!sameSide) before = Double.POSITIVE_INFINITY
             val stop = when {
-                determinant <= 0.0 || pins == Held.BOTH -> uv
-                off >= before && (was?.distanceTo(at) ?: before) < Tolerance.DEFAULT.linear -> kept
+                determinant <= 0.0 || pins == Held.BOTH -> remember(u, v, curr)
+                off >= before && settledOnPrevious(hasWas, prev, curr) -> remember(keptU, keptV, prev)
                 else -> null
             }
             if (stop != null) return stop
-            val next = if (sameSide) pins.alongSide(kept, uv, toU, toV, lastCorrection) else heldUv(toU, toV)
+            val nextU = nextU(alongBorder(sameSide, pins, Held.V, keptV == v), keptU, u, toU, lastCorrection)
+            val nextV = nextV(alongBorder(sameSide, pins, Held.U, keptU == u), keptV, v, toV, lastCorrection)
             lastCorrection = stepU + stepV
             pinsBefore = pins
             before = off
-            kept = uv
-            was = at
-            if (next == uv) return uv
-            uv = next
+            keptU = u
+            keptV = v
+            hasWas = true
+            if (nextU == u && nextV == v) return remember(u, v, curr)
+            u = nextU
+            v = nextV
+            val swap = prev
+            prev = curr
+            curr = swap
         }
-        return unsettled(uv)
+        return unsettled(Vec2(u, v))
     }
 
-    private fun Held.alongSide(kept: Vec2, uv: Vec2, toU: Double, toV: Double, last: Double): Vec2 = when {
-        this == Held.U && kept.x == uv.x && periodV == null ->
-            Vec2(uv.x, borderStep(kept.y, uv.y, last, toV - uv.y, base.spanV) ?: toV.coerceIn(base.spanV))
-        this == Held.V && kept.y == uv.y && periodU == null ->
-            Vec2(borderStep(kept.x, uv.x, last, toU - uv.x, base.spanU) ?: toU.coerceIn(base.spanU), uv.y)
-        else -> heldUv(toU, toV)
+    private fun pinnedAxis(pins: Held, axis: Held, at: Double, whole: Double): Double = if (pins == axis || pins == Held.BOTH) at else whole
+
+    private fun alongBorder(sameSide: Boolean, pins: Held, pinned: Held, stayed: Boolean): Boolean = sameSide && pins == pinned && stayed
+
+    private fun settledOnPrevious(hasWas: Boolean, prev: OffsetFrame, curr: OffsetFrame): Boolean =
+        hasWas && prev.distanceTo(curr) < Tolerance.DEFAULT.linear
+
+    private fun remember(u: Double, v: Double, frame: OffsetFrame): Vec2 {
+        val cached = evaluated
+        if (cached != null && cached.uv.x == u && cached.uv.y == v) return cached.uv
+        val uv = Vec2(u, v)
+        evaluated = evaluatedFrom(uv, frame)
+        return uv
     }
+
+    private fun evaluatedFrom(uv: Vec2, frame: OffsetFrame): Evaluated = Evaluated(
+        uv,
+        Vec3(frame.bpx, frame.bpy, frame.bpz),
+        Vec3(frame.px, frame.py, frame.pz),
+        Vec3(frame.dux, frame.duy, frame.duz),
+        Vec3(frame.dvx, frame.dvy, frame.dvz),
+        Vec3(frame.nx, frame.ny, frame.nz),
+    )
+
+    private fun nextU(alongBorder: Boolean, kept: Double, at: Double, to: Double, last: Double): Double =
+        if (alongBorder && periodU == null) {
+            borderStep(kept, at, last, to - at, base.spanU) ?: to.coerceIn(base.spanU)
+        } else {
+            periodU?.let { wrapped(to, base.spanU.start, it) } ?: to.coerceIn(base.spanU)
+        }
+
+    private fun nextV(alongBorder: Boolean, kept: Double, at: Double, to: Double, last: Double): Double =
+        if (alongBorder && periodV == null) {
+            borderStep(kept, at, last, to - at, base.spanV) ?: to.coerceIn(base.spanV)
+        } else {
+            periodV?.let { wrapped(to, base.spanV.start, it) } ?: to.coerceIn(base.spanV)
+        }
 
     // With one parameter pinned, the free correction vanishes at the foot on the extended slope.
     private fun borderStep(
@@ -346,9 +484,9 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         return (at + advance).takeIf { advance * correction > 0.0 && it in span && it != at }
     }
 
-    private fun heldAt(uv: Vec2, wholeU: Double, wholeV: Double): Held {
-        val pinU = pinned(uv.x, wholeU, base.spanU, periodU)
-        val pinV = pinned(uv.y, wholeV, base.spanV, periodV)
+    private fun heldAt(u: Double, v: Double, wholeU: Double, wholeV: Double): Held {
+        val pinU = pinned(u, wholeU, base.spanU, periodU)
+        val pinV = pinned(v, wholeV, base.spanV, periodV)
         return when {
             pinU && pinV -> Held.BOTH
             pinU -> Held.U
@@ -392,12 +530,82 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     }
 }
 
+// Halve the unwrapped step while either parameter moves and the result is still a step.
+internal fun offsetTrials(from: Vec2, whole: Vec2): Sequence<Vec2> = generateSequence(whole.takeUnless { it == from }) { previous ->
+    val next = Vec2(halfway(from.x, previous.x), halfway(from.y, previous.y))
+    next.takeUnless { it == from || it == previous }
+}
+
+private fun halfway(a: Double, b: Double): Double {
+    val sum = a + b
+    return if (sum.isFinite()) sum / 2 else a / 2 + b / 2
+}
+
 private data class OffsetQuery(val surface: OffsetSurface, val point: Vec3)
 
 /** Recently searched offset-surface parameter feet on each thread, bounded by [MEETINGS_KEPT] and cleared on [forgetLately]. */
 private val offsetParameters = perThread { Recent<OffsetQuery, Vec2>(MEETINGS_KEPT) }
 
 private val offsetCurvedScratch = perThread { DoubleArray(CurvedAt.SIZE) }
+
+private class OffsetFrame {
+    var bpx = 0.0
+    var bpy = 0.0
+    var bpz = 0.0
+    var px = 0.0
+    var py = 0.0
+    var pz = 0.0
+    var dux = 0.0
+    var duy = 0.0
+    var duz = 0.0
+    var dvx = 0.0
+    var dvy = 0.0
+    var dvz = 0.0
+    var nx = 0.0
+    var ny = 0.0
+    var nz = 0.0
+
+    fun writeFramed(into: DoubleArray) {
+        into[Framed.POINT] = px
+        into[Framed.POINT + 1] = py
+        into[Framed.POINT + 2] = pz
+        into[Framed.ALONG_U] = dux
+        into[Framed.ALONG_U + 1] = duy
+        into[Framed.ALONG_U + 2] = duz
+        into[Framed.ALONG_V] = dvx
+        into[Framed.ALONG_V + 1] = dvy
+        into[Framed.ALONG_V + 2] = dvz
+    }
+
+    fun distanceTo(other: OffsetFrame): Double {
+        val dx = px - other.px
+        val dy = py - other.py
+        val dz = pz - other.pz
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    fun copyFrom(basePoint: Vec3, point: Vec3, du: Vec3, dv: Vec3, normal: Vec3) {
+        bpx = basePoint.x
+        bpy = basePoint.y
+        bpz = basePoint.z
+        px = point.x
+        py = point.y
+        pz = point.z
+        dux = du.x
+        duy = du.y
+        duz = du.z
+        dvx = dv.x
+        dvy = dv.y
+        dvz = dv.z
+        nx = normal.x
+        ny = normal.y
+        nz = normal.z
+    }
+}
+
+private val offsetFrameCurrent = perThread { OffsetFrame() }
+
+private val offsetFramePrevious = perThread { OffsetFrame() }
 
 /**
  * The B-spline surface whose parameters this one is drawn over, with no path across it but by them: itself, or an

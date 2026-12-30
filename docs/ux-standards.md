@@ -228,6 +228,17 @@ window, never as a window of its own.
   far along its own normal, parallel or not: each by what moves it alone (its block's size, its script's number, or
   its own extension or cut), never one combined element, all one step to undo. The pull goes as far as every face can
   and is locked where any face's size is (PulledTogetherTest, MultiFacePullTest, TwoFacesPickedTest).
+- **A face stops where a fillet beside it stops it.** A face pressed, pulled or typed to a distance, where a fillet or
+  chamfer made after it rounds one of its edges, goes only as far as that blend still holds and stays there, the blend
+  as it was made. Nothing is added to go further, no extension or step of its own: past there, the user extrudes. Where
+  two fillets meet across a flat face (a rib's side pushed in, a groove's wall pulled out) the stop is worked out from
+  the geometry and is part of the handle's reach. Any other stop the drag finds itself, and nothing is made for it on
+  hover: once a step fails because of the blend, the face is held at the last step that held, and the stop is sought
+  aside between those two steps only, making only the blend, to the micrometre; the face then goes up to it. Taken back
+  past the last step that held, the drag forgets the stop. The drag never waits for it. A distance typed past the stop
+  is never changed to fit: past a stop the geometry gives, it is refused and says how far the face moves at most ("Move
+  it 1 mm at most"); past any other, it is made as typed and the blend says why it fails, one undo away
+  (FaceStopsAtFilletTest).
 - **A tap on any handle opens its size.** Every handle, on every kind of face, takes a tap the one way
   (`Session.tapped`): its size opens for typing with the keyboard in it, and what is typed moves the face
   (EveryHandleTypedTest). In a tool's edit context a tap on a handle takes only the edge or face right under it that the
@@ -899,7 +910,7 @@ Already built, each held by its test:
 - **The view cube is compose-lib's `ViewCube`.** A press on a face, an edge or a corner looks from there, on the one looked
   from already from behind; its two arrows turn a quarter. A drag never turns the view: it carries the cube to another
   corner or to the middle of the top or bottom edge, an outline shows where it lands, and it stays there from run to run
-  (ViewCubeTest, PlacementTest).
+  (ViewCubeTest, PlacementTest; in the real window `--window-check --ui-edit view-cube`).
 - **What stands over the model stays clear of the panels.** The view cube starts at the top beside the panels at the
   right, the view menu's eye at the bottom right, beside the panels where there is no room under them (EyeCornerTest).
   Each moves aside by itself, the cube for panels at its height, the eye for those at the foot. A panel let go in the lower
@@ -915,17 +926,14 @@ Already built, each held by its test:
 - F12 (Report a bug) works from anywhere: whatever has the keyboard, a field being typed in too, in Preferences and
   the host's other dialogs, and the report opens over them (`PreferencesWindowTest`); only a keys page recording a new
   key takes it for itself.
-  It takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
-  it to mark up, with the description field already taking the keys; Ctrl+Enter saves, Escape closes. Its bar holds
-  the markup tools, one letter each while a report is open (the **In a bug report** key scope, narrowest of all): select
-  (S), crop (C), pen (P), highlighter (H), arrow (A), rectangle (R), ellipse (E), text (T), pixelate (X) and redact
-  (D), then the colours, three widths, Delete, Undo and Redo. A drag draws; the mark drawn stays picked, its handles
-  reshape it and a drag on it moves it, with any tool. Shift keeps a box square and a line at 45° steps. Text is typed
-  where clicked, Enter ends it. Every change is one undo step of the report's own, named in Undo's tooltip. Escape
-  ends the text being typed, then takes back a drag, then lets go of the mark picked, then closes. The marks are drawn
-  into the filed screenshot by the code that drew them in the dialog; report.md lists them, and a report marked with
-  neither pixelate nor redact keeps the unmarked picture too: ReportMarkupTest. The report goes in a numbered directory where Settings, Bug reports, says, and a notice names it:
-  BugReportTest (owner, 2026-11-16).
+  It opens the editor module host's feedback card, the same in every program on the host, with a screenshot of the
+  window's own pixels taken before anything opens over it, to mark up and crop, and the words' field already taking the
+  keys. The user says what kind it is; Enter sends it, Shift+Enter starts a new line, Escape closes. The markup tools'
+  keys are listed and rebound on the Shortcuts page under **Feedback picture**.
+  What the app held (`state.txt`) and this run's log (`errors.log`) go with it, each listed on the card until taken off;
+  the document goes only where the user ticks it. **Submit feedback** opens it in the browser, on dittoSPACE. **Save
+  feedback** keeps it in a numbered directory where Settings, Bug reports, says: report.md lists the marks, and a report
+  marked with neither pixelate nor redact keeps the unmarked picture too: BugReportTest.
 
 - **Warnings wait behind one sign** (report 573). Something worth
   knowing where nothing failed (two parts that overlap, a pair of parts not compared) is a warning: never written on
@@ -1428,6 +1436,8 @@ thing picked as they copy one alone, as one step, and pick everything they made.
 
 Three places offer commands, each only what applies where it is (owner, 2026-11-18):
 
+- **In an open sketch** the action bar always shows Extrude, Cut, Revolve, Sweep and Finish. With little room between the
+  panels the constraints go under More first, then the last drawing tools one by one (BarWidthTest).
 - **The action bar** holds what acts on the selection's shape, its tools alone ("slick"). What every selection can do
   (Hide, Isolated view, Frame selection, Duplicate, Delete) is in the menu and on its keys; whoever wants buttons for those
   chooses "clicky" on the first run or in Preferences, Interface, and they stand at the bar's end, Delete last in red

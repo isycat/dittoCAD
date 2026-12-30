@@ -155,16 +155,17 @@ object Decompositions {
 
     /** The bases [body] could be made from: turned about the axis of each of its round faces, or running along each way. */
     private fun basesOf(body: Body, linear: Double, angular: Double): List<Base> {
-        val axes = body.faces.mapNotNull { face ->
-            when (val surface = face.surface) {
+        val axes = ArrayList<TurnedAbout>()
+        body.faces.forEach { face ->
+            val found = when (val surface = face.surface) {
                 is Cylinder -> surface.frame.origin to surface.frame.z
                 is Cone -> surface.frame.origin to surface.frame.z
                 is Torus -> surface.frame.origin to surface.frame.z
                 else -> null
             }
-        }.fold(emptyList<TurnedAbout>()) { kept, (origin, axis) ->
-            val about = TurnedAbout(origin, axis.normalized(), linear, angular)
-            if (kept.any { it.isAxis(origin, axis) }) kept else kept + about
+            if (found != null && axes.none { it.isAxis(found.first, found.second) }) {
+                axes += TurnedAbout(found.first, found.second.normalized(), linear, angular)
+            }
         }
         return axes + PrismSections.waysOf(body, angular).map { RunningAlong(it, linear, angular) }
     }
@@ -265,12 +266,17 @@ private class CrossingSlots(
     /** Each way two flat faces of the cut lie square to, at exactly two heights along it: the way and the two heights. */
     private fun wallPairs(): List<Triple<Vec3, Double, Double>> {
         val normals = faces.map { (it.surface as Plane).frame }
-        val ways = normals.map { it.z }.fold(emptyList<Vec3>()) { kept, way ->
-            if (kept.any { (it cross way).length <= angular }) kept else kept + way.normalized()
+        val ways = ArrayList<Vec3>()
+        normals.forEach { frame ->
+            val way = frame.z
+            if (ways.none { (it cross way).length <= angular }) ways += way.normalized()
         }
         return ways.mapNotNull { way ->
-            val heights = normals.filter { (it.z cross way).length <= angular }.map { it.origin dot way }
-                .fold(emptyList<Double>()) { kept, h -> if (kept.any { abs(it - h) <= linear }) kept else kept + h }
+            val heights = ArrayList<Double>()
+            normals.filter { (it.z cross way).length <= angular }.forEach { frame ->
+                val h = frame.origin dot way
+                if (heights.none { abs(it - h) <= linear }) heights += h
+            }
             heights.takeIf { it.size == 2 }?.let { Triple(way, it.min(), it.max()) }
         }
     }
@@ -334,7 +340,7 @@ private class TurnedAbout(private val origin: Vec3, private val axis: Vec3, priv
      * sides of a base turned part of a turn.
      */
     override fun leftOver(body: Body): List<Set<FaceName>> {
-        val beside = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        val beside = body.facesOf
         val readings = listOf(body.faces.filterNot(::turnsAbout), body.faces.filterNot { turnsAbout(it) || isSide(it) })
         return readings.flatMap { seeds ->
             val bySeed = { edge: Edge -> beside[edge].orEmpty().any { it in seeds } }
@@ -413,15 +419,11 @@ private class PieceOf(
     private fun waysOf(): List<Vec3> {
         val normals = faces.mapNotNull { (it.surface as? Plane)?.frame?.z }
         val meeting = normals.flatMap { a -> normals.map { b -> a cross b } }.filter { it.length > angular }
-        return (faces.mapNotNull { (it.surface as? Cylinder)?.frame?.z } + normals + meeting)
-            .fold(emptyList()) { kept, way ->
-                if (kept.any { (it cross way).length <= angular * way.length }) {
-                    kept
-                } else {
-                    kept +
-                        way.normalized()
-                }
-            }
+        val kept = ArrayList<Vec3>()
+        (faces.mapNotNull { (it.surface as? Cylinder)?.frame?.z } + normals + meeting).forEach { way ->
+            if (kept.none { (it cross way).length <= angular * way.length }) kept += way.normalized()
+        }
+        return kept
     }
 
     private fun along(way: Vec3): PieceSection {
@@ -486,10 +488,10 @@ private class PieceOf(
 private class TurnedPieceOf(private val body: Body, private val faces: List<Face>, private val adds: Boolean, private val linear: Double) {
     private val inGroup = faces.mapTo(LinkedHashSet()) { it.name }
 
-    // Where the group meets the rest of the solid.
-    private val rims = body.faces.filterNot { it.name in inGroup }.flatMap { it.edges }.toSet()
+    private val edges = faces.flatMapTo(LinkedHashSet()) { it.edges }
 
-    private val edges = faces.flatMap { it.edges }.toSet()
+    // Where the group meets the rest of the solid.
+    private val rims = edges.filterTo(LinkedHashSet()) { edge -> body.facesOn(edge).any { it.name !in inGroup } }
 
     /**
      * Each axis the cut could turn about, as making its section: a round or conical face's, else through a ball's
@@ -505,7 +507,7 @@ private class TurnedPieceOf(private val body: Body, private val faces: List<Face
         }
         val ball = faces.firstNotNullOfOrNull { it.surface as? Sphere }
         val near = edges.flatMapTo(LinkedHashSet(), body::facesOn)
-        val flats = body.faces.filter { it in near && it.name !in inGroup && it.surface is Plane }
+        val flats = near.filter { it.name !in inGroup && it.surface is Plane }.sortedWith(body.inBodyOrder)
         val found = turning?.let(::listOf) ?: ball?.let { centre -> flats.map { centre.frame.origin to (it.surface as Plane).frame.z } }
         return found.orEmpty().map { (at, way) -> { section(at, way.normalized()) } }
     }

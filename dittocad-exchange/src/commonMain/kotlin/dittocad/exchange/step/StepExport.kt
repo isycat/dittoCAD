@@ -626,10 +626,17 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
 
     /** A full knot vector as its distinct knots and how many times each comes. */
     private fun distinct(knots: DoubleArray): Pair<List<Double>, List<Int>> {
-        val runs = knots.toList().fold(emptyList<Pair<Double, Int>>()) { runs, knot ->
-            if (runs.lastOrNull()?.first == knot) runs.dropLast(1) + (knot to runs.last().second + 1) else runs + (knot to 1)
+        val values = ArrayList<Double>()
+        val times = ArrayList<Int>()
+        for (knot in knots) {
+            if (values.isNotEmpty() && values.last() == knot) {
+                times[times.lastIndex] = times.last() + 1
+            } else {
+                values += knot
+                times += 1
+            }
         }
-        return runs.map { it.first } to runs.map { it.second }
+        return values to times
     }
 
     /**

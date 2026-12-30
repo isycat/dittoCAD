@@ -12,7 +12,9 @@ import dittocad.kernel.geometry.offset
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -111,17 +113,16 @@ internal object ChamferChains {
         val along = if (even) emptySet() else sides.mapTo(LinkedHashSet()) { it.first }
         val made = Blends.chamferAll(chain.sharp, edges, a * scale, CUT, tolerance, (if (even) a else b) * scale, along).orFail()
         val stretches = chain.body.facesCalledAny(chain.names)
-        val named = made.faces.map { new ->
-            if (!new.name.value.startsWith(CUT)) return@map new
+        val renamed = made.facesSince(chain.sharp).filter { it.name.value.startsWith(CUT) }.associateWith { new ->
             val was = stretches.firstOrNull { lies(new, it, distance, fine) } ?: fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "cut again at its new size, the chamfer has a face that was no stretch of it: a chamfer that comes to turn another way is not built yet",
                 at = listOf(new.bounds.center),
                 faces = chain.names.toList(),
             )
-            Face(new.surface, new.forward, new.loops, was.name, setOf(was.name))
+            listOf(Face(new.surface, new.forward, new.loops, was.name, setOf(was.name)))
         }
-        val result = Body(named, null)
+        val result = if (renamed.isEmpty()) made else carriedBody(made, renamed, emptyList())
         val findings = BodyCheck.newFindings(result, listOf(chain.body), fine)
         if (findings.isNotEmpty()) {
             fail(FailureKind.INVALID_RESULT, "cut again at its new size, the chamfer leaves no whole solid", faces = chain.names.toList())

@@ -1,7 +1,6 @@
 package dittocad.kernel.check
 
 import dittocad.kernel.Tasks
-import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -15,6 +14,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -23,7 +23,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.contactWith
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -95,8 +97,11 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
         val sources = before.flatMap { solid ->
             val besideThere = besideIn(solid)
             // A face that holds one of the edges alone knows no pair of them.
-            val holding = face.edges.flatMap { solid.facesOf[it].orEmpty() }.groupingBy { it }.eachCount()
-            holding.filterValues { it > 1 }.keys.map { old -> source(old, besideThere) }
+            val holding = LinkedHashMap<Face, Int>()
+            for (edge in face.edges) {
+                for (old in solid.facesOf[edge].orEmpty()) holding[old] = (holding[old] ?: 0) + 1
+            }
+            holding.entries.mapNotNull { (old, count) -> if (count > 1) source(old, besideThere) else null }
         }
         val work = Asked(null, sources.sumOf { it.asked }, sources.sumOf { it.sought }, sources.sumOf { it.held })
         return Known(sources.filter { it.uncrossed }.map { it.walls }, before, tolerance) to work
@@ -122,8 +127,11 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
          * so, and a cut across the two faces shows where; the crossing is the file's, and the cut carries it over as it is.
          */
         fun crossedBefore(at: Vec3, walls: List<Face>): Boolean = walls.size == 2 && before.any { solid ->
+            val point = Aabb(at, at)
+            val margin = maxOf(tolerance.linear, solid.strayMost)
+            val near = solid.facesMeeting(point, margin)
             val (one, other) = walls.map { wall ->
-                solid.faces.filter { it.surface === wall.surface && it.locate(at, tolerance) != Containment.OUTSIDE }
+                near.filter { it.surface === wall.surface && it.locate(at, tolerance) != Containment.OUTSIDE }
             }
             one.any { first -> other.any { second -> first.edges.none { it in second.edges && it.distanceTo(at) <= tolerance.linear } } }
         }
@@ -159,10 +167,12 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
         var asked = 0L
         var sought = 0L
         var carried = false
-        val edges = face.edges.distinct()
+        val rawEdges = face.edges
+        val edges = rawEdges.distinct()
+        val tree = if (edges.size == rawEdges.size) face.edgeTree else BoxTree(edges.map { it.box })
         val walls = edges.map { beside(it, face) }
         val unsettled = known.unsettled(edges, walls)?.takeIf { it.size * FEW <= edges.size }
-        val crossing = meeting(edges, unsettled).asSequence()
+        val crossing = meeting(edges, tree, unsettled).asSequence()
             .filter { (i, j) -> j != i && asked(edges[i], edges[j]) && !known.apart(edges[i], edges[j], walls[j]?.surface) }
             .firstNotNullOfOrNull { (i, j) ->
                 val (first, second) = edges[i] to edges[j]
@@ -172,7 +182,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                     // A crossing lies on the surface within a tolerance, and within [ON] tolerances of the box the edges share.
                     if (misses(it.surface, first.box, second.box, tolerance.linear * (ON + 1.0))) return@let null
                     sought++
-                    val flatApart = face.surface is Plane && first.cornersOn(second).isEmpty()
+                    val flatApart = face.surface is Plane && sharedCorners(first, second) == 0
                     crossing(first, second, it) ?: if (flatApart) circularCrossing(first, second, tolerance) else null
                 }?.let { Crossing(it, face, first, second, listOfNotNull(walls[i], wall)) }
                     ?.takeUnless { met -> known.crossedBefore(met.at, met.walls).also { carried = carried || it } }
@@ -181,16 +191,32 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
     }
 
     /**
-     * The pairs of [edges], by their places, whose boxes meet, in the order asking every pair takes them. Where few
-     * edges are [unsettled], only the pairs one of those is in: each is held against every edge, which costs less than
-     * sweeping them all, and a face of hundreds of holes cut with one more has one such edge. With none given, the sweep.
+     * The pairs of [edges], by their places, whose boxes meet, in the order asking every pair takes them. Reuses
+     * [tree] (cached on the face when its edges are distinct) so neither full-face checks nor unsettled-edge checks
+     * rebuild box trees or linearly scan unrelated edges.
      */
-    private fun meeting(edges: List<Edge>, unsettled: List<Int>?): List<Pair<Int, Int>> {
-        val all = edges.indices.toList()
-        if (unsettled == null) return overlapping(all, all, tolerance.linear, { edges[it].box }, { edges[it].box })
-        val meets = { one: Int, other: Int -> other != one && edges[one].box.overlaps(edges[other].box, tolerance.linear) }
-        return unsettled.flatMap { one -> all.filter { meets(one, it) }.flatMap { listOf(one to it, it to one) } }
-            .distinct().sortedWith(compareBy({ it.first }, { it.second }))
+    private fun meeting(edges: List<Edge>, tree: BoxTree, unsettled: List<Int>?): List<Pair<Int, Int>> {
+        if (edges.size < 2) return emptyList()
+        if (unsettled == null) {
+            val found = ArrayList<Pair<Int, Int>>()
+            tree.overlapping(tree, tolerance.linear) { a, b ->
+                if (a != b) found.add(a to b)
+                false
+            }
+            found.sortWith(PAIR_ORDER)
+            return found
+        }
+        val found = LinkedHashSet<Pair<Int, Int>>()
+        for (one in unsettled) {
+            val near = tree.overlapping(edges[one].box, tolerance.linear)
+            for (other in near) {
+                if (other == one) continue
+                EdgeCrossingsWork.boxOverlapChecks++
+                found.add(one to other)
+                found.add(other to one)
+            }
+        }
+        return found.sortedWith(PAIR_ORDER)
     }
 
     private fun <T> Sequence<T>.takeWhileInclusive(going: (T) -> Boolean): Sequence<T> = sequence {
@@ -205,10 +231,20 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
      * one and bend from each other and back. That is asked of a line and a circle or ellipse, whose crossings with a
      * wall are worked out in closed form; two lines from one corner never meet again.
      */
-    private fun asked(first: Edge, second: Edge): Boolean = when (first.cornersOn(second).size) {
+    private fun asked(first: Edge, second: Edge): Boolean = when (sharedCorners(first, second)) {
         0 -> true
         1 -> if (first.curve is Line) second.curve !is Line else first.curve is Circle || first.curve is Ellipse
         else -> false
+    }
+
+    private fun sharedCorners(first: Edge, second: Edge): Int {
+        val a = first.startVertex
+        val b = first.endVertex
+        val c = second.startVertex
+        val d = second.endVertex
+        val aHit = if (a === c || a === d) 1 else 0
+        val bHit = if (b !== a && (b === c || b === d)) 1 else 0
+        return aHit + bHit
     }
 
     private fun Edge.cornersOn(other: Edge): List<Vertex> = listOf(startVertex, endVertex).distinct().filter { other.endsAt(it) }
@@ -254,7 +290,15 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
 
         /** With up to one edge in this many unsettled, the pairs to ask are found from those edges and not by a sweep of all. */
         const val FEW = 8
+
+        val PAIR_ORDER = compareBy<Pair<Int, Int>>({ it.first }, { it.second })
     }
+}
+
+/** Counted overlap checks in [EdgeCrossings] for unsettled-edge scale tests. */
+internal object EdgeCrossingsWork {
+    @Volatile
+    var boxOverlapChecks = 0L
 }
 
 /** The middle of a box, as a share of the way from its low corner to its high. */

@@ -15,8 +15,26 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.holds
 import kotlin.math.abs
 import kotlin.math.ulp
+
+// A first search indexes the source. Its next closure inherits the index with its changed faces.
+private class ClosureSupports(whole: Body, private val body: Body) {
+    private val indexed = if (body.supportsHeld.isInitialized()) body else whole
+    private val pieces = indexed.supportsHeld.value
+    private val added = if (body === indexed) emptyList() else body.facesSince(indexed)
+
+    fun between(first: Surface, second: Surface): List<Edge> {
+        val a = pieces[first]
+        val b = pieces[second]
+        val from = if (a.size <= b.size) first else second
+        val candidates = if (a.size <= b.size) a else b
+        return (candidates.filter { it.surface === from && body.holds(it) } + added.filter { it.surface === from })
+            .flatMap(Face::edges).distinct()
+    }
+}
 
 /** How a corner is refused whose faces' offsets do not meet at one point. */
 internal const val UNMET_CORNER = "the offsets of the faces round a corner do not meet at one point"
@@ -36,8 +54,11 @@ internal class SurfaceMeetings(
     private val body: Body,
     private val facesOf: Map<Edge, List<Face>>,
     private val tolerance: Tolerance,
+    source: Body? = null,
     private val going: () -> Boolean,
 ) {
+    private val matching by lazy { source?.let { ClosureSupports(it, body) } }
+
     var linesSought = 0L
         private set
 
@@ -133,10 +154,16 @@ internal class SurfaceMeetings(
      * that rim its slope is carried on, along the face beside it, so the two lie on each other all the way out and
      * touch along no one line a search of the surfaces could settle on.
      */
-    private fun edgeBetween(first: Surface, second: Surface, near: Vec3): Curve? = body.edges
-        .filter { edge -> facesOf.getValue(edge).map { it.surface }.let { on -> on.any { it === first } && on.any { it === second } } }
-        .minByOrNull { it.curve.point(it.curve.parameter(near)).distanceTo(near) }
-        ?.curve
+    private fun edgeBetween(first: Surface, second: Surface, near: Vec3): Curve? {
+        val edges = matching?.between(first, second) ?: body.edges
+        val matches = edges.filter { edge ->
+            val on = facesOf.getValue(edge)
+            on.any { it.surface === first } && on.any { it.surface === second }
+        }
+        // Disconnected pieces can share both surfaces. Equal distances favour the first edge of the complete solid.
+        val ordered = if (matching == null || matches.size < 2) matches else matches.sortedWith(body.inEdgeOrder)
+        return ordered.minByOrNull { it.curve.point(it.curve.parameter(near)).distanceTo(near) }?.curve
+    }
 
     private companion object {
         /** How far apart two unit normals may be for their faces to meet smoothly. */

@@ -6,6 +6,7 @@ import dittocad.kernel.construct.DeMorganShell
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.WallsPastSeams
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -18,6 +19,7 @@ import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class WallsPastSeamsTest {
@@ -85,6 +87,34 @@ class WallsPastSeamsTest {
             assertEquals(expected, checkedProperties(after).volume)
             assertTrue(seams.cornersRead > 0)
             assertTrue(cuts <= seams.cornersRead)
+            return seams.cornersRead to cuts
+        }
+        assertEquals(work(10), work(1000))
+    }
+
+    @Test
+    fun aBlockAtTheSeamNeedsNoCutUntilItReachesTheInsetCylinder() {
+        val beside = Frame.WORLD.copy(origin = Vec3.X * 6.0)
+        val left = cylinder(5.0, 8.0, name = "left")
+        val right = cylinder(5.0, 8.0, beside, "right")
+        val stock = Booleans.union(left, right).orThrow()
+        val onLeft = stock.faces.filter { (it.surface as? Cylinder)?.frame?.origin?.x == 0.0 }
+        val outside = box(0.2, 0.2, 0.2, Vec3(2.9, 3.9, 0.1), "outside")
+        val crossing = box(0.2, 0.2, 0.2, Vec3(2.9, 3.25, 0.1), "crossing")
+        val inset = cylinder(5.0 - wall, 8.0, beside, "inset")
+        val expected = Booleans.subtract(crossing, inset).orThrow()
+        assertTrue(expected.properties.volume < crossing.properties.volume)
+        fun work(count: Int): Pair<Long, Long> {
+            val away = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (20.0 + it * 2), "far$it").faces }
+            val seams = WallsPastSeams(Body(stock.faces + away), wall, fit, emptySet())
+            val before = Booleans.runs
+            assertSame(outside, seams.clear(outside, onLeft))
+            assertTrue(seams.cornersRead > 0)
+            assertEquals(0L, Booleans.runs - before)
+            val actual = seams.clear(crossing, onLeft)
+            val cuts = Booleans.runs - before
+            assertTrue(cuts > 0)
+            assertNear(expected.properties.volume, checkedProperties(actual).volume)
             return seams.cornersRead to cuts
         }
         assertEquals(work(10), work(1000))

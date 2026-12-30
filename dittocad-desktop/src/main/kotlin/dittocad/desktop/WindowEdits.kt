@@ -35,7 +35,7 @@ internal const val PREFERENCES_REPORT = "preferences-report"
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
 internal val WINDOW_EDITS = setOf(
     FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, DIALOG_TYPING, OWNER_LOOK, GRAPHICS_LOST,
-    TWO_DOCUMENTS, INTERFACE_FAILS,
+    TWO_DOCUMENTS, VIEW_CUBE_EDIT, INTERFACE_FAILS,
 )
 
 /**
@@ -153,7 +153,8 @@ internal fun menuEscape(
 
 /**
  * `bug-report` (docs/ux-standards.md §10, F12): in a new document's box, F12 handed over as the system hands keys over
- * takes the window's picture and opens the bug report's dialog, its description taking the keys; Escape closes it,
+ * takes the window's picture and opens the host's feedback card, its description taking the keys and what is typed with
+ * no command run; Escape closes it,
  * no report left being written.
  */
 internal fun bugReport(
@@ -187,13 +188,18 @@ internal fun bugReport(
     WindowWaits.shown(surface)
     val before = picture().getOrNull()?.let(::middleLight)
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("the bug report's dialog open") { reporting.draft != null }
-    val taken = reporting.draft?.screenshot?.let(::middleLight)
-    awaitUntil("its description taking the keys") { workspace.keysOwned }
-    println("Window check: $BUG_REPORT: F12 opened the dialog with the description taking the keys")
+    awaitUntil("the bug report's dialog open") { reporting.card?.draft != null }
+    val taken = reporting.card?.draft?.image?.let(::middleLight)
+    // The card is the host's, drawn over the document: the host says when its words take the keys, not the workspace.
+    awaitUntil("its description taking the keys") { reporting.card?.takesKeys == true }
+    // Letters typed land in the words, and none of them runs the command it is bound to in the window.
+    val ran = workspace.commandsRun.size
+    TYPED.forEach { press(target, onWindow, KeyEvent.getExtendedKeyCodeForChar(it.code), it) }
+    awaitUntil("what was typed in its description") { reporting.card?.draft?.description == TYPED }
+    workspace.commandsRun.drop(ran).takeIf { it.isNotEmpty() }?.let { stop("$BUG_REPORT: typing in the description ran $it") }
+    println("Window check: $BUG_REPORT: F12 opened the dialog with the description taking the keys; \"$TYPED\" typed went into it")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("Escape closing the bug report's dialog") { reporting.draft == null }
-    if (reporting.busy) stop("Escape left a report being written")
+    awaitUntil("Escape closing the bug report's dialog") { reporting.card?.draft == null }
     WindowWaits.shown(surface)
     val after = picture().getOrNull()?.let(::middleLight)
     if (before != null) {
@@ -224,10 +230,10 @@ internal fun preferencesReport(workspace: Workspace, window: Window, target: Com
     WindowWaits.still("Preferences opening")
     picture("preferences")
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("the bug report's dialog open over Preferences") { reporting.draft != null }
+    awaitUntil("the bug report's dialog open over Preferences") { reporting.card?.draft != null }
     picture("report")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("Escape closing the bug report's dialog") { reporting.draft == null }
+    awaitUntil("Escape closing the bug report's dialog") { reporting.card?.draft == null }
     picture("after")
     println("Window check: $PREFERENCES_REPORT: F12 in Preferences opened the report, Escape closed it")
 }
@@ -249,6 +255,9 @@ private const val GREEN_SHIFT = 8
 private const val CHANNELS = 3
 private const val MIDDLE_HALF = 2
 private const val MIDDLE_FROM = 4
+
+// Letters bound to commands in the window (Extrude, Construction, Scale), typed into the bug report's description.
+private const val TYPED = "exs"
 
 // The share of its lightness the window's middle keeps through F12 and Cancel, frame to frame noise aside.
 private const val LIGHT_KEPT = 0.97

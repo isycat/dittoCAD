@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.unionSeeingAdded
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.creasesSince
@@ -21,10 +22,16 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.contactWith
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+
+internal class CarriedWalls(private val given: Body, private val edges: List<Edge>, private val size: Double, private val fit: Tolerance) {
+    val round: PlainWalls by lazy { PlainWalls(given, edges, size, fit) }
+    val flat: PlainWalls? by lazy { PlainWalls(given, edges, size, fit, flat = true).takeIf { it.count > round.count } }
+}
 
 /**
  * Chamfers one edge (or a tangent chain of edges) by building the exact chamfer wedge carried past its free ends and
@@ -46,36 +53,47 @@ internal object CarriedChamfer {
         asked: Tolerance,
         flatly: Boolean = true,
         stopping: Boolean = false,
+        walls: CarriedWalls? = null,
     ): Body? {
         if (edges.isEmpty()) return null
         val fit = asked.over(given)
         val size = max(section.distance, section.second)
-        val round = PlainWalls(given, edges, size, fit)
-        val made = { walls: PlainWalls ->
-            cut(given, walls, edges) { body, joints -> ChamferAsk(body, edges, joints, section, name, fit, flatly, stopping) }
-        }
-        return made(round) ?: PlainWalls(given, edges, size, fit, flat = true).takeIf { it.count > round.count }?.let(made)
-            ?: edges.singleOrNull()?.takeIf { stopping }
+        val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
+        val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
+        val stopsFallback = {
+            edges.singleOrNull()?.takeIf { stopping }
                 ?.let { crossed(given, it, section, name, asked) ?: narrowedBeside(given, it, section, name, asked) }
+        }
+        if (stopping && !ChamferAsk(given, edges, joints, section, name, fit, flatly, stopping = true).stopsAnew) {
+            return stopsFallback()
+        }
+        val cached = walls ?: CarriedWalls(given, edges, size, fit)
+        val made = { plain: PlainWalls ->
+            cut(given, plain) { body -> ChamferAsk(body, edges, joints, section, name, fit, flatly, stopping) }
+        }
+        return cached.round.cut(made) ?: cached.flat?.cut(made) ?: stopsFallback()
     }
 
-    private fun cut(given: Body, walls: PlainWalls, edges: List<Edge>, asking: (Body, Set<Vertex>) -> ChamferAsk): Body? {
-        val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
-        val ask = asking(walls.round, ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 })
+    private fun cut(given: Body, walls: PlainWalls, asking: (Body) -> ChamferAsk): Body? {
+        val ask = asking(walls.round)
         if (ask.stopping && !ask.stopsAnew) return null
         val clean = { made: Body? -> made?.let(walls::written)?.takeIf { ask.isClean(it, given) } }
         return outcomeOf { clean(ask.cutEach()) }.orNull() ?: ask.left.firstNotNullOfOrNull { cut -> outcomeOf { clean(cut()) }.orNull() }
     }
 
-    private fun ChamferAsk.cutEach(): Body? = edges.fold(body as Body?) { current, edge ->
-        val faces = body.facesOn(edge).takeIf { it.size == 2 }
-        val context = faces?.let { CarriedChamferContext(this, edge, it) }?.takeIf { !stopping || it.liesOnTheSkin() }
-        if (current == null) null else context?.applyTo(current)
+    private fun ChamferAsk.cutEach(): Body? {
+        val contexts = edges.map { edge ->
+            val faces = body.facesOn(edge).takeIf { it.size == 2 } ?: return null
+            CarriedChamferContext(this, edge, faces).takeIf { !stopping || it.liesOnTheSkin() } ?: return null
+        }
+        return contexts.fold(body as Body?) { current, context -> current?.let(context::applyTo) }
     }
 
-    private fun ChamferAsk.isClean(made: Body, before: Body): Boolean =
-        made.faces.none(::isWall) && made.faces.any(::isBevel) && BodyCheck.wholeSince(made, listOf(before, body), fit) &&
+    private fun ChamferAsk.isClean(made: Body, before: Body): Boolean {
+        val added = made.facesSince(before)
+        return added.none(::isWall) && added.any(::isBevel) && BodyCheck.wholeSince(made, listOf(before, body).distinct(), fit) &&
             (!stopping || made.creasesSince(before).size <= before.creasesSince(made).size)
+    }
 
     /**
      * The chamfer of a hole's rim where a flat face cuts the hole aslant, [edge] being one round of it that runs on smoothly
@@ -89,7 +107,7 @@ internal object CarriedChamfer {
         val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, fit)
         return outcomeOf {
             CarriedChamferContext(ask, edge, faces).takeIf { it.convex }?.let { ChamferCurveSweep(it).runOutAtBothEnds(body) }
-        }.orNull()?.takeIf { made -> made.faces.none(ask::isWall) }
+        }.orNull()?.takeIf { made -> made.facesSince(body).none(ask::isWall) }
     }
 
     /** The chamfer of an inside [edge] that narrows to a point past both its ends, between the rounds there ([NarrowedEnds]); null for any other edge. */
@@ -99,7 +117,7 @@ internal object CarriedChamfer {
         val ask = ChamferAsk(body, listOf(edge), emptySet(), section, name, fit)
         val ctx = CarriedChamferContext(ask, edge, faces).takeIf(NarrowedEnds::suits) ?: return null
         return outcomeOf { NarrowedEnds(ctx, ChamferCurveSweep(ctx)).applyTo(body) }.orNull()
-            ?.takeIf { made -> made.faces.none(ask::isWall) && BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
+            ?.takeIf { made -> made.facesSince(body).none(ask::isWall) && BodyCheck.findingsSince(made, listOf(body), fit).isEmpty() }
     }
 
     /** The chamfer of [edges], a smooth run, that ends flush in a flat face its faces run on into ([FlushEnd]); null for any others. */
@@ -266,6 +284,7 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     val d2: Double
     val convex: Boolean
     val size: Double = max(section.distance, section.second)
+    val setback: Setback = Setback(fit)
     private val own: Set<FaceName>
     private val half = 0.5
     private val two = 2.0
@@ -412,7 +431,7 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     }
 
     /** Whether [made] keeps no wall of this wedge; not asked beside a picked edge it runs on into, whose own wedge takes its end off. */
-    fun leavesNoWall(made: Body): Boolean = joints.isNotEmpty() || made.faces.none(ask::isWall)
+    fun leavesNoWall(made: Body): Boolean = joints.isNotEmpty() || made.facesSince(body).none(ask::isWall)
 
     /** Those of [lumps] the wedge takes off, or adds, at the edge. */
     fun atEdge(lumps: List<Body>): List<Body> {
@@ -424,7 +443,7 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
         val (made, taken) = Booleans.subtractSeeingTaken(on, tool, fit).orFail()
         made to taken.ifEmpty { Booleans.intersect(on, tool, fit).orFail().shells.map { Body(it) } }
     } else {
-        Booleans.union(on, tool, fit).orFail() to Booleans.subtract(tool, on, fit).orFail().shells.map { Body(it) }
+        unionSeeingAdded(on, tool, fit).orFail()
     }
 
     fun isolatedCut(on: Body, tool: Body, mine: List<Body>, lumps: List<Body>): Body? {

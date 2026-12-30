@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.nextUp
+import kotlin.math.sqrt
 
 /**
  * A B-spline's spread of points, kept ([spreadAt]), each moved along the surface's normal, as an offset's points are:
@@ -22,10 +23,15 @@ internal class MovedSpread(
     private fun moved(i: Int, j: Int, by: Double): Vec3 {
         MovedSeedWork.pointsMoved++
         val value = spreadAt(i, j)
-        val cross = value.du cross value.dv
-        val length = cross.length
+        val u = value.du
+        val v = value.dv
+        val cx = u.y * v.z - u.z * v.y
+        val cy = u.z * v.x - u.x * v.z
+        val cz = u.x * v.y - u.y * v.x
+        val length = sqrt(cx * cx + cy * cy + cz * cz)
         val scale = if (length > 0.0) by / length else 0.0
-        return value.point + cross * scale
+        val pt = value.point
+        return Vec3(pt.x + cx * scale, pt.y + cy * scale, pt.z + cz * scale)
     }
 
     fun nearest(p: Vec3, by: Double): Vec2? {

@@ -20,11 +20,24 @@ private const val HELD = 1e-6
  * one least-squares solve gives them all: a move that [guess] gives exactly is followed exactly.
  */
 internal fun BSplineSurface.displaced(targets: List<Pair<Vec2, Vec3>>, guess: (Vec3) -> Vec3): BSplineSurface {
-    val columns = net.first().size
-    val (basisU, basisV) = Basis(degreeU, knotsU) to Basis(degreeV, knotsV)
-    val moves = moves(net.flatten(), targets.map { (uv, by) -> shares(basisU, basisV, uv) to by }, guess)
-    val moved = net.indices.map { i -> net[i].indices.map { j -> net[i][j] + moves[i * columns + j] } }
-    return BSplineSurface(degreeU, degreeV, knotsU, knotsV, moved, weights)
+    val system = NetDisplacements(this, targets.map { it.first })
+    return system.moved(this, targets.map { it.second }, guess)
+}
+
+// With knots, weights and target parameters fixed, each new correction changes only the right hand side.
+internal class NetDisplacements(private val source: BSplineSurface, at: List<Vec2>) {
+    private val columns = source.basisV.count
+    private val count = source.basisU.count * columns
+    private val system = fitted(count, at.map { source.shares(it) })
+
+    fun moved(surface: BSplineSurface, by: List<Vec3>, guess: (Vec3) -> Vec3): BSplineSurface {
+        require(surface.degreeU == source.degreeU && surface.degreeV == source.degreeV)
+        require(surface.knotsU == source.knotsU && surface.knotsV == source.knotsV && surface.weights == source.weights)
+        val net = surface.net
+        val moves = system.moves(Array(count) { guess(net[it / columns][it % columns]) }, by)
+        val moved = net.indices.map { i -> net[i].indices.map { j -> net[i][j] + moves[i * columns + j] } }
+        return BSplineSurface(source.degreeU, source.degreeV, source.knotsU, source.knotsV, moved, source.weights)
+    }
 }
 
 /**
@@ -61,7 +74,9 @@ internal fun BSplineCurve.displaced(
         val terms = (0..degree).map { a -> (f.span - degree + a).let { k -> k to f[0, a] * (weights?.get(k) ?: 1.0) } }
         terms.sumOf { it.second }.let { total -> terms.flatMap { (k, share) -> tied(k, share / total) } }
     }
-    val moves = moves(points, targets.map { (t, by) -> shares(t) to by }, guess)
+    val rows = targets.map { shares(it.first) }
+    val initial = Array(points.size) { guess(points[it]) }
+    val moves = fitted(points.size, rows).moves(initial, targets.map { it.second })
     joins.forEach { (k, along) -> moves[k] = moves[k - 1] * (1 - along) + moves[k + 1] * along }
     return BSplineCurve(degree, knots, points.indices.map { points[it] + moves[it] }, weights)
 }
@@ -84,50 +99,59 @@ internal fun joinsOf(degree: Int, knots: List<Double>, points: List<Vec3>): Map<
 /** How near, against the distance between its neighbours, a point at a join stands in line with them. */
 private const val IN_LINE = 1e-3
 
-/**
- * How far each of [controls] moves so that each target, the controls' shares of a point with how far it is to go,
- * goes as near that as they allow, each control otherwise held lightly to how far [guess] says it goes.
- */
-private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>, guess: (Vec3) -> Vec3): Array<Vec3> {
-    val result = Array(controls.size) { k -> guess(controls[k]) }
-    val (orig, reducedTargets, band) = reducedSystem(controls.size, targets)
-    val count = orig.size
-    val normal = Banded(count, band)
-    val right = Array(count) { Vec3.ZERO }
-    reducedTargets.forEach { (shares, by) -> normal.addTarget(right, shares, by) }
-    val scale = (0 until count).maxOf { normal[it, it] }.takeIf { it > 0.0 }
+private typealias Shares = List<Pair<Int, Double>>
+
+private fun fitted(total: Int, targets: List<Shares>): ControlFit {
+    val (orig, reduced, band) = reducedSystem(total, targets)
+    val normal = Banded(orig.size, band)
+    reduced.forEach(normal::addTarget)
+    val scale = orig.indices.maxOf { normal[it, it] }.takeIf { it > 0.0 }
         ?: fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
     val held = HELD * scale
-    for (k in 0 until count) normal.add(k, k, held)
-    val lower = cholesky(normal)
-    // Held to the guess, the points asked for are missed by as much as the hold pulls them off: each pass holds the
-    // controls to where the last put them instead, until the points are met as nearly as the net allows, the
-    // controls no point pulls on still where the guess has them.
-    var at = Array(count) { a -> result[orig[a]] }
-    repeat(PASSES) {
-        stillWanted()
-        val next = solved(lower, Array(count) { k -> right[k] + at[k] * held })
-        val change = (0 until count).maxOf { next[it].distanceTo(at[it]) }
-        at = next
-        if (change <= SETTLED) {
-            for (a in 0 until count) result[orig[a]] = at[a]
-            return result
-        }
-    }
-    for (a in 0 until count) result[orig[a]] = at[a]
-    return result
+    for (k in orig.indices) normal.add(k, k, held)
+    return ControlFit(orig, reduced, held, cholesky(normal))
 }
 
-private data class ReducedSystem(val orig: IntArray, val targets: List<Pair<List<Pair<Int, Double>>, Vec3>>, val band: Int)
+private class ControlFit(
+    private val orig: IntArray,
+    private val targets: List<Shares>,
+    private val held: Double,
+    private val lower: Banded,
+) {
+    fun moves(result: Array<Vec3>, by: List<Vec3>): Array<Vec3> {
+        require(by.size == targets.size)
+        val right = Array(orig.size) { Vec3.ZERO }
+        targets.forEachIndexed { i, shares ->
+            for ((k, a) in shares) right[k] = right[k] + by[i] * a
+        }
+        val at = settled(Array(orig.size) { result[orig[it]] }, right)
+        for (i in orig.indices) result[orig[i]] = at[i]
+        return result
+    }
+
+    // Each pass holds the controls to the last solution until the points are as close as the net allows.
+    private fun settled(initial: Array<Vec3>, right: Array<Vec3>): Array<Vec3> {
+        var at = initial
+        repeat(PASSES) {
+            stillWanted()
+            val next = solved(lower, Array(orig.size) { k -> right[k] + at[k] * held })
+            if (orig.indices.maxOf { next[it].distanceTo(at[it]) } <= SETTLED) return next
+            at = next
+        }
+        return at
+    }
+}
+
+private data class ReducedSystem(val orig: IntArray, val targets: List<Shares>, val band: Int)
 
 /**
  * Restricts the normal equations to controls actually touched by [targets] (untouched controls keep their guess
  * unchanged) and applies Reverse Cuthill-McKee ordering whenever it strictly narrows the matrix band.
  */
-private fun reducedSystem(total: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): ReducedSystem {
+private fun reducedSystem(total: Int, targets: List<Shares>): ReducedSystem {
     val toActive = IntArray(total) { -1 }
     var activeCount = 0
-    for ((shares, _) in targets) {
+    for (shares in targets) {
         for ((k, a) in shares) if (a != 0.0 && toActive[k] < 0) toActive[k] = 0
     }
     val orig = IntArray(toActive.count { it == 0 })
@@ -138,22 +162,22 @@ private fun reducedSystem(total: Int, targets: List<Pair<List<Pair<Int, Double>>
         }
     }
     if (activeCount == 0) fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
-    val mapped = targets.map { (shares, by) ->
-        shares.mapNotNull { (k, a) -> if (a != 0.0) toActive[k] to a else null } to by
+    val mapped = targets.map { shares ->
+        shares.mapNotNull { (k, a) -> if (a != 0.0) toActive[k] to a else null }
     }
-    val rawBand = mapped.maxOfOrNull { (shares, _) -> reach(shares) } ?: 0
+    val rawBand = mapped.maxOfOrNull(::reach) ?: 0
     if (rawBand <= 1) return ReducedSystem(orig, mapped, rawBand)
     val order = rcmOrder(activeCount, mapped)
     val inv = IntArray(activeCount)
     for (pos in 0 until activeCount) inv[order[pos]] = pos
-    val rcmBand = mapped.maxOfOrNull { (shares, _) -> reachMapped(shares, inv) } ?: 0
+    val rcmBand = mapped.maxOfOrNull { reachMapped(it, inv) } ?: 0
     if (rcmBand >= rawBand) return ReducedSystem(orig, mapped, rawBand)
     val reorderedOrig = IntArray(activeCount) { pos -> orig[order[pos]] }
-    val reorderedTargets = mapped.map { (shares, by) -> shares.map { (k, a) -> inv[k] to a } to by }
+    val reorderedTargets = mapped.map { shares -> shares.map { (k, a) -> inv[k] to a } }
     return ReducedSystem(reorderedOrig, reorderedTargets, rcmBand)
 }
 
-private fun reachMapped(shares: List<Pair<Int, Double>>, inv: IntArray): Int {
+private fun reachMapped(shares: Shares, inv: IntArray): Int {
     if (shares.isEmpty()) return 0
     var low = Int.MAX_VALUE
     var high = Int.MIN_VALUE
@@ -165,7 +189,7 @@ private fun reachMapped(shares: List<Pair<Int, Double>>, inv: IntArray): Int {
     return high - low
 }
 
-private fun rcmOrder(n: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): IntArray {
+private fun rcmOrder(n: Int, targets: List<Shares>): IntArray {
     val adj = buildAdjacency(n, targets)
     val deg = IntArray(n) { adj[it].size }
     for (u in 0 until n) adj[u].sortWith(compareBy<Int> { deg[it] }.thenBy { it })
@@ -182,14 +206,14 @@ private fun rcmOrder(n: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>)
     return order
 }
 
-private fun buildAdjacency(n: Int, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>): Array<ArrayList<Int>> {
+private fun buildAdjacency(n: Int, targets: List<Shares>): Array<ArrayList<Int>> {
     val adj = Array(n) { ArrayList<Int>() }
-    for ((shares, _) in targets) addCliqueEdges(shares, adj)
+    for (shares in targets) addCliqueEdges(shares, adj)
     dedupAdjacency(adj, n)
     return adj
 }
 
-private fun addCliqueEdges(shares: List<Pair<Int, Double>>, adj: Array<ArrayList<Int>>) {
+private fun addCliqueEdges(shares: Shares, adj: Array<ArrayList<Int>>) {
     for (i in shares.indices) {
         val u = shares[i].first
         for (j in i + 1 until shares.size) {
@@ -272,7 +296,7 @@ private fun expandLayer(from: Int, to: Int, adj: Array<ArrayList<Int>>, seen: Bo
 }
 
 /** How far apart the first and the last of the controls [shares] names lie in the net. */
-private fun reach(shares: List<Pair<Int, Double>>): Int {
+private fun reach(shares: Shares): Int {
     if (shares.isEmpty()) return 0
     var low = Int.MAX_VALUE
     var high = Int.MIN_VALUE
@@ -283,14 +307,14 @@ private fun reach(shares: List<Pair<Int, Double>>): Int {
     return high - low
 }
 
-/** How many passes [moves] makes at most, each holding the controls to where the last put them. */
+/** How many passes [ControlFit.moves] makes at most, each holding the controls to where the last put them. */
 private const val PASSES = 40
 
 /** How little the controls move from one pass to the next, in millimetres, once they have settled. */
 private const val SETTLED = 1e-12
 
 /** Each control point not zero at [uv], by its index in the net read row by row, with its share of the point there. */
-private fun BSplineSurface.shares(basisU: Basis, basisV: Basis, uv: Vec2): List<Pair<Int, Double>> {
+private fun BSplineSurface.shares(uv: Vec2): Shares {
     val columns = net.first().size
     val (fu, fv) = basisU.at(uv.x, 0) to basisV.at(uv.y, 0)
     val terms = (0..degreeU).flatMap { a ->
@@ -343,10 +367,8 @@ private class Banded(val size: Int, val band: Int) {
         values[i * (band + 1) + j - i + band] += value
     }
 
-    /** The terms of the normal equations, this lower half and [right], of a point the controls of [shares] draw, to go [by]. */
-    fun addTarget(right: Array<Vec3>, shares: List<Pair<Int, Double>>, by: Vec3) {
+    fun addTarget(shares: Shares) {
         for ((k, a) in shares) {
-            right[k] = right[k] + by * a
             for ((l, b) in shares) if (l <= k) add(k, l, a * b)
         }
     }

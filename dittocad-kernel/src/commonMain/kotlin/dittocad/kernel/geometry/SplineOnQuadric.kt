@@ -1,10 +1,16 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
+
+/** Counted work of [BSplineSurface] Bézier patch extraction in [bezierPieces]. */
+internal object BezierExtractionWork {
+    var steps: Long = 0L
+}
 
 /**
  * Whether every point of this surface lies within the tolerance of [quadric], a plane, a cylinder, a sphere or a cone, proven:
@@ -15,8 +21,26 @@ import kotlin.math.sqrt
 private fun Surface.exactSignedDistance(): Boolean = this is Plane || this is Cylinder || this is Sphere || this is Torus
 
 internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0, near: Aabb? = null): Boolean {
-    if (near == null && quadric.exactSignedDistance() && !cornersNear(quadric, tolerance.linear * 2.0)) return false
+    if (near == null && quadric.exactSignedDistance()) {
+        val limit = tolerance.linear * 2.0
+        if (!samplePointsNear(quadric, limit) || !cornersNear(quadric, limit)) return false
+    }
     return Keeping.of(this, quadric, tolerance.linear, reach, near)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
+}
+
+// Five surface evaluations reject almost every non-coincident surface before decomposing its Bézier patches.
+private fun BSplineSurface.samplePointsNear(quadric: Surface, limit: Double): Boolean {
+    val u0 = spanU.start
+    val u1 = spanU.endInclusive
+    val v0 = spanV.start
+    val v1 = spanV.endInclusive
+    val um = (u0 + u1) / 2.0
+    val vm = (v0 + v1) / 2.0
+    return abs(quadric.signedDistance(point(Vec2(u0, v0)))) <= limit &&
+        abs(quadric.signedDistance(point(Vec2(u1, v1)))) <= limit &&
+        abs(quadric.signedDistance(point(Vec2(u0, v1)))) <= limit &&
+        abs(quadric.signedDistance(point(Vec2(u1, v0)))) <= limit &&
+        abs(quadric.signedDistance(point(Vec2(um, vm)))) <= limit
 }
 
 private fun BSplineSurface.cornersNear(quadric: Surface, limit: Double): Boolean {
@@ -574,32 +598,94 @@ private fun BSplineSurface.madeBezierPatches(): List<List<List<List<Homogeneous>
 }
 
 /**
- * The Bézier pieces of a B-spline of [degree] over [knots] with [points]: knots inserted until each one inside the
- * span, and each end, is [degree] times over, by Boehm's steps; each piece is the points of one span between knots.
- * The knots and points are made once and each step changes them where it inserts, never copying them: copied at every
- * step, the collision search of the RC buggy made gigabytes a second of them.
+ * The Bézier pieces of a B-spline of [degree] over [knots] with [points]: single-pass decomposition (Piegl & Tiller
+ * Algorithm A5.6) running in O(N * degree^2) without shifting lists. Handles clamped, unclamped and multi-knot spans.
  */
-private fun bezierPieces(degree: Int, knots: List<Double>, points: List<Homogeneous>): List<List<Homogeneous>> {
-    val (start, end) = knots[degree] to knots[knots.size - degree - 1]
-    val k = ArrayList<Double>(knots.size * (degree + 1)).apply { addAll(knots) }
-    val pts = ArrayList<Homogeneous>(points.size * (degree + 1)).apply { addAll(points) }
-    for (t in knots.filter { it in start..end }.distinct()) repeat(degree - k.count { it == t }) { insert(degree, k, pts, t) }
-    return k.indices.filter { s -> s >= degree && s < k.size - degree - 1 && k[s] < k[s + 1] }.map { s -> pts.subList(s - degree, s + 1) }
-}
+internal fun bezierPieces(degree: Int, knots: List<Double>, points: List<Homogeneous>): List<List<Homogeneous>> =
+    BezierDecomposer(degree, knots, points).decompose()
 
-/**
- * [knots] and [points] with [t] inserted once more, where it is not yet [degree] times over: the points from the
- * span's first changed to the last are made from those before them, one more than they were, the rest kept.
- */
-private fun insert(degree: Int, knots: MutableList<Double>, points: MutableList<Homogeneous>, t: Double) {
-    val span = knots.indexOfLast { it <= t }.coerceAtMost(knots.size - degree - 2)
-    val many = knots.count { it == t }
-    check(many < degree) { "a knot inserted where it is $many times over, of degree $degree" }
-    val (first, last) = span - degree + 1 to span - many
-    val made = (first..last).map { i -> points[i - 1].between(points[i], (t - knots[i]) / (knots[i + degree] - knots[i])) }
-    points.subList(first, last).clear()
-    points.addAll(first, made)
-    knots.add(span + 1, t)
+private class BezierDecomposer(private val degree: Int, private val knots: List<Double>, private val points: List<Homogeneous>) {
+    private val lastKnot = knots.lastIndex
+    private val endLimit = lastKnot - degree
+    private val alphas = DoubleArray(degree)
+
+    fun decompose(): List<List<Homogeneous>> {
+        val start = knots[degree]
+        var a = degree
+        while (a < endLimit && knots[a + 1] == start) a++
+        if (a >= endLimit) return emptyList()
+        val cur = initialSegment(a, start)
+        val next = Array(degree + 1) { cur[it] }
+        val pieces = ArrayList<List<Homogeneous>>()
+        while (a < endLimit) {
+            var b = a + 1
+            while (b < lastKnot && knots[b + 1] == knots[b]) b++
+            val mult = b - a
+            when {
+                mult < degree -> splitSegment(a, b, mult, cur, next)
+                mult == degree -> next[0] = cur[degree]
+            }
+            pieces += cur.toList()
+            if (b < endLimit) advanceSegment(b, mult, cur, next)
+            a = b
+        }
+        return pieces
+    }
+
+    private fun splitSegment(a: Int, b: Int, mult: Int, cur: Array<Homogeneous>, next: Array<Homogeneous>) {
+        val numer = knots[b] - knots[a]
+        for (j in degree downTo mult + 1) alphas[j - mult - 1] = numer / (knots[a + j] - knots[a])
+        val insertCount = degree - mult
+        next[insertCount] = cur[degree]
+        for (j in 1..insertCount) {
+            val save = insertCount - j
+            val s = mult + j
+            for (k in degree downTo s) {
+                BezierExtractionWork.steps++
+                cur[k] = cur[k - 1].between(cur[k], alphas[k - s])
+            }
+            next[save] = cur[degree]
+        }
+    }
+
+    private fun advanceSegment(b: Int, mult: Int, cur: Array<Homogeneous>, next: Array<Homogeneous>) {
+        val startCopy = when {
+            mult < degree -> degree - mult + 1
+            mult == degree -> 1
+            else -> 0
+        }
+        for (i in startCopy..degree) next[i] = points[b - degree + i]
+        for (i in 0..degree) cur[i] = next[i]
+    }
+
+    private fun initialSegment(a: Int, start: Double): Array<Homogeneous> {
+        var left = a
+        while (left > 0 && knots[left - 1] == start) left--
+        val mult = a - left + 1
+        val cur = Array(degree + 1) { points[a - degree + it] }
+        if (mult >= degree) return cur
+        val localKnots = ArrayList<Double>(2 * degree + 1)
+        for (i in a - degree..a + degree) localKnots += knots[i]
+        val localPts = ArrayList<Homogeneous>(2 * degree + 1)
+        for (i in 0..degree) localPts += cur[i]
+        var span = degree
+        var count = mult
+        repeat(degree - mult) {
+            val first = span - degree + 1
+            val last = span - count
+            val made = (first..last).map { i ->
+                BezierExtractionWork.steps++
+                localPts[i - 1].between(localPts[i], (start - localKnots[i]) / (localKnots[i + degree] - localKnots[i]))
+            }
+            localPts.subList(first, last).clear()
+            localPts.addAll(first, made)
+            localKnots.add(span + 1, start)
+            span++
+            count++
+        }
+        val offset = span - degree
+        return Array(degree + 1) { localPts[offset + it] }
+    }
 }
 
 /** A point of a rational net as its weight carries it: its coordinates times the weight, and the weight. */

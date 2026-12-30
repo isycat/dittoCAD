@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.localUses
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.reaching
@@ -47,7 +48,7 @@ internal class WallPockets(private val wall: Face, thickness: Double, private va
         val local = faces.toSet()
         return faces.all { face ->
             face.edges.isNotEmpty() && face.edges.all { edge ->
-                val uses = body.usesOf.getValue(edge)
+                val uses = body.localUses(edge)
                 uses.size == 2 && uses.first().second.forward != uses.last().second.forward && uses.all { it.first in local }
             }
         }

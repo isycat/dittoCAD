@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -96,14 +97,12 @@ object FaceOffsets {
      * [face], which the offset takes past its own axis, gone: a face that touched it at a corner alone runs on over the
      * gap, or the ball of a fillet beside it rolls on over it.
      */
-    private fun overgrown(body: Body, face: Face, distance: Double, lone: List<Round>, tolerance: Tolerance): Body {
-        val was = body.properties.volume
-        return CornerClosing(body, face, tolerance).closed().firstOrNull {
-            sound(it, body, tolerance) && (it.properties.volume - was) * distance > 0.0
+    private fun overgrown(body: Body, face: Face, distance: Double, lone: List<Round>, tolerance: Tolerance): Body =
+        CornerClosing(body, face, tolerance).closed().firstOrNull {
+            sound(it, body, tolerance) && MassProperties.taken(it, body, face.bounds) * distance > 0.0
         } ?: GapRolledOver(body, face, lone, tolerance).closed().firstOrNull { sound(it, body, tolerance) }
             ?: outcomeOf { AxisSteps(body, face, tolerance).moved(distance) }.orNull()?.takeIf { sound(it, body, tolerance) }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face ${face.name} offset this far crosses itself")
-    }
 
     /** Whether a corner of [face], once offset, lies past a middle the face bends round there: it would cross itself. */
     private fun passesAxis(face: Face, distance: Double): Boolean {

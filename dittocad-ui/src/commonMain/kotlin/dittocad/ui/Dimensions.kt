@@ -122,7 +122,8 @@ fun Dimensions(
     val measurer = rememberTextMeasurer()
     val colors = Ditto.colors
     val density = LocalDensity.current
-    val text = Ditto.type.small.copy(shadow = halo(colors.surface))
+    val baseText = Ditto.type.small
+    val text = remember(baseText, colors) { baseText.copy(shadow = halo(colors.surface)) }
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val sight = sightOf(camera)
     val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sight) }
@@ -130,13 +131,19 @@ fun Dimensions(
     val all = shown + driven.map { seenSquare(it.annotation, sight) }
     // One look for one kind: a size that can be typed into or dragged, or one being set now, in the sizes' colour; one
     // that only says what is there, grey, the colour of what cannot be acted on.
-    val looks = SizeLook.entries.associateWith { look ->
-        Style(lineColour(look, colors), text.copy(color = textColour(look, colors)), measurer)
+    val looks = remember(colors, text, measurer) {
+        SizeLook.entries.associateWith { look ->
+            Style(lineColour(look, colors), text.copy(color = textColour(look, colors)), measurer)
+        }
     }
     val styles = SizeLook.of(annotations.size, live.size, driven.size).map(looks::getValue)
     // A value that follows another, a parameter or a link, is marked so before its text (report 629's batch).
     val names = LocalParameterNames.current
-    val linked = driven.map { it.drive != null || NAME.findAll(it.expression).any { name -> name.value in names } }
+    val linked = remember(driven, names) {
+        driven.map { it.drive != null || NAME.findAll(it.expression).any { name -> name.value in names } }
+    }
+    val currentLabels = all.mapTo(HashSet()) { it.text }
+    looks.values.forEach { it.keep(currentLabels) }
     val mark = with(density) { (SIZE_MARK + LINK_SPACE).roundToPx() }
     val sizes = all.mapIndexed { index, annotation ->
         styles[index].size(annotation.text).let {
@@ -159,9 +166,11 @@ fun Dimensions(
     // [unplaced], so the value is typed somewhere it shows and the keyboard never goes nowhere.
     val editingAt = driven.indexOfFirst { it.key == editing }
     if (still && editingAt >= 0 && places[shown.size + editingAt] == null) LaunchedEffect(editing) { unplaced() }
+    val boxes = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         // No line is ever drawn through text, a size's own or another's: every line stops at every text's box.
-        val boxes = Path().apply { places.forEachIndexed { index, place -> place?.let { textBox(it, sizes[index], GAP_PAD.toPx()) } } }
+        boxes.rewind()
+        places.forEachIndexed { index, place -> place?.let { boxes.textBox(it, sizes[index], GAP_PAD.toPx()) } }
         clipPath(boxes, ClipOp.Difference) {
             all.forEachIndexed { index, annotation ->
                 drawAnnotation(annotation, project, styles[index], Shown(places[index], labelled = false), clear, sizes[index])
@@ -170,10 +179,11 @@ fun Dimensions(
         // A size's text, not its lines nor arrows, drawn twice: stroked in black a pixel wider all round, then in its
         // own colour over that, so it reads on a light face, a dark one or one picked.
         val outline = OVERLAY_OUTLINE.toPx()
-        listOf(styles.map { it.outlined(outline) }, styles).forEach { drawn ->
-            shown.forEachIndexed { index, annotation ->
-                if (index != active) places[index]?.let { drawLabel(annotation.text, it, drawn[index]) }
-            }
+        shown.forEachIndexed { index, annotation ->
+            if (index != active) places[index]?.let { drawLabel(annotation.text, it, styles[index], outline) }
+        }
+        shown.forEachIndexed { index, annotation ->
+            if (index != active) places[index]?.let { drawLabel(annotation.text, it, styles[index], 0f) }
         }
     }
     // Each size is the same box by its key, wherever it stands in the list: one open for typing keeps the keyboard and
@@ -501,12 +511,24 @@ internal fun DrawScope.drawOutlinedText(layout: TextLayoutResult, topLeft: Offse
 /** A soft glow in [colour] round text, so it reads over the model without a chip behind it. */
 fun halo(colour: Color): Shadow = Shadow(colour, Offset.Zero, HALO)
 
-/** How sizes are drawn: the colour of their lines and arrows, and their text, in the same colour, measured by [measurer]. */
-private class Style(val line: Color, val text: TextStyle, val measurer: TextMeasurer, val outline: Float = 0f) {
-    fun size(label: String): IntSize = measurer.measure(labelText(label), text).size
+/** How many dimension labels were measured with Skia's text measurer: counted, never timed. */
+internal var dimensionLayoutsMeasured = 0L
+    private set
 
-    /** This style's outline: its text stroked in black, [width] pixels wide each side, drawn first under it. */
-    fun outlined(width: Float) = Style(Color.Black, text, measurer, width)
+/** How sizes are drawn: the colour of their lines and arrows, and their text, in the same colour, measured by [measurer]. */
+private class Style(val line: Color, val text: TextStyle, val measurer: TextMeasurer) {
+    private val measured = HashMap<String, TextLayoutResult>()
+
+    fun keep(labels: Set<String>) {
+        if (measured.isNotEmpty()) measured.keys.retainAll(labels)
+    }
+
+    fun layout(label: String): TextLayoutResult = measured.getOrPut(label) {
+        dimensionLayoutsMeasured++
+        measurer.measure(labelText(label), text)
+    }
+
+    fun size(label: String): IntSize = layout(label).size
 }
 
 /**
@@ -867,13 +889,13 @@ private fun DrawScope.drawAnnotation(
 }
 
 /** A size's [text] where [place] puts it. */
-private fun DrawScope.drawLabel(text: String, place: LabelPlace, style: Style) {
-    val layout = style.measurer.measure(labelText(text), style.text)
+private fun DrawScope.drawLabel(text: String, place: LabelPlace, style: Style, outline: Float = 0f) {
+    val layout = style.layout(text)
     val printed = place.printed
     // The outline's pass strokes the letters in black, as wide each side as the outline; the shadow is drawn with it.
     val drawn = { at: Offset ->
-        if (style.outline > 0f) {
-            drawText(layout, Color.Black, at, drawStyle = Stroke(style.outline * 2, join = StrokeJoin.Round))
+        if (outline > 0f) {
+            drawText(layout, Color.Black, at, drawStyle = Stroke(outline * 2, join = StrokeJoin.Round))
         } else {
             drawText(layout, topLeft = at, shadow = Shadow.None)
         }

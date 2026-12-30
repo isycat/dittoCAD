@@ -29,9 +29,15 @@ internal fun separateAtSharedEdges(faces: List<Face>): List<Face> {
             pair.toList().map { use -> use to Coedge(copy, use.second.forward) }
         }
     }.toMap()
+    val touched = replacement.keys.mapTo(LinkedHashSet()) { it.first }
+    ManifoldWork.sharedFacesRebuilt += touched.size
     return faces.map { face ->
-        val loops = face.loops.map { loop -> Loop(loop.coedges.map { replacement[face to it] ?: it }) }
-        face.withLoops(loops)
+        if (face !in touched) {
+            face
+        } else {
+            val loops = face.loops.map { loop -> Loop(loop.coedges.map { replacement[face to it] ?: it }) }
+            face.withLoops(loops)
+        }
     }
 }
 
@@ -86,14 +92,37 @@ private fun nonManifold(edge: Edge, uses: List<Pair<Face, Coedge>>): Nothing = f
 internal fun separateShellVertices(body: Body): Body {
     val shells = body.shells
     if (shells.size < 2) return body
-    val vertices = shells.map { shell -> shell.flatMap(Face::edges).flatMap { listOf(it.startVertex, it.endVertex) }.distinct() }
-    val owner = vertices.flatMapIndexed { index, used -> used.map { it to index } }.distinctBy { it.first }.toMap()
-    return Body(
-        shells.flatMapIndexed { index, shell ->
-            val renamed = vertices[index].filter { owner.getValue(it) != index }.associateWith { Vertex(it.position) }
-            if (renamed.isEmpty()) shell else rebuilt(shell, renamed)
-        },
-    )
+    val owner = LinkedHashMap<Vertex, Int>()
+    var anyShared = false
+    val shared = ArrayList<LinkedHashMap<Vertex, Vertex>>(shells.size)
+    for (index in shells.indices) {
+        val renamed = LinkedHashMap<Vertex, Vertex>()
+        for (face in shells[index]) {
+            for (edge in face.edges) {
+                recordShellVertex(owner, renamed, edge.startVertex, index)
+                recordShellVertex(owner, renamed, edge.endVertex, index)
+            }
+        }
+        if (renamed.isNotEmpty()) anyShared = true
+        shared += renamed
+    }
+    if (!anyShared) return if (inShellOrder(body.faces, shells)) body else Body(shells.flatten())
+    return Body(shells.flatMapIndexed { index, shell -> if (shared[index].isEmpty()) shell else rebuilt(shell, shared[index]) })
+}
+
+private fun inShellOrder(faces: List<Face>, shells: List<List<Face>>): Boolean {
+    var index = 0
+    for (shell in shells) {
+        for (face in shell) {
+            if (faces[index++] !== face) return false
+        }
+    }
+    return index == faces.size
+}
+
+private fun recordShellVertex(owner: MutableMap<Vertex, Int>, renamed: MutableMap<Vertex, Vertex>, vertex: Vertex, shell: Int) {
+    val first = owner.getOrPut(vertex) { shell }
+    if (first != shell) renamed.getOrPut(vertex) { Vertex(vertex.position) }
 }
 
 /**
@@ -112,12 +141,9 @@ internal fun separatePinchedVertices(body: Body): Body =
  * every face that meets there. These very faces where no such vertex is pinched.
  */
 internal fun separatePinchedVertices(faces: List<Face>, at: (Vertex) -> Boolean): List<Face> {
-    val corners = faces.flatMap { face ->
-        face.loops.flatMap { loop -> loop.coedges.indices.map { loop.coedges[it] to loop.coedges[(it + 1) % loop.coedges.size] } }
-    }
+    val byVertex = cornersAt(faces, at)
     val renamed = LinkedHashMap<EdgeEnd, Vertex>()
-    corners.groupBy { (into, _) -> into.endVertex }.forEach { (vertex, here) ->
-        if (!at(vertex)) return@forEach
+    byVertex.forEach { (vertex, here) ->
         fans(here).drop(1).forEach { fan ->
             val own = Vertex(vertex.position)
             fan.forEach { renamed[it] = own }
@@ -139,6 +165,39 @@ internal fun separatePinchedVertices(faces: List<Face>, at: (Vertex) -> Boolean)
             face.name,
             face.origins,
         )
+    }
+}
+
+private fun cornersAt(faces: List<Face>, at: (Vertex) -> Boolean): Map<Vertex, MutableList<Pair<Coedge, Coedge>>> {
+    val byVertex = LinkedHashMap<Vertex, MutableList<Pair<Coedge, Coedge>>>()
+    val rejected = LinkedHashSet<Vertex>()
+    for (face in faces) {
+        for (loop in face.loops) collectLoopCorners(loop.coedges, at, byVertex, rejected)
+    }
+    return byVertex
+}
+
+private fun collectLoopCorners(
+    coedges: List<Coedge>,
+    at: (Vertex) -> Boolean,
+    byVertex: MutableMap<Vertex, MutableList<Pair<Coedge, Coedge>>>,
+    rejected: MutableSet<Vertex>,
+) {
+    for (i in coedges.indices) {
+        val into = coedges[i]
+        val vertex = into.endVertex
+        val list = byVertex[vertex] ?: if (vertex in rejected) {
+            null
+        } else if (at(vertex)) {
+            ArrayList<Pair<Coedge, Coedge>>().also { byVertex[vertex] = it }
+        } else {
+            rejected += vertex
+            null
+        }
+        if (list != null) {
+            ManifoldWork.pinchedCorners++
+            list += into to coedges[(i + 1) % coedges.size]
+        }
     }
 }
 
@@ -169,10 +228,11 @@ internal fun settled(
 ): Pair<List<Face>, Map<Vertex, Double>> {
     val asked = loosened.keys + looser
     if (asked.isEmpty()) return faces to loosened
-    val ends = edges
-        .flatMap { listOf(it.startVertex to (it to it.start), it.endVertex to (it to it.end)) }
-        .filter { it.first in asked }
-        .groupBy({ it.first }, { it.second })
+    val ends = LinkedHashMap<Vertex, MutableList<Pair<Edge, Double>>>()
+    for (edge in edges) {
+        if (edge.startVertex in asked) ends.getOrPut(edge.startVertex) { ArrayList() } += edge to edge.start
+        if (edge.endVertex in asked) ends.getOrPut(edge.endVertex) { ArrayList() } += edge to edge.end
+    }
     val stops = ends.mapNotNull { (v, at) -> circleStop(at)?.let { (rim, t) -> (rim to v) to t } }.toMap()
     val moved = ends.mapNotNull { (vertex, at) ->
         val points = at.map { (edge, t) -> edge.curve.point(stops[edge to vertex] ?: t) }
@@ -201,12 +261,24 @@ private data class EdgeEnd(val edge: Edge, val start: Boolean)
 private fun fans(corners: List<Pair<Coedge, Coedge>>): List<List<EdgeEnd>> {
     val endOf = { use: Coedge, last: Boolean -> EdgeEnd(use.edge, use.forward != last) }
     val parent = LinkedHashMap<EdgeEnd, EdgeEnd>()
-    fun root(end: EdgeEnd): EdgeEnd = parent.getOrPut(end) { end }.let { if (it == end) end else root(it) }
+    var components = 0
+    fun root(end: EdgeEnd): EdgeEnd {
+        val current = parent[end]
+        if (current == null) {
+            parent[end] = end
+            components++
+            return end
+        }
+        return if (current == end) end else root(current).also { parent[end] = it }
+    }
     corners.forEach { (into, out) ->
         val (a, b) = root(endOf(into, true)) to root(endOf(out, false))
-        if (a != b) parent[b] = a
+        if (a != b) {
+            parent[b] = a
+            components--
+        }
     }
-    return parent.keys.groupBy(::root).values.toList()
+    return if (components <= 1) emptyList() else parent.keys.groupBy(::root).values.toList()
 }
 
 private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>, stops: Map<Pair<Edge, Vertex>, Double> = emptyMap()): List<Face> {

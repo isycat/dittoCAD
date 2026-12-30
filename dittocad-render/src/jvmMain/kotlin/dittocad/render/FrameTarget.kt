@@ -6,6 +6,8 @@ import de.fabmax.kool.platform.headless.HeadlessFrameLoop
 import de.fabmax.kool.platform.headless.HeadlessWindowSubsystem
 import de.fabmax.kool.platform.headless.SharedFrames
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
+import dittocad.kernel.math.Transform
+import dittocad.viewport.Camera
 import java.awt.Component
 import java.awt.Container
 import java.awt.Frame
@@ -15,19 +17,25 @@ import java.util.IdentityHashMap
 import javax.swing.JComponent
 import javax.swing.RootPaneContainer
 
+/** Which view [owner] a shared picture is of, the [camera] it was drawn from, and the coordinate [frame] of that camera. */
+data class DrawnFrame(val owner: Any, val camera: Camera, val frame: Transform = Transform.IDENTITY)
+
 /**
  * Where a [SurfaceView]'s frames go: a window's or a canvas's own native surface ([OnComponent]), which the GPU presents
  * to, or pictures shared with the interface's own graphics API, which shows them in its window ([Shared]).
  */
 interface FrameTarget {
+    /** A picture taken from [Shared], paired with the [drawn] view and camera it shows (null for warm-up). */
+    class Taken(val picture: SharedFrames.Picture, val drawn: DrawnFrame?)
+
     /** The window subsystem kool draws through: another once [renew]ed. */
     val subsystem: WindowSubsystem
 
     /** Ready for another GPU context, on the frames' thread: the one drawn with is lost and let go. */
     fun renew()
 
-    /** Draws a frame, on the frames' thread. */
-    suspend fun renderFrame()
+    /** Draws a frame of [drawn] (null for warm-up), on the frames' thread. */
+    suspend fun renderFrame(drawn: DrawnFrame? = null)
 
     /** Whether anything can be drawn there now: shown, with a size. */
     fun showing(): Boolean
@@ -55,7 +63,7 @@ interface FrameTarget {
             window = made()
         }
 
-        override suspend fun renderFrame() = window.renderFrame()
+        override suspend fun renderFrame(drawn: DrawnFrame?) = window.renderFrame()
 
         override fun showing() = surface.isShowing && surface.width > 0 && surface.height > 0 &&
             (surface as? Frame)?.let { it.extendedState and Frame.ICONIFIED != 0 } != true
@@ -108,13 +116,25 @@ interface FrameTarget {
         override fun renew() {
             window = made()
             // The interface goes on showing the last picture until the first of the new context's: it is told of that one.
-            frames = Following(window, before = finished)
+            val before = finished
+            frames = Following(window, before = before)
+            synchronized(stateLock) {
+                inFlight = null
+                lastFinished = null
+                lastFinishedSerial = before
+            }
         }
 
         override val subsystem: WindowSubsystem get() = window
 
         @Volatile private var size = Rectangle()
         private var shown: () -> Unit = {}
+
+        // Pairs each finished picture with the DrawnFrame rendered into it; never held across GPU rendering.
+        private val stateLock = Any()
+        private var inFlight: DrawnFrame? = null
+        private var lastFinished: DrawnFrame? = null
+        private var lastFinishedSerial = 0L
 
         /** The pictures of the context drawn with now, and how many the ones [before] it finished. */
         private class Following(private val window: HeadlessWindowSubsystem, private val before: Long) {
@@ -130,10 +150,13 @@ interface FrameTarget {
         /** How many pictures have been finished, of every context drawn with: it only grows. */
         val finished: Long get() = frames.finished
 
-        /** The newest picture finished since the last call, the interface's to show from now; null where none is newer. */
-        fun takeNewer(): SharedFrames.Picture? {
+        /** The newest picture finished since the last call, paired with its [DrawnFrame]; null where none is newer. */
+        fun takeNewer(): Taken? = synchronized(stateLock) {
             val from = frames.made ?: return null
-            return from.takeNewer()?.also { synchronized(taken) { taken[it] = from } }
+            val picture = from.takeNewer() ?: return null
+            val drawn = if (frames.finished > lastFinishedSerial) inFlight else lastFinished
+            synchronized(taken) { taken[picture] = from }
+            Taken(picture, drawn)
         }
 
         /** The interface no longer reads [picture], whichever context drew it. */
@@ -146,7 +169,7 @@ interface FrameTarget {
             frames.made?.gpuTimes = gpuTimes
         }
 
-        override suspend fun renderFrame() {
+        override suspend fun renderFrame(drawn: DrawnFrame?) {
             // A new size is taken with the frame drawn after it is set ([HeadlessWindowSubsystem.renderFrame]).
             val (width, height) = size.width to size.height
             if (width > 0 && height > 0 &&
@@ -154,7 +177,20 @@ interface FrameTarget {
             ) {
                 window.window.setSize(Vec2i(width, height), 1f)
             }
-            window.renderFrame()
+            val before = frames.finished
+            synchronized(stateLock) { inFlight = drawn }
+            try {
+                window.renderFrame()
+            } finally {
+                val after = frames.finished
+                synchronized(stateLock) {
+                    if (after != before) {
+                        lastFinished = drawn
+                        lastFinishedSerial = after
+                    }
+                    inFlight = null
+                }
+            }
         }
 
         override fun showing() = size.width > 0 && size.height > 0

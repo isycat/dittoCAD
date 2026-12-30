@@ -9,7 +9,16 @@ internal class ContactPolynomial(val points: List<Vec3>) {
     private val degree = points.lastIndex
     private val weights = binomials(degree)
     private val patch by lazy {
-        BernsteinPatch(degree, 0, 3, points.flatMap { listOf(it.x, it.y, it.z) }.toDoubleArray())
+        val axes = 3
+        val coords = DoubleArray(points.size * axes)
+        for (i in points.indices) {
+            val p = points[i]
+            val at = i * axes
+            coords[at] = p.x
+            coords[at + 1] = p.y
+            coords[at + 2] = p.z
+        }
+        BernsteinPatch(degree, 0, axes, coords)
     }
 
     fun derivative() = ContactPolynomial(points.zipWithNext { a, b -> (b - a) * degree.toDouble() })
@@ -37,15 +46,27 @@ internal class ContactPolynomial(val points: List<Vec3>) {
     private fun towards(other: ContactPolynomial, t: List<Double>): ContactPolynomial {
         val factors = binomials(t.lastIndex)
         val sums = binomials(degree + t.lastIndex)
-        val values = Array(sums.size) { Vec3.ZERO }
+        val size = sums.size
+        val xs = DoubleArray(size)
+        val ys = DoubleArray(size)
+        val zs = DoubleArray(size)
         for (i in points.indices) {
             val p = points[i]
-            val step = other.points[i] - p
+            val q = other.points[i]
+            val dx = q.x - p.x
+            val dy = q.y - p.y
+            val dz = q.z - p.z
+            val wi = weights[i]
             for (j in t.indices) {
-                values[i + j] += (p + step * t[j]) * (weights[i] * factors[j] / sums[i + j])
+                val tj = t[j]
+                val scale = wi * factors[j] / sums[i + j]
+                val dst = i + j
+                xs[dst] += (p.x + dx * tj) * scale
+                ys[dst] += (p.y + dy * tj) * scale
+                zs[dst] += (p.z + dz * tj) * scale
             }
         }
-        return ContactPolynomial(values.asList())
+        return ContactPolynomial(List(size) { Vec3(xs[it], ys[it], zs[it]) })
     }
 
     companion object {

@@ -13,7 +13,9 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.withFaces
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -33,8 +35,6 @@ internal class RadialSector(private val body: Body, private val face: Face, priv
     private val smooth = face.edges.filter { edge ->
         body.facesOn(edge).singleOrNull { it !== face }?.let { smoothAlong(edge, face, it, tolerance.over(body)) } == true
     }
-
-    private val names = body.faces.mapTo(LinkedHashSet()) { it.name }
 
     /** How far [face] reaches along its axis. */
     private val span = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) }
@@ -60,7 +60,7 @@ internal class RadialSector(private val body: Body, private val face: Face, priv
     }
 
     /** Whether [made] has a face of its own across the axis, one that no face of the part runs on in. */
-    fun closedAcross(made: Body): Boolean = made.faces.any { isNew(it) && across(it) }
+    fun closedAcross(made: Body): Boolean = made.facesSince(body).any { isNew(it) && across(it) }
 
     /** The body with [face] cut in by [distance] and run on past its ends, out of the part or to a face across its way. */
     fun runOn(distance: Double): Body {
@@ -74,9 +74,9 @@ internal class RadialSector(private val body: Body, private val face: Face, priv
         val standing = besides.toList() + alone.faces.filterNot(::isNew).flatMap { at -> at.edges.map { it to at } }
         val (low, high) = listOf(-1.0, 1.0).map { way -> stop(standing, way) }
         val made = Booleans.subtract(body, sector(radii, (low ?: whole.start)..(high ?: whole.endInclusive)), tolerance).orFail()
-        val cut = made.faces.singleOrNull { isNew(it) && it.surface is Cylinder } ?: unmet()
+        val cut = made.facesSince(body).singleOrNull { isNew(it) && it.surface is Cylinder } ?: unmet()
         if (closedAcross(made)) unmet()
-        return Body(made.faces.map { if (it === cut) Face(it.surface, it.forward, it.loops, face.name, face.origins) else it })
+        return made.withFaces(mapOf(cut to listOf(Face(cut.surface, cut.forward, cut.loops, face.name, face.origins))))
     }
 
     /** The height of the first face of [standing] past the end of [face] that faces back at it, going [way] along the axis. */
@@ -90,7 +90,7 @@ internal class RadialSector(private val body: Body, private val face: Face, priv
         return if (across(first)) height(edge.midpoint) else unmet()
     }
 
-    private fun isNew(made: Face): Boolean = made.name !in names && made.origins.none { it in names }
+    private fun isNew(made: Face): Boolean = body.faceCalled(made.name) == null && made.origins.none { body.faceCalled(it) != null }
 
     private fun across(at: Face): Boolean =
         (at.surface as? Plane)?.let { (it.frame.z cross round.frame.z).length <= tolerance.over(body).angular } == true
@@ -104,8 +104,8 @@ internal class RadialSector(private val body: Body, private val face: Face, priv
      * face stays on. Where that is not the largest of the pieces, the move cut the part in two and is not made.
      */
     private fun whole(made: Body): Body {
-        val was = body.faces.mapTo(LinkedHashSet()) { it.name }
-        val cut = made.shells.filter { shell -> shell.any { it.name == face.name || it.name !in was } }
+        if (made.shelledHeld.value.count < 2) return made
+        val cut = made.shells.filter { shell -> shell.any { it.name == face.name || body.faceCalled(it.name) == null } }
         if (cut.size < 2) return made
         val kept = cut.filter { shell -> shell.any { it.name == face.name } }.singleOrNull() ?: unmet()
         val scraps = cut.filter { it !== kept }

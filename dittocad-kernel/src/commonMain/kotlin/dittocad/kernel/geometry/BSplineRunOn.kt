@@ -44,24 +44,29 @@ private fun BSplineSurface.reachedBy(p: Vec3, within: Double, reach: DoubleArray
     val uv = parameters(p)
     val off = p - point(uv)
     val (su, sv) = derivatives(uv)
-    val (alongU, alongV) = (off dot su) / (su dot su) to (off dot sv) / (sv dot sv)
-    val sides = mapOf(
-        Side.START_U to Triple(periodU == null && uv.x <= spanU.start, -alongU, su),
-        Side.END_U to Triple(periodU == null && uv.x >= spanU.endInclusive, alongU, su),
-        Side.START_V to Triple(periodV == null && uv.y <= spanV.start, -alongV, sv),
-        Side.END_V to Triple(periodV == null && uv.y >= spanV.endInclusive, alongV, sv),
-    )
-    sides.forEach { (side, past) ->
-        val (at, out, slope) = past
-        if (at && out * slope.length > within) reach[side.ordinal] = maxOf(reach[side.ordinal], out)
+    val alongU = (off dot su) / (su dot su)
+    val alongV = (off dot sv) / (sv dot sv)
+    val lenU = su.length
+    val lenV = sv.length
+    if (periodU == null && uv.x <= spanU.start && -alongU * lenU > within) {
+        reach[Side.START_U.ordinal] = maxOf(reach[Side.START_U.ordinal], -alongU)
+    }
+    if (periodU == null && uv.x >= spanU.endInclusive && alongU * lenU > within) {
+        reach[Side.END_U.ordinal] = maxOf(reach[Side.END_U.ordinal], alongU)
+    }
+    if (periodV == null && uv.y <= spanV.start && -alongV * lenV > within) {
+        reach[Side.START_V.ordinal] = maxOf(reach[Side.START_V.ordinal], -alongV)
+    }
+    if (periodV == null && uv.y >= spanV.endInclusive && alongV * lenV > within) {
+        reach[Side.END_V.ordinal] = maxOf(reach[Side.END_V.ordinal], alongV)
     }
 }
 
 /** Whether u's knots are clamped at its start, its first [degreeU] + 1 one knot. */
-private fun BSplineSurface.clampedAtStartU() = knotsU.take(degreeU + 1).distinct().size == 1
+private fun BSplineSurface.clampedAtStartU(): Boolean = knotsU.size > degreeU && knotsU[0] == knotsU[degreeU]
 
 /** Whether u's knots are clamped at its end, its last [degreeU] + 1 one knot. */
-private fun BSplineSurface.clampedAtEndU() = knotsU.takeLast(degreeU + 1).distinct().size == 1
+private fun BSplineSurface.clampedAtEndU(): Boolean = knotsU.size > degreeU && knotsU[knotsU.size - degreeU - 1] == knotsU.last()
 
 /** Whether the weights of rows [a] and [b] of the net are one: a rational surface runs straight across them where they are. */
 private fun BSplineSurface.weighedAlike(a: Int, b: Int): Boolean = weights?.let { w -> w[a] == w[b] } ?: true

@@ -219,7 +219,7 @@ class CadKeys(
             Commands.viewCommand(StandardView.TOP) to "Num 7",
             Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
             Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
-        ) + SelectionGroups.KEYS + ReportMarkupCommands.DEFAULTS
+        ) + SelectionGroups.KEYS
     }
 }
 
@@ -232,7 +232,7 @@ private fun declarationOf(command: Command): KeyDeclaration {
     return KeyDeclaration(
         command.id,
         command.title,
-        "",
+        explainsOf(command.id),
         CadKeys.CONTEXT,
         CadKeys.DEFAULTS[command.id]?.let(::keysIn).orEmpty().mapNotNull(::chordOf),
         scopes = (starts + KeyScope.entries).map { it.host }.distinct(),
@@ -267,7 +267,6 @@ private val MODIFIERS = mapOf("Ctrl" to KeyCodes.CONTROL, "Shift" to KeyCodes.SH
 fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
-    in ReportMarkupCommands.IDS -> setOf(KeyScope.BUG_REPORT)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
     Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)

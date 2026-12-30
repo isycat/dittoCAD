@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.localUses
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
@@ -31,7 +32,7 @@ internal class ChamferTrim(
     private val incident: (Vertex) -> List<Edge> = body::edgesEnding,
 ) {
     private val tolerance = asked.over(body)
-    private val uses = body.usesOf[ridge].orEmpty()
+    private val uses = body.localUses(ridge)
 
     fun made(name: String): Body? {
         if (ridge.isClosed || uses.size != 2) return null

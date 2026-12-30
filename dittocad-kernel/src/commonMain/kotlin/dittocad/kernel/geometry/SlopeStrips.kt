@@ -208,12 +208,15 @@ private fun leastOf(c: DoubleArray, from: Double, to: Double): Double {
 
 /** The Bernstein coefficients of the dot product of two vectors of polynomials, by Bernstein's rule for products. */
 private fun product(a: List<Vec3>, b: List<Vec3>): DoubleArray {
-    val (n, m) = a.size - 1 to b.size - 1
+    val n = a.size - 1
+    val m = b.size - 1
     val out = DoubleArray(n + m + 1)
     for (i in 0..n) {
+        val bi = binomial(n, i)
+        val ai = a[i]
         for (j in 0..m) {
-            val share = binomial(n, i) * binomial(m, j) / binomial(n + m, i + j)
-            out[i + j] += share * (a[i] dot b[j])
+            val share = bi * binomial(m, j) / binomial(n + m, i + j)
+            out[i + j] += share * (ai dot b[j])
         }
     }
     return out
@@ -221,17 +224,31 @@ private fun product(a: List<Vec3>, b: List<Vec3>): DoubleArray {
 
 /** Each of a vector of polynomials [a] times the polynomial [b], by Bernstein's rule. */
 private fun timesEach(a: List<Vec3>, b: DoubleArray): List<Vec3> {
-    val (n, m) = a.size - 1 to b.size - 1
-    val out = MutableList(n + m + 1) { Vec3.ZERO }
+    val n = a.size - 1
+    val m = b.size - 1
+    val size = n + m + 1
+    val ox = DoubleArray(size)
+    val oy = DoubleArray(size)
+    val oz = DoubleArray(size)
     for (i in 0..n) {
+        val bi = binomial(n, i)
+        val ai = a[i]
         for (j in 0..m) {
-            out[i + j] += a[i] * (binomial(n, i) * binomial(m, j) / binomial(n + m, i + j) * b[j])
+            val scale = bi * binomial(m, j) / binomial(n + m, i + j) * b[j]
+            val idx = i + j
+            ox[idx] += ai.x * scale
+            oy[idx] += ai.y * scale
+            oz[idx] += ai.z * scale
         }
     }
-    return out
+    return List(size) { Vec3(ox[it], oy[it], oz[it]) }
 }
 
 /** [a] raised to [degree]: the same polynomials, times one of the degree it lacks. */
 private fun elevated(a: List<Vec3>, degree: Int): List<Vec3> = timesEach(a, DoubleArray(degree - a.size + 2) { 1.0 })
 
-private fun binomial(n: Int, k: Int): Double = (1..k).fold(1.0) { c, i -> c * (n - k + i) / i }
+private fun binomial(n: Int, k: Int): Double {
+    var c = 1.0
+    for (i in 1..k) c = c * (n - k + i) / i
+    return c
+}

@@ -2,7 +2,6 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
-import dittocad.kernel.geometry.ARC_PER_CHORD
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ChordSide
@@ -37,7 +36,6 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.closings
-import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.endsDrawn
 import dittocad.kernel.geometry.monotoneRoot
@@ -49,11 +47,12 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.countHoldingX
 import dittocad.kernel.math.hasHolding
+import dittocad.kernel.math.sumNearPlane
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.round
@@ -77,44 +76,58 @@ internal object ScanWork {
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
     ScanWork.count()
-    // A traced or spline curve says where the scan's plane may cross it: the extremes along its normal of the whole edge are not needed.
-    val turns = when (val traced = curve) {
-        is IntersectionCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
-        is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
-        is ContactCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
-        is BSplineCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
-        else -> extremes(scan.normal)
-    }
-    // In arrays, and a list made only for a crossing found: every edge of a face is asked at every scan across it.
-    val last = turns.size + 1
-    val parameters = DoubleArray(last + 1) { index ->
-        if (index == 0) {
-            start
-        } else if (index == last) {
-            end
-        } else {
-            turns[index - 1]
-        }
-    }
-    val offsets = DoubleArray(last + 1) { index ->
-        scan.offset(
-            when (index) {
-                0 -> startVertex.position
-                last -> endVertex.position
-                else -> curve.point(parameters[index])
-            },
-        )
-    }
+    val turns = scanTurns(scan)
+    var prevParam = start
+    var prevOff = scan.offset(startVertex.position)
     var heights: ArrayList<Double>? = null
-    for (i in 0 until last) {
-        if ((offsets[i] <= 0.0) == (offsets[i + 1] <= 0.0)) continue
-        val at = curve.point(rootOn(scan, parameters[i], parameters[i + 1], offsets[i], offsets[i + 1]))
-        if (!scan.accepts(at)) continue
-        val found = heights ?: ArrayList<Double>(2)
-        found.add(scan.height(at))
-        heights = found
+    for (i in 0..turns.size) {
+        val curParam = if (i == turns.size) end else turns[i]
+        val curOff = if (i == turns.size) scan.offset(endVertex.position) else scan.offset(curve.point(curParam))
+        if ((prevOff <= 0.0) != (curOff <= 0.0)) {
+            val at = curve.point(rootOn(scan, prevParam, curParam, prevOff, curOff))
+            if (scan.accepts(at)) {
+                val found = heights ?: ArrayList<Double>(2)
+                found.add(scan.height(at))
+                heights = found
+            }
+        }
+        prevParam = curParam
+        prevOff = curOff
     }
     return heights ?: emptyList()
+}
+
+private fun Edge.crossingsBeyond(scan: Scan, height: Double, up: Boolean, cut: Double?): Int {
+    ScanWork.count()
+    val turns = scanTurns(scan)
+    var prevParam = start
+    var prevOff = scan.offset(startVertex.position)
+    var count = 0
+    for (i in 0..turns.size) {
+        val curParam = if (i == turns.size) end else turns[i]
+        val curOff = if (i == turns.size) scan.offset(endVertex.position) else scan.offset(curve.point(curParam))
+        if ((prevOff <= 0.0) != (curOff <= 0.0)) {
+            val at = curve.point(rootOn(scan, prevParam, curParam, prevOff, curOff))
+            if (isBeyond(scan, at, height, up, cut)) count++
+        }
+        prevParam = curParam
+        prevOff = curOff
+    }
+    return count
+}
+
+private fun isBeyond(scan: Scan, at: Vec3, height: Double, up: Boolean, cut: Double?): Boolean {
+    if (!scan.accepts(at)) return false
+    val value = scan.height(at).let { if (cut == null) it else wrapped(it, cut, TWO_PI) }
+    return if (up) value > height else value < height
+}
+
+private fun Edge.scanTurns(scan: Scan): List<Double> = when (val traced = curve) {
+    is IntersectionCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+    is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+    is ContactCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+    is BSplineCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+    else -> extremes(scan.normal)
 }
 
 /**
@@ -310,12 +323,9 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
         spindle != null -> pointedAt(spindle.closings()).none { wrapped(it.level, -PI, TWO_PI) > 0.0 }
         else -> apex == null || scan.runsUpFrom(apex, height, tolerance)
     }
-    val beyond = edgeTree.where { !scan.clears(it, tolerance.linear) }.sumOf { at ->
+    val beyond = edgeTree.sumNearPlane(scan.origin, scan.normal, tolerance.linear) { at ->
         EdgesWeighed.count++
-        edges[at].crossings(scan).count {
-            val value = if (cut == null) it else wrapped(it, cut, TWO_PI)
-            if (up) value > height else value < height
-        }
+        edges[at].crossingsBeyond(scan, height, up, cut)
     }
     return beyond % 2 == 1
 }
@@ -537,11 +547,10 @@ internal class ParameterRim(
         if (u < low || u > high) return false
         val v = uv.y
         val below = heldAbove
-        var count = 0
-        for (index in spans.holding(Vec3(u, 0.0, 0.0), 0.0)) {
+        val count = spans.countHoldingX(u) { index ->
             val piece = pieces[index]
             PiecesWeighed.count++
-            if ((piece.start.x <= u) != (piece.end.x <= u) && crossesOnSide(piece, u, v, below)) count++
+            (piece.start.x <= u) != (piece.end.x <= u) && crossesOnSide(piece, u, v, below)
         }
         return count and 1 == 1
     }

@@ -109,7 +109,11 @@ class Workspace(
     var shown: Tab
         get() = inFront
         private set(next) {
-            if (next != inFront) inFront.let { (it as? Tab.Part)?.session ?: (it as? Tab.Drawing)?.session }?.leaveTool()
+            if (next != inFront) {
+                val leaving = (inFront as? Tab.Part)?.session ?: (inFront as? Tab.Drawing)?.session
+                leaving?.leaveTool()
+                if (leaving != null && (next as? Tab.Part)?.session !== leaving) leaving.view.picks.unloadIdle(keepOpen = false)
+            }
             inFront = next
             layouts.inFront = panelsOf(next)
             usedTabs.remove(next)
@@ -288,7 +292,8 @@ class Workspace(
 
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
-        val command = commandsById[id]?.takeIf { it.actsOnPicks(this) && it.available(this) } ?: return false
+        val command = commandsById[id]?.takeIf { it.actsOnPicks(this) && it.available(this) }
+            ?: return false.also { if (id == Commands.DELETE) notifyLastPartKept() }
         // The tool open, chosen again by its button or its key, closes, as leaving it does (owner, 2026-11-20).
         if (front?.closesTool(id) == true) return true
         // Another tool started ends the one open first, as going anywhere else does (report 590), what is picked kept for
@@ -308,6 +313,12 @@ class Workspace(
         session?.openMadeAsTool()
         if (id == SketchCommands.EXTRUDE) session?.holdFromStart()
         return true
+    }
+
+    private fun notifyLastPartKept() {
+        front?.takeIf { it.view.sketch.feature == null && it.deletion().keptLastPart }?.let { session ->
+            notices.notify(Tab.Part(session), Notice(Language.spoken.cannotDeleteLastPart(), failed = false))
+        }
     }
 
     /**

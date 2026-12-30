@@ -49,11 +49,12 @@ internal class DraftOutline(
     private val own = face.surface as Plane
     private val out = face.normalAt(face.edges.first().midpoint)
     private val across = out cross own.frame.x
+    private val interior by lazy { face.interiorPoints() }
 
     // How far the tool solids reach past the face, and the box they fill: set by the plane the face is drafted to.
     private var margin = 0.0
     private var about = face.bounds
-    private val name = "${face.name.value}.draft"
+    private val name = draftToolName(face)
 
     /** Where a piece may lie: anywhere, nowhere, or within a solid. */
     private sealed interface Region {
@@ -88,12 +89,17 @@ internal class DraftOutline(
         roundSolids.clear()
         if (!face.loops.all { loop -> loop.coedges.all(::carriedOn) }) throw NotMade()
         val way = if (forward) 1.0 else -1.0
-        val marks = face.interiorPoints() + face.edges.flatMap { edge ->
+        val marks = interior + face.edges.flatMap { edge ->
             edge.extremes(flat.frame.z).map(edge.curve::point) + edge.startVertex.position + edge.midpoint
         }
         val reach = marks.maxOf { abs(flat.signedDistance(it)) }
         // A piece stands no higher than the planes stand apart over the face, taken as far about the face as that height.
-        margin = if (near) grown(face.bounds, reach).corners().maxOf { abs(flat.signedDistance(it)) } else face.bounds.size.length
+        margin = if (near) {
+            val box = grown(face.bounds, reach)
+            maxOf(abs(boxMinSigned(box, flat, true)), abs(boxMaxSigned(box, flat, true)))
+        } else {
+            face.bounds.size.length
+        }
         if (margin <= tolerance.linear) throw NotMade()
         about = grown(if (near) face.bounds else body.bounds, margin)
         val before = marks.filter { flat.signedDistance(it) * way > tolerance.linear }
@@ -106,8 +112,9 @@ internal class DraftOutline(
     }
 
     private fun cutAway(flat: Plane, forward: Boolean, at: List<Vec3>): Body? {
-        val beyond = body.within(flat, forward)?.within(own, !face.forward) ?: return null
-        val piece = beyond.within(region(cutting = true)) ?: return null
+        val wedge = half(flat, forward).within(own, !face.forward) ?: return null
+        val room = wedge.within(region(cutting = true)) ?: return null
+        val piece = Booleans.intersect(body, room, tolerance).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return null
         // A piece that runs out to the edge of the tool solids was cut short by them.
         val lumps = lumpsAt(piece, at)?.takeIf { lumps -> lumps.all { about.holds(it.bounds) } } ?: return null
         return lumps.fold(body as Body?) { left, lump -> left?.let { Booleans.subtract(it, lump, tolerance).orNull() } }
@@ -125,7 +132,8 @@ internal class DraftOutline(
     private fun lumpsAt(piece: Body, at: List<Vec3>): List<Body>? {
         whileWanted(::wantedStill)
         return piece.shells.map(::Body).filter { lump ->
-            at.any { lump.locate(it, tolerance) != Containment.OUTSIDE }
+            val box = lump.bounds
+            at.any { box.contains(it, tolerance.linear) && lump.locate(it, tolerance) != Containment.OUTSIDE }
         }.takeIf { it.isNotEmpty() }
     }
 
@@ -186,7 +194,7 @@ internal class DraftOutline(
     private fun within(loops: List<Loop>): Region {
         // Each loop's rounds are put on and taken off within that loop: a round of the outer edge covers no hole again.
         val all = paired(loops.map { loop -> listOf(bulges, bites).forEach { it.clear() }.let { rounded(regionOf(loop)) } }, ::both)
-        if (all is Region.Within && face.interiorPoints().any { all.solid.locate(it, tolerance) == Containment.OUTSIDE }) throw NotMade()
+        if (all is Region.Within && interior.any { all.solid.locate(it, tolerance) == Containment.OUTSIDE }) throw NotMade()
         return all
     }
 
@@ -235,6 +243,7 @@ internal class DraftOutline(
     private fun both(a: Region, b: Region): Region = when {
         a is Region.Nowhere || b is Region.Nowhere -> Region.Nowhere
         a is Region.Within && b is Region.Within && a.solid === b.solid -> a
+        a is Region.Within && b is Region.Within && !a.solid.bounds.overlaps(b.solid.bounds, tolerance.linear) -> Region.Nowhere
         a is Region.Within && b is Region.Within -> solidOr(Booleans.intersect(a.solid, b.solid, tolerance).orNull())
         a is Region.Within -> a
         else -> b
@@ -336,7 +345,11 @@ internal class DraftOutline(
         }
         val across = (beside.along(from) cross way).takeIf { it.length > SMOOTH_NORMALS }?.normalized() ?: (out cross way)
         val chord = Plane(Frame.fromZ(from, if ((across dot (out cross way)) < 0.0) -across else across, way))
-        val between = Booleans.intersect(inside, half(chord, forward), tolerance).orNull()?.takeIf { it.faces.isNotEmpty() }
+        val between = when {
+            boxMaxSigned(inside.bounds, chord, forward) < -tolerance.linear -> null
+            boxMinSigned(inside.bounds, chord, forward) > tolerance.linear -> inside
+            else -> Booleans.intersect(inside, half(chord, forward), tolerance).orNull()?.takeIf { it.faces.isNotEmpty() }
+        }
         if (between != null) (if (forward) bites else bulges) += between
         return Region.Within(half(chord, true))
     }
@@ -386,10 +399,11 @@ internal class DraftOutline(
     private fun half(plane: Plane, forward: Boolean): Body =
         halfSpaceBox(plane, forward, about to margin(), name, tolerance) ?: throw NotMade()
 
-    private fun Aabb.corners(): List<Vec3> =
-        listOf(min.x, max.x).flatMap { x -> listOf(min.y, max.y).flatMap { y -> listOf(min.z, max.z).map { z -> Vec3(x, y, z) } } }
+    private fun Aabb.holds(other: Aabb): Boolean = other.minX >= minX && other.maxX <= maxX && holdsY(other)
 
-    private fun Aabb.holds(other: Aabb): Boolean = listOf(other.min - min, max - other.max).all { minOf(it.x, it.y, it.z) >= 0.0 }
+    private fun Aabb.holdsY(other: Aabb): Boolean = other.minY >= minY && other.maxY <= maxY && holdsZ(other)
+
+    private fun Aabb.holdsZ(other: Aabb): Boolean = other.minZ >= minZ && other.maxZ <= maxZ
 
     private fun Body.within(plane: Plane, forward: Boolean): Body? {
         whileWanted(::wantedStill)

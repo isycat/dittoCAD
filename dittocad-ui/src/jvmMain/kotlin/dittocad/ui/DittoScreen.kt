@@ -1,11 +1,13 @@
 package dittocad.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asSkiaBitmap
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorWindow
@@ -17,7 +19,11 @@ import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.HostSettings
 import com.isycat.editormodule.host.InputRouter
 import kotlinx.coroutines.Dispatchers
+import toolkit.bugs.BugFiling
+import toolkit.ui.BugReportLayer
+import toolkit.ui.BugReporter
 import toolkit.ui.EditorTheme
+import toolkit.ui.LocalBugReporter
 import toolkit.ui.TextFocus
 
 /**
@@ -57,20 +63,29 @@ fun DittoScreen(workspace: Workspace) {
     var searching by remember { mutableStateOf(false) }
     val search = rememberHostSearch(state, program) { searching = true }
     val keys = remember(state) { InputRouter(state, TextFocus(), search) }
+    // The feedback card, as the window has it: its picture the one the workspace takes.
+    val card = remember(workspace) {
+        workspace.reporting?.let { reporting ->
+            BugReporter(scope, { reporting.pixels().asSkiaBitmap().makeClone() }, { checkNotNull(BugFiling.filer) }, { BugFiling.source })
+        }
+    }
     // The host's theme gives the base; dittoCAD's look goes on top of it, as in its window.
     EditorTheme {
         DittoOnHost {
-            EditorWindow(
-                state,
-                program,
-                remember(workspace) { DittoWindows(workspace) },
-                keys,
-                composeKeys = true,
-                search = search,
-                searching = searching,
-                onSearched = { searching = false },
-                onPreviewKey = workspace::reportKey,
-            )
+            CompositionLocalProvider(LocalBugReporter provides card) {
+                EditorWindow(
+                    state,
+                    program,
+                    remember(workspace) { DittoWindows(workspace) },
+                    keys,
+                    composeKeys = true,
+                    search = search,
+                    searching = searching,
+                    onSearched = { searching = false },
+                    onPreviewKey = { card?.holds(it) == true || (card?.takesKeys != true && workspace.reportKey(it)) },
+                )
+            }
+            card?.let { BugReportLayer(it) }
         }
     }
 }

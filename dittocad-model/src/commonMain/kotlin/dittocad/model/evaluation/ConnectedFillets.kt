@@ -49,8 +49,8 @@ internal class MeetingRows(part: Part) {
  * The fillet rows of [part] that may be made with others ([joinable]) in the groups that may meet ([MeetingRows]): each
  * row's meeting rows are worked out of its group alone, so what its group holds decides them.
  */
-internal fun meetingGroups(part: Part): List<List<Feature>> =
-    part.features.filter(::joinable).takeIf { it.size >= 2 }?.let(::reachingGroups).orEmpty()
+internal fun meetingGroups(part: Part): List<List<Feature>> = part.blendPlaces.mapNotNull { part.features[it].takeIf(::joinable) }
+    .takeIf { it.size >= 2 }?.let(::reachingGroups).orEmpty()
 
 /**
  * For each fillet row of [part] that meets others, its group's rows written out, their edges, sizes and the values of

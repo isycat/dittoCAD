@@ -5,7 +5,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
-import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -630,34 +629,8 @@ private abstract class Dip(val u: Double, val v: Double, val least: Double) {
     var repeated = false
 }
 
-/**
- * Whether a search from this dip comes again to the point found at [u] and [v] on a surface of the bases [alongU] and
- * [alongV]: it heads within half a step of the spread of it, or half its own step, each way the surface bends.
- */
-private fun Dip.comesTo(u: Double, v: Double, alongU: Basis, alongV: Basis): Boolean {
-    check(heads)
-    return (alongU.degree == 1 || headsNear(u, headU, this.u, alongU.reach)) &&
-        (alongV.degree == 1 || headsNear(v, headV, this.v, alongV.reach))
-}
-
-/** Whether it starts beside [tried], within a step of the spread each way, and heads where that did ([comesTo]). */
-private fun Dip.besides(tried: Dip, alongU: Basis, alongV: Basis): Boolean =
-    abs(tried.u - u) <= alongU.reach && abs(tried.v - v) <= alongV.reach && comesTo(tried.headU, tried.headV, alongU, alongV)
-
-/** Whether it [comesTo] any point [searched] found, read by place: an iterator was made for each dip asked. */
-private fun Dip.comesToAny(searched: List<Pair<Vec2, Double>>, alongU: Basis, alongV: Basis): Boolean {
-    for (k in searched.indices) if (searched[k].first.let { comesTo(it.x, it.y, alongU, alongV) }) return true
-    return false
-}
-
-/** Whether it starts [besides] any of [tried]. */
-private fun Dip.besidesAny(tried: List<Dip>, alongU: Basis, alongV: Basis): Boolean {
-    for (k in tried.indices) if (besides(tried[k], alongU, alongV)) return true
-    return false
-}
-
 /** Whether a step from [start] heading to [to] comes to [at]: within half a step of the spread, [reach], or half its own. */
-private fun headsNear(at: Double, to: Double, start: Double, reach: Double): Boolean = abs(at - to) <= maxOf(reach, abs(to - start)) * HALF
+internal fun headsNear(at: Double, to: Double, start: Double, reach: Double): Boolean = abs(at - to) <= maxOf(reach, abs(to - start)) * HALF
 
 /** Dips least first, those equally least in the order laid out. */
 private val BY_LEAST = Comparator<Dip> { a, b -> a.least.compareTo(b.least) }
@@ -892,24 +865,33 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
 
     /** [curvatureOver] of the stretch from [low] to [high], once its corners are ruled out. */
     private fun stretchBound(low: Double, high: Double): Double {
-        val controls = basis.span(low) - degree..basis.span(high)
+        val controls = basis.span(low) - degree..basis.span(high, before = true)
         SplineWork.bendControls += controls.count()
         val knots = basis.knots.asList().subList(controls.first, controls.last + degree + 2)
         val start = point(low)
         val raw = controls.map { i -> (ws?.get(i) ?: 1.0).let { w -> (points[i] - start) * w to w } }
-        fun trimmed(order: Int, polygon: List<Pair<Vec3, Double>>) =
-            cut(low, high, degree - order, knots.subList(order, knots.size - order), polygon).unzip()
-        val (moved, weights) = trimmed(0, raw)
-        if (weights.any { it <= 0.0 }) return Double.POSITIVE_INFINITY
-        val furthest = moved.indices.maxOf { (moved[it] / weights[it]).length }
-        // Differentiate before cutting. Close trims can round adjacent controls to the same point.
-        val velocityNet = rates(knots, raw, degree)
-        val acceleration = rates(knots.drop(1), velocityNet, degree - 1)
-        val first = trimmed(1, velocityNet)
-        val second = trimmed(2, acceleration)
         val velocity = derivative((low + high) / 2)
         if (velocity.length == 0.0) return Double.POSITIVE_INFINITY
         val along = velocity.normalized()
+        // Differentiate before cutting. Close trims can round adjacent controls to the same point.
+        val velocityNet = rates(knots, raw, degree)
+        val acceleration = rates(knots.drop(1), velocityNet, degree - 1)
+        fun trimmed(order: Int, polygon: List<Pair<Vec3, Double>>) =
+            cut(low, high, degree - order, knots.subList(order, knots.size - order), polygon).unzip()
+        val cutBound = netBound(trimmed(0, raw), trimmed(1, velocityNet), trimmed(2, acceleration), along)
+        val spanBound = netBound(raw.unzip(), velocityNet.unzip(), acceleration.unzip(), along)
+        return minOf(cutBound, spanBound)
+    }
+
+    private fun netBound(
+        position: Pair<List<Vec3>, List<Double>>,
+        first: Pair<List<Vec3>, List<Double>>,
+        second: Pair<List<Vec3>, List<Double>>,
+        along: Vec3,
+    ): Double {
+        val (moved, weights) = position
+        if (weights.any { it <= 0.0 }) return Double.POSITIVE_INFINITY
+        val furthest = moved.indices.maxOf { (moved[it] / weights[it]).length }
         val leastWeight = weights.min()
         val runs = first.second.maxOf { abs(it) }
         val speed = (first.first.minOf { it dot along } - furthest * runs) / weights.max()
@@ -1203,13 +1185,21 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
 
     internal fun secondDerivative(t: Double): Vec3 = jet(t).second
 
+    internal interface SpanBends {
+        fun clearOf(p: Vec3, within: Double): Boolean
+
+        fun curvatureNear(p: Vec3, within: Double): Double
+    }
+
     /**
      * What is read once of the curve for its searches and divisions, each part the first time it is asked for: let go
      * when the document comes to rest but for the parts in use ([AtRest]), and read again, the same, when next asked for.
      * Published whole: a thread that reads it as another reads it anew takes one or the other, never one half made. Kept
      * for good, the reads of the RC buggy's curves held 50 MB at rest (2026-12-01).
      */
-    private inner class CurveRead : Forgettable {
+    private inner class CurveRead :
+        Forgettable,
+        SpanBends {
         /** The curve at each of its spread of parameters, with its derivative there: one evaluation each, as the point alone. */
         val spread: List<Moving> by lazy { basis.samples.map(::moved) }
 
@@ -1226,6 +1216,41 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         val widestCover: Double by lazy { covers.max() }
 
         val measured: Measured by lazy(LazyThreadSafetyMode.PUBLICATION) { Measured() }
+
+        val spanHulls: List<Aabb> by lazy {
+            if (ws != null && ws.any { it <= 0.0 }) {
+                emptyList()
+            } else {
+                basis.pieces.map { span -> Aabb.of(points.subList(span - degree, span + 1)) }
+            }
+        }
+
+        val spanTree: BoxTree? by lazy { spanHulls.takeIf { it.isNotEmpty() }?.let(::BoxTree) }
+
+        val spanBends: DoubleArray by lazy { DoubleArray(basis.pieces.size) { Double.NaN } }
+
+        override fun clearOf(p: Vec3, within: Double): Boolean = spanTree?.let { !it.hasHolding(p, within) } ?: false
+
+        override fun curvatureNear(p: Vec3, within: Double): Double {
+            val tree = spanTree ?: return Double.POSITIVE_INFINITY
+            if (basis.creases.any { k -> cornerAt(k) > Tolerance.DEFAULT.angular && point(k).distanceTo(p) <= within }) {
+                return Double.POSITIVE_INFINITY
+            }
+            val hulls = spanHulls
+            val bends = spanBends
+            val nearSq = within * within
+            var most = 0.0
+            tree.any(p, within, { false }) { index ->
+                if (boxDistanceSq(hulls[index], p) <= nearSq) {
+                    val spanBend = bends[index].takeUnless { it.isNaN() } ?: basis.pieces[index].let { span ->
+                        curvatureOver(basis.knots[span], basis.knots[span + 1]).also { bends[index] = it }
+                    }
+                    if (spanBend > most) most = spanBend
+                }
+                most == Double.POSITIVE_INFINITY
+            }
+            return most
+        }
 
         override val inUse: Boolean get() = uses > 0 || heldBy?.inUse == true
 
@@ -1250,6 +1275,8 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
         readNow = it
         AtRest.list(it)
     }
+
+    internal val spanBends: SpanBends get() = read
 
     /** What is read of the curve, where it has been read since last let go: what [AtRest] keeps for a part in use. */
     internal val readKept: Forgettable? get() = readNow
@@ -2241,7 +2268,7 @@ data class BSplineSurface(
         val gap = first?.let { steppings.settledGap(it.x, it.y) { gapAt(it, p) } } ?: Double.POSITIVE_INFINITY
         return when {
             gap <= Tolerance.DEFAULT.linear -> FoundNearest(p, checkNotNull(first), 0.0).also(last::keep).uv
-            gap <= within -> FoundNearest(p, fromDips(p, checkNotNull(first) to gap, emptyList()), 0.0).also(last::keep).uv
+            gap <= within -> FoundNearest(p, fromDips(p, checkNotNull(first), gap, emptyList()), 0.0).also(last::keep).uv
             !pieceTree.hasHolding(p, within) -> null
             else -> found(p, hint).uv
         }
@@ -2262,31 +2289,60 @@ data class BSplineSurface(
         val start = if (hint != null && gapAt(hint, p) <= gapAt(seed.uv, p)) hint else seed.uv
         val first = pieceSearch.from(p, start)
         val gap = steppings.settledGap(first.x, first.y) { gapAt(first, p) }
-        val nearest = if (gap <= seed.clear + Tolerance.DEFAULT.linear) first else fromDips(p, first to gap, others(p, seed, first))
+        val nearest = if (gap <= seed.clear + Tolerance.DEFAULT.linear) first else fromDips(p, first, gap, others(p, seed, first))
         return FoundNearest(p, nearest, seed.clear)
     }
 
     /**
-     * The nearest to [p] of the [first] found, with its distance, the [others] found, and those searched for from the
-     * [dips] nearer than the nearest of them, nearest first: a dip no point beside which may lie nearer than the nearest
+     * The nearest to [p] of the [first] found, with its distance [firstGap], the [others] found, and those searched for from
+     * the dips nearer than the nearest of them, nearest first: a dip no point beside which may lie nearer than the nearest
      * found yet is not searched from, nor asked where a step from it heads, and nor is any after it. A point beside a
      * thread's flank has a dip on every turn within the first nearest's reach, and modelling each was most of the search.
      */
-    private fun fromDips(p: Vec3, first: Pair<Vec2, Double>, others: List<Vec2>): Vec2 {
-        val searched = others.mapTo(arrayListOf(first)) { it to gapAt(it, p) }
-        var nearest = searched.minOf { it.second }
-        val tried = ArrayList<Dip>()
-        dips(p, nearest) { dip ->
-            if (dip.heads && !dip.comesToAny(searched, basisU, basisV) && !dip.besidesAny(tried, basisU, basisV)) {
-                val found = pieceSearch.from(p, Vec2(dip.u, dip.v))
-                val gap = gapAt(found, p)
-                searched += found to gap
-                nearest = minOf(nearest, gap)
-                tried += dip
-            }
-            nearest
+    private fun fromDips(p: Vec3, first: Vec2, firstGap: Double, others: List<Vec2>): Vec2 {
+        val starts = spareStarts?.takeIf { it.owner === evaluatingThread() } ?: SpreadStarts(basisU.samples, basisV.samples)
+        spareStarts = null
+        try {
+            val record = starts.record
+            val nearest = record.seed(first, firstGap, others) { gapAt(it, p) }
+            if (basisU.degree == 1 || basisV.degree == 1) fromLineDips(p, nearest, record) else fromSpreadDips(p, nearest, starts)
+            return record.bestIndex().let { if (it == 0) first else record.searchedAt(it) }
+        } finally {
+            starts.clear()
+            spareStarts = starts
         }
-        return searched.minBy { it.second }.first
+    }
+
+    private fun fromLineDips(p: Vec3, startGap: Double, record: DipRecord) {
+        var nearest = startGap
+        for (dip in lineDips(p, nearest).apply { sortWith(BY_LEAST) }) {
+            if (dip.least >= nearest) break
+            if (!dip.heads) continue
+            record.headU = dip.headU
+            record.headV = dip.headV
+            nearest = tryDip(p, dip.u, dip.v, nearest, record)
+        }
+    }
+
+    private fun fromSpreadDips(p: Vec3, startGap: Double, starts: SpreadStarts) {
+        var nearest = startGap
+        for (at in pieceTree.holding(p, nearest)) if (spread.rows.besidePieceGap(at, p) < nearest) dipsIn(at, p, nearest, starts)
+        starts.order()
+        var next = starts.takeBefore(nearest)
+        while (next >= 0) {
+            val (i, j) = starts.row(next) to starts.column(next)
+            if (heads(i, j, p, starts.record)) nearest = tryDip(p, basisU.samples[i], basisV.samples[j], nearest, starts.record)
+            next = starts.takeBefore(nearest)
+        }
+    }
+
+    private fun tryDip(p: Vec3, u: Double, v: Double, nearest: Double, record: DipRecord): Double {
+        if (record.isRedundant(u, v, basisU, basisV)) return nearest
+        val found = pieceSearch.from(p, u, v)
+        val gap = gapAt(found, p)
+        record.addSearched(found.x, found.y, gap)
+        record.addTried(u, v)
+        return minOf(nearest, gap)
     }
 
     /**
@@ -2313,34 +2369,6 @@ data class BSplineSurface(
     @Volatile
     private var spareStarts: SpreadStarts? = null
 
-    private inline fun dips(p: Vec3, gap: Double, visit: (Dip) -> Double) {
-        var limit = gap
-        if (basisU.degree == 1 || basisV.degree == 1) {
-            for (dip in lineDips(p, gap).apply { sortWith(BY_LEAST) }) {
-                if (dip.least >= limit) break
-                limit = visit(dip)
-            }
-            return
-        }
-        val starts = spareStarts?.takeIf { it.owner === evaluatingThread() } ?: SpreadStarts(basisU.samples, basisV.samples)
-        spareStarts = null
-        try {
-            for (at in pieceTree.holding(p, gap)) {
-                if (spread.rows.besidePieceGap(at, p) >= gap) continue
-                dipsIn(at, p, gap, starts)
-            }
-            starts.order()
-            while (true) {
-                val next = starts.takeBefore(limit)
-                if (next < 0) break
-                limit = visit(SpreadDip(starts.row(next), starts.column(next), p, starts.least(next)))
-            }
-        } finally {
-            starts.clear()
-            spareStarts = starts
-        }
-    }
-
     private fun lineDips(p: Vec3, gap: Double): MutableList<Dip> {
         val found = ArrayList<Dip>()
         for (at in pieceTree.holding(p, gap)) {
@@ -2358,7 +2386,7 @@ data class BSplineSurface(
         return found.distinctStarts()
     }
 
-    /** Into [found], the [dips] from the spread of piece [at], `[a * pieces along v + b]`. */
+    /** Into [found], the dips from the spread of piece [at], `[a * pieces along v + b]`. */
     private fun dipsIn(at: Int, p: Vec3, gap: Double, found: SpreadStarts) {
         val fans = spread.fans.of(at)
         // A row or a column none of whose points may be neared by gap is passed over whole: each of them is no dip.
@@ -2381,14 +2409,8 @@ data class BSplineSurface(
 
     private val headsModelled = WorkCounted()
 
-    // Only a start still nearer than the best point when its turn comes needs a heading.
-    private inner class SpreadDip(private val i: Int, private val j: Int, private val p: Vec3, least: Double) :
-        Dip(basisU.samples[i], basisV.samples[j], least) {
-        override fun model() = heads(i, j, p, this)
-    }
-
-    /** Into [dip], where a step from the [i]-th of the spread along u and the [j]-th along v heads for [p]; nowhere past [MODEL_REACH] steps. */
-    private fun heads(i: Int, j: Int, p: Vec3, dip: Dip) {
+    /** Writes into [record] where a step from spread ([i], [j]) heads for [p]; false past [MODEL_REACH] steps. */
+    private fun heads(i: Int, j: Int, p: Vec3, record: DipRecord): Boolean {
         headsModelled.add()
         val startU = basisU.samples[i]
         val startV = basisV.samples[j]
@@ -2400,7 +2422,10 @@ data class BSplineSurface(
         // A step that heads past an open side stops on it, as the search does: no other of the spread lies out there.
         val toU = (startU + model.stepU).let { if (periodU == null) it.coerceIn(spanU.start, spanU.endInclusive) else it }
         val toV = (startV + model.stepV).let { if (periodV == null) it.coerceIn(spanV.start, spanV.endInclusive) else it }
-        if (abs(toU - startU) <= MODEL_REACH * basisU.reach && abs(toV - startV) <= MODEL_REACH * basisV.reach) dip.headsTo(toU, toV)
+        if (!(abs(toU - startU) <= MODEL_REACH * basisU.reach && abs(toV - startV) <= MODEL_REACH * basisV.reach)) return false
+        record.headU = toU
+        record.headV = toV
+        return true
     }
 
     /** The point of the spread [k]-th along u and [l]-th along v; none past its ends. */
@@ -4136,6 +4161,13 @@ private fun borderGradient(surface: BSplineSurface, p: Vec3, uv: Vec2): Vec3 {
 private fun DoubleArray.product(a: Int, b: Int): Double = product(this[a], this[a + 1], this[a + 2], b)
 
 private fun DoubleArray.product(x: Double, y: Double, z: Double, at: Int): Double = x * this[at] + y * this[at + 1] + z * this[at + 2]
+
+private fun boxDistanceSq(box: Aabb, p: Vec3): Double {
+    val dx = maxOf(box.minX - p.x, 0.0, p.x - box.maxX)
+    val dy = maxOf(box.minY - p.y, 0.0, p.y - box.maxY)
+    val dz = maxOf(box.minZ - p.z, 0.0, p.z - box.maxZ)
+    return dx * dx + dy * dy + dz * dz
+}
 
 /** How much work is done on spline curves and surfaces, counted and never timed. */
 internal object SplineWork {

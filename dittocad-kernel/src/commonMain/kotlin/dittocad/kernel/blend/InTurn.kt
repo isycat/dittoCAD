@@ -4,7 +4,6 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
-import dittocad.kernel.topology.Face
 
 /**
  * Blends of both kinds meeting at corners the sweep does not build, made in turn: the edges of one kind first, then
@@ -21,12 +20,9 @@ internal class InTurn(
     private val tolerance: Tolerance,
     private val blend: (Body, List<Edge>) -> Body,
 ) {
-    private val facesOf: Map<Edge, List<Face>> = body.faces.flatMap { face -> face.edges.map { it to face } }
-        .groupBy({ it.first }, { it.second })
-
     fun result(): Body? {
-        if (edges.any { facesOf[it]?.size != 2 }) return null
-        val (convex, concave) = edges.partition { convex(it) }
+        if (edges.any { body.facesOn(it).size != 2 }) return null
+        val (convex, concave) = edges.partition { convex(it, body) }
         val meet = convex.flatMap(::ends).toSet().intersect(concave.flatMap(::ends).toSet())
         if (convex.isEmpty() || concave.isEmpty() || meet.isEmpty()) return null
         val orders = listOf(concave to convex, convex to concave)
@@ -43,32 +39,29 @@ internal class InTurn(
 
     /** The body [once] its first kind of edges is blended, [then] the other kind's to blend on it. */
     private inner class Once(private val once: Body, private val then: List<Edge>) {
-        private val names = body.faces.map(Face::name).toSet()
-        private val made = once.faces.filter { it.name !in names }.toSet()
-        private val facesOn = once.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-
         /** Each edge's pieces left there. */
         private val pieces = then.flatMap { edge ->
-            val (a, b) = facesOf.getValue(edge).map(Face::name)
-            Blends.edgesBetween(once, a, b).filter { piece -> edge.distanceTo(piece.midpoint) <= tolerance.linear }
+            val faces = body.facesOn(edge)
+            Blends.edgesBetween(once, faces[0].name, faces[1].name).filter { piece -> edge.distanceTo(piece.midpoint) <= tolerance.linear }
         }
 
         /** The pieces, and the edges their outline runs on into from them round the first blends. */
-        private val chained = tangentChains(once, pieces) { edge -> facesOn[edge].orEmpty().any { it in made } }
+        private val chained = tangentChains(once, pieces) { edge -> once.facesOn(edge).any { body.faceNamed(it.name) == null } }
 
         /**
          * Whether the outline runs on smoothly past where the first blends end, into an edge of the same kind not picked:
          * the second blends would then run out along it.
          */
-        val runsOut: Boolean = convex(then.first(), facesOf).let { kind ->
-            val onward = tangentChains(once, pieces) { edge -> facesOn[edge]?.size == 2 && convex(edge, facesOn) == kind }
-            onward.any { it !in chained }
+        val runsOut: Boolean = convex(then.first(), body).let { kind ->
+            val onward = tangentChains(once, pieces) { edge -> once.facesOn(edge).size == 2 && convex(edge, once) == kind }
+            val chainedSet = chained.toSet()
+            onward.any { it !in chainedSet }
         }
 
         /** [then] blended on [once]: each edge's pieces left there, and, [round] the first blends, the edges carried on into. */
         fun carried(round: Boolean): Body = blend(once, if (round) chained else pieces)
     }
 
-    /** Whether the faces beside [edge], given by [on], meet in a convex crease. */
-    private fun convex(edge: Edge, on: Map<Edge, List<Face>> = facesOf): Boolean = convexAlong(edge, on.getValue(edge))
+    /** Whether the faces beside [edge] in [on] meet in a convex crease. */
+    private fun convex(edge: Edge, on: Body): Boolean = convexAlong(edge, on.facesOn(edge))
 }

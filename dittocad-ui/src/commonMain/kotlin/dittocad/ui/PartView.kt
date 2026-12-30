@@ -147,6 +147,12 @@ class PartView(internal val session: Session) {
     /** How many times the field the grid shows in round several parts was worked out: work, counted and never timed. */
     internal var gridFields = 0L
 
+    /** How many times the sizes and handles following the view were placed for a frame: zero while nothing follows. */
+    internal var followingChecks = 0L
+
+    /** How many times the move handle's arrows were laid out for a frame: zero while nothing selected has one. */
+    internal var movingChecks = 0L
+
     /**
      * How many of those drawings showed the view turned or moved since the one before: the frames a turn of the view
      * composes for, once each however many times the camera was set within one.
@@ -771,6 +777,9 @@ class PartView(internal val session: Session) {
 
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
+
+    /** How far the faces picked go before a fillet or chamfer made after them fails: see [BlendStops]. */
+    internal val blendStops = BlendStops { session.evaluations }
 
     /** What the moves of the faces picked keep from one to the next, made ready aside before a drag asks for them. */
     internal val faceMovesReady = FaceMovesReady({ selection }, { overHandle != null || dragging != null }) { work, done ->

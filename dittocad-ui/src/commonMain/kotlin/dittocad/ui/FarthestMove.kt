@@ -102,7 +102,7 @@ internal fun Session.blendSearch(feature: Feature): SizeSearch {
     val order = evaluation.order
     val upTo = order.indexOf(feature.id).takeIf { it >= 0 }?.let { order.subList(0, it + 1).toSet() }
     val files = evaluator.takeIf { !evaluating }
-    return SizeSearch(document, active, feature.id, LENGTH_STEP, evaluations.behindWidth, upTo, files, sized)
+    return SizeSearch(document, active, feature.id, LENGTH_STEP, evaluations.behindWidth, upTo, files, with = sized)
 }
 
 /** The size [feature] last built at, below or above the size it fails at now: where the search for one that fits starts. */
@@ -138,7 +138,7 @@ val REACH_FINDING: String get() = Language.spoken.findingHowFarItGoes()
 
 // The finest steps the searches write a size to: a hundredth of a degree, a micrometre; degrees in a radian.
 private const val ANGLE_STEP = 0.01
-private const val LENGTH_STEP = 0.001
+internal const val LENGTH_STEP = 0.001
 private const val DEGREES = 180.0 / PI
 
 // The finest step, per millimetre, a distance moved as far as it goes is written to.

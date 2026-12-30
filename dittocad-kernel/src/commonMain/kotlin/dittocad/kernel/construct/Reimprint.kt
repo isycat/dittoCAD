@@ -24,6 +24,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -83,6 +84,9 @@ internal class Reimprint(
     /** How far each moved face moved, measured once: every rim edge's run-out reads it. */
     private val movedFar = LinkedHashMap<Face, Double>()
 
+    /** Whether an edge outside the cluster crosses the swept volume, cached across shared faces and cluster rounds. */
+    private val edgeSwept = LinkedHashMap<Edge, Boolean>()
+
     init {
         ReimprintWork.runs++
     }
@@ -95,7 +99,9 @@ internal class Reimprint(
         while (true) {
             // A surface whose meetings with the rest are not cut yet is the change volume's to work out (stage F).
             if (cluster.any { !cuts(newSurface(it)) }) return null
-            val hit = crossedOutside(cluster) + flushBeside(cluster) + landedOn(cluster)
+            val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
+            val nearby = scope.crossing(box)
+            val hit = crossedOutside(cluster, box, nearby) + flushBeside(cluster) + landedOn(cluster, box, nearby)
             if (hit.isNotEmpty()) {
                 cluster = cluster + hit
                 continue
@@ -178,11 +184,9 @@ internal class Reimprint(
     }
 
     /** The faces outside [cluster] the move sweeps over: those of a rim edge or a corner the swept volume holds. */
-    private fun crossedOutside(cluster: Set<Face>): Set<Face> {
-        val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
-        return scope.crossing(box).filterTo(LinkedHashSet()) { face ->
-            face !in cluster && face.bounds.overlaps(box) && face.edges.any { edge -> samplesOf(edge).any(::swept) }
-        }
+    private fun crossedOutside(cluster: Set<Face>, box: Aabb, nearby: List<Face>): Set<Face> = nearby.filterTo(LinkedHashSet()) { face ->
+        face !in cluster && face.bounds.overlaps(box) &&
+            face.edges.any { edge -> edgeSwept.getOrPut(edge) { samplesOf(edge).any(::swept) } }
     }
 
     /**
@@ -204,18 +208,35 @@ internal class Reimprint(
      */
     private fun flushBeside(cluster: Set<Face>): Set<Face> {
         val cornersOf = { face: Face -> face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
-        val nearCorners = cluster.associateWith(cornersOf)
-        val clusterCorners = nearCorners.values.flatMapTo(LinkedHashSet()) { it }
+        val clusterByCorner = LinkedHashMap<Vertex, MutableList<Face>>()
+        val distinctSurfaces = LinkedHashSet<Pair<Surface, Boolean>>()
+        for (near in cluster) {
+            distinctSurfaces += newSurface(near) to near.forward
+            cornersOf(near).forEach { corner -> clusterByCorner.getOrPut(corner) { ArrayList() } += near }
+        }
         val reachedAt = LinkedHashMap<Vertex, Boolean>()
-        return scope.touching(clusterCorners).sortedWith(body.inBodyOrder).filterTo(LinkedHashSet()) { face ->
+        return scope.touching(clusterByCorner.keys).sortedWith(body.inBodyOrder).filterTo(LinkedHashSet()) { face ->
             // A face with no edges, as a bearing's ball, has no corner to touch the cluster by, nor an edge to judge it at.
-            face !in cluster && face.edges.isNotEmpty() && cluster.any { near ->
-                flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint) &&
-                    cornersOf(face).any { corner ->
-                        corner in nearCorners.getValue(near) ||
-                            (corner in clusterCorners && reachedAt.getOrPut(corner) { reached(corner.position) })
-                    }
-            }
+            face !in cluster && face.edges.isNotEmpty() &&
+                isFlushBeside(face, cornersOf(face), clusterByCorner, distinctSurfaces, reachedAt)
+        }
+    }
+
+    private fun isFlushBeside(
+        face: Face,
+        faceCorners: Set<Vertex>,
+        clusterByCorner: Map<Vertex, List<Face>>,
+        distinctSurfaces: Set<Pair<Surface, Boolean>>,
+        reachedAt: MutableMap<Vertex, Boolean>,
+    ): Boolean {
+        val at = face.edges.first().midpoint
+        val touchesFlush = faceCorners.any { corner ->
+            clusterByCorner[corner].orEmpty().any { near -> flush(newSurface(near), near.forward, face.surface, face.forward, at) }
+        }
+        if (touchesFlush) return true
+        val matchesAny = distinctSurfaces.any { (surface, forward) -> flush(surface, forward, face.surface, face.forward, at) }
+        return matchesAny && faceCorners.any { corner ->
+            corner in clusterByCorner && reachedAt.getOrPut(corner) { reached(corner.position) }
         }
     }
 
@@ -223,13 +244,10 @@ internal class Reimprint(
      * The faces outside [cluster] on a moved face's new surface, facing either way, where their boxes meet the cluster's:
      * a pocket's floor moved down onto the bottom meets it there, and the two go where they cancel.
      */
-    private fun landedOn(cluster: Set<Face>): Set<Face> {
-        val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
-        return scope.crossing(box).filterTo(LinkedHashSet()) { face ->
-            face !in cluster && face.bounds.overlaps(box) && moved.any { m ->
-                face.edges.isNotEmpty() && newSurface(m).coincidesWith(face.surface, tolerance, face.edges.first().midpoint) &&
-                    face.edges.all { abs(newSurface(m).signedDistance(it.midpoint)) <= tol }
-            }
+    private fun landedOn(cluster: Set<Face>, box: Aabb, nearby: List<Face>): Set<Face> = nearby.filterTo(LinkedHashSet()) { face ->
+        face !in cluster && face.bounds.overlaps(box) && moved.any { m ->
+            face.edges.isNotEmpty() && newSurface(m).coincidesWith(face.surface, tolerance, face.edges.first().midpoint) &&
+                face.edges.all { abs(newSurface(m).signedDistance(it.midpoint)) <= tol }
         }
     }
 
@@ -253,6 +271,7 @@ internal class Reimprint(
         private val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
         private val points = ArrayList<Vertex>()
         private val sheets = ArrayList<Sheet>()
+        private val sheetTree: BoxTree by lazy { BoxTree(sheets.map { it.box }) }
         private val pieces = ArrayList<Piece>()
 
         /** The faces outside the cluster its curves reach: it grows by them and is arranged again. */
@@ -357,8 +376,10 @@ internal class Reimprint(
         private fun meetingCurves(): List<SheetsMeeting<Sheet>>? {
             val curves = ArrayList<SheetsMeeting<Sheet>>()
             // Only sheets whose faces may reach one another meet: so the work grows with what lies near the move.
-            val pairs = sheets.indices.flatMap { i -> (i + 1 until sheets.size).map { j -> sheets[i] to sheets[j] } }
-                .filter { (a, b) -> a.box.overlaps(b.box) }
+            val pairs = sheets.indices.flatMap { i ->
+                sheetTree.overlapping(sheets[i].box, 0.0).filter { it > i }.sorted().map { j -> sheets[i] to sheets[j] }
+            }
+            ReimprintWork.sheetPairs += pairs.size
             for ((a, b) in pairs) {
                 val region = a.box.intersection(b.box)
                 val found = meeting(a, b, region) ?: return null
@@ -442,10 +463,10 @@ internal class Reimprint(
         private fun alongRim(curve: Curve, from: Stop, to: Stop, through: List<Sheet>): Boolean {
             if (from.vertex === to.vertex) return false
             val middle = curve.point((from.at + to.at) / 2)
+            val ends = setOf(from.vertex, to.vertex)
             return through.any { s ->
-                s.rim.any { edge ->
-                    setOf(edge.startVertex, edge.endVertex) == setOf(from.vertex, to.vertex) &&
-                        edge.midpoint.distanceTo(middle) <= tol &&
+                s.rimByEnds[ends].orEmpty().any { edge ->
+                    edge.midpoint.distanceTo(middle) <= tol &&
                         facesOf.getValue(edge).filter { it !in cluster }.any { beyond ->
                             through.any { o ->
                                 o !== s && flush(o.surface, o.forward, beyond.surface, beyond.forward, beyond.edges.first().midpoint)
@@ -464,7 +485,7 @@ internal class Reimprint(
             closed: Boolean,
         ): MutableList<Stop> {
             val at = ArrayList<Double>()
-            for (c in sheets.filter { it !in through && it.box.overlaps(region) }) {
+            for (c in sheetTree.overlapping(region, 0.0).sorted().map(sheets::get).filter { it !in through }) {
                 val contact = curveSurfaceContact(curve, span.start, span.endInclusive, c.surface, tolerance)
                 if (!contact.liesOnSurface) at += contact.parameters
             }
@@ -534,12 +555,15 @@ internal class Reimprint(
 
         /** The rim edges split where the cluster's curves cross them: each piece used one way, the sheet's face on its left. */
         private fun cutRim() {
+            val pointTree = BoxTree(points.map { Aabb(it.position, it.position) })
             for (sheet in sheets) {
                 for (edge in sheet.rim) {
                     val use = sheet.faces.firstNotNullOf { face -> face.loops.flatMap { it.coedges }.firstOrNull { it.edge === edge } }
                     val (lo, hi) = minOf(edge.start, edge.end) to maxOf(edge.start, edge.end)
                     val box = edge.bounds
-                    val inner = points.filter { v -> v !== edge.startVertex && v !== edge.endVertex && box.contains(v.position, tol) }
+                    val nearPoints = pointTree.overlapping(box, tol).map(points::get)
+                    ReimprintWork.rimPointChecks += nearPoints.size
+                    val inner = nearPoints.filter { v -> v !== edge.startVertex && v !== edge.endVertex }
                         .mapNotNull { v -> on(edge.curve, lo..hi, v.position)?.takeIf { it > lo + tol && it < hi - tol }?.let { v to it } }
                     val stops = (listOf(edge.startVertex to edge.start, edge.endVertex to edge.end) + inner).sortedBy { it.second }
                     stops.zipWithNext().forEach { (from, to) ->
@@ -881,9 +905,10 @@ internal class Reimprint(
 
             /** Where its faces may reach: as far as they lie, and as far as the move may carry or stretch them past that. */
             val box: Aabb by lazy { faces.map { it.bounds.grown(movedBy(it)) }.reduce(Aabb::union).grown(reach()) }
-            val rim: List<Edge> get() = faces.flatMap {
-                it.edges
-            }.distinct().filter { edge -> facesOf.getValue(edge).any { it !in cluster } }
+            val rim: List<Edge> by lazy {
+                faces.flatMap { it.edges }.distinct().filter { edge -> facesOf.getValue(edge).any { it !in cluster } }
+            }
+            val rimByEnds: Map<Set<Vertex>, List<Edge>> by lazy { rim.groupBy { setOf(it.startVertex, it.endVertex) } }
             val rimPieces = ArrayList<RimPiece>()
             var cells: List<Cell> = emptyList()
             private val cellOfDart = LinkedHashMap<Pair<Piece, Int>, Cell>()
@@ -1153,7 +1178,7 @@ private fun goesTheWay(body: Body, made: Body, face: Face, by: Vec3, tolerance: 
     if (face.surface !is Plane) return true
     val way = by dot face.normalAt(face.edges.first().midpoint)
     val size = body.bounds.size.length
-    return (MassProperties.of(made).volume - MassProperties.of(body).volume) * sign(way) >= -tolerance.linear * size * size
+    return MassProperties.taken(made, body, face.bounds) * sign(way) >= -tolerance.linear * size * size
 }
 
 /** How many times a face carried anew had how far it moved measured, over the process's life: counted, never timed. */
@@ -1166,6 +1191,12 @@ internal object ReimprintWork {
 
     /** The times a corner was asked whether the move reaches it. */
     var reachedAsked: Long = 0L
+
+    /** The overlapping sheet pairs examined for meeting curves. */
+    var sheetPairs: Long = 0L
+
+    /** The candidate points checked against rim edges while splitting rims. */
+    var rimPointChecks: Long = 0L
 }
 
 internal class JunctionScope(

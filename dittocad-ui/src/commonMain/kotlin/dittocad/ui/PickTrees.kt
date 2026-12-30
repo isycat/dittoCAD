@@ -18,23 +18,30 @@ internal class Changed(val gone: List<Pickables.Drawn>, val come: List<Pickables
 internal class PieceRun(val edges: List<Pickables.Drawn>) {
     val tree = SightTree.ofPieces(Lines(edges))
 
-    // Each piece's edge, and each edge's first piece.
-    private val pieceEdges = IntArray(edges.sumOf { maxOf(0, it.points.size - 1) })
-    private val firstPieces = IntArray(edges.size)
-
-    init {
+    // Where each edge's pieces start among all of them, and past the last: one entry per edge, never one per piece.
+    private val firstPieces: IntArray = IntArray(edges.size + 1).also { starts ->
         var at = 0
         edges.forEachIndexed { index, drawn ->
-            firstPieces[index] = at
-            repeat(drawn.points.size - 1) { pieceEdges[at++] = index }
+            starts[index] = at
+            at += maxOf(0, drawn.points.size - 1)
         }
+        starts[edges.size] = at
     }
 
     /** The edge piece [piece] is of. */
-    fun edgeOf(piece: Int): Pickables.Drawn = edges[pieceEdges[piece]]
+    fun edgeOf(piece: Int): Pickables.Drawn = edges[edgeIndexOf(piece)]
 
     /** The index in its edge's points of the point piece [piece] starts at. */
-    fun startOf(piece: Int): Int = piece - firstPieces[pieceEdges[piece]]
+    fun startOf(piece: Int): Int = piece - firstPieces[edgeIndexOf(piece)]
+
+    // The edge holding piece [piece]: the last whose pieces start at or before it, of those with pieces.
+    private fun edgeIndexOf(piece: Int): Int {
+        val found = firstPieces.asList().binarySearch(piece, 0, edges.size)
+        if (found < 0) return -found - 2
+        var edge = found
+        while (firstPieces[edge + 1] == piece) edge++
+        return edge
+    }
 }
 
 /**

@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.FaceEditWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
@@ -21,6 +22,8 @@ import kotlin.math.abs
 
 /** An edit of one solid, in its own frame, during a drag. */
 sealed class PreviewEdit(val feature: FeatureId, val from: Body, val tolerance: Tolerance) {
+    internal val work = FaceEditWork()
+
     class Move internal constructor(feature: FeatureId, from: Body, tolerance: Tolerance, val face: FaceName, val distance: Double) :
         PreviewEdit(feature, from, tolerance)
 
@@ -31,11 +34,19 @@ sealed class PreviewEdit(val feature: FeatureId, val from: Body, val tolerance: 
         feature: FeatureId,
         from: Body,
         tolerance: Tolerance,
-        val edge: Edge,
+        edges: List<Edge>,
         val radius: Double,
         val name: String,
+        val chain: Boolean = false,
+        val resized: Boolean = false,
     ) : PreviewEdit(feature, from, tolerance) {
+        val edges = edges.toList()
         internal val runsBefore = Booleans.runs
+
+        internal fun samePick(other: Fillet): Boolean {
+            val sameOperation = name == other.name && chain == other.chain && resized == other.resized
+            return sameOperation && edges.size == other.edges.size && edges.indices.all { edges[it] === other.edges[it] }
+        }
     }
 
     class Draft internal constructor(
@@ -50,6 +61,9 @@ sealed class PreviewEdit(val feature: FeatureId, val from: Body, val tolerance: 
 
 /** A drag's refits, owned by one evaluator. A pause runs the full evaluation without ending the drag. */
 interface PreviewRefits {
+    /** The drag owning the selected volume, only while this provider accepts previews. */
+    val activeDrag: DragRefits? get() = null
+
     /** A checked preview for [edit], or null to make it in full. */
     fun refit(edit: PreviewEdit): Body?
 
@@ -82,6 +96,8 @@ internal class PreviewRun(private val provider: PreviewRefits) {
     /** Links may retry an edit on a new input. The request keeps its mark even if the retry needs a full operation. */
     fun attempt() = apply { used = false }
 
+    fun volumesFor(feature: FeatureId): PreviewBodies? = if (provisional) null else provider.activeDrag?.volumesFor(feature)
+
     fun step(feature: FeatureId, tolerance: Tolerance) = Step(feature, tolerance)
 
     internal inner class Step(private val feature: FeatureId, private val tolerance: Tolerance) {
@@ -100,10 +116,16 @@ internal class PreviewRun(private val provider: PreviewRefits) {
             }
         }
 
-        fun fillet(from: Body, edge: Edge, radius: Double, name: String): Outcome<Body> =
-            result(PreviewEdit.Fillet(feature, from, tolerance, edge, radius, name)) {
-                Blends.filletMade(from, listOf(edge), radius, name, tolerance)
-            }
+        fun fillet(
+            from: Body,
+            edges: List<Edge>,
+            radius: Double,
+            name: String,
+            chain: Boolean = false,
+            resized: Boolean = false,
+        ): Outcome<Body> = result(PreviewEdit.Fillet(feature, from, tolerance, edges, radius, name, chain, resized)) {
+            Blends.filletMade(from, edges, radius, name, tolerance, chain, resized = resized)
+        }
 
         fun draft(from: Body, faces: Set<FaceName>, angle: Double, neutral: Frame): Outcome<Body> =
             result(PreviewEdit.Draft(feature, from, tolerance, faces, angle, neutral)) {

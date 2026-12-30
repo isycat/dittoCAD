@@ -68,7 +68,7 @@ object OutwardShells {
         if (thickness <= tolerance.linear) {
             fail(FailureKind.INVALID_INPUT, "a shell's walls need a thickness", remedy = "give the walls a thickness")
         }
-        val missing = open - body.faces.map { it.name }.toSet()
+        val missing = open.filter { body.faceCalled(it) == null }
         if (missing.isNotEmpty()) {
             fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to open are not faces of the body")
         }

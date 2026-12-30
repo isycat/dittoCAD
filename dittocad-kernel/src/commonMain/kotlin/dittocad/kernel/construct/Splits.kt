@@ -1,7 +1,6 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
-import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -9,6 +8,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -70,6 +70,11 @@ object Splits {
     private const val PAST = 1.0
 }
 
+/** Point-in-outer-shell checks run when grouping a body's shells into pieces: work, counted and never timed. */
+internal object SplitWork {
+    var locateChecks = 0L
+}
+
 /**
  * The body's connected pieces: each of its outer shells with the hollows inside it, a hollow being a shell that encloses
  * no volume of its own, held by the smallest outer shell round it. A body of one shell is its own one piece.
@@ -78,10 +83,21 @@ fun Body.pieces(tolerance: Tolerance = Tolerance.DEFAULT): List<Body> {
     if (isEmpty) return emptyList()
     val parts = shells.map(::Body)
     if (parts.size == 1) return listOf(this)
-    val (outers, hollows) = parts.partition { MassProperties.of(it).volume > 0.0 }
+    val (outers, hollows) = parts.partition { it.properties.volume > 0.0 }
+    return if (hollows.isEmpty() || outers.isEmpty()) outers else groupedPieces(outers, hollows, tolerance)
+}
+
+private fun groupedPieces(outers: List<Body>, hollows: List<Body>, tolerance: Tolerance): List<Body> {
+    val outerTree = BoxTree(outers.map { it.box })
     val holders = hollows.groupBy { hollow ->
         val on = hollow.faces.first().interiorPoints().first()
-        outers.filter { it.locate(on, tolerance) == Containment.INSIDE }.minByOrNull { MassProperties.of(it).volume }
+        outerTree.holding(on, tolerance.linear)
+            .map(outers::get)
+            .filter {
+                SplitWork.locateChecks++
+                it.locate(on, tolerance) == Containment.INSIDE
+            }
+            .minByOrNull { it.properties.volume }
     }
     return outers.map { outer -> Body(outer.faces + holders[outer].orEmpty().flatMap { it.faces }) }
 }

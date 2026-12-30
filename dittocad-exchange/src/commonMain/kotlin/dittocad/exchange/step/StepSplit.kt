@@ -47,15 +47,18 @@ object StepSplit {
      */
     fun of(file: StepFile, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> {
         val names = LinkedHashSet<String>()
-        // Each styling with the instance it styles, read once for all the solids.
-        val styles = StepStyles.stylings(file).map { it to styledItem(it) }
+        // Each styling indexed by the instance it styles, once for all solids.
+        val stylesByItem = LinkedHashMap<Int, MutableList<StepEntity>>()
+        StepStyles.stylings(file).forEach { style ->
+            styledItem(style)?.let { item -> stylesByItem.getOrPut(item) { ArrayList() } += style }
+        }
         val uses = usesOf(file)
         val solids = uses.distinctBy { (solid, _, _) -> solid.id }
         val alone = solids.map { (solid, _, _) -> solid.id }
             .zip(
                 tasks.all(
                     solids.map { (solid, context, instances) ->
-                        { alone(file, solid, context, styles, instances.size).let { it to PackedText.of(it) } }
+                        { alone(file, solid, context, stylesByItem, instances.size).let { it to PackedText.of(it) } }
                     },
                 ),
             ).toMap()
@@ -92,11 +95,17 @@ object StepSplit {
      * instances are those of [file], so the file is kept read as well as written ([SplitFiles]), for each of the [uses]
      * of it to read without parsing what was just parsed.
      */
-    private fun alone(file: StepFile, solid: StepEntity, context: StepEntity, styles: List<Pair<StepEntity, Int?>>, uses: Int): String {
+    private fun alone(file: StepFile, solid: StepEntity, context: StepEntity, stylesByItem: Map<Int, List<StepEntity>>, uses: Int): String {
         val kept = Ids()
         reach(file, intArrayOf(solid.id, context.id), kept)
-        val styling = styles.filter { (_, item) -> item?.let(kept::contains) ?: false }.map { it.first }
-        reach(file, IntArray(styling.size) { styling[it].id }, kept)
+        if (stylesByItem.isNotEmpty()) {
+            val styling = ArrayList<StepEntity>()
+            kept.forEach { id ->
+                StepWork.splitStyleLookups++
+                stylesByItem[id]?.let(styling::addAll)
+            }
+            if (styling.isNotEmpty()) reach(file, IntArray(styling.size) { styling[it].id }, kept)
+        }
         val all = kept.sorted()
         val next = file.lastId + 1
         // Where each instance's text begins in the file written: each is read from there, as the file's were.
@@ -189,6 +198,11 @@ private class Ids {
             if (held == id) return true
             at = (at + 1) and (slots.size - 1)
         }
+    }
+
+    /** Invokes [each] for every number held, unboxed. */
+    fun forEach(each: StepEntity.Referred) {
+        for (slot in slots) if (slot != NONE) each.put(slot)
     }
 
     /** Every number held, lowest first. */

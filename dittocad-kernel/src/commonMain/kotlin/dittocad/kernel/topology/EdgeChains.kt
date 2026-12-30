@@ -1,10 +1,18 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+/** Work done walking edge chains: counted, never timed. */
+internal object EdgeChainsWork {
+    @Volatile
+    var edgesVisited = 0L
+        internal set
+}
 
 /**
  * Chains of linked edges on a body: what a double click on an edge selects (owner, 2026-11-16), and what a blend that
@@ -19,6 +27,23 @@ object EdgeChains {
     const val CHAIN_LIMIT = PI / 6
 
     /**
+     * The chain of [body]'s edges that [start] is in, using the body's own edge and vertex lookups so work scales with
+     * the chain alone rather than with every face of the body.
+     */
+    fun chainOf(body: Body, start: Edge, reference: Face, limit: Double = CHAIN_LIMIT, smooth: Double = SMOOTH_LIMIT): List<Edge> {
+        if (start.isClosed) return listOf(start)
+        return walkChain(
+            start = start,
+            reference = reference,
+            limits = limit to smooth,
+            facesOn = body::facesOn,
+            atCorner = { corner ->
+                body.edgesAround(corner).filter { edge -> !edge.isClosed && hasTwoDistinctFaces(body.facesOn(edge)) }
+            },
+        )
+    }
+
+    /**
      * The chain of the edges of [faces], a body's, that [start] is in, [start] among them, in order along it: from each end, on through the
      * corner to the edge there that carries on smoothly, turning less than [smooth] radians, as the arcs of a circle a
      * file wrote in pieces do; where none does, to the edge that turns least of those that bound [reference] and leave
@@ -28,17 +53,46 @@ object EdgeChains {
      */
     fun chainOf(faces: List<Face>, start: Edge, reference: Face, limit: Double = CHAIN_LIMIT, smooth: Double = SMOOTH_LIMIT): List<Edge> {
         if (start.isClosed) return listOf(start)
-        val facesOf = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-        val atCorner = facesOf.keys.filter { edge -> !edge.isClosed && facesOf[edge].orEmpty().distinct().size > 1 }
-            .flatMap { listOf(it.startVertex to it, it.endVertex to it) }
-            .groupBy({ it.first }, { it.second })
-        val within = sin(limit)
-        val straight = cos(smooth)
-        val taken = mutableSetOf(start)
+        val facesOf = LinkedHashMap<Edge, MutableList<Face>>()
+        for (face in faces) {
+            for (edge in face.edges) facesOf.getOrPut(edge) { ArrayList() } += face
+        }
+        val atCorner = LinkedHashMap<Vertex, MutableList<Edge>>()
+        for ((edge, users) in facesOf) {
+            if (!edge.isClosed && hasTwoDistinctFaces(users)) {
+                atCorner.getOrPut(edge.startVertex) { ArrayList() } += edge
+                atCorner.getOrPut(edge.endVertex) { ArrayList() } += edge
+            }
+        }
+        return walkChain(
+            start = start,
+            reference = reference,
+            limits = limit to smooth,
+            facesOn = { facesOf[it].orEmpty() },
+            atCorner = { atCorner[it].orEmpty() },
+        )
+    }
+
+    private fun hasTwoDistinctFaces(users: List<Face>): Boolean {
+        if (users.size < 2) return false
+        val first = users[0]
+        return users.any { it !== first }
+    }
+
+    private fun walkChain(
+        start: Edge,
+        reference: Face,
+        limits: Pair<Double, Double>,
+        facesOn: (Edge) -> List<Face>,
+        atCorner: (Vertex) -> List<Edge>,
+    ): List<Edge> {
+        val within = sin(limits.first)
+        val straight = cos(limits.second)
+        val taken = linkedSetOf(start)
         var closes = false
 
         fun walk(from: Vertex): List<Edge> {
-            val found = mutableListOf<Edge>()
+            val found = ArrayList<Edge>()
             var on = start
             var corner = from
             // Back at the start's other end, the chain has closed.
@@ -46,9 +100,11 @@ object EdgeChains {
             while (corner !== closed) {
                 val ahead = -leaving(on, corner)
                 val normal = normalOf(reference, corner.position)
-                val leaves = atCorner[corner].orEmpty().filter { it !in taken }.map { it to leaving(it, corner) }
+                val candidates = atCorner(corner)
+                EdgeChainsWork.edgesVisited += candidates.size
+                val leaves = candidates.filter { it !in taken }.map { it to leaving(it, corner) }
                 val onward = leaves.filter { (_, out) -> out dot ahead >= straight }.ifEmpty {
-                    leaves.filter { (edge, out) -> reference in facesOf[edge].orEmpty() && abs(out dot normal) <= within }
+                    leaves.filter { (edge, out) -> reference in facesOn(edge) && abs(out dot normal) <= within }
                 }
                 val next = onward.maxByOrNull { (_, out) -> out dot ahead }?.first ?: return found
                 taken += next

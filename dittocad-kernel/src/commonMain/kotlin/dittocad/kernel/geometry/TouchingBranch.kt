@@ -87,13 +87,11 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
         val spline = surface as? BSplineSurface ?: return listOf(Side.AFTER to { _: Vec3 -> true })
         val found = spline.parameters(point)
         // A knot line the point lies on, as nearly as the tolerance tells, is where it is read: each piece's bend there.
-        val knotU = spline.knotsU.distinct().firstOrNull { k ->
-            k > spline.spanU.start && k < spline.spanU.endInclusive &&
-                spline.point(Vec2(k, found.y)).distanceTo(point) <= Tolerance.DEFAULT.linear
+        val knotU = firstKnotAt(spline.knotsU, spline.spanU) { k ->
+            spline.point(Vec2(k, found.y)).distanceTo(point) <= Tolerance.DEFAULT.linear
         }
-        val knotV = spline.knotsV.distinct().firstOrNull { k ->
-            k > spline.spanV.start && k < spline.spanV.endInclusive &&
-                spline.point(Vec2(found.x, k)).distanceTo(point) <= Tolerance.DEFAULT.linear
+        val knotV = firstKnotAt(spline.knotsV, spline.spanV) { k ->
+            spline.point(Vec2(found.x, k)).distanceTo(point) <= Tolerance.DEFAULT.linear
         }
         val (onU, onV) = (knotU != null) to (knotV != null)
         val uv = Vec2(knotU ?: found.x, knotV ?: found.y)
@@ -168,6 +166,19 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
         return listOf(turn + lean, turn - lean, turn + lean + PI, turn - lean + PI).map { space(Vec2(cos(it), sin(it))) }
     }
 
+    private inline fun firstKnotAt(knots: List<Double>, span: ClosedFloatingPointRange<Double>, hit: (Double) -> Boolean): Double? {
+        var prev = Double.NaN
+        for (i in knots.indices) {
+            val k = knots[i]
+            if (k >= span.endInclusive) return null
+            if (k > span.start && k != prev) {
+                prev = k
+                if (hit(k)) return k
+            }
+        }
+        return null
+    }
+
     fun transformed(transform: Transform) = Touch(first.transformed(transform), second.transformed(transform), transform.point(point))
 
     private companion object {
@@ -190,8 +201,11 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
  * [apart] at the point and by less and less of it further out, nothing at the cap's end: it lies on the first surface,
  * never further from the second than they stand apart, and it ends on the curve of both, where the traced part goes on.
  */
-internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
-    private val ahead = touch.plane(direction).let { it * (1.0 / it.length) }
+internal class Cap private constructor(val touch: Touch, private val ahead: Vec2, val length: Double) {
+    constructor(touch: Touch, direction: Vec3, length: Double) :
+        this(touch, touch.plane(direction).let { it * (1.0 / it.length) }, length)
+
+    internal fun onto(other: Touch) = Cap(other, ahead, length)
 
     /** The direction the branch leaves the touching point in. */
     val direction: Vec3 get() = touch.space(ahead)
@@ -218,11 +232,14 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         val slot = slotOf(s)
         leans[slot]?.takeIf { it.first == s }?.let { return it.second }
         TracingWork.capPoints += 1
-        return (0 until LEAN_STEPS).fold(0.0) { m, _ ->
+        var m = 0.0
+        repeat(LEAN_STEPS) {
             val at = (ahead + aside * m) * s
             val rate = (touch.slope(touch.first, at) - touch.slope(touch.second, at)) dot aside
-            m - gap(at, s) / (s * rate)
-        }.also { leans[slot] = s to it }
+            m -= gap(at, s) / (s * rate)
+        }
+        leans[slot] = s to m
+        return m
     }
 
     private fun planePoint(s: Double): Vec2 = (ahead + aside * lean(s)) * s
@@ -264,11 +281,12 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
     }
 
     fun parameter(p: Vec3): Double {
-        val start = (touch.plane(p - touch.point) dot ahead).coerceIn(0.0, length)
-        return (0 until NEAREST_STEPS).fold(start) { s, _ ->
+        var s = (touch.plane(p - touch.point) dot ahead).coerceIn(0.0, length)
+        repeat(NEAREST_STEPS) {
             val velocity = derivative(s)
-            (s - ((point(s) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, length)
+            s = (s - ((point(s) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, length)
         }
+        return s
     }
 
     private val spread by lazy { (0..SPREAD).map { length * it / SPREAD } }

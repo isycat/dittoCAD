@@ -3,9 +3,11 @@ package dittocad.kernel.topology
 import dittocad.kernel.KeptAmong
 import dittocad.kernel.boolean.RUN_ON_REACHES
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.DiskMeasure
 import dittocad.kernel.check.Finding
 import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.Piercings
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.construct.BallAnew
 import dittocad.kernel.construct.Bores
@@ -97,10 +99,18 @@ class Vertex(val position: Vec3) {
  * [alone] or with its volume and moments, in full or [rough]ly, as a check that asks only whether a face bounds any
  * area sums it.
  */
-internal class Summing(val surface: Surface, val outward: Boolean, val forward: Boolean, val alone: Boolean, val rough: Boolean = false) {
+internal class Summing(
+    val surface: Surface,
+    val outward: Boolean,
+    val forward: Boolean,
+    val alone: Boolean,
+    val rough: Boolean = false,
+    val acrossU: Boolean = false,
+    val adaptiveBounds: Aabb? = null,
+) {
     /** Whether [other] sums the same: on this very surface, the same ways. */
-    fun sameAs(other: Summing): Boolean =
-        surface === other.surface && outward == other.outward && forward == other.forward && alone == other.alone && rough == other.rough
+    fun sameAs(other: Summing): Boolean = surface === other.surface && outward == other.outward && forward == other.forward &&
+        alone == other.alone && rough == other.rough && acrossU == other.acrossU && adaptiveBounds == other.adaptiveBounds
 }
 
 /**
@@ -627,6 +637,9 @@ class Face internal constructor(
     internal var rimIndex: RimIndex? = null
 
     @Volatile
+    internal var disks: DiskMeasure? = null
+
+    @Volatile
     private var edgeTreeKept: BoxTree? = null
 
     @Volatile
@@ -909,7 +922,8 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** What [AtRest] keeps of this body's lookups while it is in use. */
     internal val lookupsHeld: List<Forgettable> get() = lookups
 
-    constructor(faces: List<Face>, motion: Motion? = null) : this(faces, motion, null)
+    // Each body can rebuild its ranks independently while sharing the runs of faces.
+    constructor(faces: List<Face>, motion: Motion? = null) : this(if (faces is RunFaces) RunFaces(faces.tree) else faces, motion, null)
 
     /** Its edges and vertices in their order, where whatever made it knows them, as a move of a body does. */
     internal class Known(val edges: List<Edge>, val vertices: List<Vertex>)
@@ -952,6 +966,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     internal val latest = BodyResults()
 
     val edges: List<Edge> by cached { known?.edges ?: faces.flatMap(Face::edges).distinct() }
+
+    // Only the last local Boolean check on this exact result can cover a later check on it.
+    @Volatile
+    internal var clearPiercings: Piercings.Searches? = null
 
     /** The tolerance and whether edges' crossings were asked, with what a check of the whole solid found at them. */
     @Volatile
@@ -1049,22 +1067,21 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * however far the writer left it, though a solid with an edge beyond [LOOSEST_FIT] is still
      * worked on at the model's resolution elsewhere.
      */
-    internal val looseness: Map<Edge, Double> by cached { strayBy.filterValues { it > Tolerance.DEFAULT.linear } }
+    internal val looseness: Map<Edge, Double> by cached {
+        if (fit <= Tolerance.DEFAULT.linear) emptyMap() else strayBy.filterValues { it > Tolerance.DEFAULT.linear }
+    }
 
     /**
      * The edges that lie off their faces or whose vertices lie off them at all, however little, each with how far, in the
      * solid's order of edges: found once for the solid, so each step of a move that carries them asks the few there are.
      */
-    internal val strayBy: Map<Edge, Double> by cached {
-        val strays = faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
-        edges.associateWith { edge -> maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0) }.filterValues { it > 0.0 }
-    }
+    internal val strayBy: Map<Edge, Double> by cached { buildStrayBy(this) }
 
     /** Its fillets as read at a tolerance, along curved edges too or not, kept for each of the last few asked ([Rounds]). */
     internal val roundsRead = KeptAmong<RoundsRead>()
 
     @Volatile
-    internal var roundClosings: Map<RoundTries.ClosingKey, Outcome<Body>> = emptyMap()
+    internal var roundClosings: Map<RoundTries.Kept, Outcome<Body>> = emptyMap()
 
     /** Its faces each read as a chamfer alone at a tolerance, where its chamfers were read whole ([Chamfers]). */
     internal val chamfersRead = KeptAmong<ChamfersRead>()
@@ -1072,25 +1089,25 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */
     val properties: MassProperties by cached { MassProperties.of(this) }
 
-    val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
+    val bounds: Aabb by cached { (faces as? RunFaces)?.tree?.bounds ?: unionBoxes(faces, Face::bounds) }
 
     /** A box holding every face whole as [extent] does, from the faces' [Face.holding] boxes: no traced edge searched along. */
-    internal val box: Aabb by cached { faces.map { it.holding }.reduce(Aabb::union) }
+    internal val box: Aabb by cached { unionBoxes(faces) { it.holding } }
 
     /** The faces' [Face.holding] boxes in a tree, for asking where a point lies ([locate]) without searching traced edges. */
     internal val holdTree: BoxTree by cached { BoxTree(faces.map { it.holding }) }
 
     /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
-    internal val extent: Aabb by cached { (faces as? RunFaces)?.tree?.extent ?: faces.map { it.extent }.reduce(Aabb::union) }
+    internal val extent: Aabb by cached { (faces as? RunFaces)?.tree?.extent ?: unionBoxes(faces) { it.extent } }
 
     /** How far its edges stray at most ([strayBy]), none where none does: a body made by changing a few faces reads its tree's. */
-    internal val strayMost: Double by cached { (faces as? RunFaces)?.tree?.strayMost ?: strayBy.values.maxOrNull() ?: 0.0 }
+    internal val strayMost: Double get() = fit
 
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
 
     /** Whether every face is bounded, so each has a box ([faceTree]): a face nothing bounds is a fault of the kernel's own. */
-    internal val bounded: Boolean by cached { faces.none { it.loops.isEmpty() } }
+    internal val bounded: Boolean by cached { (faces as? RunFaces)?.tree?.bounded ?: faces.none { it.loops.isEmpty() } }
 
     /** The faces that share an edge with [face], found through the edges each face lies on, gathered once for the solid. */
     fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(LinkedHashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
@@ -1110,7 +1127,8 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Each edge with its uses, each by the face whose loop holds it, gathered once for the solid: a blend of it asks. */
-    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> get() = usesOfHeld.value
+    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>>
+        get() = if (faces is RunFaces && !usesOfHeld.isInitialized()) EdgeUsesMap(facesOf) else usesOfHeld.value
 
     internal val usesOfHeld: TillRest<Map<Edge, List<Pair<Face, Coedge>>>> = tillRest {
         LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>().also { of ->
@@ -1123,11 +1141,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** Each vertex with the faces round it, gathered once for the solid. */
     internal val facesAt: Map<Vertex, List<Face>> get() = facesAtHeld.value
 
-    internal val facesAtHeld: TillRest<Map<Vertex, List<Face>>> = tillRest {
-        faces.flatMap { face ->
-            face.loops.flatMap { it.coedges }.flatMap { listOf(it.startVertex to face, it.endVertex to face) }
-        }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
-    }
+    internal val facesAtHeld: TillRest<Map<Vertex, List<Face>>> = tillRest { buildFacesAt(faces) }
 
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by cached {
@@ -1146,6 +1160,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     // when next asked, so a body at rest holds no more than one made anew.
     internal val faceLevelsHeld: TillRest<BoxLevels<Face>> = tillRest(BoxLevels<*>::whole) { BoxLevels.of(faces) { it.box } }
 
+    /** The faces' [Face.holding] boxes in carried trees ([BoxLevels]): initialized on demand and carried across edits. */
+    internal val holdLevelsHeld: TillRest<BoxLevels<Face>> = tillRest(BoxLevels<*>::whole) { BoxLevels.of(faces) { it.holding } }
+
     /** The edges' [box]es in trees ([BoxLevels]), carried as [faceLevelsHeld] is. */
     internal val edgeLevelsHeld: TillRest<BoxLevels<Edge>> =
         tillRest(BoxLevels<*>::whole) { BoxLevels.of(facesOf.keys.toList()) { it.box } }
@@ -1154,13 +1171,19 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     fun facesOn(edge: Edge): List<Face> = facesOf[edge].orEmpty()
 
     /** The edges that start or end at [vertex], in the body's order: looked up, never searched for. */
-    fun edgesEnding(vertex: Vertex): List<Edge> = edgesAt[vertex].orEmpty()
+    fun edgesEnding(vertex: Vertex): List<Edge> = if (faces is RunFaces) {
+        val incident = facesAt[vertex].orEmpty()
+        val ordered = if (incident.size > 1) incident.sortedWith(inBodyOrder) else incident
+        edgesAtVertex(ordered, vertex)
+    } else {
+        edgesAt[vertex].orEmpty()
+    }
 
     /** The first face, in the body's order, that answers to [name] ([Face.origins]): looked up, never searched for. */
     fun faceNamed(name: FaceName): Face? = answering[name]?.first()
 
     /** The first face, in the body's order, whose own name is [name]: looked up, never searched for. */
-    fun faceOfName(name: FaceName): Face? = ownNamed[name]
+    fun faceOfName(name: FaceName): Face? = called[name]?.first()
 
     /** The faces that answer to [name] ([Face.origins]), in the body's order. */
     fun facesAnswering(name: FaceName): List<Face> = answering[name].orEmpty()
@@ -1170,6 +1193,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     /** Faces in the order they come in the body. */
     internal val inBodyOrder: Comparator<Face> get() = ranksHeld.value.let { ranked -> compareBy(ranked::rankOf) }
+
+    /** Comparator ordering faces of this body in the order they appear in [faces]. */
+    fun faceOrder(): Comparator<Face> = inBodyOrder
 
     /** Edges in the order they come in the body: by the first face using each, then along that face's loops. */
     internal val inEdgeOrder: Comparator<Edge>
@@ -1189,8 +1215,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     // so finding a face by name costs the same in a body of ten faces and of ten thousand.
     private val called: Map<FaceName, List<Face>> get() = calledHeld.value
 
+    internal val supportsHeld: TillRest<Supports> = tillRest { Supports.of(faces, ranksHeld.value) }
+
     internal val calledHeld: TillRest<Map<FaceName, List<Face>>> = tillRest { faces.groupBy { it.name } }
-    private val ownNamed: Map<FaceName, Face> by cached { faces.asReversed().associateBy { it.name } }
 
     private val answering: Map<FaceName, List<Face>> get() = answeringHeld.value
 
@@ -1201,25 +1228,83 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Each vertex with the edges at it, in the body's order of edges, gathered once for the solid. */
-    internal val edgesAt: Map<Vertex, List<Edge>> by cached {
-        LinkedHashMap<Vertex, MutableList<Edge>>().also { at ->
-            edges.forEach { edge ->
-                at.getOrPut(edge.startVertex) { ArrayList() } += edge
-                if (edge.endVertex !== edge.startVertex) at.getOrPut(edge.endVertex) { ArrayList() } += edge
-            }
-        }
-    }
+    internal val edgesAt: Map<Vertex, List<Edge>>
+        get() = if (faces is RunFaces) VertexEdgesMap(facesAt, twice = false) else edgesAtCached
+
+    private val edgesAtCached: Map<Vertex, List<Edge>> by cached { buildEdgesAt(edges) }
 
     /**
      * Each vertex with the edges at it, an edge that closes on itself listed once for each of its ends, in the body's
      * order of edges: gathered once for the solid, as each step of a drag moves a face of the same body.
      */
-    internal val edgesAtEnds: Map<Vertex, List<Edge>> by cached {
-        edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
-    }
+    internal val edgesAtEnds: Map<Vertex, List<Edge>> by cached { buildEdgesAtEnds(edges) }
 
     companion object {
         val EMPTY = Body(emptyList())
+    }
+}
+
+private inline fun unionBoxes(faces: List<Face>, boxOf: (Face) -> Aabb): Aabb {
+    val iterator = faces.iterator()
+    if (!iterator.hasNext()) throw UnsupportedOperationException("Empty collection can't be reduced.")
+    val first = boxOf(iterator.next())
+    var minX = first.minX
+    var minY = first.minY
+    var minZ = first.minZ
+    var maxX = first.maxX
+    var maxY = first.maxY
+    var maxZ = first.maxZ
+    while (iterator.hasNext()) {
+        val b = boxOf(iterator.next())
+        if (b.minX < minX) minX = b.minX
+        if (b.minY < minY) minY = b.minY
+        if (b.minZ < minZ) minZ = b.minZ
+        if (b.maxX > maxX) maxX = b.maxX
+        if (b.maxY > maxY) maxY = b.maxY
+        if (b.maxZ > maxZ) maxZ = b.maxZ
+    }
+    return Aabb(minX, minY, minZ, maxX, maxY, maxZ)
+}
+
+private fun buildStrayBy(body: Body): Map<Edge, Double> {
+    if (body.fit <= 0.0) return emptyMap()
+    val maxByEdge = LinkedHashMap<Edge, Double>()
+    for (face in body.faces) {
+        for ((edge, stray) in face.strays) {
+            val prev = maxByEdge[edge]
+            if (prev == null || stray > prev) maxByEdge[edge] = stray
+        }
+    }
+    return LinkedHashMap<Edge, Double>().also { out ->
+        for (edge in body.edges) {
+            val most = maxOf(edge.endGap, maxByEdge[edge] ?: 0.0)
+            if (most > 0.0) out[edge] = most
+        }
+    }
+}
+
+private fun buildFacesAt(faces: List<Face>): Map<Vertex, List<Face>> {
+    val at = LinkedHashMap<Vertex, MutableList<Face>>()
+    for (face in faces) {
+        for (loop in face.loops) {
+            for (use in loop.coedges) {
+                addFaceAt(at, use.startVertex, face)
+                addFaceAt(at, use.endVertex, face)
+            }
+        }
+    }
+    return at
+}
+
+private fun addFaceAt(at: MutableMap<Vertex, MutableList<Face>>, vertex: Vertex, face: Face) {
+    val list = at.getOrPut(vertex) { ArrayList() }
+    if (list.isEmpty() || list[list.lastIndex] !== face) list += face
+}
+
+private fun buildEdgesAtEnds(edges: List<Edge>): Map<Vertex, List<Edge>> = LinkedHashMap<Vertex, MutableList<Edge>>().also { at ->
+    for (edge in edges) {
+        at.getOrPut(edge.startVertex) { ArrayList() } += edge
+        at.getOrPut(edge.endVertex) { ArrayList() } += edge
     }
 }
 

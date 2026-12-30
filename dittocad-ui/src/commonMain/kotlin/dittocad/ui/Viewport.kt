@@ -88,6 +88,7 @@ import dittocad.viewport.inPart
 import dittocad.viewport.lockedAbout
 import dittocad.viewport.standingAlong
 import dittocad.viewport.standingAt
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -128,9 +129,15 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val lastPicks = session.view.picks
         val picking = remember(shown) { lastPicks.pickingOf(shown) }
         val pickables = remember(shown) { lastPicks.pickablesOf(shown) }
-        // What the pointer looks things up in, made off the window's thread as the scene arrives.
-        LaunchedEffect(pickables) { withContext(offWindow) { pickables.warm() } }
-        LaunchedEffect(picking) { withContext(offWindow) { picking.warm { isActive } } }
+        // What the pointer looks things up in, made off the window's thread as the scene arrives: body trees always,
+        // the open part's solids while in a part, and other parts' solids and large faces' triangle trees on demand as
+        // the pointer reaches them.
+        val coldHover = remember(picking) { Channel<Pair<Offset, Ray>>(Channel.CONFLATED) }
+        val inPart = session.view.inPart
+        LaunchedEffect(pickables, inPart) {
+            pickables.warm(openOnly = true, inPart = inPart) { work -> withContext(offWindow) { work() } }
+        }
+        LaunchedEffect(picking) { withContext(offWindow) { picking.warmBodies { isActive } } }
         val snaps = remember(shown) { lastPicks.snapsOf(shown) }
         LaunchedEffect(snaps) { withContext(offWindow) { snaps.warm { isActive } } }
         // What the pointer is on, by the one pick a click makes there: lit as the click would pick it.
@@ -150,7 +157,6 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val editing = session.view.editing
         val sketching = session.view.sketch.feature
         val part = session.part
-        val inPart = session.view.inPart
         // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
         // while one is edited. Drawing in 3D, its points are held to the faces, edges and corners clicked, so the model
         // stays in reach.
@@ -182,7 +188,23 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 ByCamera { seen -> Aim(shown, picking, seen, width to height, corner, snaps) }
             }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }
-        val seenNow = remember(aimNow) { { at: Vec3 -> aimNow().visible(at) } }
+        val surface = gpu as? ModelSurface
+        // Overlays drawn over the model follow the camera of the picture shown in this frame (CAD-143), never a newer
+        // camera the GPU has not finished yet; they fall back to the live camera where no shared picture is shown.
+        val shownCameraNow = remember(session, surface) {
+            if (surface == null) {
+                cameraNow
+            } else {
+                { surface.shownCamera(session.view, session.viewFrame()) ?: session.view.camera }
+            }
+        }
+        val shownAims = remember(aims, surface) {
+            if (surface == null) aims else ByCamera { seen -> Aim(shown, picking, seen, width to height, corner, snaps) }
+        }
+        val shownAimNow = remember(shownAims, shownCameraNow) {
+            if (surface == null) aimNow else ({ shownAims.of(shownCameraNow()) })
+        }
+        val shownSeenNow = remember(shownAimNow) { { at: Vec3 -> shownAimNow().visible(at) } }
         // Looked at whole, a click is for a part: an edge or a vertex is picked with the pointer on it, else the face under
         // it picks its part whole (report 592; on the RC buggy, an edge a few pixels off took most clicks on a face).
         val reaches = with(density) {
@@ -191,7 +213,16 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // Construction geometry is picked as the model is, but not while a sketch is open.
         val datums = if (sketching == null) datumsShown else emptyMap()
         val datumIndex = remember(datums, datumReach) { DatumIndex(datums, datumReach) }
-        val current by rememberUpdatedState(Picture(aimNow, reach, pickables, reaches, datumIndex))
+        val current by rememberUpdatedState(
+            Picture(aimNow, reach, pickables, reaches, datumIndex) { at, ray -> coldHover.trySend(at to ray) },
+        )
+        LaunchedEffect(picking) {
+            for ((at, ray) in coldHover) {
+                if (withContext(offWindow) { picking.warmAlong(ray) } && session.view.pointer == at) {
+                    session.view.hovering = current.pickAt(at, hovering = true)
+                }
+            }
+        }
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
             sketching?.let {
@@ -234,7 +265,13 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // Counts the frames the GPU has made off the window's thread.
         var made by remember { mutableIntStateOf(0) }
         // The move handle, drawn in the model by the GPU: its handles found once for each edit, laid out for each frame.
-        val moving = remember(session) { derivedStateOf { handlesShown(session)?.second?.filter { it.movesOrigin } } }
+        val moving = remember(session) {
+            derivedStateOf {
+                val found = session.handlesKept.found?.takeIf { it.hasOrigin } ?: return@derivedStateOf null
+                session.view.movingChecks++
+                found.seenBy(session.view.camera)?.second?.filter { it.movesOrigin }
+            }
+        }
         val centreColour = colors.onSurface
         Canvas(
             Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics {
@@ -243,19 +280,21 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         ) {
             val drawing = gpu ?: return@Canvas
             session.view.modelDraws++
-            val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
+            val w = size.width.roundToInt().coerceAtLeast(1)
+            val h = size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
             if (framing.camera != session.view.lastDrawnCamera) {
                 session.view.turnedDraws++
                 session.view.lastDrawnCamera = framing.camera
             }
             val field = gridField.value
+            val viewFrame = session.viewFrame()
             val grid = if (session.view.gridVisible && (field != null || !session.view.gridRoundParts)) {
                 grids.of(
                     Framing(session.view.worldCamera, w, h),
                     gridStyle,
                     field,
-                    session.viewFrame().inverse(),
+                    grids.drawnFrom(viewFrame),
                 )
             } else {
                 null
@@ -273,6 +312,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 session.view,
                 gizmo,
                 session.view.bloom,
+                viewFrame,
             )
             // Read here, so a frame made has the canvas draw again.
             if (made >= 0) {
@@ -287,23 +327,29 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         // Each overlay composed only while it shows something: one left out is not composed again as the model changes
         // under it, as each step of a drag changes it (PERF-72).
-        if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, aimNow, hovered)
-        SketchOverlay(session, cameraNow, width, height)
-        SpaceSketchOverlay(session, cameraNow, width, height)
-        // While a tool waits for a profile, every sketch is drawn to click, those picked marked region by region.
-        if (!regionsShown(session) && sketchesDrawn(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
-        if (datumsShown.isNotEmpty()) DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
-        if (curvesShown(session)) CurvesOverlay(session, cameraNow, width, height)
-        if (regionsShown(session)) RegionsOverlay(session, cameraNow, width, height)
-        ConstraintMarks(session, cameraNow, width, height)
-        if (session.view.sketch.placing) {
-            PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
-        } else {
-            session.view.through?.plane?.let { PlacingOverlay(SketchPlace.OnPlane(it), cameraNow, width, height, aimNow().planesHalf) }
+        if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, shownAimNow, hovered)
+        if (sketching != null) {
+            SketchOverlay(session, shownCameraNow, width, height)
+            SpaceSketchOverlay(session, shownCameraNow, width, height)
         }
-        SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
+        // While a tool waits for a profile, every sketch is drawn to click, those picked marked region by region.
+        if (!regionsShown(session) && sketchesDrawn(session).isNotEmpty()) SelectedSketchesOverlay(session, shownCameraNow, width, height)
+        if (datumsShown.isNotEmpty()) {
+            DatumsOverlay(session, shownCameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, shownSeenNow)
+        }
+        if (curvesShown(session)) CurvesOverlay(session, shownCameraNow, width, height)
+        if (regionsShown(session)) RegionsOverlay(session, shownCameraNow, width, height)
+        if (sketching != null) ConstraintMarks(session, shownCameraNow, width, height)
+        if (session.view.sketch.placing) {
+            PlacingOverlay(session.view.sketch.aimed, shownCameraNow, width, height)
+        } else {
+            session.view.through?.plane?.let {
+                PlacingOverlay(SketchPlace.OnPlane(it), shownCameraNow, width, height, shownAimNow().planesHalf)
+            }
+        }
+        SizesAndHandles(session, shownAimNow, shownCameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
-        if (session.failing.isNotEmpty()) FailureOverlay(session, cameraNow, width, height)
+        if (session.failing.isNotEmpty()) FailureOverlay(session, shownCameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null && !session.offersAStart()) {
             Caption(
                 if (session.scene.bodies.isEmpty()) Language.spoken.emptyPart() else Language.spoken.everyVolumeIsHidden(),
@@ -335,17 +381,25 @@ private fun SizesAndHandles(
     // Session.handlesKept), each placed for this view. With nothing to show, a turn of the view composes nothing.
     val found = remember(session, aimNow, labelPixels, arrowPixels) {
         derivedStateOf<Following?>(nothingAlike) {
+            val sizes = session.sizesKept.found
+            val handles = session.handlesKept.found
+            val mayFollow =
+                session.view.reaching != null || session.view.sketch.madeInput != null || handles != null ||
+                    sizes !== EMPTY_SIZES || session.view.sketch.feature != null || session.view.dragging != null ||
+                    session.view.tool != null
+            if (!mayFollow) return@derivedStateOf null
+            session.view.followingChecks++
             val aim = aimNow()
             val over = overOf(session, aim)
             // A face picked and the open tool keep theirs (Session.handlesStay); the rest stand only on faces the eye sees.
-            val handles = session.handlesKept.found?.seenBy(aim.camera)
+            val shown = handles?.seenBy(aim.camera)
                 ?.let { (feature, all) -> feature to if (session.handlesStay) all else aim.inSight(all, arrowPixels) }
-            val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
+            val sized = sizes.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
             val follows =
-                session.view.reaching != null || session.view.sketch.madeInput != null || handles != null ||
+                session.view.reaching != null || session.view.sketch.madeInput != null || shown != null ||
                     drawingSizes(session).isNotEmpty() ||
-                    dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
-            Following(follows, aim, sized, handles)
+                    dragSize(session, sized.driven, aim.camera).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
+            Following(follows, aim, sized, shown)
         }
     }.value
     if (found == null || !found.follows) {
@@ -372,66 +426,73 @@ private fun SizesAndHandles(
     }
     val held = remember(session) { HeldHandles() }
     val shownHandles = held.steady(found.handles, session.view.dragging)
-    // Sizes keep clear of the panels, the view cube and the action bar standing over the viewport, in its pixels.
-    val panels = LocalViewRoom.current
-    // And of the window's edges: a size pushed off the viewport is not drawn half out of it, under a panel there.
-    val (w, h) = width.toFloat() to height.toFloat()
-    val outside = listOf(
-        Rect(-OUTSIDE, -OUTSIDE, 0f, h + OUTSIDE),
-        Rect(w, -OUTSIDE, w + OUTSIDE, h + OUTSIDE),
-        Rect(-OUTSIDE, -OUTSIDE, w + OUTSIDE, 0f),
-        Rect(-OUTSIDE, h, w + OUTSIDE, h + OUTSIDE),
-    )
-    // A handle wins over a label: no size or note stands over the move handle, its arrows' reach round its origin.
-    val gizmoArea = shownHandles?.second.orEmpty().firstOrNull { it.gizmoAxis != null && !it.ring }
-        ?.let { camera.project(it.at, width, height)?.pixel }
-        ?.let { at -> with(density) { GIZMO_LENGTH.toPx() }.let { reach -> Rect(Offset(at.x.toFloat(), at.y.toFloat()), reach) } }
-    val covered =
-        (panels.over.values + LocalPanelPlaces.current?.covered.orEmpty()).map { it.translate(-panels.origin) } + outside +
-            listOfNotNull(gizmoArea)
-    // Sizes keep clear of the handles, foot to tip.
-    // The move handle's arrows stand on an origin, never where a size goes.
-    val handleSpots = shownHandles?.second.orEmpty().filter { it.gizmoAxis == null }.mapNotNull { onScreen(it, camera, width, height) }
-        .map { it.at to it.along }
-    Dimensions(
-        sized.notes,
-        camera,
-        width,
-        height,
-        live = listOfNotNull(typed) + drawingSizes(session) + dragSize(session, driven),
-        liveEditing = if (typed != null) 0 else session.view.sketch.drawingInput?.dimensionIndex,
-        liveField = { DrawingSizeField(session) },
-        driven = driven,
-        check = { size ->
-            size.drive?.let(session::driveCheck)
-                ?: expressionCheck(values, size.dimension)
-        },
-        onSet = sized.set,
-        avoid = handleSpots,
-        covered = covered,
-        editing = session.view.editingSize,
-        edit = { session.view.editingSize = it },
-        items = sketchSizeItems(session, menu),
-        // A constraint waiting for its picks takes the geometry, never a size drawn over it.
-        passive = session.view.sketch.let { it.feature != null && it.arming != null },
-        typing = {
-            session.view.reaching = null
-            session.view.startingHold?.letGo()
-        },
-        // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
-        escaped = { if (!session.endWait() && session.toolOpen) session.cancelTool() },
-        // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
-        opened = session.typed::begin,
-        closed = session.typed::end,
-        still = session.view.turning == null,
-        // A value just made opens in the inspector where its size has nowhere to stand on the model.
-        unplaced = {
-            // Let go on the model first: that lets go of what was just made too, which opens again in the inspector.
-            val opening = session.view.opening
-            session.view.editingSize = null
-            opening?.takeIf { it.onModel == true }?.let { session.view.opening = it.copy(onModel = false) }
-        },
-    )
+    val live = listOfNotNull(typed) + drawingSizes(session) + dragSize(session, driven, camera)
+    if (sized.notes.isNotEmpty() || live.isNotEmpty() || driven.isNotEmpty()) {
+        // Sizes keep clear of the panels, the view cube and the action bar standing over the viewport, in its pixels.
+        val panels = LocalViewRoom.current
+        val places = LocalPanelPlaces.current
+        // And of the window's edges: a size pushed off the viewport is not drawn half out of it, under a panel there.
+        val outside = remember(width, height) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            listOf(
+                Rect(-OUTSIDE, -OUTSIDE, 0f, h + OUTSIDE),
+                Rect(w, -OUTSIDE, w + OUTSIDE, h + OUTSIDE),
+                Rect(-OUTSIDE, -OUTSIDE, w + OUTSIDE, 0f),
+                Rect(-OUTSIDE, h, w + OUTSIDE, h + OUTSIDE),
+            )
+        }
+        // A handle wins over a label: no size or note stands over the move handle, its arrows' reach round its origin.
+        val gizmoArea = shownHandles?.second.orEmpty().firstOrNull { it.gizmoAxis != null && !it.ring }
+            ?.let { camera.project(it.at, width, height)?.pixel }
+            ?.let { at -> with(density) { GIZMO_LENGTH.toPx() }.let { reach -> Rect(Offset(at.x.toFloat(), at.y.toFloat()), reach) } }
+        val covered =
+            (panels.over.values + places?.covered.orEmpty()).map { it.translate(-panels.origin) } + outside +
+                listOfNotNull(gizmoArea)
+        // Sizes keep clear of the handles, foot to tip.
+        // The move handle's arrows stand on an origin, never where a size goes.
+        val handleSpots = shownHandles?.second.orEmpty().filter { it.gizmoAxis == null }.mapNotNull { onScreen(it, camera, width, height) }
+            .map { it.at to it.along }
+        Dimensions(
+            sized.notes,
+            camera,
+            width,
+            height,
+            live = live,
+            liveEditing = if (typed != null) 0 else session.view.sketch.drawingInput?.dimensionIndex,
+            liveField = { DrawingSizeField(session) },
+            driven = driven,
+            check = { size ->
+                size.drive?.let(session::driveCheck)
+                    ?: expressionCheck(values, size.dimension)
+            },
+            onSet = sized.set,
+            avoid = handleSpots,
+            covered = covered,
+            editing = session.view.editingSize,
+            edit = { session.view.editingSize = it },
+            items = sketchSizeItems(session, menu),
+            // A constraint waiting for its picks takes the geometry, never a size drawn over it.
+            passive = session.view.sketch.let { it.feature != null && it.arming != null },
+            typing = {
+                session.view.reaching = null
+                session.view.startingHold?.letGo()
+            },
+            // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
+            escaped = { if (!session.endWait() && session.toolOpen) session.cancelTool() },
+            // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
+            opened = session.typed::begin,
+            closed = session.typed::end,
+            still = session.view.turning == null,
+            // A value just made opens in the inspector where its size has nowhere to stand on the model.
+            unplaced = {
+                // Let go on the model first: that lets go of what was just made too, which opens again in the inspector.
+                val opening = session.view.opening
+                session.view.editingSize = null
+                opening?.takeIf { it.onModel == true }?.let { session.view.opening = it.copy(onModel = false) }
+            },
+        )
+    }
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.
         LaunchedEffect(waiting, waiting.planes, aim) {
@@ -475,7 +536,7 @@ private data class Following(val follows: Boolean, val aim: Aim, val sized: Size
 // runtime asks it of a finding not made yet too, as null, while it checks whether a recomposition is needed (a group
 // moved with a face picked: NullPointerException in the probe of report 551), which is alike to nothing.
 private val nothingAlike = object : SnapshotMutationPolicy<Following?> {
-    override fun equivalent(a: Following?, b: Following?) = a != null && b != null && !a.follows && !b.follows
+    override fun equivalent(a: Following?, b: Following?) = (a == null || !a.follows) && (b == null || !b.follows)
 }
 
 /**
@@ -489,6 +550,7 @@ internal class Picture(
     val pickables: Pickables,
     val reaches: Pair<Float, Float>,
     val datums: DatumIndex,
+    private val warmFace: (Offset, Ray) -> Unit = { _, _ -> },
 ) {
     /** The view as it is when the pointer asks. */
     val aim: Aim get() = aimOf()
@@ -501,17 +563,20 @@ internal class Picture(
      * buggy's first hover back in a part, 2026-11-26); a click finds every one.
      */
     fun pickAt(at: Offset, hovering: Boolean = false): Pick? {
+        val coldBefore = if (hovering) aim.picking.coldHits else 0
         val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second, builtOnly = hovering)
         val near = datums.near(aim, at, reaches.second)
         val datum = datumAt(near, datums.reach, aim, at, reaches.second)
         val point = datum != null && near[datum.feature] is DatumGeometry.Point
-        return when {
+        val picked = when {
             datum == null -> model
             point -> Pick.OnDatum(datum.feature)
             model is Pick.OnVertex || model is Pick.OnEdge -> model
             !datum.sheet || model == null || datum.depth < faceDepthAt(at, hovering) -> Pick.OnDatum(datum.feature)
             else -> model
         }
+        if (hovering && aim.picking.coldHits > coldBefore) warmFace(at, aim.rayAt(at))
+        return picked
     }
 
     /** How far along the pointer's ray at [at] the face it meets first is; without end where it meets none. */
@@ -1543,7 +1608,22 @@ private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, 
     val placed = moving == null && placedBySolid(session, face, on)
     val pressing = faceMoveOf(session, face, mesh, moving, on, pressed = !placed) ?: return null
     val placing = if (placed) placingHandleOf(session, face, on, pressing) else null
-    return (moving?.id) to listOf(placing ?: pressing)
+    return (moving?.id) to listOf(stoppedByBlends(session, face, on, moving, placing ?: pressing))
+}
+
+/**
+ * [handle], moving [face] alone, kept short of where a fillet or chamfer after it fails: the face stops where the blend
+ * stops it ([blendStop]). As it is where nothing stops it, and until the stop is known.
+ */
+private fun stoppedByBlends(session: Session, face: FaceKey, on: BodyId?, moving: Feature?, handle: Handle): Handle {
+    val stop = session.blendStop(face.name, on, moving, handle) {
+        val level = if (moving == null) session.faceMoveLevel(face.name) else moving.element
+        session.view.beforeMoves.of(session.evaluation, session.part, BeforeMoves.Asked(face.name, BodyId(face.body), moving?.id, level))
+            ?: session.view.shown.body(face.body)?.body
+    } ?: return handle
+    if (stop.start == Double.NEGATIVE_INFINITY && stop.endInclusive == Double.POSITIVE_INFINITY) return handle
+    val reach = handle.reach ?: UNSTOPPED
+    return handle.copying(reach = maxOf(reach.start, stop.start)..minOf(reach.endInclusive, stop.endInclusive))
 }
 
 /**
@@ -1801,6 +1881,9 @@ internal class LastPicks {
             pickables = scene to it
             made++
         }
+
+    /** Unloads idle pick details on the last scene's [Pickables], keeping its wrapper and body trees intact. */
+    fun unloadIdle(keepOpen: Boolean = false): Int = pickables?.second?.unloadIdle?.invoke(keepOpen) ?: 0
 }
 
 /** Where on the straight [edge] [ray] passes nearest it; null for an edge that is not straight. */

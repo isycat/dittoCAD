@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -85,14 +86,31 @@ internal fun Body.overrun(wedge: Wedge, tolerance: Tolerance, rounds: Boolean = 
         }
     }
     return listOf(wedge.first to wedge.onFirst, wedge.second to wedge.onSecond).flatMap { (face, on) ->
-        stationsOf(wedge, on).filter { (_, contact) -> face.locate(contact, tolerance) == Containment.OUTSIDE }.flatMap { (from, contact) ->
-            val left = leftAt(face, from, contact, tolerance)
-            val reach = LEFT_AT + tolerance.linear
-            face.edgeTree.holding(left, reach).map { face.edges[it] }
-                .filter { it.distanceTo(left) <= reach }
-                .flatMap(::facesOn)
-                .filter { it !== wedge.first && it !== wedge.second && off(it, contact) > tolerance.linear }
-                .sortedWith(inBodyOrder)
+        val reach = LEFT_AT + tolerance.linear
+        stationsOf(wedge, on).flatMap { (from, contact) ->
+            fun eligible(it: Face) = it !== wedge.first && it !== wedge.second && off(it, contact) > tolerance.linear
+            val possible = face.edgesAlong(from, contact, reach).any { facesOn(face.edges[it]).any(::eligible) }
+            if (!possible || face.locate(contact, tolerance) != Containment.OUTSIDE) {
+                emptyList()
+            } else {
+                val left = leftAt(face, from, contact, tolerance)
+                face.edgeTree.holding(left, reach).map { face.edges[it] }
+                    .filter { it.distanceTo(left) <= reach }
+                    .flatMap(::facesOn)
+                    .filter(::eligible)
+                    .sortedWith(inBodyOrder)
+            }
         }
     }.distinct()
+}
+
+// Every bisection point lies between these rounded endpoints, coordinate by coordinate, even when the segment runs backwards.
+private fun Face.edgesAlong(from: Vec3, contact: Vec3, reach: Double): List<Int> {
+    val end = from + (contact - from)
+    val span = Aabb.of(listOf(from, end))
+    return edgeTree.where { box ->
+        span.maxX >= box.minX - reach && span.minX <= box.maxX + reach &&
+            span.maxY >= box.minY - reach && span.minY <= box.maxY + reach &&
+            span.maxZ >= box.minZ - reach && span.minZ <= box.maxZ + reach
+    }
 }

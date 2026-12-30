@@ -176,8 +176,13 @@ object Booleans {
  * solid has, of [solids] as their whole and the part of them arranged. The rest are [changed].
  */
 private class Standing(private val kept: List<Face>, private val far: Set<Face>, solids: List<Pair<Body, Body>>) {
-    private val around: Set<Face> = solids.flatMapTo(LinkedHashSet()) { (whole, part) ->
-        part.faces.flatMap { face -> verticesOf(face).flatMap { whole.facesAt[it].orEmpty() } }.filter(far::contains)
+    // The arranged part already has its vertices in first edge order, including both ends of open edges.
+    private val around: Set<Face> = buildSet {
+        for ((whole, part) in solids) {
+            val vertices = part.vertices
+            BooleanWork.fans += vertices.size
+            for (vertex in vertices) whole.facesAt[vertex].orEmpty().filterTo(this, far::contains)
+        }
     }
     private val places = kept.indices.filter { !stands(kept[it]) }
 
@@ -192,11 +197,17 @@ private class Standing(private val kept: List<Face>, private val far: Set<Face>,
     }
 
     /** The vertices of the faces changed that the arrangement made or kept of near faces. */
-    val touched: Set<Vertex> = changed.filterNot(far::contains).flatMapTo(LinkedHashSet(), ::verticesOf)
+    fun touched(): Set<Vertex> = buildSet {
+        for (face in changed) {
+            if (face in far) continue
+            for (edge in face.edges) {
+                add(edge.startVertex)
+                add(edge.endVertex)
+            }
+        }
+    }
 
     private fun stands(face: Face) = face in far && face !in around
-
-    private fun verticesOf(face: Face): List<Vertex> = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }
 
     /** [faces], made of [changed] as [merged] says by the place of the first face each came from, among the faces that stand. */
     fun among(merged: List<Pair<Int, List<Face>>>, faces: List<Face>): List<Face> {
@@ -310,6 +321,11 @@ internal object BooleanWork {
     /** How many vertices' distances off a face's surface were worked out, to tell where curves stop ([Arrangement]). */
     @Volatile
     var vertexOffs = 0L
+        internal set
+
+    // Faces around a vertex are read once per arranged vertex of each operand with distant faces.
+    @Volatile
+    var fans = 0L
         internal set
 
     // Faces grouped by shared edges to return the material removed by a cut.
@@ -592,7 +608,7 @@ private class BooleanOperation(
         if (kind == BooleanKind.INTERSECTION && !fittedCones && loosened.values.any { it > LOOSEST_FIT }) {
             outcomeOf { onFittedTrims() }.orNull()?.let { return it }
         }
-        val gapped = arrangement.missesPlane(body) || (arrangement.looserThanBoth.isNotEmpty() && gapped(body, far, near))
+        val gapped = arrangement.corners.missesPlane(body) || (arrangement.looserThanBoth.isNotEmpty() && gapped(body, far, near))
         if (kind == BooleanKind.SUBTRACTION && tolerance.linear > asked.linear && gapped) {
             preciseCut(far, near)?.let { return it }
         }
@@ -668,7 +684,8 @@ private class BooleanOperation(
         val manifold = separateAtSharedEdges(standing.changed)
         requireManifold(manifold, standing.rim)
         val merged = simplifier().mergeFacesPlaced(manifold)
-        val joined = simplifier().joinEdgesFrom(merged.flatMap { it.second }, standing.touched)
+        val touched = standing.touched()
+        val joined = simplifier().joinEdgesFrom(merged.flatMap { it.second }, touched)
         val source = solids.first().first
         val made = { faces: List<Face> -> standing.among(merged, faces).let { descendedBody(source, it) ?: (Body(it) to null) } }
         val whole = made(joined)
@@ -681,7 +698,7 @@ private class BooleanOperation(
         }
         // Keep the whole pass's edge order when centring loose vertices, even across a split.
         val local = order?.local ?: joined
-        val parted = separatePinchedVertices(local, standing.touched::contains)
+        val parted = separatePinchedVertices(local, touched::contains)
         val edges = parted.flatMap(Face::edges).distinct()
         val (settled, loosened) = settled(parted, edges, arrangement.loosened, arrangement.looserThanBoth, arrangement.corners)
         val result = when {
@@ -1236,4 +1253,26 @@ private object FixedCones : SurfaceMove {
     override fun surfaceOf(face: Face) = face.surface
     override fun distanceOf(face: Face) = 0.0
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = null
+}
+
+/** Work done checking whether abutting solids meet loosely: counted, never timed. */
+internal object AbuttingWork {
+    @Volatile
+    var pairs = 0L
+        internal set
+
+    @Volatile
+    var edgeChecks = 0L
+        internal set
+}
+
+/** Work done repairing non-manifold edges and pinched vertices: counted, never timed. */
+internal object ManifoldWork {
+    @Volatile
+    var pinchedCorners = 0L
+        internal set
+
+    @Volatile
+    var sharedFacesRebuilt = 0L
+        internal set
 }

@@ -33,40 +33,49 @@ object Predicates {
 
     /** Positive when [d] lies below the plane of [a], [b], [c] seen counterclockwise from above. */
     fun orient3d(a: Vec3, b: Vec3, c: Vec3, d: Vec3): Int {
-        val ad = a - d
-        val bd = b - d
-        val cd = c - d
-        val bdxCdy = bd.x * cd.y
-        val cdxBdy = cd.x * bd.y
-        val cdxAdy = cd.x * ad.y
-        val adxCdy = ad.x * cd.y
-        val adxBdy = ad.x * bd.y
-        val bdxAdy = bd.x * ad.y
-        val determinant = ad.z * (bdxCdy - cdxBdy) + bd.z * (cdxAdy - adxCdy) + cd.z * (adxBdy - bdxAdy)
+        val adx = a.x - d.x
+        val ady = a.y - d.y
+        val adz = a.z - d.z
+        val bdx = b.x - d.x
+        val bdy = b.y - d.y
+        val bdz = b.z - d.z
+        val cdx = c.x - d.x
+        val cdy = c.y - d.y
+        val cdz = c.z - d.z
+        val bdxCdy = bdx * cdy
+        val cdxBdy = cdx * bdy
+        val cdxAdy = cdx * ady
+        val adxCdy = adx * cdy
+        val adxBdy = adx * bdy
+        val bdxAdy = bdx * ady
+        val determinant = adz * (bdxCdy - cdxBdy) + bdz * (cdxAdy - adxCdy) + cdz * (adxBdy - bdxAdy)
         val permanent = (abs(bdxCdy) + abs(cdxBdy)) *
-            abs(ad.z) +
+            abs(adz) +
             (abs(cdxAdy) + abs(adxCdy)) *
-            abs(bd.z) +
+            abs(bdz) +
             (abs(adxBdy) + abs(bdxAdy)) *
-            abs(cd.z)
+            abs(cdz)
         val bound = ORIENT3D_BOUND * permanent
         return if (abs(determinant) > bound) signOf(determinant) else exactOrient3d(a, b, c, d)
     }
 
     /** Positive when [d] lies inside the circle through counterclockwise [a], [b], [c]. */
     fun inCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int {
-        val ad = a - d
-        val bd = b - d
-        val cd = c - d
-        val bdxCdy = bd.x * cd.y
-        val cdxBdy = cd.x * bd.y
-        val aLift = ad.x * ad.x + ad.y * ad.y
-        val cdxAdy = cd.x * ad.y
-        val adxCdy = ad.x * cd.y
-        val bLift = bd.x * bd.x + bd.y * bd.y
-        val adxBdy = ad.x * bd.y
-        val bdxAdy = bd.x * ad.y
-        val cLift = cd.x * cd.x + cd.y * cd.y
+        val adx = a.x - d.x
+        val ady = a.y - d.y
+        val bdx = b.x - d.x
+        val bdy = b.y - d.y
+        val cdx = c.x - d.x
+        val cdy = c.y - d.y
+        val bdxCdy = bdx * cdy
+        val cdxBdy = cdx * bdy
+        val aLift = adx * adx + ady * ady
+        val cdxAdy = cdx * ady
+        val adxCdy = adx * cdy
+        val bLift = bdx * bdx + bdy * bdy
+        val adxBdy = adx * bdy
+        val bdxAdy = bdx * ady
+        val cLift = cdx * cdx + cdy * cdy
         val determinant = aLift * (bdxCdy - cdxBdy) + bLift * (cdxAdy - adxCdy) + cLift * (adxBdy - bdxAdy)
         val permanent = (abs(bdxCdy) + abs(cdxBdy)) *
             aLift +
@@ -88,9 +97,12 @@ object Predicates {
     private fun closeInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2, permanent: Double): Int {
         if (mirrored(a, b, c, d) || mirrored(a, c, b, d) || mirrored(a, d, b, c)) return 0
         if (permanent > TWICE_FLOOR) {
-            val (adx, ady) = Twice.difference(a.x, d.x) to Twice.difference(a.y, d.y)
-            val (bdx, bdy) = Twice.difference(b.x, d.x) to Twice.difference(b.y, d.y)
-            val (cdx, cdy) = Twice.difference(c.x, d.x) to Twice.difference(c.y, d.y)
+            val adx = Twice.difference(a.x, d.x)
+            val ady = Twice.difference(a.y, d.y)
+            val bdx = Twice.difference(b.x, d.x)
+            val bdy = Twice.difference(b.y, d.y)
+            val cdx = Twice.difference(c.x, d.x)
+            val cdy = Twice.difference(c.y, d.y)
             val twice = (
                 (adx * adx + ady * ady) * (bdx * cdy - cdx * bdy) +
                     (bdx * bdx + bdy * bdy) * (cdx * ady - adx * cdy) +

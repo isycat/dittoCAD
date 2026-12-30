@@ -60,38 +60,46 @@ internal class RulingSection private constructor(
 
     private class Weighted(val p: Vec3, val w: Double)
 
-    private fun multiply(a: List<Double>, b: List<Double>): List<Double> {
+    private fun multiply(a: DoubleArray, b: DoubleArray): DoubleArray {
         val x = binomials(a.lastIndex)
         val y = binomials(b.lastIndex)
         val totals = binomials(a.lastIndex + b.lastIndex)
-        return totals.indices.map { k ->
+        return DoubleArray(totals.size) { k ->
             val start = maxOf(0, k - b.lastIndex)
             val end = minOf(k, a.lastIndex)
-            (start..end).sumOf { i -> a[i] * b[k - i] * x[i] * y[k - i] } / totals[k]
+            var sum = 0.0
+            for (i in start..end) sum += a[i] * b[k - i] * x[i] * y[k - i]
+            sum / totals[k]
         }
     }
 
     private fun piece(net: List<List<Vec3>>, normal: Vec3, h: (Vec3) -> Double): List<Weighted>? {
-        val f = net.first().map(h)
-        val g = net.last().map(h)
+        val heights = Array(net.size) { r -> DoubleArray(net[r].size) { c -> h(net[r][c]) } }
+        val f = heights.first()
+        val g = heights.last()
         val direction = sign(g.first() - f.first())
         if (f.indices.any { (g[it] - f[it]) * direction <= fit.linear }) return null
-        val ordered = net.zipWithNext().all { (p, q) ->
-            p.indices.all { i -> (h(q[i]) - h(p[i])) * direction > 0.0 }
+        for (r in 0 until heights.lastIndex) {
+            val p = heights[r]
+            val q = heights[r + 1]
+            for (i in p.indices) {
+                if ((q[i] - p[i]) * direction <= 0.0) return null
+            }
         }
-        if (!ordered) return null
-        val a = g.map { direction * it }
-        val b = f.map { -direction * it }
+        val a = DoubleArray(g.size) { direction * g[it] }
+        val b = DoubleArray(f.size) { -direction * f[it] }
         val order = net.lastIndex
         val binomial = binomials(order)
         // The chord-plane root gives a rational parameter. Compose the full surface there before projecting.
-        val factors = net.indices.map { r ->
-            (0 until order).fold(listOf(binomial[r])) { product, i -> multiply(product, if (i < r) b else a) }
+        val factors = Array(net.size) { r ->
+            var product = doubleArrayOf(binomial[r])
+            for (i in 0 until order) product = multiply(product, if (i < r) b else a)
+            product
         }
         return Product(net, factors).projected(normal, h)
     }
 
-    private inner class Product(val net: List<List<Vec3>>, val factors: List<List<Double>>) {
+    private inner class Product(val net: List<List<Vec3>>, val factors: Array<DoubleArray>) {
         private val x = binomials(front.degree)
         private val y = binomials(front.degree * net.lastIndex)
         private val totals = binomials(front.degree * net.size)
@@ -126,9 +134,12 @@ internal class RulingSection private constructor(
         val n = curve.degree
         val knots = curve.knots
         val start = span - n
+        val values = Array(n + 1) { curve.points[start + it] }
         // The polar form at n-j left ends and j right ends gives Bezier point j without splitting the rest of the curve.
-        return (0..n).map { j ->
-            val values = Array(n + 1) { curve.points[start + it] }
+        return List(n + 1) { j ->
+            if (j > 0) {
+                for (i in 0..n) values[i] = curve.points[start + i]
+            }
             for (r in 1..n) {
                 val t = if (r <= n - j) knots[span] else knots[span + 1]
                 for (i in n downTo r) {
@@ -138,7 +149,7 @@ internal class RulingSection private constructor(
                     values[i] = values[i - 1] * (1.0 - share) + values[i] * share
                 }
             }
-            values.last()
+            values[n]
         }
     }
 

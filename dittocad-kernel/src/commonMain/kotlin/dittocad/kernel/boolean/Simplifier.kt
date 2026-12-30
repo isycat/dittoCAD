@@ -28,6 +28,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.chained
 import dittocad.kernel.topology.closesWhole
 import dittocad.kernel.topology.facesSince
@@ -220,6 +221,9 @@ internal class Simplifier(
         return joinEdges(faces, reached::contains, null) { made -> made.forEach { reached += listOf(it.startVertex, it.endVertex) } }
     }
 
+    internal fun joinEdgesAt(faces: List<Face>, at: (Vertex) -> Boolean, made: (Collection<Edge>) -> Unit): List<Face> =
+        joinEdges(faces, at, null, made)
+
     /** Whether no vertex of [faces], a whole solid's, joins two edges of one curve: [joinEdges] leaves them as they are. */
     internal fun joinsNone(faces: List<Face>): Boolean = joinPass(faces, { true }, null).second == 0
 
@@ -240,6 +244,71 @@ internal class Simplifier(
         fail(FailureKind.LIMIT_EXCEEDED, "merging edges did not finish within the faces' $uses edge uses")
     }
 
+    private class EdgePair(val first: Edge) {
+        var second: Edge? = null
+        var more = false
+
+        val hasPair: Boolean get() = second != null && !more
+
+        fun record(edge: Edge) {
+            if (more || edge === first || edge === second) return
+            if (second == null) second = edge else more = true
+        }
+    }
+
+    private class CandidateContext(candidates: List<Pair<Vertex, EdgePair>>) {
+        private val vertices = LinkedHashSet<Vertex>(candidates.size)
+        private val edges = LinkedHashSet<Edge>(candidates.size * 2)
+        val uses = LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>(candidates.size * 2)
+        val arriving = LinkedHashMap<Vertex, Pair<Coedge, Coedge>>(candidates.size)
+
+        init {
+            for ((vertex, pair) in candidates) {
+                vertices += vertex
+                edges += pair.first
+                pair.second?.let { edges += it }
+            }
+        }
+
+        fun collect(faces: List<Face>): CandidateContext {
+            for (face in faces) {
+                for (loop in face.loops) collectLoop(face, loop.coedges)
+            }
+            return this
+        }
+
+        private fun collectLoop(face: Face, coedges: List<Coedge>) {
+            for (index in coedges.indices) {
+                val coedge = coedges[index]
+                if (coedge.edge in edges) uses.getOrPut(coedge.edge) { ArrayList(2) } += face to coedge
+                if (coedge.endVertex in vertices && coedge.endVertex !in arriving) {
+                    arriving[coedge.endVertex] = coedge to coedges[(index + 1) % coedges.size]
+                }
+            }
+        }
+    }
+
+    private fun candidateEdgePairs(faces: List<Face>, at: (Vertex) -> Boolean): List<Pair<Vertex, EdgePair>> {
+        val incident = LinkedHashMap<Vertex, EdgePair>()
+        fun record(vertex: Vertex, edge: Edge) {
+            val slot = incident[vertex]
+            if (slot != null) {
+                slot.record(edge)
+            } else if (at(vertex)) {
+                incident[vertex] = EdgePair(edge)
+            }
+        }
+        for (face in faces) {
+            for (loop in face.loops) {
+                for (coedge in loop.coedges) {
+                    record(coedge.edge.startVertex, coedge.edge)
+                    record(coedge.edge.endVertex, coedge.edge)
+                }
+            }
+        }
+        return incident.entries.mapNotNull { (vertex, pair) -> (vertex to pair).takeIf { pair.hasPair } }
+    }
+
     /**
      * One pass of [joinEdges]: the faces with every vertex joined whose edges no join of this pass has replaced, and how
      * many. The joins are found first and each face is rebuilt once with all of its own: rebuilt a join at a time, the
@@ -251,29 +320,20 @@ internal class Simplifier(
         changes: BoundaryChanges?,
         made: (Collection<Edge>) -> Unit = {},
     ): Pair<List<Face>, Int> {
-        val uses = usesOf(faces)
-        val edgesAt = uses.keys
-            .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { (_, edges) -> edges.toSet() }
-        // The first use, in the faces' order, that ends at each vertex: the joined edge runs along its curve.
-        val arriving = LinkedHashMap<Vertex, Pair<Coedge, Coedge>>()
-        faces.forEach { face ->
-            face.loops.forEach { loop ->
-                loop.coedges.forEachIndexed { index, coedge ->
-                    arriving.getOrPut(coedge.endVertex) { coedge to loop.coedges[(index + 1) % loop.coedges.size] }
-                }
-            }
-        }
+        val candidates = candidateEdgePairs(faces, at)
+        if (candidates.isEmpty()) return faces to 0
+        val context = CandidateContext(candidates).collect(faces)
         val replaced = LinkedHashSet<Edge>()
         val joins = LinkedHashMap<Vertex, Edge>()
-        edgesAt.forEach { (vertex, edges) ->
-            if (edges.size == 2 && at(vertex) && edges.none { it in replaced }) {
-                val (first, second) = arriving.getValue(vertex)
-                val joined = if (joinable(edges, uses, vertex)) {
+        candidates.forEach { (vertex, pair) ->
+            val other = pair.second
+            if (other != null && pair.first !in replaced && other !in replaced) {
+                val edges = linkedSetOf(pair.first, other)
+                val (first, second) = context.arriving.getValue(vertex)
+                val joined = if (joinable(edges, context.uses, vertex)) {
                     joinedEdge(first, second)
                 } else {
-                    acrossSeam(edges, uses, vertex)
+                    acrossSeam(edges, context.uses, vertex)
                 }
                 joined?.let {
                     joins[vertex] = it
@@ -286,10 +346,7 @@ internal class Simplifier(
         made(joins.values)
         val rebuilt = faces.map { face ->
             val loops = face.loops.map { rejoined(it, joins) }
-            if (loops.indices.all {
-                    loops[it] === face.loops[it]
-                }
-            ) {
+            if (loops.indices.all { loops[it] === face.loops[it] }) {
                 face
             } else {
                 Face(face.surface, face.forward, loops, face.name, face.origins)
@@ -381,6 +438,7 @@ internal class Simplifier(
     private fun rejoined(loop: Loop, joins: Map<Vertex, Edge>): Loop {
         val coedges = loop.coedges
         SimplifierWork.looked(coedges.size)
+        if (coedges.none { it.endVertex in joins }) return loop
         val size = coedges.size
         // Only the first use in the loop to end at a vertex goes through it, as one join at a time found it.
         val starts = LinkedHashMap<Vertex, Int>()
@@ -529,12 +587,65 @@ fun Body.withSeamsMerged(tolerance: Tolerance): Body {
  * other face stays as it is; a solid with no such halves is this very solid.
  */
 internal fun Body.withHalvesJoined(touched: Collection<Face>, tolerance: Tolerance): Body {
-    val walls = touched.map { it.surface }.filter { it is Cylinder || it is Cone || it is Sphere || it is Torus }.ifEmpty { return this }
+    val seeds = touched.filter { it.surface is Cylinder || it.surface is Cone || it.surface is Sphere || it.surface is Torus }
+    val walls = seeds.map { it.surface }
     val whole = { face: Face -> walls.any { oneSurface(it, face.surface) } }
+    val candidates = if (seeds.isEmpty()) emptyList() else collectWholeComponents(this, seeds, whole)
+    if (candidates.isEmpty()) return this
     val simplifier = Simplifier(tolerance, across = { a, b -> whole(a) && whole(b) }, bySurface = true, runningOn = true)
-    val merged = simplifier.mergeFaces(faces).takeIf { it.size < faces.size } ?: return this
-    val corners = merged.filter(whole).flatMap(Face::edges).flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
-    return Body(simplifier.joinEdgesFrom(merged, corners))
+    val placed = simplifier.mergeFacesPlaced(candidates)
+    if (placed.sumOf { it.second.size } >= candidates.size) return this
+    val replaced = LinkedHashMap<Face, List<Face>>(candidates.size)
+    candidates.forEach { replaced[it] = emptyList() }
+    for ((place, made) in placed) {
+        val first = candidates[place]
+        if (made.size == 1 && made[0] === first) replaced.remove(first) else replaced[first] = made
+    }
+    val mergedBody = carriedBody(this, replaced, emptyList())
+    val corners = (placed.flatMap { it.second } + seeds.filter { it !in replaced }).flatMap(Face::edges)
+        .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+    return joinLocalSplitEdges(mergedBody, corners, simplifier)
+}
+
+private fun collectWholeComponents(body: Body, seeds: List<Face>, whole: (Face) -> Boolean): List<Face> {
+    val seen = LinkedHashSet<Face>()
+    val merged = ArrayList<Face>()
+    for (seed in seeds) {
+        if (!seen.add(seed)) continue
+        val comp = expandWholeComponent(body, seed, whole, seen)
+        if (comp.size > 1) merged.addAll(comp)
+    }
+    return if (merged.isEmpty()) emptyList() else merged.sortedWith(body.inBodyOrder)
+}
+
+private fun expandWholeComponent(body: Body, seed: Face, whole: (Face) -> Boolean, seen: MutableSet<Face>): List<Face> {
+    val comp = ArrayList<Face>().apply { add(seed) }
+    var at = 0
+    while (at < comp.size) {
+        val next = comp[at++].edges.asSequence().flatMap { body.facesOn(it).asSequence() }
+        for (other in next) if (whole(other) && seen.add(other)) comp += other
+    }
+    return comp
+}
+
+private fun joinLocalSplitEdges(start: Body, corners: Set<Vertex>, simplifier: Simplifier): Body {
+    var current = start
+    var frontier = corners.filterTo(LinkedHashSet()) { it in current.facesAt }
+    while (frontier.isNotEmpty()) {
+        val beside = frontier.flatMap { current.facesAt[it].orEmpty() }.distinct().sortedWith(current.inBodyOrder)
+        val next = LinkedHashSet<Vertex>()
+        val joined = simplifier.joinEdgesAt(beside, frontier::contains) { made ->
+            made.forEach {
+                next += it.startVertex
+                next += it.endVertex
+            }
+        }
+        val changed = beside.zip(joined).filterNot { (was, now) -> was === now }
+        if (changed.isEmpty()) break
+        current = current.withFaces(changed.associate { (was, now) -> was to listOf(now) })
+        frontier = next.filterTo(LinkedHashSet()) { it in current.facesAt }
+    }
+    return current
 }
 
 internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =

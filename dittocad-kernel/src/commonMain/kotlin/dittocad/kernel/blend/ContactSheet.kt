@@ -23,7 +23,6 @@ internal class ContactSheet(
 
     private class Span(val lo: Double, val hi: Double = lo) {
         val mid get() = (lo + hi) / 2.0
-        val bound get() = maxOf(abs(lo), abs(hi))
 
         operator fun plus(o: Span) = Span((lo + o.lo).nextDown(), (hi + o.hi).nextUp())
 
@@ -36,44 +35,152 @@ internal class ContactSheet(
             val d = hi * o.hi
             return Span(minOf(minOf(a, b), minOf(c, d)).nextDown(), maxOf(maxOf(a, b), maxOf(c, d)).nextUp())
         }
-
-        operator fun div(o: Span) = this * Span((1.0 / o.hi).nextDown(), (1.0 / o.lo).nextUp())
-
-        fun root() = Span(sqrt(lo).nextDown(), sqrt(hi).nextUp())
     }
 
-    // Coefficient k encloses the kth derivative divided by k factorial.
-    private class Jet(val c: List<Span>) {
-        constructor(a: Double) : this(listOf(Span(a), Span(0.0), Span(0.0), Span(0.0), Span(0.0)))
+    // Coefficient k encloses the kth derivative divided by k factorial, packed as [lo0, hi0, ..., lo4, hi4].
+    private class Jet(val c: DoubleArray) {
+        constructor(a: Double) : this(
+            DoubleArray(JET_LEN).also {
+                it[0] = a
+                it[1] = a
+            },
+        )
 
-        val value get() = c.first()
-        val rate get() = c[1]
-        val fourth get() = c.last().bound
+        val valueLo get() = c[0]
+        val valueHi get() = c[1]
+        val valueMid get() = (c[0] + c[1]) / 2.0
+        val valueBound get() = maxOf(abs(c[0]), abs(c[1]))
+        val rateLo get() = c[2]
+        val rateHi get() = c[3]
+        val rateMid get() = (c[2] + c[3]) / 2.0
+        val fourth get() = maxOf(abs(c[JET_LEN - 2]), abs(c[JET_LEN - 1]))
 
-        operator fun plus(o: Jet) = Jet(c.indices.map { c[it] + o.c[it] })
+        operator fun plus(o: Jet): Jet {
+            val out = DoubleArray(JET_LEN)
+            var i = 0
+            while (i < JET_LEN) {
+                out[i] = (c[i] + o.c[i]).nextDown()
+                out[i + 1] = (c[i + 1] + o.c[i + 1]).nextUp()
+                i += 2
+            }
+            return Jet(out)
+        }
 
-        operator fun minus(o: Jet) = Jet(c.indices.map { c[it] - o.c[it] })
+        operator fun minus(o: Jet): Jet {
+            val out = DoubleArray(JET_LEN)
+            var i = 0
+            while (i < JET_LEN) {
+                out[i] = (c[i] - o.c[i + 1]).nextDown()
+                out[i + 1] = (c[i + 1] - o.c[i]).nextUp()
+                i += 2
+            }
+            return Jet(out)
+        }
 
-        operator fun times(k: Double) = Jet(c.map { it * Span(k) })
+        operator fun times(k: Double): Jet {
+            val out = DoubleArray(JET_LEN)
+            var i = 0
+            while (i < JET_LEN) {
+                val p = c[i] * k
+                val q = c[i + 1] * k
+                out[i] = minOf(p, q).nextDown()
+                out[i + 1] = maxOf(p, q).nextUp()
+                i += 2
+            }
+            return Jet(out)
+        }
 
-        operator fun times(o: Jet) = Jet(c.indices.map { k -> (0..k).fold(Span(0.0)) { sum, j -> sum + c[j] * o.c[k - j] } })
+        operator fun times(o: Jet): Jet {
+            val out = DoubleArray(JET_LEN)
+            for (k in 0 until JET_ORDER) {
+                var sLo = 0.0
+                var sHi = 0.0
+                for (j in 0..k) {
+                    val aIdx = 2 * j
+                    val bIdx = 2 * (k - j)
+                    val aLo = c[aIdx]
+                    val aHi = c[aIdx + 1]
+                    val bLo = o.c[bIdx]
+                    val bHi = o.c[bIdx + 1]
+                    val p1 = aLo * bLo
+                    val p2 = aLo * bHi
+                    val p3 = aHi * bLo
+                    val p4 = aHi * bHi
+                    sLo = (sLo + minOf(minOf(p1, p2), minOf(p3, p4)).nextDown()).nextDown()
+                    sHi = (sHi + maxOf(maxOf(p1, p2), maxOf(p3, p4)).nextUp()).nextUp()
+                }
+                out[2 * k] = sLo
+                out[2 * k + 1] = sHi
+            }
+            return Jet(out)
+        }
 
         operator fun div(o: Jet): Jet {
-            val result = mutableListOf(value / o.value)
-            for (k in 1..c.lastIndex) {
-                val rest = (1..k).fold(c[k]) { n, j -> n - result[k - j] * o.c[j] }
-                result.add(rest / o.value)
+            val out = DoubleArray(JET_LEN)
+            val invLo = (1.0 / o.c[1]).nextDown()
+            val invHi = (1.0 / o.c[0]).nextUp()
+            out.writeSpanMul(0, c[0], c[1], invLo, invHi)
+            for (k in 1 until JET_ORDER) {
+                var rLo = c[2 * k]
+                var rHi = c[2 * k + 1]
+                for (j in 1..k) {
+                    val aIdx = 2 * (k - j)
+                    val bIdx = 2 * j
+                    val aLo = out[aIdx]
+                    val aHi = out[aIdx + 1]
+                    val bLo = o.c[bIdx]
+                    val bHi = o.c[bIdx + 1]
+                    val p1 = aLo * bLo
+                    val p2 = aLo * bHi
+                    val p3 = aHi * bLo
+                    val p4 = aHi * bHi
+                    rLo = (rLo - maxOf(maxOf(p1, p2), maxOf(p3, p4)).nextUp()).nextDown()
+                    rHi = (rHi - minOf(minOf(p1, p2), minOf(p3, p4)).nextDown()).nextUp()
+                }
+                out.writeSpanMul(2 * k, rLo, rHi, invLo, invHi)
             }
-            return Jet(result)
+            return Jet(out)
         }
 
         fun root(): Jet {
-            val result = mutableListOf(value.root())
-            for (k in 1..c.lastIndex) {
-                val rest = (1 until k).fold(c[k]) { n, j -> n - result[k - j] * result[j] }
-                result.add(rest / (result.first() * Span(2.0)))
+            val out = DoubleArray(JET_LEN)
+            val r0Lo = sqrt(c[0]).nextDown()
+            val r0Hi = sqrt(c[1]).nextUp()
+            out[0] = r0Lo
+            out[1] = r0Hi
+            val d1 = r0Lo * 2.0
+            val d2 = r0Hi * 2.0
+            val invLo = (1.0 / maxOf(d1, d2).nextUp()).nextDown()
+            val invHi = (1.0 / minOf(d1, d2).nextDown()).nextUp()
+            for (k in 1 until JET_ORDER) {
+                var rLo = c[2 * k]
+                var rHi = c[2 * k + 1]
+                for (j in 1 until k) {
+                    val aIdx = 2 * (k - j)
+                    val bIdx = 2 * j
+                    val aLo = out[aIdx]
+                    val aHi = out[aIdx + 1]
+                    val bLo = out[bIdx]
+                    val bHi = out[bIdx + 1]
+                    val p1 = aLo * bLo
+                    val p2 = aLo * bHi
+                    val p3 = aHi * bLo
+                    val p4 = aHi * bHi
+                    rLo = (rLo - maxOf(maxOf(p1, p2), maxOf(p3, p4)).nextUp()).nextDown()
+                    rHi = (rHi - minOf(minOf(p1, p2), minOf(p3, p4)).nextDown()).nextUp()
+                }
+                out.writeSpanMul(2 * k, rLo, rHi, invLo, invHi)
             }
-            return Jet(result)
+            return Jet(out)
+        }
+
+        private fun DoubleArray.writeSpanMul(dst: Int, aLo: Double, aHi: Double, bLo: Double, bHi: Double) {
+            val p1 = aLo * bLo
+            val p2 = aLo * bHi
+            val p3 = aHi * bLo
+            val p4 = aHi * bHi
+            this[dst] = minOf(minOf(p1, p2), minOf(p3, p4)).nextDown()
+            this[dst + 1] = maxOf(maxOf(p1, p2), maxOf(p3, p4)).nextUp()
         }
     }
 
@@ -92,58 +199,71 @@ internal class ContactSheet(
     }
 
     // The half-angle tangent parameter gives a rational meridian all the way to the pole.
-    private fun meridian(t: Jet): Meridian {
-        val one = Jet(1.0)
-        val u = (one - t * t) / (one + t * t)
-        val v = t * 2.0 / (one + t * t)
+    private fun meridian(t: Jet, one: Jet): Meridian {
+        val t2 = t * t
+        val denom = one + t2
+        val u = (one - t2) / denom
+        val v = t * 2.0 / denom
         return Meridian(u * b, v * b, v * -1.0, u)
     }
 
     private fun state(interval: Span, cone: Finish?): State? {
-        val t = Jet(listOf(interval, Span(1.0), Span(0.0), Span(0.0), Span(0.0)))
-        val (dr, z, radial, axial) = meridian(t)
-        val p = Jet(a) * cosine
+        val t = Jet(
+            DoubleArray(JET_LEN).also {
+                it[0] = interval.lo
+                it[1] = interval.hi
+                it[2] = 1.0
+                it[2 + 1] = 1.0
+            },
+        )
+        val one = Jet(1.0)
+        val (dr, z, radial, axial) = meridian(t, one)
+        val ja = Jet(a)
+        val p = ja * cosine
         val step = dr * (Jet(2.0 * a) + dr)
         val reach = (p * p + step).root()
         val length = step / (reach + p)
-        val derivative = (Jet(a) + dr) * radial / reach
+        val rim = ja + dr
+        val derivative = rim * radial / reach
         val x = length * cosine
         val d = length * sine
         val v = derivative * cosine
         val h = (v * v + axial * axial).root()
-        if (h.value.lo <= 0.0 || !h.value.lo.isFinite()) return null
+        if (h.valueLo <= 0.0 || !h.valueLo.isFinite()) return null
         val r = Jet(radius)
         val s = (r * r - d * d).root()
         val alpha = d * derivative * sine / h
         val beta = (s * s - alpha * alpha).root()
-        if (beta.value.lo <= 0.0 || !beta.value.lo.isFinite()) return null
+        if (beta.valueLo <= 0.0 || !beta.valueLo.isFinite()) return null
         // The centre-to-rail vectors have length r and are perpendicular to the two rail tangents.
-        val nx = (v * alpha + axial * beta) / (h * s)
-        val nz = (axial * alpha - v * beta) / (h * s)
+        val hs = h * s
+        val nx = (v * alpha + axial * beta) / hs
+        val nz = (axial * alpha - v * beta) / hs
         val w = s / r
         val polar = d * d / r
-        val start = Pole(x, d * -1.0, z, Jet(1.0))
+        val start = Pole(x, d * -1.0, z, one)
         val pole = if (cone == null) {
             Pole(x * w - nx * polar, Jet(0.0), z * w - nz * polar, w)
         } else {
             val mix = cone.along(t)
-            val keep = Jet(1.0) - mix
-            val rim = Jet(a) + dr
-            val weight = w * keep + (Jet(a) + x) * mix / rim
+            val keep = one - mix
+            val weight = w * keep + (ja + x) * mix / rim
             val dx = d * d * mix / rim - nx * polar * keep
             Pole(x * weight + dx, Jet(0.0), z * weight - nz * polar * keep, weight)
         }
-        val end = Pole(x, d, z, Jet(1.0))
-        val rate = x.rate * (Span(0.0) - nz.value) + z.rate * nx.value
-        val turn = nx.value * nz.rate - nz.value * nx.rate
-        val clear = rate.lo > maxOf(0.0, turn.hi * (radius - s.value.lo))
+        val end = Pole(x, d, z, one)
+        val rate = Span(x.rateLo, x.rateHi) * (Span(0.0) - Span(nz.valueLo, nz.valueHi)) +
+            Span(z.rateLo, z.rateHi) * Span(nx.valueLo, nx.valueHi)
+        val turn = Span(nx.valueLo, nx.valueHi) * Span(nz.rateLo, nz.rateHi) -
+            Span(nz.valueLo, nz.valueHi) * Span(nx.rateLo, nx.rateHi)
+        val clear = rate.lo > maxOf(0.0, turn.hi * (radius - s.valueLo))
         return State(listOf(start, pole, end), clear)
     }
 
     // The Hermite remainder is bounded by the fourth Taylor coefficient times the span to the fourth over sixteen.
     private fun fits(state: State, length: Double): Boolean {
-        val scale = state.poles.minOf { it.w.value.lo }
-        val sum = state.poles.maxOf { it.x.value.bound + it.y.value.bound + it.z.value.bound }
+        val scale = state.poles.minOf { it.w.valueLo }
+        val sum = state.poles.maxOf { it.x.valueBound + it.y.valueBound + it.z.valueBound }
         val pos = state.poles.maxOf { it.x.fourth + it.y.fourth + it.z.fourth }
         val weight = state.poles.maxOf { it.w.fourth }
         val step = length * length / 4.0
@@ -163,7 +283,7 @@ internal class ContactSheet(
     }
 
     private fun controls(node: Node, step: Double): List<SheetControl> = node.value.poles.map { pole ->
-        fun at(jet: Jet) = jet.value.mid + jet.rate.mid * step
+        fun at(jet: Jet) = jet.valueMid + jet.rateMid * step
 
         if (node.t == 1.0 && step == 0.0) {
             SheetControl(0.0, 0.0, b, 1.0)
@@ -204,3 +324,6 @@ internal class ContactSheet(
         return if (valid) BSplineSurface(degree, 2, u, v, points, weights) else null
     }
 }
+
+private val JET_ORDER get() = 5
+private val JET_LEN get() = 2 * JET_ORDER

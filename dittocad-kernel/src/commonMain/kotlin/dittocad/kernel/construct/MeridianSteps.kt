@@ -324,7 +324,8 @@ internal class MeridianSteps(private val body: Body, asked: Tolerance, private v
             val along = stub.endVertex.position - a
             val reach = rail.endVertex.position - a
             val aligned = (reach dot along) < 0.0 && (reach cross along.normalized()).length <= fit.linear
-            val shared = rail.edge in wall.edges && rail.edge.curve is Line && wall !in dropped
+            val onWall = wall.loops.any { loop -> loop.coedges.any { it.edge == rail.edge } }
+            val shared = onWall && rail.edge.curve is Line && wall !in dropped
             if (aligned && shared) {
                 val span = line(rail.endVertex, stub.endVertex)
                 replace(cap, stub, listOf(span))

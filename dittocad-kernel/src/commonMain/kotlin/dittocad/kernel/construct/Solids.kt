@@ -217,10 +217,14 @@ object Solids {
                 fix = Message.say("use a distance larger than {}", Message.Size.Length(tolerance.linear)),
             )
         }
-        val legs = stretches.fold(emptyList<Leg>()) { legs, stretch ->
-            legs + leg(legs.lastOrNull()?.motion(1.0) ?: Transform.IDENTITY, stretch)
+        val legs = ArrayList<Leg>(stretches.size)
+        var before = Transform.IDENTITY
+        for (stretch in stretches) {
+            val next = leg(before, stretch)
+            legs += next
+            before = next.motion(1.0)
         }
-        return Course(legs, false, true, emptyMap(), legs.last().motion(1.0))
+        return Course(legs, false, true, emptyMap(), before)
     }
 
     /** As far from its frame's origin as any corner, circle or control point of [profile], which bounds all of it. */

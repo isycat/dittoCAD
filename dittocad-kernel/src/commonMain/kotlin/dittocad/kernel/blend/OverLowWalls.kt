@@ -14,12 +14,15 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.circleThrough
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.heldOn
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamed
@@ -96,8 +99,11 @@ internal class OverLowWalls(
         .singleOrNull { it.faceCalled(wall.name) != null }
         ?.let { Booleans.union(body, it, tolerance).orFail() }
 
-    private fun isWhole(made: Body): Boolean = made.faces.count { it.name.value.startsWith("$name[") } == 1 &&
-        edges.none { edge -> made.edges.any { it.distanceTo(edge.midpoint) <= tolerance.linear } } &&
+    private fun isWhole(made: Body): Boolean = made.facesSince(body).count { it.name.value.startsWith("$name[") } == 1 &&
+        edges.none { edge ->
+            val m = edge.midpoint
+            made.edgesMeeting(Aabb(m, m), tolerance.linear).any { it.distanceTo(m) <= tolerance.linear }
+        } &&
         !made.showsCutter(body, name) && made.keepsOtherPieces(body, edges, asked) &&
         BodyCheck.wholeSince(made, listOf(body), asked.heldOn(body)) && !CarriedCut.hasNewShallowAngle(body, made)
 }

@@ -21,6 +21,7 @@ internal inline fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () 
  * spread is asked only for a point too sharp for it ([SurfaceBends.fits]), not for the sharpest within reach.
  */
 internal inline fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: ValueTest): Boolean {
+    if (this is OffsetSurface) return fits.holds(0.0) && bends.fits(p, reach, fits)
     if (this !is BSplineSurface) return fits.holds(bendAbout(p, reach, out))
     carriedBound(p, reach, out)?.let { return fits.holds(it) }
     return bends.fits(p, reach, fits)
@@ -64,25 +65,52 @@ internal class SideBends private constructor(private val sides: List<Side>) {
      * its points whose side's points lie within [reach] of [p], a point of the side: as [bendNear] takes the side's own.
      * Null where [uv] lies on no side, or at a corner, past which nothing is carried straight on.
      */
-    fun carriedNear(uv: Vec2, p: Vec3, reach: Double): Double? = mostNear(uv, p, reach) { it.carried }.takeIf { pastOne(uv) }
+    fun carriedNear(uv: Vec2, p: Vec3, reach: Double): Double? {
+        var matched: Side? = null
+        for (side in sides) {
+            if (!side.holds(uv)) continue
+            if (matched != null) return null
+            matched = side
+        }
+        val side = matched ?: return null
+        return maxInSide(side, side.carried, p, reach) * BEND_MARGIN
+    }
 
     /** Whether [uv] lies on one open side and not at a corner. */
-    fun pastOne(uv: Vec2): Boolean = sides.count { it.holds(uv) } == 1
+    fun pastOne(uv: Vec2): Boolean {
+        var count = 0
+        for (side in sides) {
+            if (side.holds(uv) && ++count > 1) return false
+        }
+        return count == 1
+    }
 
     private fun Side.holds(uv: Vec2) = (if (alongV) uv.x else uv.y) == at
+
+    private fun maxInSide(side: Side, values: DoubleArray, p: Vec3, reach: Double): Double {
+        var bend = 0.0
+        val px = p.x
+        val py = p.y
+        val pz = p.z
+        side.lookup.any(p, reach + side.reach) { k ->
+            val q = side.points[k]
+            val dx = q.x - px
+            val dy = q.y - py
+            val dz = q.z - pz
+            val limit = reach + side.stands[k]
+            if (dx * dx + dy * dy + dz * dz <= limit * limit) {
+                bend = maxOf(bend, values[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
+            }
+            bend == Double.POSITIVE_INFINITY
+        }
+        return bend
+    }
 
     private inline fun mostNear(uv: Vec2, p: Vec3, reach: Double, of: (Side) -> DoubleArray): Double? {
         var most: Double? = null
         for (side in sides) {
             if (!side.holds(uv)) continue
-            val values = of(side)
-            var bend = 0.0
-            side.lookup.any(p, reach + side.reach) { k ->
-                val stands = side.points[k].distanceTo(p) <= reach + side.stands[k]
-                if (stands) bend = maxOf(bend, values[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
-                bend == Double.POSITIVE_INFINITY
-            }
-            most = maxOf(most ?: 0.0, bend * BEND_MARGIN)
+            most = maxOf(most ?: 0.0, maxInSide(side, of(side), p, reach) * BEND_MARGIN)
         }
         return most
     }
@@ -107,44 +135,46 @@ internal class SideBends private constructor(private val sides: List<Side>) {
 
         /** A side at [at] read at [along], the surface and its derivatives at each point by [read]. */
         private fun side(alongV: Boolean, at: Double, along: List<Double>, read: (Double) -> BSplineSurface.Curved): Side {
-            val values = along.map(read)
-            val bends = DoubleArray(values.size) { k -> sideways(values[k], alongV) }
-            val carried = DoubleArray(values.size) { k -> carriedBend(values[k], alongV) }
-            val points = values.map { it.point }
-            val apart = points.zipWithNext { a, b -> a.distanceTo(b) }
-            val stands = DoubleArray(points.size) { k -> maxOf(apart.getOrElse(k - 1) { 0.0 }, apart.getOrElse(k) { 0.0 }) }
+            val n = along.size
+            val bends = DoubleArray(n)
+            val carried = DoubleArray(n)
+            val points = ArrayList<Vec3>(n)
+            for (k in 0 until n) {
+                val c = read(along[k])
+                points += c.point
+                fillBends(c, alongV, bends, carried, k)
+            }
+            val stands = DoubleArray(n)
+            for (k in 0 until n - 1) {
+                val gap = points[k].distanceTo(points[k + 1])
+                if (gap > stands[k]) stands[k] = gap
+                if (gap > stands[k + 1]) stands[k + 1] = gap
+            }
             return Side(alongV, at, points, bends, carried, stands)
         }
 
         /**
-         * How sharply the side bends at [c] within the surface, its geodesic curvature: the part of its turn that lies
-         * along the surface across the side. The part off the surface is the surface's own bend along the side, which
-         * [BSplineSurface.alone] bounds by the surface's bends. No number where the side all but stops or the surface has
-         * no normal.
+         * Fills geodesic curvature ([bends]) and straight-carried principal curvature ([carried]) at [c] in one pass,
+         * sharing the surface normal and side speed.
          */
-        private fun sideways(c: BSplineSurface.Curved, alongV: Boolean): Double {
-            val (slope, turn) = if (alongV) c.dv to c.dvv else c.du to c.duu
-            val (raised, speed) = (c.du cross c.dv) to slope.length
-            if (speed <= STOPPED || raised.length <= STOPPED) return Double.NaN
-            return abs((slope cross turn) dot raised.normalized()) / (speed * speed * speed)
-        }
-
-        /**
-         * The most the surface carried straight on past a side bends at [c], a point of the side: along its lines it
-         * does not bend, along the side it bends as the surface does that way, and the two ways twist into each other
-         * as the normal turns across as it runs along the side. How sharply the surface bends across the side plays
-         * no part. No number where the side all but stops or the surface has no normal.
-         */
-        private fun carriedBend(c: BSplineSurface.Curved, alongV: Boolean): Double {
-            val (slope, turn) = if (alongV) c.dv to c.dvv else c.du to c.duu
-            val (raised, speed) = (c.du cross c.dv) to slope.length
-            if (speed <= STOPPED || raised.length <= STOPPED) return Double.NaN
-            val normal = raised.normalized()
+        private fun fillBends(c: BSplineSurface.Curved, alongV: Boolean, bends: DoubleArray, carried: DoubleArray, k: Int) {
+            val slope = if (alongV) c.dv else c.du
+            val turn = if (alongV) c.dvv else c.duu
+            val raised = c.du cross c.dv
+            val speed = slope.length
+            val raisedLen = raised.length
+            if (speed <= STOPPED || raisedLen <= STOPPED) {
+                bends[k] = Double.NaN
+                carried[k] = Double.NaN
+                return
+            }
+            val normal = raised / raisedLen
+            bends[k] = abs((slope cross turn) dot normal) / (speed * speed * speed)
             val out = normal cross (slope / speed)
             val raisedTurn = if (alongV) (c.duv cross c.dv) + (c.du cross c.dvv) else (c.duu cross c.dv) + (c.du cross c.duv)
             val half = (turn dot normal) / (speed * speed) * HALF
-            val twist = (raisedTurn dot out) / (raised.length * speed)
-            return abs(half) + sqrt(half * half + twist * twist)
+            val twist = (raisedTurn dot out) / (raisedLen * speed)
+            carried[k] = abs(half) + sqrt(half * half + twist * twist)
         }
 
         private fun finer(samples: List<Double>): List<Double> =

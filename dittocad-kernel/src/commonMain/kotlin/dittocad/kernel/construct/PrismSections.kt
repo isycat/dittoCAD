@@ -60,9 +60,18 @@ object PrismSections {
 
     /** The ways [body]'s faces could run along, each once: round walls' axes, then flat faces' normals. */
     internal fun waysOf(body: Body, angular: Double): List<Vec3> {
-        val ways =
-            body.faces.mapNotNull { (it.surface as? Cylinder)?.frame?.z } + body.faces.mapNotNull { (it.surface as? Plane)?.frame?.z }
-        return ways.fold(emptyList()) { kept, way -> if (kept.any { (it cross way).length <= angular }) kept else kept + way.normalized() }
+        val kept = ArrayList<Vec3>()
+        body.faces.forEach { face ->
+            (face.surface as? Cylinder)?.frame?.z?.let { way ->
+                if (kept.none { (it cross way).length <= angular }) kept += way.normalized()
+            }
+        }
+        body.faces.forEach { face ->
+            (face.surface as? Plane)?.frame?.z?.let { way ->
+                if (kept.none { (it cross way).length <= angular }) kept += way.normalized()
+            }
+        }
+        return kept
     }
 }
 
@@ -119,12 +128,14 @@ internal class Across(val way: Vec3, val x: Vec3, val centre: Vec3, private val 
      */
     fun pieceOf(wall: Face, at: Double? = null, open: Boolean = false): SectionPiece {
         val trace = traceOf(wall)
-        val sides = wall.edges.mapNotNull { edge ->
+        val sides = ArrayList<Vec2>()
+        wall.edges.forEach { edge ->
             val samples = edge.samples(SIDE_SAMPLES)
             val points = samples.map(::flat)
             val reach = samples.map(::height).let { it.min()..it.max() }
-            points.takeIf { all -> all.all { it.distanceTo(all.first()) <= linear } && (at == null || at in reach) }?.first()
-        }.fold(emptyList<Vec2>()) { kept, side -> if (kept.any { it.distanceTo(side) <= linear }) kept else kept + side }
+            val side = points.takeIf { all -> all.all { it.distanceTo(all.first()) <= linear } && (at == null || at in reach) }?.first()
+            if (side != null && sides.none { it.distanceTo(side) <= linear }) sides += side
+        }
         val ends = when {
             // A round wall all the way round, as a hole's, its seam if any on one edge.
             trace is Traced.Round && sides.size <= 1 -> emptyList()
@@ -151,9 +162,12 @@ private class Along(way: Vec3, private val body: Body, private val linear: Doubl
     fun slabs(most: Int): List<PrismSection> {
         val (ends, walls) = body.faces.partition(across::isEnd)
         walls.forEach(across::traceOf)
-        val heights = ends.map { across.height((it.surface as Plane).frame.origin) }
-            .fold(emptyList<Double>()) { kept, h -> if (kept.any { abs(it - h) <= linear }) kept else kept + h }
-            .sorted()
+        val heights = ArrayList<Double>()
+        ends.forEach { end ->
+            val h = across.height((end.surface as Plane).frame.origin)
+            if (heights.none { abs(it - h) <= linear }) heights += h
+        }
+        heights.sort()
         if (heights.size < 2 || heights.size - 1 > most) {
             fail(
                 FailureKind.INVALID_INPUT,

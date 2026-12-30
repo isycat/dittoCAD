@@ -54,8 +54,10 @@ internal class ClosingBores(
         // On a surface closed both ways a loop on its own can bound the complement of the opening.
         val period = wall.surface.periodV ?: return BodyCheck.hole(wall, rim)
         val drawn = rim.parameterPolyline(wall.surface, wall.forward)
-        val heights = drawn.map { it.y }.runningReduce { last, v -> wrapped(v, last - period / 2, period) }
-        return drawn.windings(wall.surface.periodU) == 0 && abs(heights.last() - heights.first()) < period / 2 &&
+        val first = drawn.first().y
+        var last = first
+        for (i in 1 until drawn.size) last = wrapped(drawn[i].y, last - period / 2, period)
+        return drawn.windings(wall.surface.periodU) == 0 && abs(last - first) < period / 2 &&
             wall.withLoops(wall.loops - rim).area() > wall.area()
     }
 }

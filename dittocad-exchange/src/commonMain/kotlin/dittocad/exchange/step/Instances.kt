@@ -50,6 +50,15 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         if (file[defined].has("PRODUCT_DEFINITION")) representation.reference() to defined.reference() else null
     }.toMap()
 
+    /** The representations that are the shape of each product definition, by definition id. */
+    private val repsByDefinition: Map<Int, List<Int>> by lazy {
+        val grouped = LinkedHashMap<Int, MutableList<Int>>()
+        shapeOf.forEach { (rep, definition) -> grouped.getOrPut(definition) { ArrayList() } += rep }
+        grouped
+    }
+
+    private val sameAsCache = LinkedHashMap<Int, Set<Int>>()
+
     private val materials by lazy { StepMaterials.of(file) }
 
     /** The uses of each definition by assemblies, by the used definition's id. */
@@ -73,9 +82,13 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
 
     /** The representations holding [item], and those the same shape as them. */
     private fun representationsOf(item: Int): Set<Int> {
-        val direct = holders[item].orEmpty().map { it.id }
-        return generateSequence(direct.toSet()) { found -> found + found.flatMap { same[it].orEmpty() } }
-            .zipWithNext().first { (before, after) -> before == after }.first
+        val seen = LinkedHashSet<Int>()
+        val queue = ArrayDeque<Int>()
+        holders[item].orEmpty().forEach { entity -> if (seen.add(entity.id)) queue.addLast(entity.id) }
+        while (queue.isNotEmpty()) {
+            same[queue.removeFirst()].orEmpty().forEach { next -> if (seen.add(next)) queue.addLast(next) }
+        }
+        return seen
     }
 
     private fun placements(definition: Int, depth: Int): List<Instance> {
@@ -119,8 +132,10 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
         return product.attributes("PRODUCT").let { it[1].label().ifBlank { it[0].label() } }
     }
 
-    private fun sameAs(definition: Int): Set<Int> =
-        shapeOf.filterValues { it == definition }.keys.flatMap { representationsOf(it) + it }.toSet()
+    private fun sameAs(definition: Int): Set<Int> = sameAsCache.getOrPut(definition) {
+        StepWork.sameAsScans++
+        repsByDefinition[definition].orEmpty().flatMapTo(LinkedHashSet()) { representationsOf(it) + it }
+    }
 
     /** The motion taking the world's own placement onto [frame]. */
     private fun placing(frame: Frame) = Transform(

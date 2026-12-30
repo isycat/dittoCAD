@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -80,13 +81,16 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
     val sketch = session.view.sketch.feature
     val groups = if (sketch != null) sketchTools(workspace, session) else partTools(workspace, session)
     val long = barLength(groups)
-    val foot = footRoom(long)
+    // What a sketch is made into and its Finish stay out where the bar has little room; its other tools go under More first.
+    val staying = groups.takeLast(if (sketch != null) 1 else 0)
+    val foot = footRoom(long, least = barLength(2 + staying.size, 2 + staying.sumOf { it.size }))
     StandsAlongItsEdge(place, long, foot)
     val sideways = place.at == BarPlace.At.Left || place.at == BarPlace.At.Right
     ActionBar(
-        groups,
+        groups.dropLast(staying.size),
+        staying,
         place,
-        modifier.testTag(
+        modifier.graphicsLayer().testTag(
             if (sketch != null) {
                 SKETCH_BAR
             } else if (groups.first().isNotEmpty()) {
@@ -108,15 +112,15 @@ private data class FootRoom(val start: Dp, val end: Dp)
 
 /**
  * The room for a bar [long] at the view's foot: between the panels that reach down there at the left and the eye at the
- * right, wherever it stands. The bar stays in the view's middle while it fits there whole, else it moves over as far as it must.
+ * right, wherever it stands, [least] what the bar takes with a single tool left of those that go under More. The bar stays in the view's middle while it fits there whole, else it moves over as far as it must.
  */
 @Composable
-private fun footRoom(long: Dp): FootRoom {
+private fun footRoom(long: Dp, least: Dp): FootRoom {
     val area = LocalViewRoom.current
     val places = LocalPanelPlaces.current
     val density = LocalDensity.current
     // By value: panels moved or sized elsewhere compose nothing here.
-    return remember(area, places, density, long) {
+    return remember(area, places, density, long, least) {
         derivedStateOf {
             with(density) {
                 val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx()
@@ -128,8 +132,8 @@ private fun footRoom(long: Dp): FootRoom {
                 val right = EYE_ROOM + ((places?.eyeEdge() ?: EYE_EDGE) - EYE_EDGE)
                 val spare = area.size.width.toDp() - long
                 val end = maxOf(right, minOf(left, spare - left))
-                // Where both sides leave too little for a tool and More, the bar goes over the panel at the left.
-                val most = maxOf(EYE_ROOM, area.size.width.toDp() - end - barLength(1, 2))
+                // Where both sides leave too little for a tool, More and what stays out, the bar goes over the panel at the left.
+                val most = maxOf(EYE_ROOM, area.size.width.toDp() - end - least)
                 FootRoom(maxOf(left, minOf(right, spare - right)).coerceAtMost(most), end)
             }
         }
@@ -219,8 +223,12 @@ private data class Offered(val id: String, val icon: ImageVector, val title: Str
 /** The keys that run [command], each apart, as a tool's tooltip shows them. */
 internal fun keysFor(workspace: Workspace, command: String): List<String> {
     val written = keysReaching(workspace, command) ?: return emptyList()
-    return written.split(' ').flatMap { key -> if (key.endsWith("+")) listOf(key) else key.split('+') }
+    return keyCaps(written)
 }
+
+/** Keys as they are written ("Ctrl+Shift+Z"), each apart, as Keycaps shows them. */
+internal fun keyCaps(written: String): List<String> =
+    written.split(' ').flatMap { key -> if (key.endsWith("+")) listOf(key) else key.split('+') }
 
 /**
  * What [read] finds, as it was a frame ago: what the panels show of a pick follows the model's own answer to it by one

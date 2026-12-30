@@ -102,10 +102,13 @@ internal class RecessWalls(private val body: Body, private val wall: Double, pri
 
     private fun folds(face: Face): Boolean = (face.surface as? BSplineSurface)?.foldsOffset(if (face.forward) -wall else wall) == true
 
-    private fun base(crease: Face): Pair<Face, Recess>? = body.facesBeside(crease).firstNotNullOfOrNull { cap ->
-        if (cap.surface !is Plane) return@firstNotNullOfOrNull null
-        val rim = cap.loops.firstOrNull { loop -> loop.coedges.any { it.edge in crease.edges } }
-        rim?.let { reader.of(cap, it) }?.let { cap to it }
+    private fun base(crease: Face): Pair<Face, Recess>? {
+        val creaseEdges = crease.edges.toCollection(LinkedHashSet())
+        return body.facesBeside(crease).firstNotNullOfOrNull { cap ->
+            if (cap.surface !is Plane) return@firstNotNullOfOrNull null
+            val rim = cap.loops.firstOrNull { loop -> loop.coedges.any { it.edge in creaseEdges } }
+            rim?.let { reader.of(cap, it) }?.let { cap to it }
+        }
     }
 
     // The undented stock defines the hollow. Only its end changes under equal-depth marks.

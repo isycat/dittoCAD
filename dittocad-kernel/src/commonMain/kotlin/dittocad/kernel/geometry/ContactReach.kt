@@ -19,6 +19,7 @@ import kotlin.math.min
 internal class ContactReach(
     private val point: (Double) -> Vec3,
     private val tangent: (Double) -> Vec3,
+    private val speed: Double?,
     private val turn: (Double, Double) -> Double,
 ) {
     private val points = LinkedHashMap<Double, Vec3>()
@@ -44,6 +45,8 @@ internal class ContactReach(
             least = min(least, it)
         }
 
+        private val speedAlong = speed?.times(axis.length)
+
         private val rate = OfNumber { t -> (tangent(t) dot axis).also { level(t) } }
 
         fun read(from: Double, to: Double) {
@@ -53,6 +56,13 @@ internal class ContactReach(
 
         /** Whether the stretch from [low] to [high], turning by at most [bend], may reach past the points found. */
         private fun reaches(low: Double, high: Double, bend: Double, slope: Double): Boolean {
+            // To pass either extreme the curve must reach it and return to the other end.
+            if (speedAlong != null) {
+                val a = level(low)
+                val b = level(high)
+                val arc = (high - low) * speedAlong
+                if (arc < (most - a) + (most - b) && arc < (a - least) + (b - least)) return false
+            }
             if (bend >= PI / 2) return true
             val arc = at(low).distanceTo(at(high)) / cos(bend)
             val bulge = minOf(arc * bend / 4, arc / 2, arc * (slope + bend))

@@ -137,12 +137,31 @@ class FaceMesh internal constructor(
     val centroid: Vec3? get() = (centroidFound ?: Found(centroidOf()).also { centroidFound = it }).value
 
     private fun centroidOf(): Vec3? {
-        val weighed = (0 until triangles.size / TRIANGLE_CORNERS).map { triangle ->
-            val (a, b, c) = (0 until TRIANGLE_CORNERS).map { positions[triangles[triangle * TRIANGLE_CORNERS + it]] }
-            ((b - a) cross (c - a)).length to (a + b + c) / TRIANGLE_CORNERS.toDouble()
+        var area = 0.0
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        val third = TRIANGLE_CORNERS.toDouble()
+        for (base in 0 until triangles.size step TRIANGLE_CORNERS) {
+            val a = positions[triangles[base]]
+            val b = positions[triangles[base + 1]]
+            val c = positions[triangles[base + 2]]
+            val abx = b.x - a.x
+            val aby = b.y - a.y
+            val abz = b.z - a.z
+            val acx = c.x - a.x
+            val acy = c.y - a.y
+            val acz = c.z - a.z
+            val cx = aby * acz - abz * acy
+            val cy = abz * acx - abx * acz
+            val cz = abx * acy - aby * acx
+            val weight = sqrt(cx * cx + cy * cy + cz * cz)
+            area += weight
+            sx += ((a.x + b.x + c.x) / third) * weight
+            sy += ((a.y + b.y + c.y) / third) * weight
+            sz += ((a.z + b.z + c.z) / third) * weight
         }
-        val area = weighed.sumOf { it.first }
-        return if (area > 0.0) weighed.fold(Vec3.ZERO) { sum, (weight, middle) -> sum + middle * weight } / area else null
+        return if (area > 0.0) Vec3(sx / area, sy / area, sz / area) else null
     }
 }
 

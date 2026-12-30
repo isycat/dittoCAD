@@ -200,10 +200,11 @@ internal class Shelled(
             val ids = shells.withIndex().fold(Trie.empty<Face, Int>()) { trie, (index, shell) ->
                 shell.fold(trie) { into, face -> into.put(face, index) }
             }
-            val characteristics = shells.withIndex().fold(Trie.empty<Int, Int>()) { trie, (index, shell) ->
-                trie.put(index, characteristicOf(shell))
+            val chars = shells.map(::characteristicOf)
+            val characteristics = chars.withIndex().fold(Trie.empty<Int, Int>()) { trie, (index, ch) ->
+                trie.put(index, ch)
             }
-            val troubled = shells.count { troubles(characteristicOf(it)) }
+            val troubled = chars.count(::troubles)
             return Shelled(ids, shells.size, characteristics, troubled)
         }
 
@@ -211,10 +212,19 @@ internal class Shelled(
 
         /** The Euler characteristic of the faces of one [shell]. */
         fun characteristicOf(shell: List<Face>): Int {
-            val edges = shell.flatMap { it.edges }.distinct()
-            val vertices = edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().size
-            val loops = shell.sumOf { it.loops.size }
-            return vertices - edges.size + shell.size - (loops - shell.size)
+            val edges = LinkedHashSet<Edge>()
+            val vertices = LinkedHashSet<Vertex>()
+            var loops = 0
+            for (face in shell) {
+                loops += face.loops.size
+                for (edge in face.edges) {
+                    if (edges.add(edge)) {
+                        vertices += edge.startVertex
+                        vertices += edge.endVertex
+                    }
+                }
+            }
+            return vertices.size - edges.size + shell.size - (loops - shell.size)
         }
 
         /** Whether no shell may have [characteristic]: a shell's genus is whole and never below none. */

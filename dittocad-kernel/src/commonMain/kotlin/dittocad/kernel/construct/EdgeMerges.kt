@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 import kotlin.math.floor
 
@@ -45,7 +46,15 @@ internal class EdgeMerges(
     /** The edges made that run on along the curve of their pieces. */
     private val onward = LinkedHashSet<Edge>()
 
-    fun result(): Body = Body(body.faces.map { face -> face.withLoops(loopsOf(face)) })
+    fun result(): Body {
+        val touched = across.keys.flatMapTo(LinkedHashSet()) { body.facesAt[it].orEmpty() }.sortedWith(body.inBodyOrder)
+        val changed = LinkedHashMap<Face, List<Face>>()
+        touched.forEach { face ->
+            val loops = loopsOf(face)
+            if (loops !== face.loops) changed[face] = listOf(face.withLoops(loops))
+        }
+        return if (changed.isEmpty()) body else carriedBody(body, changed, emptyList())
+    }
 
     /**
      * [face]'s loops with what comes into a corner that goes run on as what leaves the other: its coedges in runs, each

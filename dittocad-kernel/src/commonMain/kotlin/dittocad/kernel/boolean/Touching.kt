@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.keepsOff
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesHoldingMeeting
 import dittocad.kernel.topology.meeting
 
 /**
@@ -33,7 +34,9 @@ fun Body.lessTouching(one: Body, other: Body, tolerance: Tolerance = Tolerance.D
 private fun Body.touches(one: Body, other: Body, within: Double): Boolean {
     val mass = MassProperties.of(this)
     if (mass.area <= 0.0 || 2 * mass.volume / mass.area > within) return false
-    val sides = faces.map { face -> one.faces.any { it.surface === face.surface } to other.faces.any { it.surface === face.surface } }
+    val oneNear = one.facesHoldingMeeting(extent, within).filter { it.extent.overlaps(extent, within) }
+    val otherNear = other.facesHoldingMeeting(extent, within).filter { it.extent.overlaps(extent, within) }
+    val sides = faces.map { face -> oneNear.any { it.surface === face.surface } to otherNear.any { it.surface === face.surface } }
     if (sides.any { (onOne, onOther) -> onOne == onOther }) return false
     val (fromOne, fromOther) = faces.zip(sides).partition { (_, side) -> side.first }.let { (a, b) ->
         a.map { it.first } to

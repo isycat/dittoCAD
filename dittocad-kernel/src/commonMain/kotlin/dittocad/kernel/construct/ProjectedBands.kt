@@ -103,12 +103,16 @@ internal class ProjectedBands(
             val pair = previous.edge.curve is BSplineCurve && next.edge.curve is BSplineCurve
             val simple = pair && walls[previous.edge] === walls[next.edge]
             val snapped = p.distanceTo(v.position) > fit.linear && p.distanceTo(q) <= fit.linear
-            if (simple && snapped && body.edgesEnding(v).size == 2) {
+            if (simple && snapped && incidentEdgeCount(v) == 2) {
                 v to Vertex(p)
             } else {
                 null
             }
         }.toMap()
+
+        private fun incidentEdgeCount(v: Vertex): Int = body.facesAt[v].orEmpty()
+            .flatMapTo(LinkedHashSet()) { it.edges }
+            .count { it.startVertex === v || it.endVertex === v }
 
         private val changes = walls.keys.mapNotNull { e ->
             val a = aligned[e.startVertex]

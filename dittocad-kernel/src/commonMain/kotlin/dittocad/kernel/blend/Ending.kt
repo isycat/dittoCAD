@@ -329,13 +329,12 @@ private fun Corners.overCreaseJoint(vertex: Vertex, ending: Ending, z: Face, cre
     val fits = { point: Vec3 -> point.distanceTo(far.position) in tolerance.linear..reach }
     // The contact on f may cross w's surface round past w too: the end is where it crosses on their edge h.
     val onF = tried { crossings(ending.contactOn(f), w.surface, far.position, ending.size, tolerance) }
-        ?.filter { crease.h.distanceTo(it) <= fit.linear }?.minByOrNull { it.distanceTo(far.position) }?.takeIf(fits)
+        ?.filter { crease.h.distanceTo(it) <= fit.linear }?.minByOrNull { it.distanceTo(far.position) }?.takeIf(fits) ?: return null
     // A file's edge ends at the corner where its faces go on to meet past it: opened, the crease is their meeting there.
     val onK = tried { crossingNear(crease.k.curve, ending.surface, far.position, ending.size, tolerance) }?.takeIf(fits) ?: tried {
         val meeting = sectionNear(z.surface, w.surface, far.position, ending.size, tolerance, listOf(far.position))
         crossingNear(meeting, ending.surface, far.position, ending.size, tolerance)
-    }?.takeIf(fits)
-    if (onF == null || onK == null) return null
+    }?.takeIf(fits) ?: return null
     val other = if (f === ending.first) ending.second else ending.first
     val (atF, atK) = Vertex(onF) to Vertex(onK)
     val onZ = along(capCurve(ending, z, atOther.position to onK, tolerance), atOther, atK, vertex.position)
@@ -599,15 +598,19 @@ private fun offMeeting(at: Vec3, between: Pair<Face, Face>): Double {
 internal fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
     val offOf = { s: Double -> contact.point(s).let { line.point(line.parameter(it)).distanceTo(it) } }
     val step = { s: Double -> contact.parameter(line.point(line.parameter(contact.point(s)))) }
-    val onward = { s: Double ->
-        val (once, twice) = step(s).let { it to step(it) }
-        val turn = (twice - once) - (once - s)
+    var at = contact.parameter(line.point(line.parameter(near)))
+    var steps = 0
+    while (steps++ < MEETING_STEPS) {
+        val once = step(at)
+        val twice = step(once)
+        val turn = (twice - once) - (once - at)
         val led = if (turn != 0.0) twice - (twice - once) * (twice - once) / turn else twice
-        (if (led.isFinite() && offOf(led) < offOf(twice)) led else twice).takeIf { it != s }
+        val next = if (led.isFinite() && offOf(led) < offOf(twice)) led else twice
+        if (next == at) break
+        at = next
     }
-    val at = generateSequence(contact.parameter(line.point(line.parameter(near))), onward).take(MEETING_STEPS + 1).last()
     val found = contact.point(at)
-    val off = offOf(at)
+    val off = line.point(line.parameter(found)).distanceTo(found)
     if (off > tolerance.linear) failShort(NOT_REACHING, off, listOf(near))
     return found
 }

@@ -11,15 +11,26 @@ import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.screwedOnPast
 import dittocad.kernel.geometry.smoothAcross
 import dittocad.kernel.geometry.turnedOnPast
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.carriedWith
 import dittocad.kernel.topology.over
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.roundToInt
+
+/** Work done checking whether B-spline wall pieces overlap: counted, never timed. */
+internal object SplineWallsWork {
+    @Volatile
+    var overlapChecks = 0L
+        internal set
+}
 
 /** Faces, some laid on [walls]: surfaces each made of pieces a file wrote apart and that close on themselves together. */
 internal class SplineWalls(val faces: List<Face>, val walls: Set<Surface>)
@@ -36,18 +47,22 @@ internal fun splineWalls(faces: List<Face>, tolerance: Tolerance): SplineWalls {
     if (splines.size < 2) return SplineWalls(faces, emptySet())
     // In the faces' own order, so a wall is laid from the same piece every time it is read.
     val links = LinkedHashMap<Face, MutableSet<Face>>()
+    val joinedPairs = LinkedHashMap<Pair<Face, Face>, Joining>()
     usesOf(splines).values.forEach { users ->
         val (a, b) = users.map { it.first }.distinct().takeIf { it.size == 2 } ?: return@forEach
-        if (b !in links[a].orEmpty() && joining(a.surface as BSplineSurface, b.surface as BSplineSurface, tolerance) != null) {
-            links.getOrPut(a) { LinkedHashSet() } += b
-            links.getOrPut(b) { LinkedHashSet() } += a
+        if (b !in links[a].orEmpty()) {
+            joining(a.surface as BSplineSurface, b.surface as BSplineSurface, tolerance)?.let { joined ->
+                links.getOrPut(a) { LinkedHashSet() } += b
+                links.getOrPut(b) { LinkedHashSet() } += a
+                joinedPairs[a to b] = joined
+            }
         }
     }
     if (links.isEmpty()) return SplineWalls(faces, emptySet())
     val laid = LinkedHashMap<Face, Face>()
     val walls = LinkedHashSet<Surface>()
     rings(links).forEach { ring ->
-        wallOf(ring, tolerance)?.let { pieces ->
+        wallOf(ring, tolerance, joinedPairs[ring[0] to ring[1]])?.let { pieces ->
             laid += ring.zip(pieces)
             walls += pieces.first().surface
         }
@@ -80,10 +95,10 @@ private fun rings(links: Map<Face, Set<Face>>): List<List<Face>> {
  * both ways, as a ring's tube does: no one face goes all the way round both ways, or lie over each other, so they
  * stay as they are.
  */
-private fun wallOf(ring: List<Face>, tolerance: Tolerance): List<Face>? {
+private fun wallOf(ring: List<Face>, tolerance: Tolerance, firstJoined: Joining? = null): List<Face>? {
     if (piecesOverlap(ring, tolerance)) return null
-    val start = joining(ring[0].surface as BSplineSurface, ring[1].surface as BSplineSurface, tolerance)
-        ?.let { it.surface to listOf(it.firstTurned, it.nextTurned) }
+    val initial = firstJoined ?: joining(ring[0].surface as BSplineSurface, ring[1].surface as BSplineSurface, tolerance)
+    val start = initial?.let { it.surface to listOf(it.firstTurned, it.nextTurned) }
     val (surface, turned) = ring.drop(2).fold(start) { joined, face -> joined?.let { laidOn(it, face, tolerance) } } ?: return null
     val closed = closedOf(surface, tolerance)
         ?.takeIf { it.periodV == null && it.smoothAcross(it.knotsU.last(), tolerance, after = it.knotsU.first()) }
@@ -98,15 +113,50 @@ private fun wallOf(ring: List<Face>, tolerance: Tolerance): List<Face>? {
  * of the wall answers to two places on it (Wabeco: a thread's faces on two whole turns traced as a ring wound -4).
  * Pieces of one wall only meet along their seams.
  */
-private fun piecesOverlap(ring: List<Face>, tolerance: Tolerance): Boolean = ring.any { face ->
-    val piece = face.surface as BSplineSurface
-    val inside = INSIDE.flatMap { u ->
-        INSIDE.map { v -> piece.point(Vec2(piece.spanU.at(u), piece.spanV.at(v))) }
+private fun piecesOverlap(ring: List<Face>, tolerance: Tolerance): Boolean {
+    val boxes = ring.map { netBox(it.surface as BSplineSurface) }
+    val allBoxed = boxes.all { it != null }
+    val tree = if (allBoxed) BoxTree(boxes.map { checkNotNull(it) }) else null
+    return ring.indices.any { i ->
+        val piece = ring[i].surface as BSplineSurface
+        val inside = INSIDE.flatMap { u ->
+            INSIDE.map { v -> piece.point(Vec2(piece.spanU.at(u), piece.spanV.at(v))) }
+        }
+        val candidates = if (tree != null) tree.overlapping(checkNotNull(boxes[i]), tolerance.linear) else ring.indices.toList()
+        candidates.any { j ->
+            j != i && overlapsPiece(inside, ring[j].surface as BSplineSurface, boxes[j], tolerance.linear)
+        }
     }
-    ring.any { other ->
-        val on = other.surface as BSplineSurface
-        other !== face && inside.any { p -> on.point(on.parameters(p)).distanceTo(p) <= tolerance.linear }
+}
+
+private fun overlapsPiece(inside: List<Vec3>, on: BSplineSurface, onBox: Aabb?, linear: Double): Boolean = inside.any { p ->
+    if (onBox != null && !onBox.contains(p, linear)) {
+        false
+    } else {
+        SplineWallsWork.overlapChecks++
+        on.point(on.parameters(p)).distanceTo(p) <= linear
     }
+}
+
+private fun netBox(surface: BSplineSurface): Aabb? {
+    if (surface.weights?.any { row -> row.any { it <= 0.0 } } == true) return null
+    var minX = Double.POSITIVE_INFINITY
+    var minY = Double.POSITIVE_INFINITY
+    var minZ = Double.POSITIVE_INFINITY
+    var maxX = Double.NEGATIVE_INFINITY
+    var maxY = Double.NEGATIVE_INFINITY
+    var maxZ = Double.NEGATIVE_INFINITY
+    for (row in surface.net) {
+        for (p in row) {
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.z < minZ) minZ = p.z
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+            if (p.z > maxZ) maxZ = p.z
+        }
+    }
+    return Aabb(minX, minY, minZ, maxX, maxY, maxZ)
 }
 
 private fun ClosedFloatingPointRange<Double>.at(share: Double): Double = start + (endInclusive - start) * share

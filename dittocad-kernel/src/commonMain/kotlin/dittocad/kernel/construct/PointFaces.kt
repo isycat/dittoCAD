@@ -26,12 +26,10 @@ internal fun Face.ofNoArea(): Boolean = loops.isNotEmpty() && loops.all { loop -
 }
 
 /**
- * The faces of no area of [body] that a move leaves on their [surfaces]: they take no part in placing the corners they
+ * The [faces] of no area that a move leaves on their [surfaces]: they take no part in placing the corners they
  * touch, and each goes with those corners once placed.
  */
-internal class NoAreaFaces(body: Body, private val surfaces: Map<Face, Surface>) {
-    private val faces: Set<Face> = body.faces.filter { it.ofNoArea() && surfaces.getValue(it) == it.surface }.toSet()
-
+internal class NoAreaFaces(private val faces: Set<Face>, private val surfaces: Map<Face, Surface>) {
     /** The faces at each corner, those of no area left out. */
     fun without(facesAt: Map<Vertex, List<Face>>): Map<Vertex, List<Face>> =
         if (faces.isEmpty()) facesAt else facesAt.mapValues { (_, at) -> at.filterNot(faces::contains) }

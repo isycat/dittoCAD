@@ -5,13 +5,19 @@ import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.reachable
 import kotlin.math.abs
 
 /**
@@ -62,16 +68,35 @@ internal object DeepenedGrooves {
         }
 
         private fun simplified(cut: Body): Body {
-            val kept = body.faces.toCollection(LinkedHashSet())
-            return Body(Simplifier(worked, untouched = cut.faces.filterTo(LinkedHashSet()) { it in kept }).run(cut.faces))
+            val changed = cut.facesSince(body)
+            if (changed.isEmpty()) return cut
+            val seen = LinkedHashSet<Face>()
+            changed.forEach { seed -> if (seed !in seen) seen.addAll(reachable(seed) { it.edges.flatMap(cut::facesOn) }) }
+            val shell = seen.sortedWith(cut.inBodyOrder)
+            val merged = Simplifier(worked, untouched = shell.filterTo(LinkedHashSet(), body::holds)).run(shell)
+            val kept = merged.toCollection(LinkedHashSet())
+            val removed = shell.filter { it !in kept }
+            val added = merged.filterNot(cut::holds)
+            return if (removed.isEmpty() && added.isEmpty()) cut else carriedBody(cut, removed.associateWith { emptyList() }, added)
         }
 
         /** Whether nothing of the tool's ends is left, every new corner lies on the new floor, and the solid is sound. */
         private fun fits(made: Body): Boolean {
-            val fresh = made.vertices.map { it.position }.filter { p -> body.vertices.none { it.position.distanceTo(p) <= worked.linear } }
-            return made.faces.none { it.name.value.startsWith(toolName) } &&
+            val changed = made.facesSince(body)
+            val fresh = changed
+                .flatMapTo(LinkedHashSet()) { it.edges }
+                .flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+                .filter { it !in body.facesAt }
+                .map { it.position }
+                .filter { p -> noOldCornerNear(p) }
+            return changed.none { it.name.value.startsWith(toolName) } &&
                 fresh.all { abs(offAxis(it) - radius) <= worked.linear } &&
                 BodyCheck.soundSince(made, listOf(body), worked)
+        }
+
+        private fun noOldCornerNear(p: Vec3): Boolean = body.edgesMeeting(Aabb(p.x, p.y, p.z, p.x, p.y, p.z), worked.linear).none { edge ->
+            edge.startVertex.position.distanceTo(p) <= worked.linear ||
+                edge.endVertex.position.distanceTo(p) <= worked.linear
         }
 
         private fun asFloor(face: Face): Face =

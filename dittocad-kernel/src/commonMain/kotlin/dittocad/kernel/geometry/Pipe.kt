@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -60,32 +61,55 @@ data class Pipe(
         val within = reach + gridStep
         // Only the rings whose box comes within reach are looked through: a bound is asked of every cell a trace covers.
         // A ring wholly within reach gives its own greatest, and its points are not looked at one by one.
-        val near = curvatureGrid.filter { it.box.contains(p, within) }.map { ring ->
-            if (ring.box.corners.all { it.distanceTo(p) <= within }) {
+        var best = 0.0
+        val rings = curvatureGrid
+        for (i in rings.indices) {
+            val ring = rings[i]
+            if (!ring.box.contains(p, within) || ring.greatest <= best) continue
+            best = if (farthestCornerDistance(ring.box, p) <= within) {
                 ring.greatest
             } else {
-                ring.points.filter { (at, _) -> at.distanceTo(p) <= within }.maxOfOrNull { it.second } ?: 0.0
+                ringBestWithin(ring, p, within, best)
             }
         }
-        return (near.maxOrNull() ?: 0.0) * CURVATURE_MARGIN
-    }
-
-    /** One ring of the grid, all the way round at one place along the span: its points with their curvatures, its box and greatest. */
-    private class GridRing(val points: List<Pair<Vec3, Double>>) {
-        val box: Aabb = Aabb.of(points.map { it.first })
-        val greatest: Double = points.maxOf { it.second }
+        return best * CURVATURE_MARGIN
     }
 
     private val curvatureGrid: List<GridRing> by lazy {
         val span = (spine as EasedSpine).span
         val step = (span.endInclusive - span.start) / CURVATURE_STEPS_U
-        (0..CURVATURE_STEPS_U).map { i ->
-            GridRing(
-                (0 until CURVATURE_STEPS_V).map { j ->
-                    Vec2(span.start + step * i, TWO_PI * j / CURVATURE_STEPS_V).let { uv -> point(uv) to principal(uv, step / 2) }
-                },
-            )
+        List(CURVATURE_STEPS_U + 1) { i -> buildGridRing(span.start + step * i, step / 2) }
+    }
+
+    private fun buildGridRing(u: Double, halfStep: Double): GridRing {
+        val stride = 2 + 2
+        val bendOffset = 2 + 1
+        val data = DoubleArray(CURVATURE_STEPS_V * stride)
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var minZ = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        var maxZ = Double.NEGATIVE_INFINITY
+        var greatest = Double.NEGATIVE_INFINITY
+        for (j in 0 until CURVATURE_STEPS_V) {
+            val uv = Vec2(u, TWO_PI * j / CURVATURE_STEPS_V)
+            val at = point(uv)
+            val k = principal(uv, halfStep)
+            val idx = j * stride
+            data[idx] = at.x
+            data[idx + 1] = at.y
+            data[idx + 2] = at.z
+            data[idx + bendOffset] = k
+            if (at.x < minX) minX = at.x
+            if (at.y < minY) minY = at.y
+            if (at.z < minZ) minZ = at.z
+            if (at.x > maxX) maxX = at.x
+            if (at.y > maxY) maxY = at.y
+            if (at.z > maxZ) maxZ = at.z
+            if (k > greatest) greatest = k
         }
+        return GridRing(data, Aabb(minX, minY, minZ, maxX, maxY, maxZ), greatest)
     }
 
     /** How far apart neighbouring points of the grid lie, at most. */
@@ -132,16 +156,18 @@ data class Pipe(
      * which along a curve where two offsets cross are each measured from a search on both: a point or a normal does not
      * need them, and they are found only when asked.
      */
-    private class Ring(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, turns: () -> Pair<Vec3, Vec3>) {
-        private val turned by lazy(LazyThreadSafetyMode.PUBLICATION, turns)
-        val turnToward: Vec3 get() = turned.first
-        val turnAcross: Vec3 get() = turned.second
+    internal class Ring(val u: Double, val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, turns: () -> Turning) {
+        class Turning(val toward: Vec3, val across: Vec3, val curvature: Vec3)
+
+        val turned by lazy(LazyThreadSafetyMode.PUBLICATION, turns)
     }
 
-    /** The last ring asked for, at its u: a point and its derivatives are asked at the same u in turn. */
-    private var lastRing: Pair<Double, Ring>? = null
+    internal fun fixedRing(u: Double): Ring? = if (varies) null else ring(u)
 
-    private fun ring(u: Double): Ring = lastRing?.takeIf { it.first == u }?.second ?: freshRing(u).also { lastRing = u to it }
+    /** The last ring asked for, at its u: a point and its derivatives are asked at the same u in turn. */
+    private var lastRing: Ring? = null
+
+    private fun ring(u: Double): Ring = lastRing?.takeIf { it.u == u } ?: freshRing(u).also { lastRing = it }
 
     /** The spine's velocity at [u] on a constant-radius pipe, without evaluating curvature or frame turning. */
     internal fun velocityAt(u: Double): Vec3 = ring(u).velocity
@@ -158,12 +184,13 @@ data class Pipe(
         val square = gradient - tangent * along
         val toward = square.normalized()
         val across = toward cross tangent
-        return Ring(centre, velocity, toward, across) {
+        return Ring(u, centre, velocity, toward, across) {
             val turnGradient = reference.hessian(centre) * velocity * side
-            val turnTangent = spine.curvature(u) * velocity.length
+            val curvature = spine.curvature(u)
+            val turnTangent = curvature * velocity.length
             val turnSquare = turnGradient - tangent * ((turnGradient dot tangent) + (gradient dot turnTangent)) - turnTangent * along
             val turnToward = (turnSquare - toward * (turnSquare dot toward)) / square.length
-            turnToward to (turnToward cross tangent) + (toward cross turnTangent)
+            Ring.Turning(turnToward, (turnToward cross tangent) + (toward cross turnTangent), curvature)
         }
     }
 
@@ -179,13 +206,26 @@ data class Pipe(
     }
 
     override fun point(uv: Vec2): Vec3 = if (!varies) {
-        ring(uv.x).let { it.centre + (it.toward * cos(uv.y) + it.across * sin(uv.y)) * radius }
+        val r = ring(uv.x)
+        val c = cos(uv.y)
+        val s = sin(uv.y)
+        Vec3(
+            r.centre.x + (r.toward.x * c + r.across.x * s) * radius,
+            r.centre.y + (r.toward.y * c + r.across.y * s) * radius,
+            r.centre.z + (r.toward.z * c + r.across.z * s) * radius,
+        )
     } else {
-        canal(uv.x).let { it.centre + it.out(uv.y) * radiusAt(uv.x) }
+        val c = canal(uv.x)
+        val out = c.out(uv.y)
+        val rad = radiusAt(uv.x)
+        Vec3(c.centre.x + out.x * rad, c.centre.y + out.y * rad, c.centre.z + out.z * rad)
     }
 
     override fun normal(uv: Vec2): Vec3 = if (!varies) {
-        ring(uv.x).let { it.toward * cos(uv.y) + it.across * sin(uv.y) }
+        val r = ring(uv.x)
+        val c = cos(uv.y)
+        val s = sin(uv.y)
+        Vec3(r.toward.x * c + r.across.x * s, r.toward.y * c + r.across.y * s, r.toward.z * c + r.across.z * s)
     } else {
         canal(uv.x).out(uv.y)
     }
@@ -194,7 +234,8 @@ data class Pipe(
         onRing(spine.parameter(p), p)
     } else {
         val u = generator(p)
-        canal(u).let { aroundFrom(u, p - spine.point(u), it.toward, it.across) }
+        val c = canal(u)
+        aroundFrom(u, p, c.centre, c.toward, c.across)
     }
 
     /**
@@ -210,56 +251,82 @@ data class Pipe(
         return { t, p -> onRing(traced.period?.let { wrapped(t, 0.0, it) } ?: t, p) }
     }
 
-    private fun onRing(u: Double, p: Vec3): Vec2 = ring(u).let { aroundFrom(u, p - it.centre, it.toward, it.across) }
+    private fun onRing(u: Double, p: Vec3): Vec2 = ring(u).let { aroundFrom(u, p, it.centre, it.toward, it.across) }
 
-    private fun aroundFrom(u: Double, offset: Vec3, toward: Vec3, across: Vec3) =
-        Vec2(u, wrapped(atan2(offset dot across, offset dot toward), seam, TWO_PI))
+    private fun aroundFrom(u: Double, p: Vec3, centre: Vec3, toward: Vec3, across: Vec3): Vec2 {
+        val ox = p.x - centre.x
+        val oy = p.y - centre.y
+        val oz = p.z - centre.z
+        val alongAcross = ox * across.x + oy * across.y + oz * across.z
+        val alongToward = ox * toward.x + oy * toward.y + oz * toward.z
+        return Vec2(u, wrapped(atan2(alongAcross, alongToward), seam, TWO_PI))
+    }
 
     /**
      * For a canal: the ball whose circle passes through [p], where (p − c)·c' = −r·r', by Newton's method from the nearest
      * centre; along an eased spine from the least of |p − c|² − r² over its balls, where that holds, then by Newton's method.
      */
-    private fun generator(p: Vec3): Double = generated.firstOrNull { it.first == p }?.second
-        ?: freshGenerator(p).also { generated = (listOf(p to it) + generated).take(REMEMBERED) }
+    private fun generator(p: Vec3): Double {
+        val kept = generated
+        if (kept != null) {
+            if (kept.p0 == p) return kept.u0
+            if (kept.p1 == p) return kept.u1
+        }
+        val u = freshGenerator(p)
+        generated = RememberedPoint(p, u, if (REMEMBERED > 1) kept?.p0 else null, kept?.u0 ?: 0.0)
+        return u
+    }
 
-    private fun nearestBall(p: Vec3): Double = nearest.firstOrNull { it.first == p }?.second
-        ?: freshNearestBall(p).also { nearest = (listOf(p to it) + nearest).take(REMEMBERED) }
+    private fun nearestBall(p: Vec3): Double {
+        val kept = nearest
+        if (kept != null) {
+            if (kept.p0 == p) return kept.u0
+            if (kept.p1 == p) return kept.u1
+        }
+        val u = freshNearestBall(p)
+        nearest = RememberedPoint(p, u, if (REMEMBERED > 1) kept?.p0 else null, kept?.u0 ?: 0.0)
+        return u
+    }
 
     /**
      * The last points a canal's ball was found for, each way, with it: a point's distance, its parameters and its normal
      * are asked in turn of one point, and each search runs along the whole spine.
      */
-    private var generated: List<Pair<Vec3, Double>> = emptyList()
-    private var nearest: List<Pair<Vec3, Double>> = emptyList()
+    private var generated: RememberedPoint? = null
+    private var nearest: RememberedPoint? = null
 
     private fun freshGenerator(p: Vec3): Double {
         // A least value is found only to the square root of the precision it is told to, so Newton's method closes in from there.
-        val start = least { u -> spine.point(u).distanceTo(p).let { it * it } - radiusAt(u).let { it * it } } ?: spine.parameter(p)
-        return (0 until CANAL_STEPS).fold(start) { u, _ ->
+        var u = least(OfNumber { t -> spine.point(t).distanceTo(p).let { it * it } - radiusAt(t).let { it * it } }) ?: spine.parameter(p)
+        for (step in 0 until CANAL_STEPS) {
             val offset = p - spine.point(u)
             val velocity = spine.derivative(u)
             val rate = rateAt(u)
             val miss = (offset dot velocity) + radiusAt(u) * rate
             val slope = (offset dot acceleration(u)) - (velocity dot velocity) + rate * rate + radiusAt(u) * bendAt(u)
             val next = u - miss / slope
-            if (next.isFinite()) next else u
+            if (next.isFinite()) u = next
         }
+        return u
     }
 
     /** For a canal: the ball nearest [p] past its own radius, where (p − c)·c' = −r'·|p − c|, by Newton's method. */
-    private fun freshNearestBall(p: Vec3): Double =
-        (0 until CANAL_STEPS).fold(least { u -> spine.point(u).distanceTo(p) - radiusAt(u) } ?: spine.parameter(p)) { u, _ ->
+    private fun freshNearestBall(p: Vec3): Double {
+        var u = least(OfNumber { t -> spine.point(t).distanceTo(p) - radiusAt(t) }) ?: spine.parameter(p)
+        for (step in 0 until CANAL_STEPS) {
             val offset = p - spine.point(u)
             val velocity = spine.derivative(u)
             val distance = offset.length
             // A point at a ball's centre is nearest that ball, as at a canal's end where its balls have run out to nothing.
-            if (distance == 0.0) return@fold u
+            if (distance == 0.0) return u
             val along = offset dot velocity
             val rate = rateAt(u)
             val slope = (offset dot acceleration(u)) - (velocity dot velocity) + bendAt(u) * distance - rate * along / distance
             val next = u - (along + rate * distance) / slope
-            if (next.isFinite()) next else u
+            if (next.isFinite()) u = next
         }
+        return u
+    }
 
     /**
      * Along an eased spine, where [measure] of the balls is least: found among samples on and a span's length
@@ -271,38 +338,32 @@ data class Pipe(
      * Newton's method from the nearest centre may run, from a point across the canal from it, to a ball on the wrong
      * side of the one it lies on. Null along any other spine.
      */
-    private fun least(measure: (Double) -> Double): Double? {
+    private fun least(measure: OfNumber): Double? {
         val eased = spine as? EasedSpine ?: return null
         val length = eased.span.endInclusive - eased.span.start
         val step = 3 * length / START_SAMPLES
-        val samples = (0..START_SAMPLES).map { eased.span.start - length + step * it }
-        val values = samples.map(measure)
-        // Each sample less than both beside it is closed in on: two may come near alike, the lesser only once closed in on.
-        val dips = (1 until START_SAMPLES).filter { values[it] <= values[it - 1] && values[it] <= values[it + 1] }.map { index ->
-            // Each section keeps one of its two inner points, asked once; Newton's method closes in from where they stop.
-            var (low, high) = samples[index] - step to samples[index] + step
-            var (a, b) = high - (high - low) * GOLDEN to low + (high - low) * GOLDEN
-            var (atA, atB) = measure(a) to measure(b)
-            repeat(GOLDEN_STEPS) {
-                if (atA < atB) {
-                    high = b
-                    b = a
-                    atB = atA
-                    a = high - (high - low) * GOLDEN
-                    atA = measure(a)
-                } else {
-                    low = a
-                    a = b
-                    atA = atB
-                    b = low + (high - low) * GOLDEN
-                    atB = measure(b)
+        val origin = eased.span.start - length
+        var prev = measure(origin)
+        val firstValue = prev
+        var curr = measure(origin + step)
+        var bestU = Double.NaN
+        var bestVal = Double.POSITIVE_INFINITY
+        for (index in 1 until START_SAMPLES) {
+            val next = measure(origin + step * (index + 1))
+            if (curr <= prev && curr <= next) {
+                val sample = origin + step * index
+                val candidate = refineDip(measure, sample - step, sample + step, GOLDEN_STEPS, GOLDEN)
+                val value = measure(candidate)
+                if (value < bestVal) {
+                    bestVal = value
+                    bestU = candidate
                 }
             }
-            ((low + high) / 2).let { it to measure(it) }
+            prev = curr
+            curr = next
         }
-        val best = dips.minByOrNull { it.second } ?: return null
         // Less at the last sample either way, it is least further on, where the size holds and the canal is a pipe.
-        return best.first.takeIf { best.second <= minOf(values.first(), values.last()) }
+        return bestU.takeIf { !it.isNaN() && bestVal <= minOf(firstValue, curr) }
     }
 
     /** The spine's second derivative: a spiral's own, and for a curve run at a steady speed its curvature times the speed squared. */
@@ -343,7 +404,9 @@ data class Pipe(
      * times the cost.
      */
     internal fun clearOf(p: Vec3, within: Double): Boolean {
-        val path = (spine as? IntersectionCurve)?.takeIf { !varies } ?: return false
+        if (varies) return false
+        if (spine is BSplineCurve) return spine.spanBends.clearOf(p, radius + within)
+        val path = spine as? IntersectionCurve ?: return false
         val off = path.trace.chordsDistance(p)
         if (off + path.errorBound < radius - within) return true
         return off - path.errorBound > radius + within && runsOn.all { (end, way) ->
@@ -377,9 +440,23 @@ data class Pipe(
 
     override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> {
         if (varies) return canalDerivatives(uv)
-        val ring = ring(uv.x)
-        val (c, s) = cos(uv.y) to sin(uv.y)
-        return ring.velocity + (ring.turnToward * c + ring.turnAcross * s) * radius to (ring.across * c - ring.toward * s) * radius
+        val r = ring(uv.x)
+        val c = cos(uv.y)
+        val s = sin(uv.y)
+        val turn = r.turned
+        val tt = turn.toward
+        val ta = turn.across
+        val du = Vec3(
+            r.velocity.x + (tt.x * c + ta.x * s) * radius,
+            r.velocity.y + (tt.y * c + ta.y * s) * radius,
+            r.velocity.z + (tt.z * c + ta.z * s) * radius,
+        )
+        val dv = Vec3(
+            (r.across.x * c - r.toward.x * s) * radius,
+            (r.across.y * c - r.toward.y * s) * radius,
+            (r.across.z * c - r.toward.z * s) * radius,
+        )
+        return du to dv
     }
 
     /** The circle round the spine at u = [level], measured by its angle; the plane meets the pipe elsewhere too, beyond its reach. */
@@ -398,19 +475,37 @@ data class Pipe(
      * A canal's frame at [u]: the centre and the spine's velocity, the reference's direction square to the spine and the
      * one a right angle on, how far the circle leans back along the spine (the sine σ = r'/|c'|) and how each turns, found only when asked, as a [Ring]'s.
      */
-    private class Canal(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, val lean: Double, turning: () -> Turns) {
+    private class Canal(val u: Double, val centre: Vec3, val velocity: Vec3, val toward: Vec3, val lean: Double, turning: () -> Turns) {
         private val turns by lazy(LazyThreadSafetyMode.PUBLICATION, turning)
         private val tangent = velocity.normalized()
+        val across: Vec3 = toward cross tangent
         private val upright = sqrt(1.0 - lean * lean)
 
         /** The direction from the centre to the circle's point at angle [v]: the surface's normal there. */
-        fun out(v: Double): Vec3 = tangent * -lean + (toward * cos(v) + across * sin(v)) * upright
+        fun out(v: Double): Vec3 {
+            val c = cos(v)
+            val s = sin(v)
+            return Vec3(
+                tangent.x * -lean + (toward.x * c + across.x * s) * upright,
+                tangent.y * -lean + (toward.y * c + across.y * s) * upright,
+                tangent.z * -lean + (toward.z * c + across.z * s) * upright,
+            )
+        }
 
         /** How [out] turns as u moves. */
         fun outRate(v: Double): Vec3 {
+            val c = cos(v)
+            val s = sin(v)
             val uprightRate = -lean * turns.lean / upright
-            return turns.tangent * -lean - tangent * turns.lean + (toward * cos(v) + across * sin(v)) * uprightRate +
-                (turns.toward * cos(v) + turns.across * sin(v)) * upright
+            val t = turns
+            return Vec3(
+                t.tangent.x * -lean - tangent.x * t.lean + (toward.x * c + across.x * s) * uprightRate +
+                    (t.toward.x * c + t.across.x * s) * upright,
+                t.tangent.y * -lean - tangent.y * t.lean + (toward.y * c + across.y * s) * uprightRate +
+                    (t.toward.y * c + t.across.y * s) * upright,
+                t.tangent.z * -lean - tangent.z * t.lean + (toward.z * c + across.z * s) * uprightRate +
+                    (t.toward.z * c + t.across.z * s) * upright,
+            )
         }
     }
 
@@ -418,9 +513,9 @@ data class Pipe(
     private class Turns(val tangent: Vec3, val toward: Vec3, val across: Vec3, val lean: Double)
 
     /** The last canal frame asked for, at its u. */
-    private var lastCanal: Pair<Double, Canal>? = null
+    private var lastCanal: Canal? = null
 
-    private fun canal(u: Double): Canal = lastCanal?.takeIf { it.first == u }?.second ?: freshCanal(u).also { lastCanal = u to it }
+    private fun canal(u: Double): Canal = lastCanal?.takeIf { it.u == u } ?: freshCanal(u).also { lastCanal = it }
 
     private fun freshCanal(u: Double): Canal {
         val centre = spine.point(u)
@@ -433,9 +528,8 @@ data class Pipe(
         val squareLength = square.length
         val parallel = squareLength <= Tolerance.DEFAULT.angular
         val toward = if (parallel) tangent.anyPerpendicular() else square / squareLength
-        val across = toward cross tangent
         val lean = rateAt(u) / speed
-        return Canal(centre, velocity, toward, across, lean) {
+        return Canal(u, centre, velocity, toward, lean) {
             val acceleration = acceleration(u)
             val tangentRate = (acceleration - tangent * (acceleration dot tangent)) / speed
             val towardRate = if (parallel) {
@@ -495,6 +589,62 @@ data class Pipe(
         const val SCAN_REACH = 2.0
         const val CANAL_STEPS = 8
     }
+}
+
+/** One ring of an eased pipe's curvature grid, packed as x, y, z, curvature. */
+private class GridRing(val data: DoubleArray, val box: Aabb, val greatest: Double)
+
+private class RememberedPoint(val p0: Vec3, val u0: Double, val p1: Vec3?, val u1: Double)
+
+private fun farthestCornerDistance(box: Aabb, p: Vec3): Double {
+    val dx = maxOf(abs(box.minX - p.x), abs(box.maxX - p.x))
+    val dy = maxOf(abs(box.minY - p.y), abs(box.maxY - p.y))
+    val dz = maxOf(abs(box.minZ - p.z), abs(box.maxZ - p.z))
+    return sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+private fun ringBestWithin(ring: GridRing, p: Vec3, within: Double, start: Double): Double {
+    var best = start
+    val data = ring.data
+    val stride = 2 + 2
+    val bendOffset = 2 + 1
+    var i = 0
+    while (i < data.size) {
+        val k = data[i + bendOffset]
+        if (k > best) {
+            val dx = data[i] - p.x
+            val dy = data[i + 1] - p.y
+            val dz = data[i + 2] - p.z
+            if (sqrt(dx * dx + dy * dy + dz * dz) <= within) best = k
+        }
+        i += stride
+    }
+    return best
+}
+
+private fun refineDip(measure: OfNumber, startLow: Double, startHigh: Double, steps: Int, golden: Double): Double {
+    var low = startLow
+    var high = startHigh
+    var a = high - (high - low) * golden
+    var b = low + (high - low) * golden
+    var atA = measure(a)
+    var atB = measure(b)
+    repeat(steps) {
+        if (atA < atB) {
+            high = b
+            b = a
+            atB = atA
+            a = high - (high - low) * golden
+            atA = measure(a)
+        } else {
+            low = a
+            a = b
+            atA = atB
+            b = low + (high - low) * golden
+            atB = measure(b)
+        }
+    }
+    return (low + high) / 2
 }
 
 /**
@@ -591,9 +741,9 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     override fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> {
         if (from == to) return emptyList()
         val (low, high) = minOf(from, to) to maxOf(from, to)
-        val reach by lazy { ContactReach(::point, tangentsMeasured(), ::chordTurn) }
-        val pieces by lazy { pieces(low to high) }
         val direct = ContactProjection(surface, spine, low, high)
+        val reach by lazy { ContactReach(::point, tangentsMeasured(), direct.speed, ::chordTurn) }
+        val pieces by lazy { pieces(low to high) }
         return axes.flatMap { axis -> direct.along(axis) ?: reach.along(axis, pieces) }.filter { it > low && it < high }
     }
 
@@ -605,10 +755,14 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      */
     internal fun stopsAcross(normal: Vec3, offset: (Vec3) -> Double, from: Double, to: Double): List<Double> {
         if (from >= to) return emptyList()
+        val direct = ContactProjection(surface, spine, from, to)
+        direct.turns(normal)?.let { return it }
         val tangent = tangentsMeasured()
         val rate = { t: Double -> tangent(t) dot normal }
         val scale = normal.length
-        return stretches(from to to).flatMap { piece ->
+        val speed = direct.speed
+        val spans = if (speed == null) stretches(from to to) else crossings(from, to, offset, speed * scale)
+        return spans.flatMap { piece ->
             val (before, after) = offset(piece.start) to offset(piece.end)
             val stray = piece.stray * scale
             if (minOf(before, after) > stray || maxOf(before, after) < -stray) {
@@ -640,15 +794,27 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             split = (listOf(over to found) + split).take(PIECES_KEPT)
         }
 
-    private fun halvedTill(stretch: Stretch): List<Stretch> {
+    private fun crossings(from: Double, to: Double, offset: (Vec3) -> Double, speed: Double): List<Stretch> {
+        val misses = { stretch: Stretch ->
+            val a = offset(stretch.start)
+            val b = offset(stretch.end)
+            (a > 0.0) == (b > 0.0) && abs(a) + abs(b) > speed * (stretch.to - stretch.from)
+        }
+        return pieces(from to to).flatMap { (a, b, bend) -> halvedTill(Stretch(a, b, bend, point(a), point(b)), misses = misses) }
+    }
+
+    private fun halvedTill(stretch: Stretch, left: End? = null, right: End? = null, misses: ((Stretch) -> Boolean)? = null): List<Stretch> {
+        if (misses?.invoke(stretch) == true) return emptyList()
         val middle = (stretch.from + stretch.to) / 2
         val done = stretch.bend <= PIECE_BEND || stretch.start.distanceTo(stretch.end) <= Tolerance.DEFAULT.linear
         if (done || middle == stretch.from || middle == stretch.to) {
             return listOf(stretch)
         }
-        val at = point(middle)
-        return halvedTill(Stretch(stretch.from, middle, bendOver(stretch.from, middle), stretch.start, at)) +
-            halvedTill(Stretch(middle, stretch.to, bendOver(middle, stretch.to), at, stretch.end))
+        val start = left ?: endAt(stretch.from)
+        val end = right ?: endAt(stretch.to)
+        val at = endAt(middle)
+        return halvedTill(Stretch(stretch.from, middle, bendOver(start, at), stretch.start, at.point), start, at, misses) +
+            halvedTill(Stretch(middle, stretch.to, bendOver(at, end), at.point, stretch.end), at, end, misses)
     }
 
     // The stretches of the last few spans asked: an edge's own span is asked again by every scan across its face.
@@ -676,7 +842,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     /**
      * Spans of the parameter with a proven bound on how far the tangent turns over each. The map to the surface
      * stretches the spine by at most 1 + δ and shrinks it by at most 1 - ε, each the offset times the surface's
-     * curvature on its own side ([leaning]), and adds the surface's own bending, so its curvature is at most
+     * curvature on its own side ([End.leaning]), and adds the surface's own bending, so its curvature is at most
      * `((1 + δ)κ + k(1 + 3 max(δ, ε))) / (1 - ε)²`. A ball inside a hollow is only stretched onto it, however near it
      * comes to filling the hollow; one over a ridge is shrunk, to nothing where the ridge is as sharp as the ball.
      */
@@ -731,53 +897,78 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         val (low, high) = over ?: spineSpan()
         // A spine's corners end pieces: the contact's tangent jumps there, and is bounded on either side.
         val corners = (spine as? BSplineCurve)?.corners(low, high).orEmpty()
-        return (0 until PIECES).flatMap { index ->
-            val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES
-            val cuts = listOf(from) + corners.filter { it > from && it < to } + to
-            cuts.zipWithNext().flatMap { (a, b) -> bounded(a, b) }
+        val marks = (0..PIECES).map { low + (high - low) * it / PIECES }
+        val cuts = if (corners.isEmpty()) {
+            marks
+        } else {
+            marks.zipWithNext().flatMap { (a, b) -> listOf(a) + corners.filter { it > a && it < b } } + marks.last()
         }
+        return cuts.asSequence().map(::endAt).zipWithNext(::bounded).flatten().toList()
     }
 
     /**
      * The piece from [from] to [to] with its bend's bound, halved where none holds until each half has one or is no
      * longer than the tolerance: a bound read off a spine's control points loosens as the stretch it covers grows.
      */
-    private fun bounded(from: Double, to: Double): List<Triple<Double, Double, Double>> {
+    private fun bounded(from: End, to: End): List<Triple<Double, Double, Double>> {
         val bend = bendOver(from, to)
-        if (bend.isFinite() || point(from).distanceTo(point(to)) <= Tolerance.DEFAULT.linear) return listOf(Triple(from, to, bend))
-        val middle = (from + to) / 2
+        if (bend.isFinite() || from.point.distanceTo(to.point) <= Tolerance.DEFAULT.linear) return listOf(Triple(from.t, to.t, bend))
+        val middle = endAt((from.t + to.t) / 2)
         return bounded(from, middle) + bounded(middle, to)
     }
 
+    // Adjacent pieces use the same centre, contact point and distance Hessian at their common end.
+    private class End(val t: Double, val centre: Vec3, val point: Vec3, val offset: Double, val hessian: Matrix3) {
+        val leaning = (hessian * offset).symmetricEigenRange()
+        val sharpest: Double get() = hessian.symmetricEigenRange().let { maxOf(-it.start, it.endInclusive) }
+    }
+
+    private fun endAt(t: Double): End {
+        val centre = spine.point(t)
+        val normal = surface.gradient(centre)
+        val offset = surface.signedDistance(centre)
+        return End(t, centre, centre - normal * offset, offset, surface.hessian(centre))
+    }
+
+    private class Span(val from: End, val to: End, val middle: Vec3, val offset: Double) {
+        val near = EVEN_OFFSET * (1.0 + abs(from.offset))
+        val even = abs(offset - from.offset) <= near && abs(to.offset - from.offset) <= near
+        val centres: List<Vec3> get() = listOf(from.centre, middle, to.centre)
+    }
+
     /** A bound on how far the contact's tangent turns over the parameters from [from] to [to]: its curvature's over its arc. */
-    private fun bendOver(from: Double, to: Double): Double {
-        val (p, q) = point(from) to point(to)
-        val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
-        val ends = listOf(from, to).map(::leaning)
-        val margin = if (evenlyAt(from, to)) 1.0 else marginOver(from, to)
-        val (shrinkMost, stretchMost) = leaningMost(from, to, bending)
-        val shrink = minOf(ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin, shrinkMost)
-        val stretch = minOf(ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin, stretchMost)
-        val curvature = curvatureOver(from, to, bending, shrink, stretch)
-        return if (curvature.isFinite()) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY
+    private fun bendOver(from: End, to: End): Double {
+        val cone = surface as? Cone
+        if (cone != null && straightOnCone(cone, spine, from.t, to.t)) return 0.0
+        val chord = from.point.distanceTo(to.point)
+        val bending = surface.curvatureBound((from.point + to.point) / 2.0, chord)
+        val middle = spine.point((from.t + to.t) / 2)
+        val span = Span(from, to, middle, surface.signedDistance(middle))
+        val margin = if (evenlyAt(span)) 1.0 else marginOver(from, to)
+        val (shrinkMost, stretchMost) = leaningMost(span, bending)
+        val shrink = minOf(maxOf(from.leaning.endInclusive, to.leaning.endInclusive).coerceAtLeast(0.0) * margin, shrinkMost)
+        val stretch = minOf(maxOf(-from.leaning.start, -to.leaning.start).coerceAtLeast(0.0) * margin, stretchMost)
+        val curvature = curvatureOver(span, bending, shrink, stretch)
+        return if (curvature.isFinite()) curvature * chord * ARC_PER_CHORD else Double.POSITIVE_INFINITY
     }
 
     /** [bendOver] where it is within [PIECE_BEND], as its arc's bound from the chord needs; no bound past it. */
-    private fun chordTurn(from: Double, to: Double): Double = bendOver(from, to).takeIf { it <= PIECE_BEND } ?: Double.POSITIVE_INFINITY
+    private fun chordTurn(from: Double, to: Double): Double =
+        bendOver(endAt(from), endAt(to)).takeIf { it <= PIECE_BEND } ?: Double.POSITIVE_INFINITY
 
     /**
-     * A bound on the contact's curvature over the piece from [from] to [to], from the most the map onto the surface
+     * A bound on the contact's curvature over [span], from the most the map onto the surface
      * shrinks and stretches the spine's motion there: as the map's general bound gives it, or less where the ball keeps
      * one distance off a surface whose map is known exactly ([evenCurvature]).
      */
-    private fun curvatureOver(from: Double, to: Double, bending: Double, shrink: Double, stretch: Double): Double {
-        val spineBend = spine.curvatureOver(from, to)
+    private fun curvatureOver(span: Span, bending: Double, shrink: Double, stretch: Double): Double {
+        val spineBend = spine.curvatureOver(span.from.t, span.to.t)
         val mapped = if (shrink < 1.0) {
             ((1 + stretch) * spineBend + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) / ((1 - shrink) * (1 - shrink))
         } else {
             Double.POSITIVE_INFINITY
         }
-        return if (keepsDistance(from, to)) minOf(mapped, evenCurvature(from, to, spineBend)) else mapped
+        return if (span.even) minOf(mapped, evenCurvature(span, spineBend)) else mapped
     }
 
     /**
@@ -787,50 +978,40 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * 64th of a turn. A piece of a short stretch, as of an edge, so keeps its ends' own leaning. That is taken from the
      * ends' second derivatives, not proven.
      */
-    private fun marginOver(from: Double, to: Double): Double {
-        val sharpest = listOf(from, to).maxOf { t ->
-            surface.hessian(spine.point(t)).symmetricEigenRange().let { maxOf(-it.start, it.endInclusive) }
-        }
-        return (1.0 + HESSIAN_CHANGE * spine.point(from).distanceTo(spine.point(to)) * sharpest).coerceAtMost(HESSIAN_MARGIN)
+    private fun marginOver(from: End, to: End): Double {
+        val sharpest = maxOf(from.sharpest, to.sharpest)
+        return (1.0 + HESSIAN_CHANGE * from.centre.distanceTo(to.centre) * sharpest).coerceAtMost(HESSIAN_MARGIN)
     }
 
     /**
-     * The most the map onto the surface may shrink and stretch the spine's motion over the piece from [from] to [to],
+     * The most the map onto the surface may shrink and stretch the spine's motion over [span],
      * proven from [bending], a bound on the surface's curvatures there, where the ball keeps one distance off it: a
      * curvature k at distance f gives the distance function a second derivative k / (1 + f k), so the map scales by
      * 1 / (1 + f k), which shrinks by less than f k / (1 + f k) and stretches by less than f k / (1 − f k). Without
      * bound where the distance changes along the piece, taken from its ends and middle as [evenlyAt] takes it, or where
      * a hollow is as sharp as the ball.
      */
-    private fun leaningMost(from: Double, to: Double, bending: Double): Pair<Double, Double> {
-        val (start, middle, end) = listOf(from, (from + to) / 2, to).map(::offset)
-        val near = EVEN_OFFSET * (1.0 + abs(start))
-        if (abs(middle - start) > near || abs(end - start) > near) return Double.POSITIVE_INFINITY to Double.POSITIVE_INFINITY
-        val most = maxOf(abs(start), abs(middle), abs(end)) * bending
+    private fun leaningMost(span: Span, bending: Double): Pair<Double, Double> {
+        val start = span.from.offset
+        val end = span.to.offset
+        if (abs(span.offset - start) > span.near || abs(end - start) > span.near) {
+            return Double.POSITIVE_INFINITY to Double.POSITIVE_INFINITY
+        }
+        val most = maxOf(abs(start), abs(span.offset), abs(end)) * bending
         return most / (1.0 + most) to if (most < 1.0) most / (1.0 - most) else Double.POSITIVE_INFINITY
     }
 
     /**
-     * Whether the map onto the surface scales the spine's motion alike all over the piece from [from] to [to]: on a
+     * Whether the map onto the surface scales the spine's motion alike all over [span]: on a
      * plane, a cylinder or a sphere it scales by the distance alone, and a ball of one size keeps its centre at one
      * distance, as at the piece's ends and middle. The margin for its Hessian turning over the piece is then nothing:
      * a ball as large as a round it rolls over is shrunk onto it all along by as much as at either end. That is taken
      * from the three distances, not proven.
      */
-    private fun evenlyAt(from: Double, to: Double): Boolean {
-        if (surface !is Plane && surface !is Cylinder && surface !is Sphere) return false
-        return keepsDistance(from, to)
-    }
-
-    /** Whether the ball's centre keeps one distance off the surface over the piece from [from] to [to], taken from its ends and middle as [evenlyAt] takes it. */
-    private fun keepsDistance(from: Double, to: Double): Boolean {
-        val (start, middle, end) = listOf(from, (from + to) / 2, to).map(::offset)
-        val near = EVEN_OFFSET * (1.0 + abs(start))
-        return abs(middle - start) <= near && abs(end - start) <= near
-    }
+    private fun evenlyAt(span: Span): Boolean = (surface is Plane || surface is Cylinder || surface is Sphere) && span.even
 
     /**
-     * A bound on the contact's curvature over the piece from [from] to [to] where the ball's centre keeps one distance
+     * A bound on the contact's curvature over [span] where the ball's centre keeps one distance
      * off a plane, a cylinder or a sphere all along it ([evenlyAt]), from [spineBend], a bound on the spine's there. The
      * contact is then the spine carried by a fixed map. Off a plane it is the spine moved along the normal: it bends as
      * much. Off a sphere it is the spine scaled about the centre, from the distance ρ of the centre to the radius R: it
@@ -841,21 +1022,21 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * own, bends at most λ/μ³ as much as the spine. The spine's tangent keeps within its turn over the piece, at most
      * its curvature times its arc, of its tangent at either end, which bounds the least share along the axis.
      */
-    private fun evenCurvature(from: Double, to: Double, spineBend: Double): Double = when (val surface = surface) {
+    private fun evenCurvature(span: Span, spineBend: Double): Double = when (val surface = surface) {
         is Plane -> spineBend
         is Sphere -> {
-            val apart = listOf(from, (from + to) / 2, to).maxOf { spine.point(it).distanceTo(surface.frame.origin) }
+            val apart = span.centres.maxOf { it.distanceTo(surface.frame.origin) }
             spineBend * apart / surface.radius
         }
         is Cylinder -> {
             val axis = surface.frame.z
-            val apart = listOf(from, (from + to) / 2, to).map { t ->
-                (spine.point(t) - surface.frame.origin).let { (it - axis * (it dot axis)).length }
+            val apart = span.centres.map { centre ->
+                (centre - surface.frame.origin).let { (it - axis * (it dot axis)).length }
             }
             val (scaleLeast, scaleMost) = surface.radius / apart.max() to surface.radius / apart.min()
-            val turn = spineBend * spine.point(from).distanceTo(spine.point(to)) * ARC_PER_CHORD
+            val turn = spineBend * span.from.centre.distanceTo(span.to.centre) * ARC_PER_CHORD
             val nearest = if (turn <= SPINE_TURN) {
-                listOf(from, to).minOf { acos(abs(spine.derivative(it).normalized() dot axis).coerceAtMost(1.0)) } + turn
+                listOf(span.from.t, span.to.t).minOf { acos(abs(spine.derivative(it).normalized() dot axis).coerceAtMost(1.0)) } + turn
             } else {
                 PI / 2
             }
@@ -871,8 +1052,32 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
                 sqrt(scaleMost * spineBend * scaleMost * spineBend + 1 / (surface.radius * surface.radius))
             }
         }
-        is Torus -> torusCurvature(surface, from, to, spineBend)
+        is Torus -> torusCurvature(surface, span, spineBend)
+        is Cone -> coneCurvature(surface, span, spineBend)
         else -> Double.POSITIVE_INFINITY
+    }
+
+    /**
+     * Off a cone at fixed distance d, c = s - d n(u), where n(u) turns around the cone axis on a circle of radius
+     * cos α = 1 / √(1 + m²). With the spine at distance at least ρ from the axis, |u'| ≤ 1/ρ and |u''| ≤ κ/ρ + 1/ρ²,
+     * and the circumferential motion scales by 1 - d cos α / ρ while meridian motion is preserved.
+     */
+    private fun coneCurvature(cone: Cone, span: Span, spineBend: Double): Double {
+        val chord = span.from.centre.distanceTo(span.to.centre)
+        if (spineBend * chord * ARC_PER_CHORD > SPINE_TURN) return Double.POSITIVE_INFINITY
+        val axis = cone.frame.z
+        val fromAxis = listOf(span.from.centre, span.to.centre).map { centre ->
+            (centre - cone.frame.origin).let { (it - axis * (it dot axis)).length }
+        }
+        val nearest = minOf(fromAxis.first(), fromAxis.last()) - chord * ARC_PER_CHORD / 2
+        if (nearest <= 0.0) return Double.POSITIVE_INFINITY
+        val highOffset = maxOf(span.from.offset, span.offset, span.to.offset)
+        val maxAbsOffset = maxOf(abs(span.from.offset), abs(span.offset), abs(span.to.offset))
+        val cosAlpha = 1.0 / hypot(1.0, cone.slope)
+        val speed = if (highOffset > 0.0) 1.0 - highOffset * cosAlpha / nearest else 1.0
+        val inv = 1.0 / nearest
+        val normalBend = cosAlpha * hypot(spineBend * inv + inv * inv, inv * inv)
+        return if (speed <= 0.0) Double.POSITIVE_INFINITY else (spineBend + maxAbsOffset * normalBend) / (speed * speed)
     }
 
     /**
@@ -885,11 +1090,11 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * the two; its curvature is at most c'' over that squared. The spine keeps within half its arc of its ends' distances
      * from the axis; that arc is its chord lengthened by [ARC_PER_CHORD] where it turns by no more than [SPINE_TURN].
      */
-    private fun torusCurvature(torus: Torus, from: Double, to: Double, spineBend: Double): Double {
-        val chord = spine.point(from).distanceTo(spine.point(to))
+    private fun torusCurvature(torus: Torus, span: Span, spineBend: Double): Double {
+        val chord = span.from.centre.distanceTo(span.to.centre)
         if (spineBend * chord * ARC_PER_CHORD > SPINE_TURN) return Double.POSITIVE_INFINITY
         val axis = torus.frame.z
-        val samples = listOf(from, (from + to) / 2, to).map { t -> spine.point(t) - torus.frame.origin }
+        val samples = span.centres.map { it - torus.frame.origin }
         val fromAxis = samples.map { (it - axis * (it dot axis)).length }
         val nearest = minOf(fromAxis.first(), fromAxis.last()) - chord * ARC_PER_CHORD / 2
         if (nearest <= 0.0) return Double.POSITIVE_INFINITY
@@ -905,13 +1110,6 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         }
         return if (speed > 0.0) bent / (speed * speed) else Double.POSITIVE_INFINITY
     }
-
-    /**
-     * How the map onto the surface scales the spine's motion at [t], less one: between the least and the greatest
-     * eigenvalue of the distance function's second derivatives there times the offset, with its sign. More than nothing
-     * shrinks, on the side the surface bulges toward; less stretches, inside where it is hollow.
-     */
-    private fun leaning(t: Double) = (surface.hessian(spine.point(t)) * offset(t)).symmetricEigenRange()
 
     override fun toString(): String = "ContactCurve($spine on ${surface::class.simpleName})"
 
@@ -932,6 +1130,18 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         /** A spine piece turning by no more than this is no longer than its chord lengthens by [ARC_PER_CHORD]. */
         const val SPINE_TURN = 1.0
     }
+}
+
+/** Whether [spine] from [from] to [to] is a straight line in one meridian half-plane of [cone], so its contact is a generator. */
+internal fun straightOnCone(cone: Cone, spine: Curve, from: Double, to: Double): Boolean {
+    if (spine !is Line) return false
+    val axis = cone.frame.z
+    val radial = { t: Double -> (spine.point(t) - cone.frame.origin).let { it - axis * (it dot axis) } }
+    val (a, b) = radial(from) to radial(to)
+    val (la, lb) = a.length to b.length
+    if (la <= Tolerance.DEFAULT.linear || lb <= Tolerance.DEFAULT.linear) return false
+    val (ua, ub) = a / la to b / lb
+    return (ua dot ub) > 0.0 && (ua cross ub).length <= Tolerance.DEFAULT.angular
 }
 
 /** The work contacts are asked for, counted the same on every machine. */
@@ -984,13 +1194,16 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
  * there, a parabola's its sharpest there, any other's its bound everywhere. A fillet round a traced edge or a parabola
  * that bends more sharply than the fillet's radius somewhere along it bends without bound only there.
  */
-internal fun Curve.curvatureNear(p: Vec3, within: Double): Double {
-    if (this is Parabola) return curvatureNear(p, within)
-    if (this !is IntersectionCurve) return curvatureBound()
-    val piece = trace.curvatureNear(p, within)
-    val torus = first as? Torus ?: second as? Torus
-    val sphere = first as? Sphere ?: second as? Sphere
-    return if (sphere != null && torus != null) minOf(piece, torus.crossingBend(sphere)) else piece
+internal fun Curve.curvatureNear(p: Vec3, within: Double): Double = when (this) {
+    is Parabola -> curvatureNear(p, within)
+    is BSplineCurve -> spanBends.curvatureNear(p, within)
+    is IntersectionCurve -> {
+        val piece = trace.curvatureNear(p, within)
+        val torus = first as? Torus ?: second as? Torus
+        val sphere = first as? Sphere ?: second as? Sphere
+        if (sphere != null && torus != null) minOf(piece, torus.crossingBend(sphere)) else piece
+    }
+    else -> curvatureBound()
 }
 
 // In meridian angle, the spherical section has x = rho - delta and y squared = delta (2 rho - delta).

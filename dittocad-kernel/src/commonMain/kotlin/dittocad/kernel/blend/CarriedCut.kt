@@ -8,6 +8,7 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.creasesSince
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.KERNEL_STOPPED
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
@@ -15,6 +16,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
@@ -69,6 +71,7 @@ internal class CarriedCut(
     /** How far past the edge's ends the wedge is carried round a closed path ([Mode.ONWARD]). */
     private val roundPast: Double = 0.0,
     private val grown: GrownBack? = null,
+    private val memo: CutMemo? = null,
 ) {
     internal enum class Mode(val curvedCarry: Boolean, val useSpline: Boolean, val onward: Boolean = false) {
         PLAIN(false, false),
@@ -88,6 +91,8 @@ internal class CarriedCut(
 
     private val curvedCarry: Boolean get() = mode.curvedCarry
     private val useSpline: Boolean get() = mode.useSpline
+    private val effectiveSpline: Boolean
+        get() = useSpline && (ball.surface is Pipe || listOf(ball.firstContact, ball.secondContact).any(::isPathContact))
     private val edge = ball.edge
 
     // The faces the ball rolls on, and the edge's own where it passes over one whole onto the next.
@@ -106,6 +111,8 @@ internal class CarriedCut(
     private val gapShare = 0.4
     private val shallowLowRad = 0.5 * PI / 180.0
     private val shallowHighRad = 10.0 * PI / 180.0
+
+    private fun isPathContact(contact: Curve): Boolean = contact is ContactCurve && contact.spine === path
 
     private fun speed(at: Double): Double = path.derivative(at).length
 
@@ -441,15 +448,25 @@ internal class CarriedCut(
 
     private fun result(on: Body, run: List<CarriedCut>): Body {
         stillWanted()
-        if (!ball.turns) CarriedRevolvedRing(ball, blendName, tolerance).build(on)?.let { return it }
+        if (!ball.turns) {
+            val revolved = memo?.ring(on, ball) { CarriedRevolvedRing(ball, blendName, tolerance).build(on) }
+                ?: CarriedRevolvedRing(ball, blendName, tolerance).build(on)
+            revolved?.let { return it }
+        }
         val log = AttemptLog(run)
         if (!convex) {
             // Of a fillet in pieces, what one leaves standing of its wedge the next may cover.
             tryConcaveStopped(on, log)?.takeUnless { mode == Mode.ONWARD && joints.isEmpty() && wedgeFaces(it) > 0 }?.let { return it }
         }
+        val open = carry(stopLow = false, stopHigh = false)
+        val noCarry = !wholeRim(open) && open.low == open.from && open.high == open.to
+        return (if (noCarry) stoppedLeast(on, log) else null) ?: carriedOutcome(on, log, tryStopped = !noCarry)
+    }
+
+    private fun carriedOutcome(on: Body, log: AttemptLog, tryStopped: Boolean): Body {
         val firstTry = tryRun(on, log, stopLow = false, stopHigh = false)
         val picked = resolveCarried(on, log, firstTry)
-            ?: stoppedLeast(on, log)
+            ?: (if (tryStopped) stoppedLeast(on, log) else null)
             ?: (firstTry as? Outcome.Done)?.value?.takeIf { it.isolated }?.made
         return picked ?: run {
             if (firstTry is Outcome.Done) aside()
@@ -574,11 +591,21 @@ internal class CarriedCut(
     private fun wholeRim(carry: Carry): Boolean =
         path.period != null && (edge.isClosed || (carry.freeLow && carry.freeHigh && ending.isNotEmpty() && edge.curve.period != null))
 
+    private fun cutTool(on: Body, low: Double, high: Double, whole: Boolean): Pair<Body, Pair<Body, List<Body>>> {
+        val compute = {
+            val wedge = ended(if (whole) wedgeBuilder.ring() else wedgeBuilder.wedge(low, high))
+            val tool = grown?.ended(wedge, tolerance) ?: wedge
+            tool to cut(on, tool)
+        }
+        val active = memo?.takeIf { grown == null && mode != Mode.FILLING } ?: return compute()
+        val key = CutKey(on, ball, effectiveSpline, endingOnce, if (whole) 0.0 else low, if (whole) 0.0 else high, whole)
+        return active.cut(key, compute)
+    }
+
     private fun tried(on: Body, carry: Carry, stopLow: Boolean, stopHigh: Boolean, run: List<CarriedCut>): Tried {
         val whole = wholeRim(carry)
-        val wedge = ended(if (whole) wedgeBuilder.ring() else wedgeBuilder.wedge(carry.low, carry.high))
-        val tool = grown?.ended(wedge, tolerance) ?: wedge
-        val (made, lumps) = cut(on, tool)
+        val (tool, result) = cutTool(on, carry.low, carry.high, whole)
+        val (made, lumps) = result
         val mine = lumps.filter(::holdsEdge)
         if (mine.isEmpty() && lumps.isNotEmpty()) aside()
         val ends = reached(mine, (carry.from + carry.to) * half)
@@ -603,10 +630,7 @@ internal class CarriedCut(
         val (stopLow, stopHigh) = stopped
         val planes = rimPlanes(on, done, carry, stopLow, stopHigh)
         if (planes.isEmpty()) return done
-        // Only the last wedge leaves no joint for another wedge to meet.
-        if (run.lastOrNull() === this) {
-            MadeUpEnds(body, run.map { it.edge }, size, name, tolerance).cleanClosure(done)?.let { return it }
-        }
+        closedAtRims(on, done, carry, stopped, run)?.let { return it }
         val low = if (stopLow) clamped(carry.from - size / speed(carry.from)) else carry.low
         val high = if (stopHigh) clamped(carry.to + size / speed(carry.to)) else carry.high
         return outcomeOf {
@@ -618,6 +642,17 @@ internal class CarriedCut(
             val allMine = lumps.isNotEmpty() && lumps.all(::holdsEdge)
             made.takeIf { allMine && !it.foldsCutter(on, name) && BodyCheck.wholeSince(it, listOf(on), tolerance) }
         }.orNull() ?: done
+    }
+
+    private fun closedAtRims(on: Body, done: Body, carry: Carry, stopped: Pair<Boolean, Boolean>, run: List<CarriedCut>): Body? {
+        // Only the last wedge leaves no joint for another wedge to meet.
+        if (run.lastOrNull() !== this) return null
+        val closed = MadeUpEnds(body, run.map { it.edge }, size, name, tolerance).cleanClosure(done)
+        val loneSpline = mode == Mode.SPLINE && on === body && run.size == 1
+        if (closed != null || !loneSpline) return closed
+        val (low, high) = stopped
+        val limits = listOfNotNull((endAt(carry.from) to "low").takeIf { low }, (endAt(carry.to) to "high").takeIf { high })
+        return SplineEnd(on, done, edge, name, blendName, tolerance).trimmed(listOf(ball.first, ball.second), limits)
     }
 
     private fun clamped(at: Double): Double =
@@ -710,7 +745,8 @@ internal class CarriedCut(
         val (lowest, highest) = ends.min().let { it - margin(it) } to ends.max().let { it + margin(it) }
         val (start, end) = if (whole) lowest to highest else maxOf(carried.start, lowest) to minOf(carried.endInclusive, highest)
         if (path.period?.let { end - start >= it } == true) aside()
-        val (made, lumps) = cut(on, ended(wedgeBuilder.wedge(start, end)))
+        val (_, result) = cutTool(on, start, end, whole = false)
+        val (made, lumps) = result
         if (!lumps.all(::holdsEdge)) aside()
         return made
     }
@@ -719,6 +755,40 @@ internal class CarriedCut(
         /** What a wedge's own sides and ends are called after its blend. */
         private val WEDGE_FACES = listOf(".first", ".second", ".low", ".high")
 
+        internal data class CutKey(
+            val on: Body,
+            val ball: RollingBall,
+            val useSpline: Boolean,
+            val ending: List<Face>,
+            val low: Double,
+            val high: Double,
+            val whole: Boolean,
+        )
+
+        /** Per-invocation memo of wedge cuts and revolved rings across fallback modes in one [of] call. */
+        internal class CutMemo {
+            private val cuts = LinkedHashMap<CutKey, Outcome<Pair<Body, Pair<Body, List<Body>>>>>()
+            private val rings = LinkedHashMap<Pair<Body, RollingBall>, Outcome<Body?>>()
+
+            fun cut(key: CutKey, compute: () -> Pair<Body, Pair<Body, List<Body>>>): Pair<Body, Pair<Body, List<Body>>> {
+                cuts[key]?.let { return it.orFail() }
+                val made = outcomeOf(compute)
+                if (cacheable(made)) cuts[key] = made
+                return made.orFail()
+            }
+
+            fun ring(on: Body, ball: RollingBall, compute: () -> Body?): Body? {
+                val key = on to ball
+                rings[key]?.let { return it.orFail() }
+                val made = outcomeOf(compute)
+                if (cacheable(made)) rings[key] = made
+                return made.orFail()
+            }
+
+            private fun cacheable(outcome: Outcome<*>): Boolean =
+                (outcome as? Outcome.Failed)?.failure?.message?.startsWith(KERNEL_STOPPED) != true
+        }
+
         private class CutAsk(
             val body: Body,
             val joints: Set<Vertex>,
@@ -726,7 +796,9 @@ internal class CarriedCut(
             val name: String,
             val tolerance: Tolerance,
             val over: Passed,
-        )
+        ) {
+            val memo = CutMemo()
+        }
 
         /**
          * Where balls pass over a face whole: turning on its far edge ([turns]), or rolling on the face next to it ([hops]);
@@ -763,14 +835,14 @@ internal class CarriedCut(
             val joints = body.jointsOf(active, steps)
             val ask = CutAsk(body, joints, section, name, tolerance, Passed(turns, hops, trimmed))
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
-            val plain = outcomeOf { active.map { buildPiece(ask, it, Mode.CURVED, null, reach) } }.orNull()
+            val plain: List<CarriedCut>? = active.map { buildPiece(ask, it, Mode.CURVED, null, reach) }
             val runsOut = plain?.any { it.runsOut } == true
             val curvedReady = plain?.let { pieces ->
                 outcomeOf {
                     active.zip(pieces).map { (e, cut) -> if (cut.runsOut) buildPiece(ask, e, Mode.CURVED, cut.path, reach) else cut }
                 }.orNull()
             }?.takeIf { pieces -> pieces.any { it.carries } }
-            val uncurved = plain?.map { CarriedCut(body, joints, it.ball, name, tolerance, Mode.PLAIN) }
+            val uncurved = plain?.map { CarriedCut(body, joints, it.ball, name, tolerance, Mode.PLAIN, memo = ask.memo) }
                 ?: active.map { buildPiece(ask, it, Mode.PLAIN, null, reach) }
             if (trimmed && !uncurved.all { it.ofClosedForms && it.ending.isNotEmpty() }) return null
             return if (uncurved.any { it.ball.surface is Pipe }) {
@@ -896,6 +968,7 @@ internal class CarriedCut(
                 ask.name,
                 ask.tolerance,
                 mode,
+                memo = ask.memo,
             )
         }
 
@@ -931,7 +1004,22 @@ internal class CarriedCut(
             val ready = curvedReady?.takeUnless { hasBSpline && it.any { p -> p.clampsAtEnd() } }
             val (curvedStrict, curvedRelaxed) = tryCurvedFirst(ask, ready, runsOut, hasBSpline)
             if (curvedStrict != null || (ask.over.trimmed && ready != null)) return curvedStrict
-            val splinePieces = uncurved.map { CarriedCut(ask.body, ask.joints, it.ball, ask.name, ask.tolerance, Mode.SPLINE) }
+            val clamped = hasBSpline && !ask.over.trimmed && curvedRelaxed == null && uncurved.any { it.clampsAtEnd() }
+            val extended = lazy { extendedBalls(ask, uncurved, curvedReady, reach) }
+            val earlyExtended = if (clamped) tryExtendedPipe(ask, extended.value, Mode.SPLINE) else null
+            return earlyExtended ?: unextendedSpline(ask, uncurved, curvedRelaxed, extended, skipExtendedSpline = clamped)
+        }
+
+        private fun unextendedSpline(
+            ask: CutAsk,
+            uncurved: List<CarriedCut>,
+            curvedRelaxed: Body?,
+            extended: Lazy<List<RollingBall>?>,
+            skipExtendedSpline: Boolean,
+        ): Body? {
+            val splinePieces = uncurved.map {
+                CarriedCut(ask.body, ask.joints, it.ball, ask.name, ask.tolerance, Mode.SPLINE, memo = ask.memo)
+            }
             val splineOut = outcomeOf { foldPieces(ask.body, splinePieces) }.also { stillWanted() }
             val splineBuilt = (splineOut as? Outcome.Done)?.value
             val strict = splineBuilt?.takeIf { strictOk(ask.body, it, ask.tolerance) }
@@ -944,7 +1032,8 @@ internal class CarriedCut(
                     ask,
                     uncurved,
                     SplineOutcome(splineBuilt, splineRelaxed ?: curvedRelaxed, splineOut as? Outcome.Failed),
-                    reach,
+                    extended,
+                    skipExtendedSpline = skipExtendedSpline,
                 )
             }
         }
@@ -969,17 +1058,22 @@ internal class CarriedCut(
         }
 
         private fun tryCurvedSpline(ask: CutAsk, curvedReady: List<CarriedCut>): Body? {
-            val splineCurved = curvedReady.map { CarriedCut(ask.body, ask.joints, it.ball, ask.name, ask.tolerance, Mode.CURVED_SPLINE) }
+            val splineCurved = curvedReady.map {
+                CarriedCut(ask.body, ask.joints, it.ball, ask.name, ask.tolerance, Mode.CURVED_SPLINE, memo = ask.memo)
+            }
             val out = outcomeOf { foldPieces(ask.body, splineCurved) }.also { stillWanted() }
             return (out as? Outcome.Done)?.value?.takeIf { strictOk(ask.body, it, ask.tolerance) }
         }
 
-        private fun fallbackPipe(ask: CutAsk, uncurved: List<CarriedCut>, spline: SplineOutcome, reach: Double): Body? {
-            val extended = lazy { extendedBalls(ask, uncurved, reach) }
-            return tryExtendedSpline(ask, uncurved, spline, extended)
-                ?: tryPlainFallback(ask, uncurved, spline, extended)
-                ?: tryTuckedConcave(ask, uncurved)
-        }
+        private fun fallbackPipe(
+            ask: CutAsk,
+            uncurved: List<CarriedCut>,
+            spline: SplineOutcome,
+            extended: Lazy<List<RollingBall>?>,
+            skipExtendedSpline: Boolean = false,
+        ): Body? = (if (skipExtendedSpline) null else tryExtendedSpline(ask, uncurved, spline, extended))
+            ?: tryPlainFallback(ask, uncurved, spline, extended)
+            ?: tryTuckedConcave(ask, uncurved)
 
         private fun tryExtendedSpline(
             ask: CutAsk,
@@ -1015,26 +1109,50 @@ internal class CarriedCut(
             return TuckedConcaveWedge(ask.body, single.ball, ask.name, single.blendName, ask.tolerance).build()
         }
 
-        private fun extendedBalls(ask: CutAsk, uncurved: List<CarriedCut>, reach: Double): List<RollingBall>? {
+        private fun extendedBalls(
+            ask: CutAsk,
+            uncurved: List<CarriedCut>,
+            curvedReady: List<CarriedCut>?,
+            reach: Double,
+        ): List<RollingBall>? {
             stillWanted()
-            val grown = uncurved.map { piece ->
+            val grown = uncurved.mapIndexed { index, piece ->
                 val original = rolledOn(ask, piece.edge)
-                val uses = original.map { (face, use) -> runOn(face, reach, ask.tolerance) to use.coedge }
-                val extended = original.zip(uses).any { (was, now) -> now.first !== was.first }
-                Triple(piece, uses, extended)
+                val ready = reusableExtendedBall(ask, piece, curvedReady?.getOrNull(index), original)
+                if (ready != null) {
+                    val readyFaces = setOf(ready.first, ready.second)
+                    Triple(piece, ready to null, original.any { (was, _) -> was !in readyFaces })
+                } else {
+                    val uses = original.map { (face, use) -> runOn(face, reach, ask.tolerance) to use.coedge }
+                    Triple(piece, null to uses, original.zip(uses).any { (was, now) -> now.first !== was.first })
+                }
             }
             if (grown.none { it.third }) return null
             return outcomeOf {
-                grown.map { (piece, uses, _) ->
-                    RollingBall(piece.edge, uses, ask.section, ask.name, ask.tolerance, piece.path, turningOn(ask, piece.edge, uses))
+                grown.map { (piece, built, _) ->
+                    val (ready, uses) = built
+                    ready ?: checkNotNull(uses).let {
+                        RollingBall(piece.edge, it, ask.section, ask.name, ask.tolerance, piece.path, turningOn(ask, piece.edge, it))
+                    }
                 }
             }.orNull()
+        }
+
+        private fun reusableExtendedBall(
+            ask: CutAsk,
+            piece: CarriedCut,
+            readyPiece: CarriedCut?,
+            original: List<Pair<Face, Use>>,
+        ): RollingBall? {
+            if (readyPiece == null || readyPiece.ball === piece.ball || readyPiece.edge !== piece.edge) return null
+            val blocked = original.any { (face, use) -> face.surface is BSplineSurface && runsInto(ask.body, use.face, piece.edge) }
+            return if (blocked) null else readyPiece.ball
         }
 
         private fun tryExtendedPipe(ask: CutAsk, balls: List<RollingBall>?, mode: Mode): Body? {
             val ready = balls ?: return null
             stillWanted()
-            val pieces = ready.map { ball -> CarriedCut(ask.body, ask.joints, ball, ask.name, ask.tolerance, mode) }
+            val pieces = ready.map { ball -> CarriedCut(ask.body, ask.joints, ball, ask.name, ask.tolerance, mode, memo = ask.memo) }
             return tryPlainPipe(ask, pieces, null)
         }
 

@@ -38,6 +38,7 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.facesSince
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -129,23 +130,18 @@ internal object CurvedRoundWedge {
     }
 
     private fun restoreNames(body: Body, sides: List<Face>, fit: Tolerance): Body {
-        var changed = false
         val slack = fit.linear * 8.0
-        val faces = body.faces.map { face ->
-            if (!face.name.value.startsWith(PREFIX)) return@map face
-            val at = face.edges.firstOrNull()?.midpoint ?: return@map face
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        for (face in body.faces) {
+            if (!face.name.value.startsWith(PREFIX)) continue
+            val at = face.edges.firstOrNull()?.midpoint ?: continue
             val match = sides.firstOrNull { s -> face.surface.coincidesWith(s.surface, fit, at) }
                 ?: sides.firstOrNull { s ->
                     face.edges.isNotEmpty() && face.edges.all { e -> abs(s.surface.signedDistance(e.midpoint)) <= slack }
                 }
-            if (match != null) {
-                changed = true
-                Face(face.surface, face.forward, face.loops, match.name, match.origins + match.name)
-            } else {
-                face
-            }
+            if (match != null) replaced[face] = listOf(Face(face.surface, face.forward, face.loops, match.name, match.origins + match.name))
         }
-        return if (changed) Body(faces) else body
+        return if (replaced.isEmpty()) body else carriedBody(body, replaced, emptyList())
     }
 }
 
@@ -1092,8 +1088,8 @@ private class TopologicalUnround(
     private val beside = fillets.flatMap(body::facesBeside).filter { it !in fillets }.distinct()
     private val filletVerts = fillets.flatMap { it.edges }.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
     private val besideSet = beside.toSet()
-    private val vertexOnly = filletVerts.flatMap(body::edgesEnding).flatMap(body::facesOn)
-        .filter { it !in fillets && it !in besideSet }.distinct()
+    private val vertexOnly = filletVerts.flatMapTo(LinkedHashSet()) { body.facesAt[it].orEmpty() }
+        .filter { it !in fillets && it !in besideSet }
     private val affected = beside + vertexOnly
     private val owners = (fillets + affected).flatMap { f -> f.edges.map { it to f } }.groupBy({ it.first }, { it.second })
     private val box = fillets.map { it.bounds }.reduceOrNull { a, b -> a.union(b) }
@@ -1637,7 +1633,7 @@ private fun isHardStraightRound(bare: Body, was: Body, round: Round): Boolean {
     val sB = round.sides.second.firstNotNullOfOrNull { bare.faceCalled(it) }
     val edge = if (sA != null && sB != null) Blends.edgesBetween(bare, sA.name, sB.name).singleOrNull() else null
     return edge?.curve is Line && listOf(edge.startVertex, edge.endVertex).any { v ->
-        val atV = bare.edgesEnding(v).flatMap { bare.facesOn(it) }.distinct().filter { it.name !in sideNames }
+        val atV = bare.facesAt[v].orEmpty().filter { it.name !in sideNames }
         atV.count { it.surface !is Plane } >= 2
     }
 }
@@ -1720,7 +1716,7 @@ private class BatchedRoundWedges(private val spec: BatchedRoundSpec) {
         var sliceBox: Body? = null
         val ends = listOf(Triple(leg.p0, -leg.axis, leg.edge.startVertex), Triple(leg.p1, leg.axis, leg.edge.endVertex))
         for ((endPt, outAxis, v) in ends) {
-            val atV = bare.edgesEnding(v).flatMap { bare.facesOn(it) }.distinct().filter { it.name !in sideNames }
+            val atV = bare.facesAt[v].orEmpty().filter { it.name !in sideNames }
             if (atV.none { f -> endWalls.any { it.name == f.name } }) {
                 val inAxis = -outAxis
                 val seamOrigin = exactSeamOrigin(v, endPt, inAxis, sideNames, off)
@@ -1839,24 +1835,27 @@ private class BatchedRoundWedges(private val spec: BatchedRoundSpec) {
 
     private fun renameMerged(merged: Body, known: List<Face>): Body {
         val slack = fit.linear * 8.0
-        return Body(
-            merged.faces.map { f ->
-                when {
-                    f.name.value.startsWith(cylTagPrefix) && f.surface is Cylinder -> {
-                        val orig = FaceName(f.name.value.removePrefix(cylTagPrefix).substringBeforeLast('.'))
-                        Face(f.surface, f.forward, f.loops, orig, f.origins + orig)
-                    }
-                    f.name.value.startsWith(CurvedRoundWedge.PREFIX) -> {
-                        val at = f.edges.firstOrNull()?.midpoint
-                        val match = at?.let { pt -> known.firstOrNull { k -> f.surface.coincidesWith(k.surface, fit, pt) } }
-                            ?: known.firstOrNull { k ->
-                                f.edges.isNotEmpty() && f.edges.all { e -> abs(k.surface.signedDistance(e.midpoint)) <= slack }
-                            }
-                        if (match != null) Face(f.surface, f.forward, f.loops, match.name, match.origins + match.name) else f
-                    }
-                    else -> f
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        for (f in merged.facesSince(bare)) {
+            val next = renamedFace(f, known, slack)
+            if (next !== f) replaced[f] = listOf(next)
+        }
+        return if (replaced.isEmpty()) merged else carriedBody(merged, replaced, emptyList())
+    }
+
+    private fun renamedFace(f: Face, known: List<Face>, slack: Double): Face = when {
+        f.name.value.startsWith(cylTagPrefix) && f.surface is Cylinder -> {
+            val orig = FaceName(f.name.value.removePrefix(cylTagPrefix).substringBeforeLast('.'))
+            Face(f.surface, f.forward, f.loops, orig, f.origins + orig)
+        }
+        f.name.value.startsWith(CurvedRoundWedge.PREFIX) -> {
+            val at = f.edges.firstOrNull()?.midpoint
+            val match = at?.let { pt -> known.firstOrNull { k -> f.surface.coincidesWith(k.surface, fit, pt) } }
+                ?: known.firstOrNull { k ->
+                    f.edges.isNotEmpty() && f.edges.all { e -> abs(k.surface.signedDistance(e.midpoint)) <= slack }
                 }
-            },
-        )
+            if (match != null) Face(f.surface, f.forward, f.loops, match.name, match.origins + match.name) else f
+        }
+        else -> f
     }
 }

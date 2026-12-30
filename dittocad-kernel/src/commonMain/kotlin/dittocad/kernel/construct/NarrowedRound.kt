@@ -14,6 +14,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamed
@@ -65,8 +66,10 @@ internal class NarrowedRound(
         val before = body.faces.mapTo(LinkedHashSet()) { it.name }
         val kept = made.faces.mapTo(LinkedHashSet()) { it.name }
         val laid = made.faces.filter { it.name !in before }
+        val margin = maxOf(tolerance.linear, body.strayMost)
         val on = laid.associateWith { new ->
-            body.faces.filter { it.surface.coincidesWith(new.surface, tolerance, new.interiorPoints().first()) }
+            val at = new.interiorPoints().first()
+            body.facesMeeting(new.bounds, margin).filter { it.surface.coincidesWith(new.surface, tolerance, at) }
         }
         val smaller = laid.singleOrNull { on.getValue(it).isEmpty() }
             ?.takeIf { new -> (new.surface as? Cylinder)?.let { abs(it.radius - radius) <= tolerance.linear } == true } ?: return null

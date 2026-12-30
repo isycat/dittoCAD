@@ -19,7 +19,7 @@ import kotlin.math.tan
 internal fun Body.pastCorners(edge: Edge, tolerance: Tolerance, faces: (Edge) -> List<Face>, radius: (Edge) -> Double?): Double {
     val own = radius(edge) ?: return 0.0
     return listOf(edge.startVertex, edge.endVertex).maxOf { vertex ->
-        edgesAt[vertex].orEmpty().filter { it !== edge }.maxOfOrNull { other ->
+        edgesEnding(vertex).filter { it !== edge }.maxOfOrNull { other ->
             val size = radius(other)?.takeIf { abs(it - own) > tolerance.linear }
             val shares = faces(other).any { face -> faces(edge).any { it === face } }
             if (size == null || !shares) return@maxOfOrNull 0.0

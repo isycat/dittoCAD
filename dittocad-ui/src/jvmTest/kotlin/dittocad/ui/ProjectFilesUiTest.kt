@@ -227,4 +227,50 @@ class ProjectFilesUiTest {
             folder.deleteRecursively()
         }
     }
+
+    @Test
+    fun theDesktopCreatesProjectsWithAndWithoutGitAndSupportsBothRootFileStyles() = runBlocking {
+        val base = Files.createTempDirectory("dittocad-project-create").toFile()
+        try {
+            val desktop = DesktopFiles()
+            val doc = Document.of(SampleModel.document())
+
+            val withGitDir = base.resolve("with-git").apply { mkdirs() }
+            val withGitRoot = withGitDir.resolve(ProjectFiles.ROOT).path
+            desktop.writeProject(withGitRoot, ProjectFiles.write(doc), git = ProjectGitSetup())
+            assertTrue(withGitDir.resolve(".git").isDirectory, "git init creates .git")
+            assertTrue("*.writing" in withGitDir.resolve(".gitignore").readLines().map(String::trim))
+            assertEquals(DocumentFormat.encode(doc), DocumentFormat.encode(ProjectFiles.read(desktop.readProject(withGitRoot))))
+
+            val noGitDir = base.resolve("no-git").apply { mkdirs() }
+            val noGitRoot = noGitDir.resolve(ProjectFiles.ROOT).path
+            desktop.writeProject(noGitRoot, ProjectFiles.write(doc), git = null)
+            assertFalse(noGitDir.resolve(".git").exists(), "unchecked git init creates no .git")
+            assertEquals(DocumentFormat.encode(doc), DocumentFormat.encode(ProjectFiles.read(desktop.readProject(noGitRoot))))
+
+            val namedDir = base.resolve("named-style").apply { mkdirs() }
+            val namedRoot = namedDir.resolve("Bracket.dittocad").path
+            desktop.writeProject(namedRoot, ProjectFiles.write(doc, root = "Bracket.dittocad"), git = ProjectGitSetup())
+            assertTrue(namedDir.resolve(".git").isDirectory, "named project initializes git")
+            assertTrue(ProjectFiles.saysProject(namedDir.resolve("Bracket.dittocad").readText()))
+            assertEquals("Bracket", projectTitleOf(namedRoot))
+            assertEquals(
+                DocumentFormat.encode(doc),
+                DocumentFormat.encode(ProjectFiles.read(desktop.readProject(namedRoot), root = "Bracket.dittocad")),
+            )
+
+            val existingRepo = base.resolve("existing-repo").apply { mkdirs() }
+            val init = ProcessBuilder("git", "init").directory(existingRepo).redirectErrorStream(true).start()
+            assertEquals(0, init.waitFor(), "git init existing repo")
+            val subDir = existingRepo.resolve("parts/clamp").apply { mkdirs() }
+            val subRoot = subDir.resolve(ProjectFiles.ROOT).path
+            desktop.writeProject(subRoot, ProjectFiles.write(doc), git = null)
+            assertFalse(subDir.resolve(".git").exists(), "no nested .git inside existing repository")
+            assertTrue(existingRepo.resolve(".git").isDirectory, "existing repository stays intact")
+            assertEquals(existingRepo.canonicalPath, DesktopGitBackend().findRepoRoot(subDir.path))
+            assertEquals(DocumentFormat.encode(doc), DocumentFormat.encode(ProjectFiles.read(desktop.readProject(subRoot))))
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

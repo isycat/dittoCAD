@@ -19,6 +19,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
@@ -74,14 +75,19 @@ internal class CornerSplits(
                 if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
             }
         }
-        return Body(
-            body.faces.map { face ->
-                val loops = face.loops.map { loop ->
+        val touched = corners.flatMapTo(LinkedHashSet()) { facesAt.getValue(it) }
+        MoveWork.surfacesRead += touched.size
+        val changed = touched.associateWith { face ->
+            val loops = face.loops.map { loop ->
+                if (loop.coedges.any { rebuilt(it.edge) !== it.edge || it in after }) {
                     Loop(loop.coedges.flatMap { listOfNotNull(Coedge(rebuilt(it.edge), it.forward), after[it]) })
+                } else {
+                    loop
                 }
-                face.withLoops(loops)
-            },
-        )
+            }
+            listOf(face.withLoops(loops))
+        }
+        return carriedBody(body, changed, emptyList())
     }
 
     /**

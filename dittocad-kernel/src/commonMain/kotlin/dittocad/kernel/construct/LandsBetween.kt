@@ -23,10 +23,15 @@ import kotlin.math.abs
 internal class LandsBetween(private val body: Body, private val tolerance: Tolerance, private val nameOf: (Face, Face) -> FaceName) {
     /** The body with a land between each two of the faces called [rounds] that meet so, or null where none do. */
     fun putBack(rounds: Set<FaceName>): Body? {
-        val used = body.edges.filter { it.curve is Circle && it.isClosed }.mapNotNull { edge ->
+        val candidates = rounds.asSequence().flatMap { body.facesCalled(it).asSequence() }
+            .flatMap { it.edges.asSequence() }
+            .filter { it.curve is Circle && it.isClosed }
+            .distinct()
+            .sortedWith(body.inEdgeOrder)
+        val used = candidates.mapNotNull { edge ->
             val beside = body.facesOn(edge).takeIf { faces -> faces.size == 2 && faces.all { it.name in rounds } } ?: return@mapNotNull null
             landAt(edge, beside[0], beside[1])
-        }
+        }.toList()
         if (used.isEmpty()) return null
         val replaced = used.groupBy { it.second }.mapValues { (face, lands) ->
             val swapped = lands.associate { it.edge to it.other }

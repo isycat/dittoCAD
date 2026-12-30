@@ -7,6 +7,11 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 
+/** Candidate faces inspected when finding pinched pieces of a fillet chain: work, counted and never timed. */
+internal object PinchedWork {
+    var candidatesChecked = 0L
+}
+
 /** Pieces of a fillet a face cutting it parted from the rest at a point. */
 internal object PinchedPieces {
     /**
@@ -24,8 +29,10 @@ internal object PinchedPieces {
         val corners = chain.flatMapTo(LinkedHashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
         val chainEdges = chain.flatMapTo(LinkedHashSet()) { it.edges }
         val sideEdges = body.facesCalledAny(sides).flatMapTo(LinkedHashSet()) { it.edges }
-        return body.faces.filter { piece ->
-            piece.name !in closing && piece.edges.none(chainEdges::contains) && piece.edges.any(sideEdges::contains) &&
+        val candidates = sideEdges.flatMapTo(LinkedHashSet()) { body.facesOn(it) }.sortedWith(body.inBodyOrder)
+        return candidates.filter { piece ->
+            PinchedWork.candidatesChecked++
+            piece.name !in closing && piece.edges.none(chainEdges::contains) &&
                 piece.edges.any { it.startVertex in corners || it.endVertex in corners } &&
                 chain.any { coincident(it, piece, worked) }
         }.mapTo(LinkedHashSet()) { it.name }

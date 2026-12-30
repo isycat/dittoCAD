@@ -321,7 +321,7 @@ object Commands {
                 session.editSketch(open) { it.without(picked) }
                 sketch.pick(null, adding = false)
             } else {
-                session.delete(session.deletion())
+                deletePicked(workspace, session)
             }
         },
         // Faces, edges or vertices picked go and what is round them is joined: nothing of the Dissolve is kept ([dissolve]).
@@ -767,8 +767,7 @@ object Commands {
         RowCommands.ALL +
         MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL +
-        ReportMarkupCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL
 
     /** What every selection can do, in the order a clicky action bar holds it, [DELETE] last. */
     val FOR_ANY_SELECTION = listOf(HIDE, ISOLATE, FRAME_SELECTION, DUPLICATE, DELETE)
@@ -823,6 +822,15 @@ private fun Session.repeatedOf(picked: Selection): Repeated? = when (picked) {
     is Selection.Feature -> Repeated(picked.id).takeIf { part.featureOrNull(picked.id)?.definition !is ConstructionFeature }
     else -> null
 }?.takeIf { volumesOf(it).isNotEmpty() }
+
+/** Deletes what is picked, saying so where the document's last part is kept. */
+private fun deletePicked(workspace: Workspace, session: Session) {
+    val deletion = session.deletion()
+    session.delete(deletion)
+    if (deletion.keptLastPart) {
+        workspace.notices.notify(Tab.Part(session), Notice(Language.spoken.cannotDeleteLastPart(), failed = false))
+    }
+}
 
 /**
  * The volume picked to repeat, and what is picked beside it that gives its plane or line, as a click on it would once the

@@ -28,51 +28,47 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
     }
 
     private val count = lows.size / AXES
-
-    // The items in tree order ([TreeOrder]), and each node's box and its first item; a node's first child follows it,
-    // and its second is at [seconds], or -1 where it is a leaf. Made in arrays of just the size the tree takes: made as
-    // lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24). A leaf holds its items up to where the node made
-    // after it starts, as the nodes are made in order, each node's items following those before: none keeps its size.
-    private var building: IntArray? = IntArray(count) { it }
     private val nodeCount = if (count == 0) 0 else nodesFor(count, leaf)
 
     // Each node's box in single precision, its low corner rounded down and its high one up, so it holds all it held in
     // double: a ray finds every item it found, and the buggy's triangle trees' boxes took half their 32 MB at rest.
     private val nodeLows = FloatArray(nodeCount * AXES)
     private val nodeHighs = FloatArray(nodeCount * AXES)
-    private val firsts = IntArray(nodeCount)
-    private val seconds = IntArray(nodeCount)
 
-    /** How many nodes are made so far, as the tree is made. */
-    private var grown = 0
+    // The items in tree order, each node's first item, and its second child (0 where it is a leaf; its first child is
+    // node + 1). Kept in two bytes apiece where the count fits, as nearly all bodies and faces do.
+    private val firsts: TreeOrder
+    private val seconds: TreeOrder
+    private val order: TreeOrder
 
     /** How many levels below the root the tree goes. */
     private var deepest = 0
 
-    private val order: TreeOrder
-
     init {
-        val made = checkNotNull(building)
-        if (count > 0) Building(lows, highs, made).build(0, count, 0)
+        val made = IntArray(count) { it }
+        val builtFirsts = IntArray(nodeCount)
+        val builtSeconds = IntArray(nodeCount)
+        if (count > 0) Building(lows, highs, made, builtFirsts, builtSeconds).build(0, count, 0)
         order = TreeOrder.of(made)
-        building = null
+        firsts = TreeOrder.ofValues(builtFirsts, count)
+        seconds = TreeOrder.ofValues(builtSeconds, nodeCount)
     }
 
     /** Where the items of leaf [node] end in [order]: where the node made after it starts. */
-    private fun until(node: Int): Int = if (node + 1 < firsts.size) firsts[node + 1] else count
+    private fun until(node: Int): Int = if (node + 1 < nodeCount) firsts[node + 1] else count
 
     /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
     val stackDepth: Int get() = deepest + 2
 
     /** How many nodes the tree has: what one lookup visits at most. */
-    val nodes: Int get() = firsts.size
+    val nodes: Int get() = nodeCount
 
     /**
      * Hands [each] every item whose box [ray] enters before [within] says the search may stop, as far as is known when
      * the item is reached: [within] is asked again before each node, so it may shrink as [each] finds nearer things.
      * Returns how many nodes it looked at.
      */
-    fun entered(ray: Ray, within: Within, each: Found, pending: IntArray = IntArray(minOf(firsts.size, STACK))): Int {
+    fun entered(ray: Ray, within: Within, each: Found, pending: IntArray = IntArray(minOf(nodeCount, STACK))): Int {
         if (count == 0) return 0
         // Nodes waiting are at most two a level, and a halving tree of any size that fits in memory is under 64 deep: a
         // search that asks often brings a stack of [STACK] of its own, kept from one search to the next.
@@ -84,7 +80,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
             visited++
             if (entry(ray, node) >= within.now()) continue
             val second = seconds[node]
-            if (second < 0) {
+            if (second == 0) {
                 for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 // The nearer child last, so it is looked at first; chosen without a pair, which would box both.
@@ -119,8 +115,15 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
     }
 
     /** What a tree is made from, the corners of its boxes, read only while it is made. */
-    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray, private val order: IntArray) {
+    private inner class Building(
+        private val lows: DoubleArray,
+        private val highs: DoubleArray,
+        private val order: IntArray,
+        private val builtFirsts: IntArray,
+        private val builtSeconds: IntArray,
+    ) {
         private val halving = Halving(lows, highs)
+        private var grown = 0
 
         /** The node for items [from] until [until] of [order], made with its children; its index. */
         fun build(from: Int, until: Int, level: Int): Int {
@@ -138,8 +141,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
                 nodeLows[at + axis] = floatBelow(low)
                 nodeHighs[at + axis] = floatAbove(high)
             }
-            firsts[node] = from
-            seconds[node] = -1
+            builtFirsts[node] = from
             if (until - from > leaf) {
                 // Halved along its longest side, by the items' middles.
                 var axis = 0
@@ -149,7 +151,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
                 halving.halve(order, from, until, axis)
                 val half = (from + until) / 2
                 build(from, half, level + 1)
-                seconds[node] = build(half, until, level + 1)
+                builtSeconds[node] = build(half, until, level + 1)
             }
             return node
         }

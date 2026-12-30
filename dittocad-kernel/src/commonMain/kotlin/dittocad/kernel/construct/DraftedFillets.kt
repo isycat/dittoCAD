@@ -14,6 +14,10 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAll
+
+/** Refusal message when a draft is asked on a fillet's own face. */
+internal const val DRAFT_FILLET_FACE = "drafting a fillet's own face is not built yet"
 
 /**
  * What [made] makes of a draft of [body]'s [faces]. Where it is refused as geometry a draft does not take yet, and the
@@ -30,7 +34,7 @@ internal inline fun <T> sayingFillets(body: Body, faces: Set<FaceName>, toleranc
         ?: throw refused
     fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
-        "drafting a fillet's own face is not built yet",
+        DRAFT_FILLET_FACE,
         at = refused.failure.at,
         faces = listOf(round),
         remedy = "draft the faces the fillet joins, which it follows",
@@ -43,16 +47,19 @@ internal inline fun <T> sayingFillets(body: Body, faces: Set<FaceName>, toleranc
  * length runs along its axis and a torus's about it, so a boss's wall between the rounds at its ends is no fillet.
  */
 internal fun Body.filletsAmong(faces: Set<FaceName>, tolerance: Tolerance): List<FaceName> {
-    val users = facesOf
     val joins = { round: Face ->
         round.edges.filter { lengthwise(round, it, tolerance) }.flatMap { edge ->
-            users[edge].orEmpty().filter { other ->
-                val (a, b) = round.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()
-                other !== round && other.name != round.name && (a cross b).length <= tolerance.angular
+            val others = facesOn(edge).filter { it !== round && it.name != round.name }
+            if (others.isEmpty()) {
+                emptyList()
+            } else {
+                val mid = edge.midpoint
+                val a = round.surface.gradient(mid).normalized()
+                others.filter { other -> (a cross other.surface.gradient(mid).normalized()).length <= tolerance.angular }
             }
         }.distinct()
     }
-    return this.faces.filter { it.name in faces && it.surface !is Plane && joins(it).size >= 2 }.map { it.name }.distinct()
+    return facesCalledAll(faces).filter { it.surface !is Plane && joins(it).size >= 2 }.map { it.name }.distinct()
 }
 
 /** Whether [edge] runs the length of the round [face] may be: every edge of a face that is neither cylinder nor torus may. */

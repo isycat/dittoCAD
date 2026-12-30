@@ -1,10 +1,8 @@
 package dittocad.kernel.blend
 
-import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
-import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Plane
@@ -16,6 +14,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesSince
 import kotlin.math.abs
 
 /** A fillet of [edge] that ends on the [grown] faces its sides run on into smoothly, run back over it, and runs on at its [onward] ends. */
@@ -55,9 +54,7 @@ internal class GrownBack private constructor(
         val name = face.name.value
         val open = when (val surface = face.surface) {
             is Plane -> left.lessPast(surface, surface.frame.z * face.outward, name, tolerance)
-            else -> WholeRound.solid(surface, left, name, tolerance).let { whole ->
-                (if (face.forward) Booleans.subtract(left, whole, tolerance) else Booleans.intersect(left, whole, tolerance)).orFail()
-            }
+            else -> WholeRound.clip(left, surface, keepInside = !face.forward, name, tolerance)
         }
         open.takeIf { it.faces.isNotEmpty() }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend does not reach the face at its end", listOf(edge.midpoint))
@@ -65,14 +62,16 @@ internal class GrownBack private constructor(
 
     /** [made] with each of the [grown] faces, joined to what grew of it, under its own name again. */
     fun named(made: Body): Body {
-        val names = grown.map { it.name } - made.faces.mapTo(LinkedHashSet()) { it.name }
-        return Body(
-            made.faces.map { face ->
-                val name = names.firstOrNull { it in face.origins && face.name.value.startsWith("${it.value}.") } ?: return@map face
-                Face(face.surface, face.forward, face.loops, name, face.origins)
-            },
-            made.motion,
-        )
+        val names = grown.map { it.name }.filter { made.faceCalled(it) == null }.ifEmpty { return made }
+        val renamed = made.facesSince(body).mapNotNull { face ->
+            val name = names.firstOrNull { it in face.origins && face.name.value.startsWith("${it.value}.") } ?: return@mapNotNull null
+            face to listOf(Face(face.surface, face.forward, face.loops, name, face.origins))
+        }.toMap()
+        return when {
+            renamed.isEmpty() -> made
+            made.motion == null -> carriedBody(made, renamed, emptyList())
+            else -> Body(made.faces.map { renamed[it]?.single() ?: it }, made.motion)
+        }
     }
 
     companion object {

@@ -39,28 +39,46 @@ internal class Screw(
     private fun carried(part: Double): Transform =
         Transform.translation(axis * (length * part)) after Transform.rotation(axis, turn * part, centre)
 
-    /** The rows of control points a point of the profile, where the leg starts, gives along it: a cubic's piece to each row. */
-    private val maps: List<(Vec3) -> Vec3> = run {
-        val step = 1.0 / rows
-        val at = (0..rows).map { carried(it * step) }
-        val slope = { k: Int, p: Vec3 -> (axis cross (at[k].point(p) - centre - axis * (length * k * step))) * turn + axis * length }
-        listOf<(Vec3) -> Vec3>({ at[0].point(it) }) + (0 until rows).flatMap { k ->
-            listOf<(Vec3) -> Vec3>(
-                { p -> at[k].point(p) + slope(k, p) * (step / CUBIC) },
-                { p -> at[k + 1].point(p) - slope(k + 1, p) * (step / CUBIC) },
-                { p -> at[k + 1].point(p) },
-            )
+    private val step: Double = 1.0 / rows
+    private val at: Array<Transform> = Array(rows + 1) { carried(it * step) }
+    private val origins: Array<Vec3> = Array(rows + 1) { centre + axis * (length * it * step) }
+    private val along: Vec3 = axis * length
+    private val tangentScale: Double = step / CUBIC
+    private val controlCount: Int = CUBIC * rows + 1
+
+    /** The rows of control points [p], where the leg starts, gives along it: a cubic's piece to each row. */
+    private fun carriedRow(p: Vec3): List<Vec3> {
+        val out = ArrayList<Vec3>(controlCount)
+        var q = at[0].point(p)
+        var s = ((axis cross (q - origins[0])) * turn + along) * tangentScale
+        out.add(q)
+        for (k in 0 until rows) {
+            val nextQ = at[k + 1].point(p)
+            val nextS = ((axis cross (nextQ - origins[k + 1])) * turn + along) * tangentScale
+            out.add(q + s)
+            out.add(nextQ - nextS)
+            out.add(nextQ)
+            q = nextQ
+            s = nextS
         }
+        return out
     }
 
-    private val knots: List<Double> = listOf(0.0) + (0..rows).flatMap { k -> List(CUBIC) { k.toDouble() / rows } } + 1.0
+    private val knots: List<Double> = ArrayList<Double>(CUBIC * (rows + 1) + 2).apply {
+        add(0.0)
+        for (k in 0..rows) {
+            val value = k.toDouble() / rows
+            repeat(CUBIC) { add(value) }
+        }
+        add(1.0)
+    }
 
     private fun onAxis(p: Vec3, tolerance: Tolerance) = ((p - centre) cross axis).length <= tolerance.linear
 
     override fun rail(start: Vertex, end: Vertex, tolerance: Tolerance): Edge {
         val p = start.position
         if (onAxis(p, tolerance)) return Edge(Line(p, axis), 0.0, length, start, end)
-        return Edge(BSplineCurve(CUBIC, knots, maps.map { it(p) }), 0.0, 1.0, start, end)
+        return Edge(BSplineCurve(CUBIC, knots, carriedRow(p)), 0.0, 1.0, start, end)
     }
 
     override fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface {
@@ -69,8 +87,8 @@ internal class Screw(
             return Cylinder(section.copy(origin = centreOf), piece.centre.distanceTo(piece.from))
         }
         val curve = piece.across(section)
-        val net = curve.points.map { p -> maps.map { it(p) } }
-        return BSplineSurface(curve.degree, CUBIC, curve.knots, knots, net, curve.weights?.map { w -> List(maps.size) { w } })
+        val net = curve.points.map(::carriedRow)
+        return BSplineSurface(curve.degree, CUBIC, curve.knots, knots, net, curve.weights?.map { w -> List(controlCount) { w } })
     }
 
     override fun holds(p: Vec3, tolerance: Tolerance): Boolean = false

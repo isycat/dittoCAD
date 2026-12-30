@@ -61,9 +61,15 @@ private fun BSplineSurface.turnAlongU(tolerance: Tolerance): Transform? {
 private fun BSplineSurface.screwedOnU(reach: Double, tolerance: Tolerance): BSplineSurface? {
     val degree = degreeU
     // Rows whose functions are all whole, uneven knots at the clamped ends playing no part in them.
-    val (first, last) = degree to net.size - degree - 1
+    val first = degree
+    val last = net.size - degree - 1
     val step = knotsU[degree + 1] - knotsU[degree]
-    val even = step > 0.0 && knotsU.subList(degree, knotsU.size - degree).zipWithNext().all { (a, b) -> abs(b - a - step) <= EVEN * step }
+    var even = step > 0.0
+    val knotEnd = knotsU.size - degree
+    for (i in degree until knotEnd - 1) {
+        if (!even) break
+        if (abs(knotsU[i + 1] - knotsU[i] - step) > EVEN * step) even = false
+    }
     val plain = weights == null && reach > 0.0
     val motion = if (plain && even && last - first >= MOTION_ROWS) motionOf(net[first], net[first + 1], net[first + 2]) else null
     val repeats = motion != null &&
@@ -72,8 +78,20 @@ private fun BSplineSurface.screwedOnU(reach: Double, tolerance: Tolerance): BSpl
     if (motion == null || stride <= tolerance.linear) return null
     val more = rowsFor(motion, reach, stride)
     val back = motion.inverse()
-    val before = generateSequence(net[first]) { row -> row.map(back::point) }.drop(1).take(more + degree).toList().reversed()
-    val after = generateSequence(net[last]) { row -> row.map(motion::point) }.drop(1).take(more + degree).toList()
+    val extra = more + degree
+    val before = ArrayList<List<Vec3>>(extra)
+    var prevRow = net[first]
+    repeat(extra) {
+        prevRow = prevRow.map(back::point)
+        before.add(prevRow)
+    }
+    before.reverse()
+    val after = ArrayList<List<Vec3>>(extra)
+    var nextRow = net[last]
+    repeat(extra) {
+        nextRow = nextRow.map(motion::point)
+        after.add(nextRow)
+    }
     val rows = before + net.subList(first, last + 1) + after
     // Evenly spaced knots, each row's where it was: a point of the file's surface keeps its parameters.
     val start = knotsU[degree] - (more + degree) * step
@@ -107,9 +125,28 @@ private fun motionOf(a: List<Vec3>, b: List<Vec3>, c: List<Vec3>): Transform? {
 
 /** The rigid motion that takes the frame [from] at [start] to the frame [to] at [end], each axis to the same axis. */
 private fun motionOf(from: Triple<Vec3, Vec3, Vec3>, to: Triple<Vec3, Vec3, Vec3>, start: Vec3, end: Vec3): Transform {
-    val turn = { v: Vec3 -> to.first * (v dot from.first) + to.second * (v dot from.second) + to.third * (v dot from.third) }
-    val (x, y, z) = listOf(Vec3.X, Vec3.Y, Vec3.Z).map(turn)
-    val rotation = Transform(Vec3(x.x, y.x, z.x), Vec3(x.y, y.y, z.y), Vec3(x.z, y.z, z.z), Vec3.ZERO)
+    val f0 = from.first
+    val f1 = from.second
+    val f2 = from.third
+    val t0 = to.first
+    val t1 = to.second
+    val t2 = to.third
+    val row0 = Vec3(
+        t0.x * f0.x + t1.x * f1.x + t2.x * f2.x,
+        t0.x * f0.y + t1.x * f1.y + t2.x * f2.y,
+        t0.x * f0.z + t1.x * f1.z + t2.x * f2.z,
+    )
+    val row1 = Vec3(
+        t0.y * f0.x + t1.y * f1.x + t2.y * f2.x,
+        t0.y * f0.y + t1.y * f1.y + t2.y * f2.y,
+        t0.y * f0.z + t1.y * f1.z + t2.y * f2.z,
+    )
+    val row2 = Vec3(
+        t0.z * f0.x + t1.z * f1.x + t2.z * f2.x,
+        t0.z * f0.y + t1.z * f1.y + t2.z * f2.y,
+        t0.z * f0.z + t1.z * f1.z + t2.z * f2.z,
+    )
+    val rotation = Transform(row0, row1, row2, Vec3.ZERO)
     return rotation.copy(translation = end - rotation.direction(start))
 }
 

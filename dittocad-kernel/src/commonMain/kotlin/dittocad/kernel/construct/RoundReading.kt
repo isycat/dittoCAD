@@ -1,15 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
-import dittocad.kernel.boolean.withSplitEdgesJoined
-import dittocad.kernel.diagnostics.FailureKind
-import dittocad.kernel.diagnostics.Outcome
-import dittocad.kernel.diagnostics.fail
-import dittocad.kernel.diagnostics.orFail
-import dittocad.kernel.diagnostics.outcomeOf
-import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
-import dittocad.kernel.geometry.Border
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
@@ -22,12 +14,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.bending
-import dittocad.kernel.geometry.circleThrough
-import dittocad.kernel.geometry.partedAlongV
-import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.splineBase
-import dittocad.kernel.geometry.transposed
-import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.remembered
@@ -38,14 +25,11 @@ import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
-import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.renamedFrom
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.acos
-import kotlin.math.cos
-import kotlin.math.sqrt
 
 /** How a body's fillets are read: each face that is a round, the chain it runs on into and the faces it rounds between. */
 internal object RoundReading {
@@ -223,19 +207,17 @@ internal object RoundReading {
 
         fun meets(member: Face, other: Face, edge: Edge, ask: () -> Meets): Meets = meeting.getOrPut(Triple(member, edge, other), ask)
 
-        // Each chain asked among, numbered by what it holds, and the last asked, with its names and each surface's
-        // pieces in its order: a chain's faces are each asked among the same chain in turn.
-        private val chainNumbers = LinkedHashMap<Set<Face>, Int>()
+        // Each chain asked among, numbered and cached with its names and each surface's pieces in its order:
+        // a chain's faces share one set of names instead of copying it per member.
+        private val amongByChain = LinkedHashMap<Set<Face>, Among>()
         private var lastChain: Pair<Set<Face>, Among>? = null
 
         private class Among(val number: Int, val names: Set<FaceName>, val pieces: Map<Pair<Surface, Boolean>, List<Face>>)
 
         private fun among(chain: Set<Face>): Among = lastChain?.takeIf { it.first === chain }?.second
-            ?: Among(
-                chainNumbers.getOrPut(chain) { chainNumbers.size },
-                chain.names(),
-                chain.groupBy { it.surface to it.forward },
-            ).also { lastChain = chain to it }
+            ?: amongByChain.getOrPut(chain) {
+                Among(amongByChain.size, chain.names(), chain.groupBy { it.surface to it.forward })
+            }.also { lastChain = chain to it }
 
         /** [face] read as a fillet of the faces [chain] it runs on into, by [read], once for each chain it is asked among. */
         fun roundIn(face: Face, chain: Set<Face>, read: () -> Round?): Round? {

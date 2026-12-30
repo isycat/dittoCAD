@@ -196,11 +196,28 @@ private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surfac
     val period = curve.period
     val knots = pieces.map { it.first }.flatMap { knot -> period?.let { listOf(knot, knot + it, knot - it) } ?: listOf(knot) }
     val breaks = listOf(start) + knots.filter { it > start && it < end }.sorted() + end
+    val bends = DoubleArray(pieces.size) { Double.NaN }
     return certifiedRoots(curve, breaks, surface, tolerance) { t ->
         val at = period?.let { wrapped(t, 0.0, it) } ?: t
-        val piece = pieces.firstOrNull { at <= it.second } ?: pieces.last()
-        piece.third / (curve.point(piece.first).distanceTo(curve.point(piece.second)) * ARC_PER_CHORD)
+        val idx = pieceIndex(pieces, at)
+        var bend = bends[idx]
+        if (bend.isNaN()) {
+            val piece = pieces[idx]
+            bend = piece.third / (curve.point(piece.first).distanceTo(curve.point(piece.second)) * ARC_PER_CHORD)
+            bends[idx] = bend
+        }
+        bend
     }
+}
+
+private fun pieceIndex(pieces: List<Triple<Double, Double, Double>>, at: Double): Int {
+    var lo = 0
+    var hi = pieces.lastIndex
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (at <= pieces[mid].second) hi = mid else lo = mid + 1
+    }
+    return lo
 }
 
 /**
@@ -232,15 +249,18 @@ private fun certifiedRoots(
 
     // One span: what it holds, or null where it is halved ([halvings]).
     fun span(from: Double, to: Double, curvature: Double): List<Met>? {
-        val (p, q) = point(from) to point(to)
-        val (g0, g1) = distance(from) to distance(to)
+        val p = point(from)
+        val q = point(to)
+        val g0 = distance(from)
+        val g1 = distance(to)
         val arc = p.distanceTo(q) * ARC_PER_CHORD
         // A span further from the surface than it is long reaches it nowhere: its slopes are not needed.
         if (abs(g0) + abs(g1) > arc) return emptyList()
         val far = max(abs(g0), abs(g1)) + arc
         val bending = surface.curvatureBound((p + q) * HALF_WAY, far)
         val hessian = if (bending * far < HESSIAN_REACH) bending / (1.0 - bending * far) else Double.POSITIVE_INFINITY
-        val (s0, s1) = slope(from) to slope(to)
+        val s0 = slope(from)
+        val s1 = slope(to)
         val changes = (g0 <= 0.0) != (g1 <= 0.0)
         return when {
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
@@ -250,7 +270,8 @@ private fun certifiedRoots(
             // strays from the straight between its ends by no more than their rate allows: the span lies along the surface.
             max(abs(s0), abs(s1)) <= (hessian + curvature) * tolerance.linear * TOUCH_REACH * FLAT_SHARE &&
                 max(abs(g0), abs(g1)) + (hessian + curvature) * arc * arc * EIGHTH <= tolerance.linear -> listOf(Met.Near(listOf(from, to)))
-            arc <= tolerance.linear -> listOfNotNull(Met.Near(listOf(from, to)).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
+            arc <= tolerance.linear || cannotHalve(from, to) ->
+                listOfNotNull(Met.Near(listOf(from, to)).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
             ++halved > SPANS_MOST -> fail(
                 FailureKind.LIMIT_EXCEEDED,
                 "where a ${curve::class.simpleName} meets a ${surface::class.simpleName} is sought over more than $SPANS_MOST spans",
@@ -264,12 +285,20 @@ private fun certifiedRoots(
         val curvature = bendAt((from + to) / 2)
         halvings(from, to) { a, b -> span(a, b, curvature) }
     }
-    return met.joined().flatMap { run ->
+    return collectMetRoots(met.joined()) { run ->
+        stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, breaks, distance, slope)
+    }
+}
+
+private fun collectMetRoots(runs: List<Met>, nearRoots: (Met.Near) -> List<Double>): List<Double> {
+    val kept = ArrayList<Double>(runs.size)
+    for (run in runs) {
         when (run) {
-            is Met.Root -> listOf(run.t)
-            is Met.Near -> stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, breaks, distance, slope)
+            is Met.Root -> if (kept.isEmpty() || run.t - kept.last() > 0.0) kept.add(run.t)
+            is Met.Near -> for (root in nearRoots(run)) if (kept.isEmpty() || root - kept.last() > 0.0) kept.add(root)
         }
-    }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+    }
+    return kept
 }
 
 private class CertifiedWalk(curve: Curve, surface: Surface, tolerance: Tolerance) {
@@ -331,21 +360,41 @@ private fun lipschitzSkip(breaks: List<Double>, start: Int, clearance: Double, p
  */
 internal fun <T> halvings(from: Double, to: Double, span: (Double, Double) -> List<T>?): List<T> {
     val met = ArrayList<T>()
-    val left = ArrayDeque(listOf(from to to))
-    while (left.isNotEmpty()) {
+    val initial = 2 * 2 * 2 * 2
+    var lows = DoubleArray(initial)
+    var highs = DoubleArray(initial)
+    lows[0] = from
+    highs[0] = to
+    var top = 1
+    while (top > 0) {
         stillWanted()
-        val (a, b) = left.removeLast()
+        top--
+        val a = lows[top]
+        val b = highs[top]
         val held = span(a, b)
         if (held != null) {
             met += held
-        } else {
-            val middle = (a + b) / 2
-            left += middle to b
-            left += a to middle
+            continue
+        }
+        val middle = (a + b) * HALF_WAY
+        if (middle != a && middle != b) {
+            if (top + 2 > lows.size) {
+                val bigger = lows.size * 2
+                lows = lows.copyOf(bigger)
+                highs = highs.copyOf(bigger)
+            }
+            lows[top] = middle
+            highs[top] = b
+            top++
+            lows[top] = a
+            highs[top] = middle
+            top++
         }
     }
     return met
 }
+
+private fun cannotHalve(from: Double, to: Double): Boolean = ((from + to) * HALF_WAY).let { it == from || it == to }
 
 /**
  * Whether a distance [from] and [to] at a span's ends, of one sign, keeps off the surface all along: both ends further
@@ -459,17 +508,28 @@ private fun harmonicRoots(a: Double, b: Double, c: Double): List<Double> {
 private const val HARMONIC_SLACK = 1e-12
 
 /** What rounding leaves of a place, as a share of how far out it lies, once it has been turned and moved. */
-private val PLACE_ROUNDING = 64 * 1.0.ulp
+internal val PLACE_ROUNDING = 64 * 1.0.ulp
 
 private fun lineCylinderRoots(line: Line, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
     val axis = cylinder.frame.z
-    val offset = line.origin - cylinder.frame.origin
-    val direction = line.direction - axis * (line.direction dot axis)
-    val across = offset - axis * (offset dot axis)
-    val rate = direction dot direction
+    val ox = line.origin.x - cylinder.frame.origin.x
+    val oy = line.origin.y - cylinder.frame.origin.y
+    val oz = line.origin.z - cylinder.frame.origin.z
+    val dirAlong = line.direction dot axis
+    val dx = line.direction.x - axis.x * dirAlong
+    val dy = line.direction.y - axis.y * dirAlong
+    val dz = line.direction.z - axis.z * dirAlong
+    val offAlong = ox * axis.x + oy * axis.y + oz * axis.z
+    val ax = ox - axis.x * offAlong
+    val ay = oy - axis.y * offAlong
+    val az = oz - axis.z * offAlong
+    val rate = dx * dx + dy * dy + dz * dz
     if (rate <= tolerance.angular * tolerance.angular) return emptyList()
-    val nearest = -(across dot direction) / rate
-    val closest = (across + direction * nearest).length
+    val nearest = -(ax * dx + ay * dy + az * dz) / rate
+    val cx = ax + dx * nearest
+    val cy = ay + dy * nearest
+    val cz = az + dz * nearest
+    val closest = sqrt(cx * cx + cy * cy + cz * cz)
     val gap = closest - cylinder.radius
     return when {
         gap > tolerance.linear -> emptyList()
@@ -547,9 +607,15 @@ internal fun throughRound(line: Line, surface: Surface, fit: Tolerance): List<Do
 
 /** Where a line meets a sphere, in closed form; a line touching it gives one root. */
 private fun lineSphereRoots(line: Line, sphere: Sphere, tolerance: Tolerance): List<Double> {
-    val offset = line.origin - sphere.frame.origin
-    val nearest = -(offset dot line.direction)
-    val closest = (offset + line.direction * nearest).length
+    val ox = line.origin.x - sphere.frame.origin.x
+    val oy = line.origin.y - sphere.frame.origin.y
+    val oz = line.origin.z - sphere.frame.origin.z
+    val d = line.direction
+    val nearest = -(ox * d.x + oy * d.y + oz * d.z)
+    val cx = ox + d.x * nearest
+    val cy = oy + d.y * nearest
+    val cz = oz + d.z * nearest
+    val closest = sqrt(cx * cx + cy * cy + cz * cz)
     val gap = closest - sphere.radius
     return when {
         gap > tolerance.linear -> emptyList()
@@ -650,9 +716,8 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         )
     }
     val knots = narrowed(soughtAt(curve, start, end), curve, surface, tolerance)
-    val steps = knots.lastIndex
     val near = nearSpans(curve, knots, surface, tolerance)
-    val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
+    val values = nearValues(knots, near, distance)
     val valueAt = { index: Int -> values[index] ?: distance(knots[index]) }
     val speed = fastest(curve)
     val placed = { from: Double, to: Double, maximum: Boolean ->
@@ -660,43 +725,107 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         val height = distance(found)
         if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
     }
-    val between = near.flatMap { listOf(it, it + 1) }.distinct().filter { it in 1 until steps }.mapNotNull { index ->
-        // Two knots either side of an extreme may lie as far from the surface as each other: it is sought on to the next.
-        val level = index + 1 < steps && valueAt(index + 1) == valueAt(index)
-        val last = if (level) index + 2 else index + 1
-        val turns = (valueAt(index) - valueAt(index - 1)) * (valueAt(last) - valueAt(index)) < 0.0
-        (knots[index - 1] to knots[last]).takeIf { turns }?.let { (from, to) -> placed(from, to, valueAt(index) > valueAt(index - 1)) }
+    val extremes = (betweenExtremes(knots, near, valueAt, placed) + endExtremes(knots, near, valueAt, rate, placed)).distinctBy { it.first }
+    val extremeSet = extremes.mapTo(LinkedHashSet(extremes.size)) { it.first }
+    val passed = passedAmong(values.map { (index, value) -> knots[index] to value }, extremes, Span(start, end, extremeSet), tolerance)
+    val rawRoots = spanRoots(knots, near, values, extremes.sortedBy { it.first }, RootSearch(curve, distance, rate, tolerance))
+    endOn(knots, near, values, tolerance)?.let(rawRoots::add)
+    val roots = rawRoots.distinct().filter { it !in passed && along.pointOnSurface(curve.point(it), tolerance.linear) }
+    return stretchEnds(deduplicated(roots, curve, tolerance, distance, Span(start, end, extremeSet)), distance, tolerance)
+}
+
+private class RootSearch(val curve: Curve, val distance: (Double) -> Double, val rate: OfNumber, val tolerance: Tolerance)
+
+private fun nearValues(knots: List<Double>, near: List<Int>, distance: (Double) -> Double): Map<Int, Double> {
+    val steps = knots.lastIndex
+    val values = LinkedHashMap<Int, Double>()
+    var lastValued = -1
+    for (spanIdx in near) {
+        val lo = max(spanIdx - 1, lastValued + 1)
+        val hi = min(spanIdx + 2, steps)
+        for (idx in lo..hi) values[idx] = distance(knots[idx])
+        if (hi > lastValued) lastValued = hi
     }
-    // An extreme between the first two knots, or the last two, has no knot beyond it to show the turn: the rate at the end does.
-    val atEnds = listOf(0 to 0, steps - 1 to steps).filter { (span, _) -> span in near }.mapNotNull { (span, end) ->
-        val leaving = rate(knots[end]) * if (end == 0) 1.0 else -1.0
-        val turns = (valueAt(span + 1) - valueAt(span)) * (if (end == 0) 1.0 else -1.0) * leaving < 0.0
-        (leaving > 0.0).takeIf { turns }?.let { placed(knots[span], knots[span + 1], it) }
+    return values
+}
+
+private fun betweenExtremes(
+    knots: List<Double>,
+    near: List<Int>,
+    valueAt: (Int) -> Double,
+    placed: (Double, Double, Boolean) -> Pair<Double, Double>,
+): List<Pair<Double, Double>> {
+    val steps = knots.lastIndex
+    val between = ArrayList<Pair<Double, Double>>()
+    var prevCandidate = 0
+    for (spanIdx in near) {
+        for (index in max(spanIdx, prevCandidate + 1)..min(spanIdx + 1, steps - 1)) {
+            prevCandidate = index
+            // Two knots either side of an extreme may lie as far from the surface as each other: it is sought on to the next.
+            val level = index + 1 < steps && valueAt(index + 1) == valueAt(index)
+            val last = if (level) index + 2 else index + 1
+            val turns = (valueAt(index) - valueAt(index - 1)) * (valueAt(last) - valueAt(index)) < 0.0
+            if (turns) between.add(placed(knots[index - 1], knots[last], valueAt(index) > valueAt(index - 1)))
+        }
     }
-    val extremes = (between + atEnds).distinctBy { it.first }
-    val passed = passedAmong(values.map { (index, value) -> knots[index] to value }, extremes, Span(start, end, emptySet()), tolerance)
-    val roots = near.flatMap { index ->
-        val within = extremes.filter { it.first > knots[index] && it.first < knots[index + 1] }.sortedBy { it.first }
-        rootsBetween(
-            listOf(knots[index] to values.getValue(index)) + within + (knots[index + 1] to values.getValue(index + 1)),
-            curve,
-            distance,
-            rate,
-            tolerance,
-        )
-    }.plus(listOfNotNull(endOn(knots, near, values, tolerance)))
-        .distinct().filter { it !in passed }
-        // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
-        // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
-        .filter { t -> along.pointOnSurface(curve.point(t), tolerance.linear) }
-    val span = Span(start, end, extremes.map { it.first }.toSet())
-    return stretchEnds(deduplicated(roots, curve, tolerance, distance, span), distance, tolerance)
+    return between
+}
+
+// An extreme between the first two knots, or the last two, has no knot beyond it to show the turn: the rate at the end does.
+private fun endExtremes(
+    knots: List<Double>,
+    near: List<Int>,
+    valueAt: (Int) -> Double,
+    rate: OfNumber,
+    placed: (Double, Double, Boolean) -> Pair<Double, Double>,
+): List<Pair<Double, Double>> {
+    val steps = knots.lastIndex
+    val atEnds = ArrayList<Pair<Double, Double>>(2)
+    if (near.firstOrNull() == 0) {
+        val leaving = rate(knots[0])
+        if ((valueAt(1) - valueAt(0)) * leaving < 0.0) atEnds.add(placed(knots[0], knots[1], leaving > 0.0))
+    }
+    if (near.lastOrNull() == steps - 1) {
+        val leaving = -rate(knots[steps])
+        if (-(valueAt(steps) - valueAt(steps - 1)) * leaving < 0.0) {
+            atEnds.add(placed(knots[steps - 1], knots[steps], leaving > 0.0))
+        }
+    }
+    return atEnds
+}
+
+private fun spanRoots(
+    knots: List<Double>,
+    near: List<Int>,
+    values: Map<Int, Double>,
+    sortedExtremes: List<Pair<Double, Double>>,
+    search: RootSearch,
+): ArrayList<Double> {
+    val rawRoots = ArrayList<Double>()
+    val marks = ArrayList<Pair<Double, Double>>()
+    var eIdx = 0
+    for (index in near) {
+        val k0 = knots[index]
+        val k1 = knots[index + 1]
+        while (eIdx < sortedExtremes.size && sortedExtremes[eIdx].first <= k0) eIdx++
+        marks.clear()
+        marks.add(k0 to values.getValue(index))
+        var cur = eIdx
+        while (cur < sortedExtremes.size && sortedExtremes[cur].first < k1) {
+            marks.add(sortedExtremes[cur])
+            cur++
+        }
+        eIdx = cur
+        marks.add(k1 to values.getValue(index + 1))
+        rawRoots.addAll(rootsBetween(marks, search.curve, search.distance, search.rate, search.tolerance))
+    }
+    return rawRoots
 }
 
 /** The curve's end where the last of [knots] lies on the surface, by its distance among [values], its span [near] it. */
 private fun endOn(knots: List<Double>, near: List<Int>, values: Map<Int, Double>, tolerance: Tolerance): Double? {
     val last = knots.lastIndex
-    return knots[last].takeIf { last - 1 in near && abs(values.getValue(last)) <= tolerance.linear }
+    return knots[last].takeIf { near.lastOrNull() == last - 1 && abs(values.getValue(last)) <= tolerance.linear }
 }
 
 /**
@@ -737,7 +866,7 @@ private fun passedAmong(
     span: Span,
     tolerance: Tolerance,
 ): Set<Double> = passedBy((knots + extremes).distinctBy { it.first }.sortedBy { it.first }, tolerance)
-    .filterTo(LinkedHashSet()) { t -> t != span.start && t != span.end && extremes.none { it.first == t } }
+    .filterTo(LinkedHashSet()) { t -> t != span.start && t != span.end && t !in span.extremes }
 
 /** A place along a curve and the places either side of it. */
 private const val AROUND = 3
@@ -903,23 +1032,42 @@ private val Surface.girth: Double? get() = when (this) {
  * all along. Past its border a surface with one is no surface, and a root of its slope carried on out there is none.
  */
 private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, tolerance: Tolerance): List<Int> {
+    // A spline's control polygon bounds its speed only within its knot range.
+    val extended = curve is BSplineCurve && (knots.first() < curve.from || knots.last() > curve.to)
+    if (surface is Cone && extended) {
+        return knots.indices.toList().dropLast(1)
+    }
     val speed = curve.speedLimit() ?: return boxedNearSpans(curve, knots, surface, tolerance) ?: knots.indices.toList().dropLast(1)
     val proven = (surface as? OffsetSurface)?.bends
-    // The first knot after the one at a place that the curve may have reached the surface by, from how clear of it that one lies.
-    val reached = { at: Int ->
+    val last = knots.lastIndex
+    val endKnot = knots[last]
+    val near = ArrayList<Int>()
+    var at = 0
+    while (at < last) {
         stillWanted()
-        val p = curve.point(knots[at])
-        val step = (knots[min(at + 1, knots.lastIndex)] - knots[at]) * speed
+        val knot = knots[at]
+        val p = curve.point(knot)
+        val step = (knots[at + 1] - knot) * speed
         val clear = if (proven != null) {
-            provenClear(proven, p, step, (knots.last() - knots[at]) * speed, tolerance) / speed
+            provenClear(proven, p, step, (endKnot - knot) * speed, tolerance) / speed
         } else {
             (surface.clearance(p, step + tolerance.linear) - tolerance.linear) / speed
         }
-        (at + 1..knots.lastIndex).firstOrNull { knots[it] - knots[at] > clear } ?: knots.size
+        val next = firstPast(knots, at + 1, knot, clear)
+        if (next == at + 1) near.add(at)
+        at = max(next - 1, at + 1)
     }
-    return generateSequence(0 to reached(0)) { (at, next) ->
-        max(next - 1, at + 1).takeIf { it < knots.lastIndex }?.let { it to reached(it) }
-    }.filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
+    return near
+}
+
+private fun firstPast(knots: List<Double>, from: Int, origin: Double, clear: Double): Int {
+    var lo = from
+    var hi = knots.size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (knots[mid] - origin > clear) hi = mid else lo = mid + 1
+    }
+    return lo
 }
 
 /**
@@ -967,7 +1115,7 @@ private fun boxedNearSpans(curve: Curve, knots: List<Double>, surface: Surface, 
 
 /** Whether [Surface.clearance] or [boundedHull] tells how clear of this surface a box lies. */
 private val Surface.clears: Boolean get() =
-    this is Plane || this is Cylinder || this is Sphere || this is Torus || boundedHull() != null
+    this is Plane || this is Cylinder || this is Sphere || this is Cone || this is Torus || boundedHull() != null
 
 /** Whether [box] misses every knot-span hull of a positive-weight B-spline or offset surface within [margin]. */
 private fun missesSplinePieces(box: Aabb, surface: Surface, margin: Double): Boolean = when (surface) {
@@ -1008,13 +1156,32 @@ private fun Surface.clearOf(box: Aabb): Double {
     return max(clearance(middle) - half.length, 0.0)
 }
 
-/**
- * A distance within which no point of [this] surface lies of [p]: where the signed distance is the distance, as a
- * plane's, a cylinder's, a sphere's and a torus's are, that; a B-spline's own search tells one. A cone's is measured to
- * the one line through its apex in the point's half-plane, and may be more than the distance: it tells none.
- */
+// The maximum absolute row sum bounds the spectral norm of the frame's Gram matrix less the identity.
+private fun Cone.frameError(): Double {
+    val (x, y, z) = Triple(frame.x, frame.y, frame.z)
+    val xy = abs(x dot y)
+    val xz = abs(x dot z)
+    val yz = abs(y dot z)
+    return PLACE_ROUNDING + maxOf(abs((x dot x) - 1) + xy + xz, abs((y dot y) - 1) + xy + yz, abs((z dot z) - 1) + xz + yz)
+}
+
+// Folding the radius at the apex bounds the distance to either nappe, including the one with negative radii.
+internal fun Cone.distanceFloor(p: Vec3): Double {
+    val error = frameError()
+    val scale = sqrt(1.0 + slope * slope)
+    if (error >= 1.0 || !scale.isFinite()) return 0.0
+    val local = frame.toLocal(p)
+    val gap = abs(hypot(local.x, local.y) - abs(radius + slope * local.z)) / scale
+    // A frame with Gram error e stretches by at least sqrt(1-e), and its transpose misses the inverse by at most e/sqrt(1-e).
+    val rounding = PLACE_ROUNDING * (p.length + frame.origin.length + abs(radius))
+    val floor = (1.0 - error) * gap - error * (p - frame.origin).length - rounding
+    return if (floor.isFinite() && floor > 0.0) floor else 0.0
+}
+
+/** A lower bound on the distance from [p] to this surface, or zero where none is known. */
 private fun Surface.clearance(p: Vec3, needed: Double = 0.0): Double = when (this) {
     is Plane, is Cylinder, is Sphere, is Torus -> abs(signedDistance(p))
+    is Cone -> distanceFloor(p)
     is BSplineSurface -> clearance(p, needed)
     // Each of its points lies the distance from one of its base's.
     is OffsetSurface -> maxOf(base.clearance(p, needed + abs(distance)) - abs(distance), 0.0)
@@ -1070,9 +1237,12 @@ internal fun touchNear(rate: OfNumber, found: Double, from: Double, to: Double):
     // An extreme placed at an end of its span, or a rounding from one, has no room either side to bracket a sign change
     // in: the brackets would stay at nothing for good. It is where it was found.
     if (!(reach * FIRST_BRACKET > 0.0) || !reach.isFinite()) return found
-    val width = generateSequence(reach * FIRST_BRACKET) { it * BRACKET_GROWTH }.takeWhile { it <= reach }
-        .firstOrNull { (rate(found - it) > 0.0) != (rate(found + it) > 0.0) } ?: return found
-    return monotoneRoot(rate, found - width, found + width)
+    var width = reach * FIRST_BRACKET
+    while (width <= reach) {
+        if ((rate(found - width) > 0.0) != (rate(found + width) > 0.0)) return monotoneRoot(rate, found - width, found + width)
+        width *= BRACKET_GROWTH
+    }
+    return found
 }
 
 private const val FIRST_BRACKET = 1e-9
@@ -1098,20 +1268,43 @@ private class Span(val start: Double, val end: Double, val extremes: Set<Double>
  * ([EXTREME_SHARE]), with the curve further off it than that between them, are two: the curve dips through the
  * surface and out again, and the curves the surface meets the curve's faces on cross it at both.
  */
-private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, span: Span): List<Double> =
-    roots.sorted().fold(emptyList()) { kept, root ->
-        val last = kept.lastOrNull()
-        val apart = last?.let { curve.point(it).distanceTo(curve.point(root)) }
-        val touch = last != null && root in span.extremes && last !in span.extremes && last != span.start
+private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, span: Span): List<Double> {
+    val sorted = roots.sorted()
+    val kept = ArrayList<Double>(sorted.size)
+    var lastPoint: Vec3? = null
+    for (root in sorted) {
+        val rootPoint = curve.point(root)
+        val prevPoint = lastPoint
+        if (prevPoint == null) {
+            kept.add(root)
+            lastPoint = rootPoint
+            continue
+        }
+        val last = kept.last()
+        val apart = prevPoint.distanceTo(rootPoint)
+        val touch = root in span.extremes && last !in span.extremes && last != span.start
+        val nearTouch = apart <= tolerance.linear * TOUCH_REACH
         when {
-            last == null || apart == null -> kept + root
-            apart <= tolerance.linear -> if (touch) kept.dropLast(1) + root else kept
-            apart <= tolerance.linear * TOUCH_REACH && dipsBetween(last, root, tolerance, distance) -> kept + root
-            apart <= tolerance.linear * TOUCH_REACH && abs(distance((last + root) / 2)) <= tolerance.linear ->
-                if (root == span.end || touch) kept.dropLast(1) + root else kept
-            else -> kept + root
+            apart <= tolerance.linear -> if (touch) {
+                kept[kept.lastIndex] = root
+                lastPoint = rootPoint
+            }
+            nearTouch && dipsBetween(last, root, tolerance, distance) -> {
+                kept.add(root)
+                lastPoint = rootPoint
+            }
+            nearTouch && abs(distance((last + root) / 2)) <= tolerance.linear -> if (root == span.end || touch) {
+                kept[kept.lastIndex] = root
+                lastPoint = rootPoint
+            }
+            else -> {
+                kept.add(root)
+                lastPoint = rootPoint
+            }
         }
     }
+    return kept
+}
 
 /** Whether [from] and [to] each lie on the surface as nearly as an extreme is found, and the curve dips through it between them. */
 private fun dipsBetween(from: Double, to: Double, tolerance: Tolerance, distance: (Double) -> Double): Boolean {

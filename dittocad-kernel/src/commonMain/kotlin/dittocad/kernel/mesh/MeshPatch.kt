@@ -51,6 +51,24 @@ internal object MeshWork {
     fun weighedOne() {
         weighed++
     }
+
+    /** How many segments [RestPatch] inspected inside its box window: counted, never timed. */
+    @Volatile
+    var restSegmentChecks = 0L
+        private set
+
+    fun restSegmentChecked() {
+        restSegmentChecks++
+    }
+
+    /** How many source elements [movedTo] or [onto] scanned when indexing out-of-order faces or edges: counted, never timed. */
+    @Volatile
+    var movedIndexScans = 0L
+        private set
+
+    fun movedIndexScanned() {
+        movedIndexScans++
+    }
 }
 
 /**
@@ -115,10 +133,16 @@ internal object MeshPatch {
         private val low = points.minOf { it.y }
         private val high = points.maxOf { it.y }
 
-        fun meets(a: Vec2, b: Vec2, c: Vec2): Boolean = maxOf(a.x, b.x, c.x) >= left &&
-            minOf(a.x, b.x, c.x) <= right &&
-            maxOf(a.y, b.y, c.y) >= low &&
-            minOf(a.y, b.y, c.y) <= high
+        fun meets(a: Int, b: Int, c: Int, flat: List<Vec2>): Boolean {
+            val ax = flat.uAt(a)
+            val bx = flat.uAt(b)
+            val cx = flat.uAt(c)
+            if (maxOf(ax, bx, cx) < left || minOf(ax, bx, cx) > right) return false
+            val ay = flat.vAt(a)
+            val by = flat.vAt(b)
+            val cy = flat.vAt(c)
+            return maxOf(ay, by, cy) >= low && minOf(ay, by, cy) <= high
+        }
     }
 
     /**
@@ -143,10 +167,12 @@ internal object MeshPatch {
 
         /** Which old triangles are taken out: each with a corner a loop that went left, and each whose box meets the loops that came. */
         private val out = BooleanArray(old.triangles.size / CORNERS) { t ->
-            val a = old.triangles[t * CORNERS]
-            val b = old.triangles[t * CORNERS + 1]
-            val c = old.triangles[t * CORNERS + 2]
-            left[a] || left[b] || left[c] || span?.meets(flat[a], flat[b], flat[c]) == true
+            val base = t * CORNERS
+            val a = old.triangles[base]
+            val b = old.triangles[base + 1]
+            val c = old.triangles[base + 2]
+            val goneCorner = left[a] || left[b] || left[c]
+            goneCorner || span?.meets(a, b, c, flat) == true
         }
 
         /** The patched mesh, [stood] saying for each of the face's loops which of the old face's it is, null for one that came. */
@@ -160,7 +186,15 @@ internal object MeshPatch {
         private fun standing(): List<Pair<Int, Int>>? {
             val taken = out.indices.filter { out[it] }
             if (taken.isEmpty() || taken.size > out.size * MOST_TAKEN) return null
-            return onceUsed(taken.flatMap { t -> List(CORNERS) { old.triangles[t * CORNERS + it] } })
+            val takenCorners = IntArray(taken.size * CORNERS)
+            var write = 0
+            for (t in taken) {
+                val base = t * CORNERS
+                takenCorners[write++] = old.triangles[base]
+                takenCorners[write++] = old.triangles[base + 1]
+                takenCorners[write++] = old.triangles[base + 2]
+            }
+            return onceUsed(takenCorners)
                 .filterNot { (a, b) -> left[a] && left[b] }
                 .takeIf { sides -> sides.none { (a, b) -> left[a] || left[b] } }
         }
@@ -186,7 +220,7 @@ internal object MeshPatch {
             // The triangles made wind in the chart as the old mesh's do.
             val turned = area(flat, old.triangles, out.indexOf(true)) < 0
             val rimmed = (standing + ringed(come.map { it.rim.size }, old.positions.size)).mapTo(LinkedHashSet(), ::key)
-            val closes = { made: Made -> onceUsed(made.corners.asList()).mapTo(LinkedHashSet(), ::key) == rimmed }
+            val closes = { made: Made -> onceUsed(made.corners).mapTo(LinkedHashSet(), ::key) == rimmed }
             return triangulated(places, outlines, standing, turned)?.takeIf(closes)
         }
 
@@ -242,22 +276,29 @@ internal object MeshPatch {
          */
         private fun loops(stood: List<Int?>, numbers: IntArray, known: Int): List<IntArray?> {
             val starts = come.runningFold(known) { start, loop -> start + loop.rim.size }
-            val came = stood.indices.filter { stood[it] == null }
+            var cameIndex = 0
             return stood.indices.map { loop ->
                 val own = { k: Int -> IntArray(come[k].rim.size) { starts[k] + it } }
-                val points = stood[loop].let { before -> if (before != null) laid.loops[before] else own(came.indexOf(loop)) }
+                val points = stood[loop].let { before -> if (before != null) laid.loops[before] else own(cameIndex++) }
                 points?.let { IntArray(it.size) { at -> numbers[it[at]] } }?.takeIf { run -> run.none { it < 0 } }
             }
         }
 
         /** The old triangles not taken out and those [made] in their place, as the face's mesh. */
         private fun assembled(made: Made, stood: List<Int?>): FaceMesh {
-            val kept = out.indices.filterNot { out[it] }
             val known = old.positions.size
-            val held = kept.size * CORNERS
-            val corners = IntArray(held + made.corners.size) { at ->
-                if (at < held) old.triangles[kept[at / CORNERS] * CORNERS + at % CORNERS] else made.corners[at - held]
+            val held = out.count { !it } * CORNERS
+            val corners = IntArray(held + made.corners.size)
+            var write = 0
+            for (t in out.indices) {
+                if (!out[t]) {
+                    val base = t * CORNERS
+                    corners[write++] = old.triangles[base]
+                    corners[write++] = old.triangles[base + 1]
+                    corners[write++] = old.triangles[base + 2]
+                }
             }
+            made.corners.copyInto(corners, held)
             val (indices, used) = numbered(corners, known + made.positions.size)
             val numbers = renumbered(used, known + made.positions.size)
             return FaceMesh(
@@ -280,11 +321,29 @@ internal object MeshPatch {
     private fun key(ends: Pair<Int, Int>): Long =
         (minOf(ends.first, ends.second).toLong() shl HIGH) or maxOf(ends.first, ends.second).toLong()
 
+    private fun sideKey(a: Int, b: Int): Long = (minOf(a, b).toLong() shl HIGH) or maxOf(a, b).toLong()
+
     /** The sides of the triangles of [corners], three a triangle, that one triangle alone has: what they bound together. */
-    private fun onceUsed(corners: List<Int>): List<Pair<Int, Int>> {
-        val sides = corners.indices.map { corners[it] to corners[it - it % CORNERS + (it + 1) % CORNERS] }
-        val uses = sides.groupingBy(::key).eachCount()
+    private fun onceUsed(corners: IntArray): List<Pair<Int, Int>> {
+        val sides = ArrayList<Pair<Int, Int>>(corners.size)
+        val uses = LinkedHashMap<Long, Int>(corners.size)
+        var t = 0
+        while (t < corners.size) {
+            val a = corners[t]
+            val b = corners[t + 1]
+            val c = corners[t + 2]
+            recordSide(a, b, sides, uses)
+            recordSide(b, c, sides, uses)
+            recordSide(c, a, sides, uses)
+            t += CORNERS
+        }
         return sides.filter { uses[key(it)] == 1 }
+    }
+
+    private fun recordSide(a: Int, b: Int, sides: MutableList<Pair<Int, Int>>, uses: MutableMap<Long, Int>) {
+        sides.add(a to b)
+        val k = sideKey(a, b)
+        uses[k] = (uses[k] ?: 0) + 1
     }
 
     /** The sides of loops of [sizes] points each, numbered one loop after another from [start]. */
@@ -337,13 +396,39 @@ internal fun placesOrdered(corners: IntArray, place: (Int) -> Vec2): IntArray {
 }
 
 /** [corners], three a triangle, each triangle started at its corner first by [placeOrder] of their [place]s. */
-internal fun startedFirst(corners: IntArray, place: (Int) -> Vec2): IntArray = IntArray(corners.size).also { started ->
-    for (t in 0 until corners.size / TRIANGLE) {
-        val first = (1 until TRIANGLE).fold(0) { best, k ->
-            if (placeOrder(place(corners[t * TRIANGLE + k]), place(corners[t * TRIANGLE + best])) < 0) k else best
+internal fun startedFirst(corners: IntArray, place: (Int) -> Vec2): IntArray {
+    val started = IntArray(corners.size)
+    var base = 0
+    while (base < corners.size) {
+        val c0 = corners[base]
+        val c1 = corners[base + 1]
+        val c2 = corners[base + 2]
+        val p0 = place(c0)
+        val p1 = place(c1)
+        val p2 = place(c2)
+        val best = if (placeOrder(p1, p0) < 0) 1 else 0
+        val bestPlace = if (best == 1) p1 else p0
+        val first = if (placeOrder(p2, bestPlace) < 0) 2 else best
+        when (first) {
+            0 -> {
+                started[base] = c0
+                started[base + 1] = c1
+                started[base + 2] = c2
+            }
+            1 -> {
+                started[base] = c1
+                started[base + 1] = c2
+                started[base + 2] = c0
+            }
+            else -> {
+                started[base] = c2
+                started[base + 1] = c0
+                started[base + 2] = c1
+            }
         }
-        for (k in 0 until TRIANGLE) started[t * TRIANGLE + k] = corners[t * TRIANGLE + (first + k) % TRIANGLE]
+        base += TRIANGLE
     }
+    return started
 }
 
 /** How triangle [a] of [one] stands in [placesOrdered]'s order to triangle [b] of [other], their points placed by [place]. */

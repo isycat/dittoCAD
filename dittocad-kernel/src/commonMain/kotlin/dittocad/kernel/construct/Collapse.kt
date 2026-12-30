@@ -15,7 +15,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.kernel.topology.isWhole
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
@@ -53,9 +53,10 @@ internal class Collapse(
 
     private val closing: Set<Face> = parted.closing
 
-    private val facesOf: Map<Edge, List<Face>> =
-        body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to face } } }
-            .groupBy({ it.first }, { it.second })
+    // A seam can have two uses on one face.
+    private val facesOf: Map<Edge, List<Face>> = closing.flatMap { it.edges }.distinct().associateWith { edge ->
+        body.usesOf.getValue(edge).map { it.first }
+    }
 
     /** Vertices brought to one point: each to the one that stands for it. */
     private val standIn = LinkedHashMap<Vertex, Vertex>()
@@ -111,28 +112,42 @@ internal class Collapse(
         closing.forEach(::close)
         val placed = LinkedHashMap<Edge, Edge>()
         val standing = { edge: Edge -> placed.getOrPut(edge) { between(edge) } }
-        val kept = body.faces.filterNot { it in closing }
-        val rebuilt = kept.associateWith { face -> rebuiltLoops(face, standing) }
+        val kept = besideClosing()
         val byWall = kept.groupBy(::wallOf)
-        val faces = kept.filter { wallOf(it) === it }.mapNotNull { wall ->
-            if (wall.isWhole) return@mapNotNull wall
-            val group = byWall.getValue(wall)
-            val loops = if (group.size == 1) {
-                rebuilt.getValue(wall).flatMap { (split, left) -> if (split) cycles(left) else listOf(Loop(left)) }
-            } else {
-                stitched(group.flatMap { rebuilt.getValue(it).map(Pair<Boolean, List<Coedge>>::second) })
-            }.filter { it.coedges.isNotEmpty() }
-            if (loops.isEmpty()) {
-                null
-            } else if (group.size == 1) {
-                wall.withLoops(loops)
-            } else {
-                Face(wall.surface, wall.forward, loops, wall.name, group.flatMapTo(LinkedHashSet()) { it.origins })
-            }
+        val made = kept.filter { wallOf(it) === it }.associateWith { wall ->
+            rebuiltWall(wall, byWall.getValue(wall), standing)
         }
-        if (between.isEmpty() && crossings.isEmpty()) return Body(faces)
-        val crossed = closing.filter { face -> face.edges.any { it in crossings } }
-        return Body(SidesBetween(faces, between, RibRun(crossings, crossed), shrunk, standing).result())
+        val sides = if (between.isEmpty() && crossings.isEmpty()) {
+            null
+        } else {
+            val crossed = closing.filter { face -> face.edges.any { it in crossings } }
+            SidesBetween(made.values.filterNotNull(), between, RibRun(crossings, crossed), shrunk, standing).result()
+        }
+        val changed = (closing + kept).associateWith { face ->
+            val wall = made[face]
+            listOfNotNull(if (sides == null) wall else wall?.let(sides::get))
+        }
+        return carriedBody(body, changed, emptyList())
+    }
+
+    // Rails, cuts and joined walls all touch a closing edge. A replaced vertex also changes edges outside those walls.
+    private fun besideClosing(): List<Face> {
+        val beside = facesOf.values.flatten()
+        val corners = standIn.keys.flatMap { body.facesAt.getValue(it) }
+        return (beside + corners).distinct().filterNot { it in closing }.sortedWith(body.inBodyOrder)
+    }
+
+    private fun rebuiltWall(wall: Face, group: List<Face>, standing: (Edge) -> Edge): Face? {
+        val loops = if (group.size == 1) {
+            rebuiltLoops(wall, standing).flatMap { (split, left) -> if (split) cycles(left) else listOf(Loop(left)) }
+        } else {
+            stitched(group.flatMap { rebuiltLoops(it, standing).map(Pair<Boolean, List<Coedge>>::second) })
+        }.filter { it.coedges.isNotEmpty() }
+        return when {
+            loops.isEmpty() -> null
+            group.size == 1 -> wall.withLoops(loops)
+            else -> Face(wall.surface, wall.forward, loops, wall.name, group.flatMapTo(LinkedHashSet()) { it.origins })
+        }
     }
 
     private fun rebuiltLoops(face: Face, standing: (Edge) -> Edge): List<Pair<Boolean, List<Coedge>>> = face.loops.map { loop ->
@@ -222,7 +237,7 @@ internal class Collapse(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a move that closes a face up and brings both ends of an edge beside it together is not built yet",
                 listOf(edge.midpoint),
-                facesOf.getValue(edge).map { it.name }.distinct(),
+                body.facesOn(edge).map { it.name }.distinct(),
                 remedy = "use a smaller distance",
             )
         }
@@ -627,7 +642,7 @@ private class SidesBetween(
         }
     }.toMap()
 
-    fun result(): List<Face> {
+    fun result(): Map<Face, Face> {
         val joined = LinkedHashMap<Face, Face>()
         fun first(face: Face): Face = generateSequence(face) { joined[it] }.last()
         val seen = LinkedHashSet<At>()
@@ -661,8 +676,10 @@ private class SidesBetween(
                     faces = listOf(face.name, other.name),
                 )
             }
-            byFirst[face]?.let { Face(face.surface, face.forward, it, face.name, with.flatMapTo(LinkedHashSet()) { one -> one.origins }) }
-        }
+            byFirst[face]?.let { loops ->
+                face to Face(face.surface, face.forward, loops, face.name, with.flatMapTo(LinkedHashSet()) { it.origins })
+            }
+        }.toMap()
     }
 
     /** Whether [a] and [b] are pieces of one side: on one surface, facing the same way. */

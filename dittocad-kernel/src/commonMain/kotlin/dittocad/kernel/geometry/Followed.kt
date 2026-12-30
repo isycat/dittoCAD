@@ -4,7 +4,6 @@ import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.max
@@ -15,7 +14,7 @@ import kotlin.math.sqrt
  * share ([followedBranches]): the [stops], the points of both surfaces where either face's boundary meets the other's
  * surface, known before any curve is, and each face's [sides].
  */
-internal class Follow(val stops: List<Vec3>, private val sides: List<FaceSide>) {
+internal class Follow(val stops: List<Vec3>, private val sides: List<FaceSide>, val onlyOnRails: Boolean = false) {
     /** The side of the face on [surface], the very surface. */
     fun sideOf(surface: Surface): FaceSide? = sides.firstOrNull { it.surface === surface }
 }
@@ -62,7 +61,7 @@ internal fun followedBranches(a: Surface, b: Surface, region: Aabb, follow: Foll
     val (first, second) = (follow.sideOf(a) ?: return null) to (follow.sideOf(b) ?: return null)
     val meeting = Meeting(a, b)
     if (closedOn(meeting, region).isNotEmpty()) return null
-    return tried { Following(meeting, region, first, second, follow.stops).curves() }.also {
+    return tried { Following(meeting, region, first, second, follow).curves() }.also {
         if (it == null) TracingWork.unfollowed++ else TracingWork.followedMeetings++
     }
 }
@@ -72,8 +71,9 @@ private class Following(
     private val region: Aabb,
     private val first: FaceSide,
     private val second: FaceSide,
-    private val stops: List<Vec3>,
+    private val follow: Follow,
 ) {
+    private val stops = follow.stops
     private val size = region.size.length
     private val fine = size * FINEST
     private val branches = Branches(meeting, region, emptyList())
@@ -106,9 +106,10 @@ private class Following(
         }
         along = if (touches.isEmpty()) emptyList() else touchingBranches(meeting, touches, region)
         // Where loops are found on equators, no patch is halved, however slowly the surfaces part.
-        val settled = (equators != null || !osculating()) &&
-            stops.none { sines.getValue(it) < SHALLOW && !onTouchingBranch(it) && equators == null } &&
-            stops.all(::followedFrom) && noLoopsLeft()
+        val noPatches = follow.onlyOnRails || equators != null
+        val settled = (noPatches || !osculating()) &&
+            (noPatches || stops.none { sines.getValue(it) < SHALLOW && !onTouchingBranch(it) }) &&
+            stops.all(::followedFrom) && (follow.onlyOnRails || noLoopsLeft())
         return if (settled) SurfaceIntersection.Curves(along + branches.followed, touches.map(Touch::point)) else null
     }
 
@@ -205,32 +206,37 @@ private class Following(
      * patches there are halved on till inside one; beside one, along the branches leaving it, the surfaces cross at an
      * angle that grows with the distance from it.
      */
-    private fun finest(patch: Patch): Double = along.flatMap { listOfNotNull(it.start, it.end) }
-        .minOfOrNull { (it.touch.point.distanceTo(patch.centre) + it.length) * CAP_SHARE }?.coerceAtMost(fine) ?: fine
+    private fun finest(patch: Patch): Double {
+        if (along.isEmpty()) return fine
+        var least = fine
+        for (i in along.indices) {
+            val branch = along[i]
+            branch.start.let { least = minOf(least, (it.touch.point.distanceTo(patch.centre) + it.length) * CAP_SHARE) }
+            branch.end?.let { least = minOf(least, (it.touch.point.distanceTo(patch.centre) + it.length) * CAP_SHARE) }
+        }
+        return least
+    }
 
     /**
      * [patch] in two halves across its longer side, the line between them searched for the other surface: each point
      * of the curve on it inside both faces is followed. Null where a point there cannot be settled on.
      */
     private fun halve(patch: Patch): List<Patch>? {
-        val (low, high) = patch.low to patch.high
-        val middle = (low + high) * HALF
-        // How far across each way, through the middle: a side's two ends are one point where the surface closes round,
-        // as a wire's tube round its whole circle, and a patch measured end to end there would never be halved across it.
-        val across = { from: Vec2, to: Vec2 ->
-            pointOf(patch.surface, from).distanceTo(patch.centre) + patch.centre.distanceTo(pointOf(patch.surface, to))
-        }
-        val acrossU = across(Vec2(low.x, middle.y), Vec2(high.x, middle.y))
-        val acrossV = across(Vec2(middle.x, low.y), Vec2(middle.x, high.y))
-        val (halves, line) = if (acrossU >= acrossV) {
-            listOf(low to Vec2(middle.x, high.y), Vec2(middle.x, low.y) to high) to (Vec2(middle.x, low.y) to Vec2(middle.x, high.y))
-        } else {
-            listOf(low to Vec2(high.x, middle.y), Vec2(low.x, middle.y) to high) to (Vec2(low.x, middle.y) to Vec2(high.x, middle.y))
-        }
-        if (!seededAlong(patch, line.first, line.second)) return null
+        val low = patch.low
+        val high = patch.high
+        val midX = (low.x + high.x) * HALF
+        val midY = (low.y + high.y) * HALF
+        val surface = patch.surface
+        val centre = patch.centre
+        val acrossU = pointOf(surface, Vec2(low.x, midY)).distanceTo(centre) + centre.distanceTo(pointOf(surface, Vec2(high.x, midY)))
+        val acrossV = pointOf(surface, Vec2(midX, low.y)).distanceTo(centre) + centre.distanceTo(pointOf(surface, Vec2(midX, high.y)))
+        val splitU = acrossU >= acrossV
+        val lineFrom = if (splitU) Vec2(midX, low.y) else Vec2(low.x, midY)
+        val lineTo = if (splitU) Vec2(midX, high.y) else Vec2(high.x, midY)
+        if (!seededAlong(patch, lineFrom, lineTo)) return null
         patches += 2
         TracingWork.patches += 2
-        return halves.map { (from, to) -> Patch(patch.side, patch.against, from, to) }
+        return listOf(Patch(patch.side, patch.against, low, lineTo), Patch(patch.side, patch.against, lineFrom, high))
     }
 
     /**
@@ -308,11 +314,18 @@ private class Following(
 
         /** What the piece holds where the other's distance is smooth about it, [meets]: only then is the surface's bend asked. */
         private fun holdingSmooth(meets: Meets): Holds {
-            // How sharply the line itself turns within the piece, from how far its middle stands off its chord, with the surface's bend.
-            val turn =
-                2 * SAGITTA * ((start + end) * HALF).distanceTo(centre) / maxOf((end - start).length.let { it * it }, Double.MIN_VALUE) +
-                    patch.surface.curvatureBound(centre, radius)
-            val slope = abs(meets.gradient dot (end - start).normalized())
+            val dx = end.x - start.x
+            val dy = end.y - start.y
+            val dz = end.z - start.z
+            val chordSq = dx * dx + dy * dy + dz * dz
+            val chordLen = sqrt(chordSq)
+            val mx = (start.x + end.x) * HALF - centre.x
+            val my = (start.y + end.y) * HALF - centre.y
+            val mz = (start.z + end.z) * HALF - centre.z
+            val sagitta = sqrt(mx * mx + my * my + mz * mz)
+            val turn = 2 * SAGITTA * sagitta / maxOf(chordSq, Double.MIN_VALUE) + patch.surface.curvatureBound(centre, radius)
+            require(chordLen > 0.0) { "a zero vector has no direction" }
+            val slope = abs((meets.gradient.x * dx + meets.gradient.y * dy + meets.gradient.z * dz) / chordLen)
             val bend = meets.bend + turn
             return when {
                 meets.clearOf(slope, bend) -> Holds.NONE
@@ -374,22 +387,19 @@ private class Following(
         private val bend: Double
 
         init {
-            val middle = (low + high) * HALF
-            centre = pointOf(side.surface, middle)
-            normal = side.surface.normal(middle)
-            val rim = listOf(
-                Vec2(low.x, low.y),
-                Vec2(high.x, low.y),
-                Vec2(low.x, high.y),
-                Vec2(high.x, high.y),
-                Vec2(middle.x, low.y),
-                Vec2(middle.x, high.y),
-                Vec2(low.x, middle.y),
-                Vec2(high.x, middle.y),
-            )
-            val reach = rim.maxOf { pointOf(side.surface, it).distanceTo(centre) }
-            bend = side.surface.curvatureBound(centre, reach)
-            radius = boundedReach(side.surface, centre, reach, bend)
+            val midX = (low.x + high.x) * HALF
+            val midY = (low.y + high.y) * HALF
+            val middle = Vec2(midX, midY)
+            val s = side.surface
+            centre = pointOf(s, middle)
+            normal = s.normal(middle)
+            val d0 = maxOf(pointOf(s, low).distanceTo(centre), pointOf(s, Vec2(high.x, low.y)).distanceTo(centre))
+            val d1 = maxOf(pointOf(s, Vec2(low.x, high.y)).distanceTo(centre), pointOf(s, high).distanceTo(centre))
+            val d2 = maxOf(pointOf(s, Vec2(midX, low.y)).distanceTo(centre), pointOf(s, Vec2(midX, high.y)).distanceTo(centre))
+            val d3 = maxOf(pointOf(s, Vec2(low.x, midY)).distanceTo(centre), pointOf(s, Vec2(high.x, midY)).distanceTo(centre))
+            val reach = maxOf(maxOf(d0, d1), maxOf(d2, d3))
+            bend = s.curvatureBound(centre, reach)
+            radius = boundedReach(s, centre, reach, bend)
         }
 
         /**
@@ -406,12 +416,16 @@ private class Following(
             if (!meets.smooth || bend * radius > TRUSTED) return false
             // Along the surface, the other's distance rises from the middle by its slope there, the part of its gradient along the
             // patch, and bends by the two surfaces' bends: the patch's own lifts it off its tangent plane by bend times radius squared.
-            val along = meets.gradient - normal * (meets.gradient dot normal)
+            val g = meets.gradient
+            val gn = g dot normal
+            val ax = g.x - normal.x * gn
+            val ay = g.y - normal.y * gn
+            val az = g.z - normal.z * gn
             val turn = meets.bend + bend * ARC
-            if (meets.clearOf(along.length, turn)) return true
+            if (meets.clearOf(sqrt(ax * ax + ay * ay + az * az), turn)) return true
             // Where the distance stands still the gradient is square to the surface: it turns by the distance's bend,
             // and the normal by the surface's.
-            val apart = acos(abs(meets.gradient dot normal).coerceAtMost(1.0))
+            val apart = acos(abs(gn).coerceAtMost(1.0))
             return apart > turn * radius
         }
     }

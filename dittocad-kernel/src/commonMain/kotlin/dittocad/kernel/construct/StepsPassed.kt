@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.carriedBody
 import kotlin.math.abs
 
 /**
@@ -60,28 +61,26 @@ internal class StepsPassed(private val body: Body, private val steps: List<Passe
     )
 
     fun result(): Body {
-        val gone = crossed.flatMap { it.walls }.toSet()
-        val over = turned.flatMap { it.walls }.toSet()
+        val gone = crossed.flatMapTo(LinkedHashSet()) { it.walls }
+        val over = turned.flatMapTo(LinkedHashSet()) { it.walls }
         val rims = crossed.groupBy { it.face }
-        return Body(
-            body.faces.filterNot { it in gone }.map { face ->
-                if (face in over) return@map over(face)
-                val passed = rims[face] ?: return@map face
+        val replaced = LinkedHashMap<Face, List<Face>>(gone.size + over.size + rims.size)
+        gone.forEach { replaced[it] = emptyList() }
+        over.forEach { if (it !in gone) replaced[it] = listOf(over(it)) }
+        rims.forEach { (face, passed) ->
+            if (face !in gone && face !in over) {
                 val left = face.loops.filterNot { loop -> passed.any { it.rim === loop } }
-                Face(
-                    face.surface,
-                    face.forward,
-                    left + passed.map { it.floorRim.reversed() },
-                    face.name,
-                    face.origins,
+                replaced[face] = listOf(
+                    Face(face.surface, face.forward, left + passed.map { it.floorRim.reversed() }, face.name, face.origins),
                 )
-            },
-        )
+            }
+        }
+        return carriedBody(body, replaced, emptyList())
     }
 
     companion object {
         /**
-         * The steps of [body] a face that moves onto [moved] has passed: each loop of it whose every edge is shared with
+         * The steps [moving] faces shifted onto [moved] have passed: each loop whose every edge is shared with
          * a face that stays, those faces, its walls, meeting each other, the loop, and one face more that stays, its
          * floor, along one loop of the floor's, every corner of that loop lying on the other side of the face's moved
          * surface from where it lay. A flat floor facing as a flat face does is a step that stands, where the face lies
@@ -91,10 +90,16 @@ internal class StepsPassed(private val body: Body, private val steps: List<Passe
          * one it neither meets nor faces as, as a plate's bottom its top is pushed past, is the body turned inside out,
          * not a step.
          */
-        fun of(body: Body, facesOf: Map<Edge, List<Face>>, moved: (Face) -> Surface, stays: (Face) -> Boolean, tolerance: Tolerance) =
-            Finder(facesOf, moved, stays, tolerance).let { finder ->
-                body.faces.filterNot(stays).flatMap { face -> face.loops.mapNotNull { finder.passedAt(face, it) } }
-            }
+        fun of(
+            moving: List<Face>,
+            facesOf: Map<Edge, List<Face>>,
+            moved: (Face) -> Surface,
+            stays: (Face) -> Boolean,
+            tolerance: Tolerance,
+        ) = Finder(facesOf, moved, stays, tolerance).let { finder ->
+            MoveWork.movingFacesAsked += moving.size
+            moving.flatMap { face -> face.loops.mapNotNull { finder.passedAt(face, it) } }
+        }
     }
 
     private class Finder(

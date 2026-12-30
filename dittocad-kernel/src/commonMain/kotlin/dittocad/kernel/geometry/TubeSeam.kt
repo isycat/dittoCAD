@@ -48,9 +48,10 @@ data class TubeSeam(
 
     private fun normal(path: Curve, side: Double, t: Double): Vec3 = (frame.z cross path.derivative(t)).normalized() * side
 
-    /** How the normal along [path] turns, per unit of its parameter. */
-    private fun turning(path: Curve, side: Double, t: Double): Vec3 {
-        val velocity = path.derivative(t)
+    private fun normalFrom(velocity: Vec3, side: Double): Vec3 = (frame.z cross velocity).normalized() * side
+
+    /** How the normal along [path] turns, per unit of its parameter, from its already-read [velocity]. */
+    private fun turningFrom(path: Curve, velocity: Vec3, side: Double, t: Double): Vec3 {
         val speed = velocity.length
         val tangent = velocity / speed
         val bend = bendOf(path, t)
@@ -61,37 +62,49 @@ data class TubeSeam(
         first.point(at.t1) + normal(first, firstSide, at.t1) * (radius * cos(at.psi)) + frame.z * (radius * sin(at.psi))
 
     /** The two paths moved out by `r cos ψ` apart, in the plane, and the chord's share less [u]. */
-    private fun residual(at: At, u: Double): Triple<Double, Double, Double> {
-        val w = radius * cos(at.psi)
-        val apart = first.point(at.t1) + normal(first, firstSide, at.t1) * w - second.point(at.t2) - normal(second, secondSide, at.t2) * w
-        return Triple(apart dot frame.x, apart dot frame.y, ((pointAt(at) - start) dot along) - u * length)
+    private fun residualVec(at: At, u: Double): Vec3 {
+        val cosPsi = cos(at.psi)
+        val w = radius * cosPsi
+        val p1 = first.point(at.t1)
+        val n1 = normal(first, firstSide, at.t1)
+        val lifted1 = p1 + n1 * w
+        val apart = lifted1 - second.point(at.t2) - normal(second, secondSide, at.t2) * w
+        val onSeam = lifted1 + frame.z * (radius * sin(at.psi))
+        return Vec3(apart dot frame.x, apart dot frame.y, ((onSeam - start) dot along) - u * length)
     }
 
-    /** The rates of [residual] in the two parameters and the angle, as columns. */
-    private fun rates(at: At): List<Vec3> {
-        val w = radius * cos(at.psi)
-        val (n1, n2) = normal(first, firstSide, at.t1) to normal(second, secondSide, at.t2)
-        val byT1 = first.derivative(at.t1) + turning(first, firstSide, at.t1) * w
-        val byT2 = (second.derivative(at.t2) + turning(second, secondSide, at.t2) * w) * -1.0
-        val byPsi = (n1 - n2) * (-radius * sin(at.psi))
-        val liftByPsi = n1 * (-radius * sin(at.psi)) + frame.z * (radius * cos(at.psi))
-        return listOf(
-            Vec3(byT1 dot frame.x, byT1 dot frame.y, byT1 dot along),
-            Vec3(byT2 dot frame.x, byT2 dot frame.y, 0.0),
-            Vec3(byPsi dot frame.x, byPsi dot frame.y, liftByPsi dot along),
-        )
+    private fun solveAt(at: At, right: Vec3): Vec3? {
+        val cosPsi = cos(at.psi)
+        val sinPsi = sin(at.psi)
+        val w = radius * cosPsi
+        val d1 = first.derivative(at.t1)
+        val d2 = second.derivative(at.t2)
+        val n1 = normalFrom(d1, firstSide)
+        val n2 = normalFrom(d2, secondSide)
+        val byT1 = d1 + turningFrom(first, d1, firstSide, at.t1) * w
+        val byT2 = (d2 + turningFrom(second, d2, secondSide, at.t2) * w) * -1.0
+        val byPsi = (n1 - n2) * (-radius * sinPsi)
+        val liftByPsi = n1 * (-radius * sinPsi) + frame.z * w
+        val col0 = Vec3(byT1 dot frame.x, byT1 dot frame.y, byT1 dot along)
+        val col1 = Vec3(byT2 dot frame.x, byT2 dot frame.y, 0.0)
+        val col2 = Vec3(byPsi dot frame.x, byPsi dot frame.y, liftByPsi dot along)
+        return solve3(col0, col1, col2, right)
     }
 
     /** How near the paths' moved copies must meet: no nearer than numbers as large as the seam's coordinates tell apart. */
     private val within = SETTLED * maxOf(1.0, length, start.largestComponent)
 
-    private fun settled(from: At, u: Double): At? = (0 until NEWTON_STEPS).fold(from as At?) { at, _ ->
-        at ?: return null
-        val (a, b, c) = residual(at, u)
-        if (abs(a) + abs(b) + abs(c) <= within) return at
-        val step = solve3(rates(at), Vec3(-a, -b, -c)) ?: return null
-        At(at.t1 + step.x, at.t2 + step.y, (at.psi + step.z).coerceIn(0.0, PI / 2))
-    }?.takeIf { at -> residual(at, u).let { (a, b, c) -> abs(a) + abs(b) + abs(c) <= within } }
+    private fun settled(from: At, u: Double): At? {
+        var at = from
+        repeat(NEWTON_STEPS) {
+            val res = residualVec(at, u)
+            if (abs(res.x) + abs(res.y) + abs(res.z) <= within) return at
+            val step = solveAt(at, Vec3(-res.x, -res.y, -res.z)) ?: return null
+            at = At(at.t1 + step.x, at.t2 + step.y, (at.psi + step.z).coerceIn(0.0, PI / 2))
+        }
+        val finalRes = residualVec(at, u)
+        return at.takeIf { abs(finalRes.x) + abs(finalRes.y) + abs(finalRes.z) <= within }
+    }
 
     /** The seam settled at evenly spread parameters, each from the last, from [start] where the paths meet. */
     private val samples: List<At> by lazy {
@@ -115,20 +128,22 @@ data class TubeSeam(
     /** The seam's rate along the chord's share, from how its parameters move to keep the paths met. */
     override fun derivative(t: Double): Vec3 {
         val at = at(t)
-        val move = solve3(rates(at), Vec3(0.0, 0.0, length)) ?: return chord
+        val move = solveAt(at, Vec3(0.0, 0.0, length)) ?: return chord
         val w = radius * cos(at.psi)
-        val n1 = normal(first, firstSide, at.t1)
-        return (first.derivative(at.t1) + turning(first, firstSide, at.t1) * w) * move.x +
-            (n1 * (-radius * sin(at.psi)) + frame.z * (radius * cos(at.psi))) * move.z
+        val d1 = first.derivative(at.t1)
+        val n1 = normalFrom(d1, firstSide)
+        return (d1 + turningFrom(first, d1, firstSide, at.t1) * w) * move.x +
+            (n1 * (-radius * sin(at.psi)) + frame.z * w) * move.z
     }
 
     /** The chord's share gives the parameter near enough; a few Newton steps settle it. */
     override fun parameter(p: Vec3): Double {
-        val begin = (((p - start) dot along) / length).coerceIn(0.0, 1.0)
-        return (0 until NEAREST_STEPS).fold(begin) { t, _ ->
+        var t = (((p - start) dot along) / length).coerceIn(0.0, 1.0)
+        repeat(NEAREST_STEPS) {
             val velocity = derivative(t)
-            (t - ((point(t) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, 1.0)
+            t = (t - ((point(t) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, 1.0)
         }
+        return t
     }
 
     override fun transformed(transform: Transform) = TubeSeam(
@@ -145,8 +160,17 @@ data class TubeSeam(
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters. */
     override fun extremes(axis: Vec3): List<Double> {
         val rate = OfNumber { t -> derivative(t) dot axis }
-        val knots = List(SAMPLES + 1) { it.toDouble() / SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+        val found = mutableListOf<Double>()
+        var prevT = 0.0
+        var prevR = rate(prevT)
+        for (i in 1..SAMPLES) {
+            val t = i.toDouble() / SAMPLES
+            val r = rate(t)
+            if ((prevR <= 0.0) != (r <= 0.0)) found.add(monotoneRoot(rate, prevT, t, prevR, r))
+            prevT = t
+            prevR = r
+        }
+        return found
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
@@ -200,13 +224,15 @@ data class TubeSeam(
             return met(touch(first, second, up, t1, t2)) ?: met(nearest(first, second, t1, t2))
         }
 
-        private fun touch(first: Curve, second: Curve, up: Vec3, t1: Double, t2: Double): Pair<Double, Double>? =
-            (0 until NEWTON_STEPS).fold((t1 to t2) as Pair<Double, Double>?) { at, _ ->
-                at ?: return null
-                val (a, b) = at
+        private fun touch(first: Curve, second: Curve, up: Vec3, t1: Double, t2: Double): Pair<Double, Double>? {
+            var a = t1
+            var b = t2
+            repeat(NEWTON_STEPS) {
                 val apart = second.point(b) - first.point(a)
-                val (d1, d2) = first.derivative(a) to second.derivative(b)
-                val (s1, s2) = bendOf(first, a) to bendOf(second, b)
+                val d1 = first.derivative(a)
+                val d2 = second.derivative(b)
+                val s1 = bendOf(first, a)
+                val s2 = bendOf(second, b)
                 val f = apart dot d1
                 val g = (d1 cross d2) dot up
                 val fa = -(d1 dot d1) + (apart dot s1)
@@ -215,20 +241,25 @@ data class TubeSeam(
                 val gb = (d1 cross s2) dot up
                 val det = fa * gb - fb * ga
                 if (abs(det) < Double.MIN_VALUE) return null
-                (a - (f * gb - fb * g) / det) to (b - (fa * g - ga * f) / det)
+                a -= (f * gb - fb * g) / det
+                b -= (fa * g - ga * f) / det
             }
+            return a to b
+        }
 
         /**
          * The parameters at which [first] and [second] come nearest each other, from [t1] and [t2]: where the line
          * between them is square to both. Regular where the paths touch with different bends, or cross.
          */
-        fun nearest(first: Curve, second: Curve, t1: Double, t2: Double): Pair<Double, Double>? =
-            (0 until NEWTON_STEPS).fold((t1 to t2) as Pair<Double, Double>?) { at, _ ->
-                at ?: return null
-                val (a, b) = at
+        fun nearest(first: Curve, second: Curve, t1: Double, t2: Double): Pair<Double, Double>? {
+            var a = t1
+            var b = t2
+            repeat(NEWTON_STEPS) {
                 val apart = first.point(a) - second.point(b)
-                val (d1, d2) = first.derivative(a) to second.derivative(b)
-                val (s1, s2) = bendOf(first, a) to bendOf(second, b)
+                val d1 = first.derivative(a)
+                val d2 = second.derivative(b)
+                val s1 = bendOf(first, a)
+                val s2 = bendOf(second, b)
                 val f = apart dot d1
                 val g = apart dot d2
                 val faa = (d1 dot d1) + (apart dot s1)
@@ -237,8 +268,11 @@ data class TubeSeam(
                 val gbb = -(d2 dot d2) + (apart dot s2)
                 val det = faa * gbb - fab * gaa
                 if (abs(det) < Double.MIN_VALUE) return null
-                (a - (f * gbb - fab * g) / det) to (b - (faa * g - gaa * f) / det)
+                a -= (f * gbb - fab * g) / det
+                b -= (faa * g - gaa * f) / det
             }
+            return a to b
+        }
 
         /** The second derivative of a path the seam's balls roll along. */
         private fun bendOf(path: Curve, t: Double): Vec3 = when (path) {
@@ -251,12 +285,24 @@ data class TubeSeam(
             )
         }
 
-        /** The solution of the 3 × 3 system with [columns] and [right]; null where it is singular. */
-        private fun solve3(columns: List<Vec3>, right: Vec3): Vec3? {
-            val (a, b, c) = columns
-            val det = a dot (b cross c)
+        /** The solution of the 3 × 3 system with columns [a], [b], [c] and [right]; null where it is singular. */
+        private fun solve3(a: Vec3, b: Vec3, c: Vec3, right: Vec3): Vec3? {
+            val bcx = b.y * c.z - b.z * c.y
+            val bcy = b.z * c.x - b.x * c.z
+            val bcz = b.x * c.y - b.y * c.x
+            val det = a.x * bcx + a.y * bcy + a.z * bcz
             if (abs(det) < Double.MIN_VALUE) return null
-            return Vec3(right dot (b cross c), a dot (right cross c), a dot (b cross right)) / det
+            val rcx = right.y * c.z - right.z * c.y
+            val rcy = right.z * c.x - right.x * c.z
+            val rcz = right.x * c.y - right.y * c.x
+            val brx = b.y * right.z - b.z * right.y
+            val bry = b.z * right.x - b.x * right.z
+            val brz = b.x * right.y - b.y * right.x
+            return Vec3(
+                (right.x * bcx + right.y * bcy + right.z * bcz) / det,
+                (a.x * rcx + a.y * rcy + a.z * rcz) / det,
+                (a.x * brx + a.y * bry + a.z * brz) / det,
+            )
         }
     }
 }

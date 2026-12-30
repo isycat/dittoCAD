@@ -1,5 +1,6 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.orFail
@@ -14,12 +15,40 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.carriedBody
+import kotlin.concurrent.Volatile
 
 internal fun Outcome<Body>.retryAtEnds(body: Body, edges: List<Edge>, radius: Double, blend: (Body) -> Body): Body {
-    if (this !is Outcome.Failed || failure.trace != null) return orFail()
-    val retry = outcomeOf { body.continuedEnds(edges, radius)?.let(blend) }
+    if (this !is Outcome.Failed || failure.trace != null || !failure.isLiftableByContinuedEnds()) return orFail()
+    val retry = outcomeOf {
+        body.continuedEnds(edges, radius)?.let { grown ->
+            ContinuedEndsWork.retried()
+            blend(grown)
+        }
+    }
     if (retry is Outcome.Failed && retry.failure.trace != null) throw FailureException(retry.failure)
     return retry.orNull() ?: orFail()
+}
+
+private fun Failure.isLiftableByContinuedEnds(): Boolean = message != BALL_DOES_NOT_FIT_BY_ENDS &&
+    !message.startsWith(BALL_DOES_NOT_FIT_BETWEEN) &&
+    !message.startsWith(BALL_REACHES_BESIDE) &&
+    message != RUNS_ON_UNBLENDED &&
+    message != UNEQUAL_CORNER &&
+    message != MORE_THAN_ONE_RIM
+
+private const val BALL_DOES_NOT_FIT_BY_ENDS = "a blend's ball does not fit inside a curved face it rolls on"
+private const val BALL_DOES_NOT_FIT_BETWEEN = "the fillet's ball does not fit between "
+private const val BALL_REACHES_BESIDE = "the fillet is too large for this edge: its ball reaches "
+
+/** End-continuation blend retries run after a failure ([retryAtEnds]): counted, never timed. */
+internal object ContinuedEndsWork {
+    @Volatile
+    var retries: Long = 0L
+        private set
+
+    fun retried() {
+        retries++
+    }
 }
 
 /**

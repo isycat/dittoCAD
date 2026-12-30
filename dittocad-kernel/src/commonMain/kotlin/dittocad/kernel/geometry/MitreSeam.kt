@@ -103,19 +103,28 @@ data class MitreSeam(val first: PlanarPath, val second: PlanarPath, val frame: F
     }
 
     override fun point(t: Double): Vec3 {
-        val (h, w) = radius * sin(t) to radius * cos(t)
+        val h = radius * sin(t)
+        val w = radius * cos(t)
         return crossing(w).first + frame.z * h
     }
 
-    override fun derivative(t: Double): Vec3 = crossing(radius * cos(t)).second * (-radius * sin(t)) + frame.z * (radius * cos(t))
+    override fun derivative(t: Double): Vec3 {
+        val w = radius * cos(t)
+        return crossing(w).second * (-radius * sin(t)) + frame.z * w
+    }
 
     /** The height above the paths' plane gives the parameter at once; a few Newton steps settle it. */
     override fun parameter(p: Vec3): Double {
-        val start = asin((((p - frame.origin) dot frame.z) / radius).coerceIn(-1.0, 1.0))
-        return (0 until NEAREST_STEPS).fold(start) { t, _ ->
-            val velocity = derivative(t)
-            (t - ((point(t) - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, PI / 2)
+        var t = asin((((p - frame.origin) dot frame.z) / radius).coerceIn(-1.0, 1.0))
+        repeat(NEAREST_STEPS) {
+            val h = radius * sin(t)
+            val w = radius * cos(t)
+            val (at, dAt) = crossing(w)
+            val pt = at + frame.z * h
+            val velocity = dAt * (-h) + frame.z * w
+            t = (t - ((pt - p) dot velocity) / (velocity dot velocity)).coerceIn(0.0, PI / 2)
         }
+        return t
     }
 
     override fun transformed(transform: Transform) = MitreSeam(
@@ -134,8 +143,17 @@ data class MitreSeam(val first: PlanarPath, val second: PlanarPath, val frame: F
     /** Where the tangent's share along [axis] changes sign over the quarter turn, bracketed between evenly spread parameters. */
     override fun extremes(axis: Vec3): List<Double> {
         val rate = OfNumber { t -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { PI / 2 * it / EXTREME_SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+        val found = mutableListOf<Double>()
+        var prevT = 0.0
+        var prevR = rate(prevT)
+        for (i in 1..EXTREME_SAMPLES) {
+            val t = PI / 2 * i / EXTREME_SAMPLES
+            val r = rate(t)
+            if ((prevR <= 0.0) != (r <= 0.0)) found.add(monotoneRoot(rate, prevT, t, prevR, r))
+            prevT = t
+            prevR = r
+        }
+        return found
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||

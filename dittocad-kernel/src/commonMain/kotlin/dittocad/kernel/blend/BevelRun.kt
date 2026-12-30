@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.concurrent.Volatile
 import kotlin.math.max
 import kotlin.math.min
 
@@ -59,6 +60,7 @@ internal class BevelPiece(
             return@lazy points.map { Line(it(low) - curve.direction * low, curve.direction) }
         }
         val step = turns.step(high - low, edge.curve.derivative((low + high) / 2).length)
+        BevelPieceWork.railFits++
         hermitesThrough(
             points.map { point ->
                 point to { t: Double ->
@@ -76,6 +78,9 @@ internal class BevelPiece(
     /** The edge's curve, or past an end of it the line it is run on along. */
     private fun lineAt(t: Double): Curve = past.takeIf { t !in min(edge.start, edge.end)..max(edge.start, edge.end) }
         ?.firstOrNull { t in it.knots.first()..it.knots.last() } ?: edge.curve
+
+    /** The bevel's two contact points on [faces] at [t], without fitting whole spline rails. */
+    fun feetAt(t: Double): List<Vec3> = faces.map { sideOn(it, t) }
 
     /** How far the edge lies from the bevel at [t]. */
     fun depthAt(t: Double): Double {
@@ -195,4 +200,10 @@ internal class BevelRun(private val pieces: List<BevelPiece>, private val breaks
         val name = FaceName("${ctx.name}.chamfer.$part")
         return Face(surface, forward, listOf(loop), name, setOf(name))
     }
+}
+
+/** Counted Hermite rail fits in [BevelPiece], deterministic on every machine. */
+internal object BevelPieceWork {
+    @Volatile
+    var railFits = 0L
 }

@@ -37,11 +37,17 @@ internal class SizesKept(session: Session) {
         private set
 }
 
+/** No sizes to show, whichever way the view looks: a turn of the view never asks after it. */
+internal val EMPTY_SIZES: ByView<SizesSeen> = unturned(SizesSeen(emptyList(), { _, _ -> }, emptyList()))
+
 /**
  * The sizes the selection shows: those the viewport lets be edited where they are, with relations of two picked faces
  * and the move typed for a picked face among the handles shown, then those only shown; each placed for a view.
  */
 internal fun sizesFound(session: Session): ByView<SizesSeen> {
+    if (session.view.selection == Selection.Empty && session.view.sketch.feature == null && session.view.editingSize == null) {
+        return EMPTY_SIZES
+    }
     val own = FaceSizesFound(session)
     val listed = sizesListed(session, session.evaluation.parameters.inScope, own)
     val relations = relationSizes(session)

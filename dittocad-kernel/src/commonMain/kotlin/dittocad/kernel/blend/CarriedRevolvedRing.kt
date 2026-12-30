@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.locate
 import kotlin.math.sqrt
 
@@ -106,15 +107,7 @@ internal class CarriedRevolvedRing(private val ball: RollingBall, private val bl
         val newFaceA = replaceClosedLoop(faceA, edge, loopA)
         val newFaceB = replaceClosedLoop(faceB, edge, loopB)
         val blend = revolvedBand(ball.surface, onFirst, onSecond)
-        val rebuilt = Body(
-            on.faces.map {
-                when {
-                    it === faceA -> newFaceA
-                    it === faceB -> newFaceB
-                    else -> it
-                }
-            } + blend,
-        )
+        val rebuilt = carriedBody(on, mapOf(faceA to listOf(newFaceA), faceB to listOf(newFaceB)), listOf(blend))
         return rebuilt.takeIf { BodyCheck.wholeSince(it, listOf(on), tolerance) }
     }
 
@@ -129,16 +122,8 @@ internal class CarriedRevolvedRing(private val ball: RollingBall, private val bl
         val newKept = replaceClosedLoop(keptFace, edge, keptLoop)
         val newCap = replaceClosedLoop(capFace, farEdge, capLoop)
         val blend = revolvedBand(torus, keptContact, meetEdge)
-        val rebuilt = Body(
-            on.faces.mapNotNull {
-                when {
-                    it === narrowFace -> null
-                    it === keptFace -> newKept
-                    it === capFace -> newCap
-                    else -> it
-                }
-            } + blend,
-        )
+        val replaced = mapOf(narrowFace to emptyList(), keptFace to listOf(newKept), capFace to listOf(newCap))
+        val rebuilt = carriedBody(on, replaced, listOf(blend))
         return rebuilt.takeIf { BodyCheck.wholeSince(it, listOf(on), tolerance) }
     }
 
@@ -191,3 +176,7 @@ internal fun orientedLoop(edges: List<Edge>, surface: Surface, forward: Boolean,
     val wanted = ((normal cross runs) dot inward) > 0.0
     return if (loop.coedges.first { it.edge === test }.forward == wanted) loop else loop.reversed()
 }
+
+/** [this] with each key of [replaced] given over for its faces and [appended] added after, carrying lookups where unmoved. */
+internal fun Body.replacingFaces(replaced: Map<Face, List<Face>>, appended: List<Face> = emptyList()): Body =
+    if (motion == null) carriedBody(this, replaced, appended) else Body(faces.flatMap { replaced[it] ?: listOf(it) } + appended, motion)

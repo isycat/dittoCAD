@@ -1,6 +1,8 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -8,6 +10,19 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.edgesMeeting
+import kotlin.concurrent.Volatile
+
+/** Work done scanning walls and edge meetings in [abutting]: counted, never timed. */
+internal object Abutting {
+    @Volatile
+    var wallFaces = 0L
+        internal set
+
+    @Volatile
+    var meetingEdges = 0L
+        internal set
+}
 
 /**
  * [solids] that share no volume as the body a union of one after another, in their order, makes of them, made with no
@@ -17,16 +32,21 @@ import dittocad.kernel.topology.Vertex
  * solid on another's edge and not on its ends, as where a wall is shared in part; a wall more than two share; two that
  * meet along an edge only, where the faces round it lie on one surface; or a merged face a later solid leaves in pieces.
  */
-internal fun abutting(solids: List<Body>, tolerance: Tolerance): Body? = when {
-    solids.size < 2 -> solids.singleOrNull()
-    meetLoosely(solids, tolerance.linear) -> null
-    else -> Abutting(solids, tolerance).made()
+internal fun abutting(solids: List<Body>, tolerance: Tolerance): Body? {
+    if (solids.size < 2) return solids.singleOrNull()
+    val boxes = solids.map { it.bounds }
+    val tree = BoxTree(boxes)
+    return if (meetLoosely(solids, boxes, tree, tolerance.linear)) null else AbuttingRun(solids, boxes, tree, tolerance).made()
 }
 
-private fun meetLoosely(solids: List<Body>, linear: Double): Boolean = solids.indices.any { a ->
-    (a + 1 until solids.size).any { b ->
-        solids[a].bounds.overlaps(solids[b].bounds, linear) &&
-            (looselyMet(solids[a], solids[b], linear) || looselyMet(solids[b], solids[a], linear))
+private fun meetLoosely(solids: List<Body>, boxes: List<Aabb>, tree: BoxTree, linear: Double): Boolean = solids.indices.any { a ->
+    tree.overlapping(boxes[a], linear).any { b ->
+        if (b <= a) {
+            false
+        } else {
+            AbuttingWork.pairs++
+            looselyMet(solids[a], solids[b], linear) || looselyMet(solids[b], solids[a], linear)
+        }
     }
 }
 
@@ -34,16 +54,39 @@ private fun meetLoosely(solids: List<Body>, linear: Double): Boolean = solids.in
  * Whether a corner of [other] lies within [linear] of an edge of [solid] and not exactly on one of its ends: the two
  * meet there in a way that sharing whole walls does not make.
  */
-private fun looselyMet(solid: Body, other: Body, linear: Double): Boolean = other.vertices.any { corner ->
-    val at = corner.position
-    solid.edges.any { edge ->
-        at != edge.startVertex.position && at != edge.endVertex.position && edge.bounds.contains(at, linear) &&
-            edge.distanceTo(at) <= linear
+private fun looselyMet(solid: Body, other: Body, linear: Double): Boolean {
+    val bounds = solid.bounds
+    val checked = LinkedHashSet<Vertex>()
+    return other.edgesMeeting(bounds, linear).any { edge ->
+        cornerOnEdge(solid, bounds, edge.startVertex, checked, linear) ||
+            cornerOnEdge(solid, bounds, edge.endVertex, checked, linear)
     }
 }
 
-/** The two corners [edge] runs between, as places. */
-private fun endsOf(edge: Edge): Set<Vec3> = setOf(edge.startVertex.position, edge.endVertex.position)
+private fun cornerOnEdge(solid: Body, bounds: Aabb, corner: Vertex, checked: MutableSet<Vertex>, linear: Double): Boolean {
+    if (!checked.add(corner)) return false
+    val at = corner.position
+    return bounds.contains(at, linear) && solid.edgesMeeting(Aabb(at, at), linear).any { edge ->
+        AbuttingWork.edgeChecks++
+        val offEnds = at != edge.startVertex.position && at != edge.endVertex.position
+        offEnds && edge.bounds.contains(at, linear) && edge.distanceTo(at) <= linear
+    }
+}
+
+private data class EdgeEnds(val first: Vec3, val second: Vec3)
+
+private fun ordered(a: Vec3, b: Vec3): Boolean = when {
+    a.x != b.x -> a.x < b.x
+    a.y != b.y -> a.y < b.y
+    else -> a.z <= b.z
+}
+
+/** The two corners [edge] runs between, in canonical order. */
+private fun endsOf(edge: Edge): EdgeEnds {
+    val a = edge.startVertex.position
+    val b = edge.endVertex.position
+    return if (ordered(a, b)) EdgeEnds(a, b) else EdgeEnds(b, a)
+}
 
 /** Whether [one] and [other] run between the same two corners along the same curve, within [linear] at [one]'s middle. */
 private fun sameRun(one: Edge, other: Edge, linear: Double): Boolean =
@@ -56,20 +99,35 @@ private class Wall(val one: Int, val other: Int, val runs: List<Pair<Edge, Edge>
  * The unions of [solids] in turn, followed face by face: which faces each takes out, which it merges and under what
  * name, with no face cut or traced until all is known. The state is the algorithm, held for the one run.
  */
-private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
+private class AbuttingRun(private val solids: List<Body>, boxes: List<Aabb>, tree: BoxTree, private val tolerance: Tolerance) {
     private val linear = tolerance.linear
+    private val neighborBoxes: List<List<Aabb>> = solids.indices.map { index ->
+        tree.overlapping(boxes[index], linear).filter { it != index }.map { boxes[it] }
+    }
     private val faces = solids.flatMap { it.faces }
     private val solidOf = solids.flatMapIndexed { index, solid -> solid.faces.map { index } }
     private val firstOf = solids.runningFold(0) { sum, solid -> sum + solid.faces.size }
-    private val usersOf: Map<Edge, List<Int>> = faces.flatMapIndexed { at, face ->
-        face.edges.map { it to at }
-    }.groupBy({ it.first }, { it.second })
+    private val indexedSolid = BooleanArray(solids.size)
+    private val usersOf = LinkedHashMap<Edge, MutableList<Int>>().also { map ->
+        solids.indices.forEach { index -> if (neighborBoxes[index].isNotEmpty()) indexSolidInto(index, map) }
+    }
     private val shared = Shared()
     private val standing = BooleanArray(faces.size) { true }
     private val group = IntArray(faces.size) { it }
     private val names = faces.mapTo(ArrayList()) { it.name }
-    private val origins = faces.mapTo(ArrayList()) { it.origins }
-    private val members = faces.indices.mapTo(ArrayList()) { mutableListOf(it) }
+    private val origins = faces.mapTo(ArrayList()) { it.origins.toCollection(LinkedHashSet()) }
+    private val members = faces.indices.mapTo(ArrayList()) { linkedSetOf(it) }
+
+    private fun indexSolidInto(index: Int, map: MutableMap<Edge, MutableList<Int>>) {
+        if (indexedSolid[index]) return
+        indexedSolid[index] = true
+        val start = firstOf[index]
+        val solidFaces = solids[index].faces
+        for (local in solidFaces.indices) {
+            val at = start + local
+            for (edge in solidFaces[local].edges) map.getOrPut(edge) { ArrayList() }.add(at)
+        }
+    }
 
     private fun rootOf(face: Int): Int = if (group[face] == face) face else rootOf(group[face]).also { group[face] = it }
 
@@ -81,10 +139,9 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
 
     /** The walls the solids share, each face in one at most; null where a face is in more. */
     private fun walls(): List<Wall>? {
-        val found = faces.indices.groupBy { at ->
-            faces[at].edges.flatMapTo(LinkedHashSet(), ::endsOf)
-            // A whole face, a ball's or a ring's, has no edge and is no wall two solids share.
-        }.filterKeys { it.isNotEmpty() }.values.filter { it.size > 1 }.flatMap { alike ->
+        val groups = LinkedHashMap<Set<Vec3>, MutableList<Int>>()
+        solids.indices.forEach { index -> collectWallFaces(index, groups) }
+        val found = groups.values.filter { it.size > 1 }.flatMap { alike ->
             alike.flatMapIndexed { at, wall ->
                 alike.drop(at + 1).filter {
                     solidOf[it] != solidOf[wall]
@@ -94,30 +151,66 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
         return found.takeIf { walls -> walls.flatMap { listOf(it.one, it.other) }.let { it.size == it.toSet().size } }
     }
 
+    private fun collectWallFaces(index: Int, groups: MutableMap<Set<Vec3>, MutableList<Int>>) {
+        val near = neighborBoxes[index]
+        if (near.isEmpty()) return
+        val start = firstOf[index]
+        solids[index].faces.forEachIndexed { local, face ->
+            if (near.any { face.bounds.overlaps(it, linear) }) {
+                Abutting.wallFaces++
+                val corners = faceCorners(face)
+                // A whole face, a ball's or a ring's, has no edge and is no wall two solids share.
+                if (corners.isNotEmpty()) groups.getOrPut(corners) { ArrayList() }.add(start + local)
+            }
+        }
+    }
+
+    private fun faceCorners(face: Face): Set<Vec3> = LinkedHashSet<Vec3>().also { corners ->
+        for (edge in face.edges) {
+            corners.add(edge.startVertex.position)
+            corners.add(edge.endVertex.position)
+        }
+    }
+
     /** Each edge of [wall] with the edge of [other] that runs where it does, where every one has one and the two faces face each other. */
     private fun runs(wall: Face, other: Face): List<Pair<Edge, Edge>>? {
         val facing = wall.edges.first().midpoint.let { (wall.normalAt(it) dot other.normalAt(it)) < 0.0 }
         if (!facing || wall.edges.size != other.edges.size) return null
-        return wall.edges.mapNotNull { edge -> other.edges.singleOrNull { sameRun(edge, it, linear) }?.let { edge to it } }.takeIf {
-            it.size ==
-                wall.edges.size
-        }
+        val otherByEnds = other.edges.groupBy(::endsOf)
+        return wall.edges.mapNotNull { edge ->
+            otherByEnds[endsOf(edge)]?.singleOrNull { it.distanceTo(edge.midpoint) <= linear }?.let { edge to it }
+        }.takeIf { it.size == wall.edges.size }
     }
 
     /** The edges of different solids that run where each other do, each pair under the later of its two solids. */
-    private fun meetings(solids: List<Body>): Map<Int, List<Pair<Edge, Edge>>> =
-        solids.flatMapIndexed { index, solid -> solid.edges.map { it to index } }.groupBy { endsOf(it.first) }.values.filter { it.size > 1 }
-            .flatMap { alike ->
-                alike.flatMapIndexed { at, (edge, solid) ->
-                    alike.drop(at + 1).filter { it.second != solid && sameRun(edge, it.first, linear) }.map {
-                        maxOf(solid, it.second) to
-                            (edge to it.first)
-                    }
+    private fun meetings(): Map<Int, List<Pair<Edge, Edge>>> {
+        val byEnds = LinkedHashMap<EdgeEnds, MutableList<Pair<Edge, Int>>>()
+        solids.indices.forEach { index -> collectMeetingEdges(index, byEnds) }
+        return byEnds.values.filter { it.size > 1 }.flatMap { alike ->
+            alike.flatMapIndexed { at, (edge, solid) ->
+                alike.drop(at + 1).filter { it.second != solid && sameRun(edge, it.first, linear) }.map {
+                    maxOf(solid, it.second) to (edge to it.first)
                 }
-            }.groupBy({ it.first }, { it.second })
+            }
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    private fun collectMeetingEdges(index: Int, byEnds: MutableMap<EdgeEnds, MutableList<Pair<Edge, Int>>>) {
+        val near = neighborBoxes[index]
+        if (near.isEmpty()) return
+        val seen = LinkedHashSet<Edge>()
+        near.forEach { box ->
+            solids[index].edgesMeeting(box, linear).forEach { edge ->
+                if (seen.add(edge)) {
+                    Abutting.meetingEdges++
+                    byEnds.getOrPut(endsOf(edge)) { ArrayList() }.add(edge to index)
+                }
+            }
+        }
+    }
 
     private val walled = walls()?.groupBy { maxOf(solidOf[it.one], solidOf[it.other]) }
-    private val met = meetings(solids)
+    private val met = meetings()
     private val count = solids.size
 
     fun made(): Body? {
@@ -140,8 +233,9 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
         if (worked) {
             val joined = walls.flatMapTo(LinkedHashSet()) { wall -> wall.runs.flatMap { it.toList() } }
             val own = (firstOf[turn] until firstOf[turn + 1]).filter { standing[it] && faces[it].edges.any(joined::contains) }
-            // Solids that meet along an edge only are parted there, and every face of the result is made anew ([separateAtSharedEdges]).
-            val anew = if (apart.isEmpty()) cut.map { members[it].first() } + own else (0 until firstOf[turn + 1]).filter { standing[it] }
+            // Solids that meet along an edge only are parted there, and only the faces on those edges are made anew ([separateAtSharedEdges]).
+            val parted = apart.flatMap { it.second }
+            val anew = cut.map { members[it].first() } + own + parted
             merged(anew.flatMap { members[rootOf(it)] }.distinct())
         }
         return worked
@@ -169,22 +263,23 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
     }
 
     /** Whether [pieces], faces of one merged face, still meet one another along edges, all of them. */
-    private fun inOnePiece(pieces: List<Int>): Boolean {
+    private fun inOnePiece(pieces: Set<Int>): Boolean {
         val reached = linkedSetOf(pieces.first())
         val next = ArrayDeque(reached)
-        val own = pieces.toCollection(LinkedHashSet())
         while (next.isNotEmpty()) {
-            faces[next.removeFirst()].edges.flatMap(::along).filter { it in own && reached.add(it) }.forEach(next::add)
+            faces[next.removeFirst()].edges.flatMap(::along).filter { it in pieces && reached.add(it) }.forEach(next::add)
         }
         return reached.size == pieces.size
     }
 
     private fun merge(one: Int, other: Int) {
-        group[other] = one
-        members[one] += members[other]
-        members[other] = mutableListOf()
-        origins[one] = origins[one] + origins[other]
-        names[one] = minOf(names[one], names[other])
+        val (keep, drop) = if (members[one].size >= members[other].size) one to other else other to one
+        group[drop] = keep
+        members[keep] += members[drop]
+        members[drop] = linkedSetOf()
+        origins[keep] += origins[drop]
+        origins[drop] = linkedSetOf()
+        names[keep] = minOf(names[one], names[other])
     }
 }
 

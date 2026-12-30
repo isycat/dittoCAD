@@ -102,6 +102,52 @@ class FileQuestionsTest {
         assertEquals(ProjectGitSetup("https://github.com/isycat/cat-handle.git"), chosen.git)
     }
 
+    @Test
+    fun savingAProjectWithoutGitLeavesGitNull() = uiTest {
+        val (_, answer) = shown(FileQuestion("Save as project", FileWork.Save, listOf(PROJECT), "project.dittocad", parts, offerGit = true))
+        onNodeWithTag(FILE_DIALOG_GIT_URL).assertDoesNotExist()
+        onNodeWithText("Save").performClick()
+        settleUntil("the dialog answered") { answer().isCompleted }
+        val chosen = assertNotNull(answer().await())
+        assertEquals(parts.resolve("project.dittocad"), chosen.path)
+        assertNull(chosen.git)
+    }
+
+    @Test
+    fun savingAProjectWithNamedRootFileAndLocalGitSetup() = uiTest {
+        val (_, answer) = shown(FileQuestion("Save as project", FileWork.Save, listOf(PROJECT), "project.dittocad", parts, offerGit = true))
+        onNode(isFocused() and hasSetTextAction()).performTextReplacement("Bracket.dittocad")
+        waitForIdle()
+        onNodeWithTag(FILE_DIALOG_GIT).performClick()
+        waitForIdle()
+        onNodeWithText("Save").performClick()
+        settleUntil("the dialog answered") { answer().isCompleted }
+        val chosen = assertNotNull(answer().await())
+        assertEquals(parts.resolve("Bracket.dittocad"), chosen.path)
+        assertEquals(ProjectGitSetup(remoteUrl = null), chosen.git)
+    }
+
+    @Test
+    fun savingAProjectInAnExistingGitRepositoryDisablesGitSetup() = uiTest {
+        val repo = root.resolve("repo").createDirectories()
+        val init = ProcessBuilder("git", "init").directory(repo.toFile()).redirectErrorStream(true).start()
+        assertEquals(0, init.waitFor(), "git init in test repo")
+        val nested = repo.resolve("cad/bracket").createDirectories()
+        nested.resolve("parts").createDirectories()
+        val (_, answer) = shown(
+            FileQuestion("Save as project", FileWork.Save, listOf(PROJECT), "project.dittocad", nested, offerGit = true),
+        )
+        onNodeWithText(Language.spoken.pickerGitAlreadyInRepo()).assertIsDisplayed()
+        onNodeWithTag(FILE_DIALOG_GIT).performClick()
+        waitForIdle()
+        onNodeWithTag(FILE_DIALOG_GIT_URL).assertDoesNotExist()
+        onNodeWithText("Save").performClick()
+        settleUntil("the dialog answered") { answer().isCompleted }
+        val chosen = assertNotNull(answer().await())
+        assertEquals(nested.resolve("project.dittocad"), chosen.path)
+        assertNull(chosen.git, "git init stays off inside an existing repository")
+    }
+
     private fun ComposeUiTest.press(keys: androidx.compose.ui.test.KeyInjectionScope.() -> Unit) =
         onNode(isFocused() and hasSetTextAction()).performKeyInput(keys)
 

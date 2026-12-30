@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesHoldingMeeting
 
 /** A fitted fillet at its original size, sewn to its original supports where the perimeter still fits exactly. */
 internal fun Body.restoreFittedRounds(source: Body, chain: List<Round>, tolerance: Tolerance): Body? {
@@ -82,9 +83,8 @@ private val Face.fitted: Boolean get() = surface is BSplineSurface || surface is
 internal val fittedNeighbours = WorkCounted()
 
 private fun Body.unobstructed(source: Body, fillets: List<Face>, sides: Set<FaceName>, tolerance: Tolerance): Boolean =
-    fillets.flatMapTo(LinkedHashSet()) { faceTree.overlapping(it.extent, tolerance.linear) }.all { index ->
+    fillets.flatMapTo(LinkedHashSet()) { facesHoldingMeeting(it.extent, tolerance.linear) }.all { now ->
         fittedNeighbours.add()
-        val now = faces[index]
         val was = source.faceCalled(now.name)
         now.name in sides || now === was ||
             (was != null && now.forward == was.forward && now.surface == was.surface && now.loops == was.loops)

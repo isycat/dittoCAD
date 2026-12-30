@@ -216,11 +216,12 @@ internal class CornerParts(private val body: Body, private val column: Column, p
         )
 
         /** The first such corner of [body]; null where there is none. */
-        fun find(body: Body): Column? = body.vertices.asSequence().filter {
+        fun find(body: Body): Column? = find(body.vertices)
+
+        fun find(vertices: Collection<Vertex>): Column? = vertices.asSequence().filter {
             facesAt.getValue(it).size == CORNER &&
                 edgesAt.getValue(it).size == CORNER
-        }
-            .firstNotNullOfOrNull(::columnAt)
+        }.firstNotNullOfOrNull(::columnAt)
 
         private fun columnAt(v5: Vertex): Column? {
             if (moved.cornerOf(v5).distanceTo(v5.position) <= tolerance.linear) return null

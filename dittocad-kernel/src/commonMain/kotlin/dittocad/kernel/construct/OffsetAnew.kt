@@ -51,17 +51,37 @@ internal class OffsetAnew(
         }
 
         /** The line [a] and [b] now touch along, where one is a round made anew along the other. */
-        private fun lineOf(edge: Edge, a: Face, b: Face): Curve? = listOf(a to b, b to a)
-            .firstOrNull { (round, beside) -> round.name in done && rounds[round.name] !is BallAnew && rolledOn(round, beside) }
-            ?.let { (round, beside) -> done.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
+        private fun lineOf(edge: Edge, a: Face, b: Face): Curve? = when {
+            a.name in done && rounds[a.name] !is BallAnew && rolledOn(a, b) ->
+                done.getValue(a.name).touching(edge, b, surfaceOf(b))
+            b.name in done && rounds[b.name] !is BallAnew && rolledOn(b, a) ->
+                done.getValue(b.name).touching(edge, a, surfaceOf(a))
+            else -> null
+        }
     }
 
     private val placed: Placed by lazy { Placed(made) }
 
     /** The edges two of [faces] share that end at [p], each with the two. */
-    private fun edgesAt(faces: List<Face>, p: Vec3): List<Pair<Edge, Pair<Face, Face>>> = faces.flatMap { it.edges }.distinct()
-        .filter { edge -> listOf(edge.startVertex, edge.endVertex).any { it.position.distanceTo(p) <= tolerance.linear } }
-        .mapNotNull { edge -> faces.filter { edge in it.edges }.takeIf { it.size == 2 }?.let { (a, b) -> edge to (a to b) } }
+    private fun edgesAt(faces: List<Face>, p: Vec3): List<Pair<Edge, Pair<Face, Face>>> {
+        val byEdge = LinkedHashMap<Edge, MutableList<Face>>()
+        for (face in faces) collectEdgesAt(face, p, byEdge)
+        return byEdge.entries.mapNotNull { (edge, owners) ->
+            owners.takeIf { it.size == 2 }?.let { (a, b) -> edge to (a to b) }
+        }
+    }
+
+    private fun collectEdgesAt(face: Face, p: Vec3, byEdge: MutableMap<Edge, MutableList<Face>>) {
+        val tol = tolerance.linear
+        for (loop in face.loops) {
+            for (use in loop.coedges) {
+                val edge = use.edge
+                if (edge.startVertex.position.distanceTo(p) > tol && edge.endVertex.position.distanceTo(p) > tol) continue
+                val owners = byEdge.getOrPut(edge) { ArrayList(2) }
+                if (face !in owners) owners.add(face)
+            }
+        }
+    }
 
     /**
      * The corner at [p] of [faces] at one side of a round's end whose other side lies where two lines cross: where the
@@ -69,10 +89,17 @@ internal class OffsetAnew(
      */
     private fun acrossEnd(faces: List<Face>, p: Vec3): Vec3? = edgesAt(faces, p).firstNotNullOfOrNull { (edge, on) ->
         val (one, other) = on
-        val round = listOf(one, other).firstOrNull { made[it.name]?.spine != null }
-            ?.takeUnless { rolledOn(one, other) || rolledOn(other, one) }
+        val round = when {
+            made[one.name]?.spine != null -> one
+            made[other.name]?.spine != null -> other
+            else -> null
+        }?.takeUnless { rolledOn(one, other) || rolledOn(other, one) }
         val wall = round?.let { faces.firstOrNull { it !== one && it !== other && rolledOn(round, it) } }
-        val far = listOf(edge.startVertex, edge.endVertex).maxBy { it.position.distanceTo(p) }
+        val far = if (edge.startVertex.position.distanceTo(p) >= edge.endVertex.position.distanceTo(p)) {
+            edge.startVertex
+        } else {
+            edge.endVertex
+        }
         wall?.let { placed.cornerAt(far) }?.let { corner ->
             val spine = checkNotNull(made.getValue(round.name).spine)
             val at = spine.point(spine.parameter(corner))
@@ -124,12 +151,25 @@ internal class OffsetAnew(
     /** The corner at [p] of [faces] where [round], made anew, touches [beside]. */
     private fun onRound(round: Face, beside: Face, faces: List<Face>, p: Vec3): Vec3 {
         val made = made.getValue(round.name)
-        val rail = round.edges.firstOrNull { it in beside.edges }?.let { made.touching(it, beside, surfaceOf(beside)) }
-        val kept = faces.filter { it !== round && it !== beside && it.name !in rounds && stays(it) && stays(beside) }
-            .firstNotNullOfOrNull { third -> beside.edges.filter { it in third.edges }.minByOrNull { it.distanceTo(p) } }
+        val besideEdges = beside.edges.toCollection(LinkedHashSet())
+        val rail = round.edges.firstOrNull { it in besideEdges }?.let { made.touching(it, beside, surfaceOf(beside)) }
+        val kept = if (stays(beside)) {
+            faces.firstNotNullOfOrNull { third ->
+                if (!isKeptThird(third, round, beside)) {
+                    null
+                } else {
+                    third.edges.filter { it in besideEdges }.minByOrNull { it.distanceTo(p) }
+                }
+            }
+        } else {
+            null
+        }
         val crossing = kept?.let { edge -> rail?.let { crossingOf(it, edge.curve, p, tolerance) } }
         return crossing ?: made.footNear(p, surfaceOf(beside))
     }
+
+    private fun isKeptThird(third: Face, round: Face, beside: Face): Boolean =
+        third !== round && third !== beside && third.name !in rounds && stays(third)
 
     private fun stays(face: Face): Boolean = surfaceOf(face) == face.surface
 
@@ -145,7 +185,9 @@ internal class OffsetAnew(
     }
 
     /** The line [a] and [b] now touch along, where one is a round made anew along the other. */
-    private fun touchingLine(edge: Edge, a: Face, b: Face): Curve? = listOf(a to b, b to a)
-        .firstOrNull { (round, beside) -> rolledOn(round, beside) }
-        ?.let { (round, beside) -> made.getValue(round.name).touching(edge, beside, surfaceOf(beside)) }
+    private fun touchingLine(edge: Edge, a: Face, b: Face): Curve? = when {
+        rolledOn(a, b) -> made.getValue(a.name).touching(edge, b, surfaceOf(b))
+        rolledOn(b, a) -> made.getValue(b.name).touching(edge, a, surfaceOf(a))
+        else -> null
+    }
 }

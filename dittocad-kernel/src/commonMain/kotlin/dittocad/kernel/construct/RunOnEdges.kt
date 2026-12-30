@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
@@ -42,11 +43,16 @@ internal class RunOnEdges(private val body: Body, private val runs: List<Run>) {
 
     fun result(): Body? {
         runs.forEach { run -> if (!plan(run)) return null }
-        val faces = body.faces.flatMap { face ->
-            val run = runs.singleOrNull { it.stays === face }
+        val runByStays = runs.associateBy { it.stays }
+        val affected = LinkedHashSet<Face>()
+        parts.keys.forEach { affected += body.facesOn(it) }
+        affected += runByStays.keys
+        if (affected.isEmpty()) return body
+        val replacements = affected.associateWith { face ->
+            val run = runByStays[face]
             if (run == null) listOf(face.withLoops(face.loops.map(::rebuilt))) else stayed(face, run)
         }
-        return Body(faces)
+        return carriedBody(body, replacements, emptyList())
     }
 
     /** Whether [run] can be made: its two edges part at its crossing, and the run edge is turned round. */

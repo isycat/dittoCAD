@@ -122,37 +122,43 @@ internal fun reachApart(face: Face, other: Face, tolerance: Tolerance, fit: Doub
     if (oneSideOfPlane(face.surface, other.surface, tolerance)) return true
     if (!face.closelyBoxed || !other.closelyBoxed) return false
     val (a, b) = face.extent to other.extent
-    val square = AXES.any { axis -> apart((a.min dot axis)..(a.max dot axis), (b.min dot axis)..(b.max dot axis), tolerance) }
+    val tol = tolerance.linear
+    val square = apart(a.minX, a.maxX, b.minX, b.maxX, tol) ||
+        apart(a.minY, a.maxY, b.minY, b.maxY, tol) ||
+        apart(a.minZ, a.maxZ, b.minZ, b.maxZ, tol)
     // Two curved faces are traced too, as a fillet's cylinder and the torus of the arc it runs on into, which share
     // the section where they join and meet beyond it in curves through that section's sides.
     val traced = face.surface.isSearched || other.surface.isSearched || (face.surface !is Plane && other.surface !is Plane)
     if (square || !traced) return square
-    return (axesOf(face, tolerance) + axesOf(other, tolerance)).any { axis -> face.apartAlong(other, axis, tolerance.linear) == true }
+    return (axesOf(face, tolerance) + axesOf(other, tolerance)).any { axis -> face.apartAlong(other, axis, tol) == true }
 }
 
 /** Whether two spans along an axis share no more than a point, each reaching away from it. */
-private fun apart(span: ClosedFloatingPointRange<Double>, other: ClosedFloatingPointRange<Double>, tolerance: Tolerance): Boolean =
-    minOf(span.endInclusive, other.endInclusive) - maxOf(span.start, other.start) <= tolerance.linear &&
-        span.endInclusive - span.start > tolerance.linear && other.endInclusive - other.start > tolerance.linear
+private fun apart(aLow: Double, aHigh: Double, bLow: Double, bHigh: Double, tol: Double): Boolean =
+    minOf(aHigh, bHigh) - maxOf(aLow, bLow) <= tol && aHigh - aLow > tol && bHigh - bLow > tol
 
 /** The axes of [face]'s surface and of the circles and ellipses it ends on, other than the three a box is square to. */
 private fun axesOf(face: Face, tolerance: Tolerance): List<Vec3> {
-    val own = when (val shape = face.surface) {
-        is Cylinder -> listOf(shape.frame.z)
-        is Cone -> listOf(shape.frame.z)
-        is Torus -> listOf(shape.frame.z)
-        else -> emptyList()
-    }
-    val ends = face.edges.mapNotNull { edge ->
-        when (val curve = edge.curve) {
-            is Circle -> curve.frame.z
-            is Ellipse -> curve.frame.z
-            else -> null
+    val kept = ArrayList<Vec3>()
+    fun addIfDistinct(axis: Vec3) {
+        if (AXES.none { (it cross axis).length <= tolerance.angular } && kept.none { (it cross axis).length <= tolerance.angular }) {
+            kept += axis
         }
     }
-    return (own + ends).fold(emptyList()) { kept, axis ->
-        if ((AXES + kept).any { (it cross axis).length <= tolerance.angular }) kept else kept + axis
+    when (val shape = face.surface) {
+        is Cylinder -> addIfDistinct(shape.frame.z)
+        is Cone -> addIfDistinct(shape.frame.z)
+        is Torus -> addIfDistinct(shape.frame.z)
+        else -> Unit
     }
+    for (edge in face.edges) {
+        when (val curve = edge.curve) {
+            is Circle -> addIfDistinct(curve.frame.z)
+            is Ellipse -> addIfDistinct(curve.frame.z)
+            else -> Unit
+        }
+    }
+    return kept
 }
 
 /**
@@ -177,16 +183,39 @@ private fun oneSideOfPlane(a: Surface, b: Surface, tolerance: Tolerance): Boolea
 }
 
 private fun netOneSide(spline: BSplineSurface, plane: Plane, linear: Double): Boolean? {
-    val dists = spline.net.map { row -> row.map(plane::signedDistance) }
-    if (!isOneSide(dists.minOf { it.min() }, dists.maxOf { it.max() }, linear)) return null
-    val rows = spline.degreeU + 1
-    val cols = spline.degreeV + 1
-    val flatPatch = (0..dists.size - rows).any { r ->
-        (0..dists[0].size - cols).any { c ->
-            (r until r + rows).all { i -> (c until c + cols).all { j -> abs(dists[i][j]) <= linear } }
+    val net = spline.net
+    var minDist = Double.POSITIVE_INFINITY
+    var maxDist = Double.NEGATIVE_INFINITY
+    for (row in net) {
+        for (point in row) {
+            val d = plane.signedDistance(point)
+            if (d < minDist) minDist = d
+            if (d > maxDist) maxDist = d
+            if (minDist < -linear && maxDist > linear) return null
         }
     }
-    return !flatPatch
+    if (!isOneSide(minDist, maxDist, linear)) return null
+    val numRows = net.size
+    val numCols = net[0].size
+    val flat = DoubleArray(numRows * numCols)
+    for (r in 0 until numRows) {
+        val row = net[r]
+        val base = r * numCols
+        for (c in 0 until numCols) flat[base + c] = plane.signedDistance(row[c])
+    }
+    return !hasFlatPatch(spline, flat, linear)
+}
+
+private fun hasFlatPatch(spline: BSplineSurface, flat: DoubleArray, linear: Double): Boolean {
+    val numRows = spline.net.size
+    val numCols = spline.net[0].size
+    val rows = spline.degreeU + 1
+    val cols = spline.degreeV + 1
+    return (0..numRows - rows).any { r ->
+        (0..numCols - cols).any { c ->
+            (r until r + rows).all { i -> (c until c + cols).all { j -> abs(flat[i * numCols + j]) <= linear } }
+        }
+    }
 }
 
 private fun isOneSide(min: Double, max: Double, linear: Double): Boolean {

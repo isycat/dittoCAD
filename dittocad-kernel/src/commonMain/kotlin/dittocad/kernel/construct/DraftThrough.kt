@@ -23,9 +23,26 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.anyFaceMeeting
+import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.edgesWhere
+import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.facesSince
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
+
+internal object DraftThroughWork {
+    @Volatile
+    var skippedLimitClips = 0L
+        internal set
+
+    @Volatile
+    var deduplicatedLimits = 0L
+        internal set
+}
 
 /**
  * A flat face drafted so far that its plane leaves the face's own outline behind, as a narrow chamfer turned steep. A
@@ -42,6 +59,19 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     /** What betters [made], the draft of the face to [target]: the flat face's whole plane, or the round face's cone run on. */
     fun further(made: Body, target: Surface, targetForward: Boolean): Body? =
         instead(made, target, targetForward) ?: deeper(made, target, targetForward) ?: flattened(made, target, targetForward)
+
+    /** What [body] gives along [target] without a swept prism or slab, where those would leave synthetic walls. */
+    fun withoutWalls(target: Surface, targetForward: Boolean): Body? {
+        val flat = target as? Plane ?: return null
+        return when (face.surface) {
+            is Plane -> along(flat, targetForward)
+                ?: throughCorner(flat)?.let { along(it, targetForward) }
+                ?: DraftOutline(body, face, tolerance).across(flat, targetForward)
+                ?: withoutStrips()?.along(flat, targetForward)
+            is Cone, is Cylinder -> along(flat, targetForward)
+            else -> null
+        }
+    }
 
     /** [body] cut or filled along [target], the face's drafted surface, where [made], the same draft, left such walls, or null. */
     fun instead(made: Body, target: Surface, targetForward: Boolean): Body? {
@@ -81,7 +111,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     private fun flattened(made: Body, target: Surface, targetForward: Boolean): Body? {
         val flat = (target as? Plane)?.takeIf { face.surface is Cone || face.surface is Cylinder } ?: return null
         val through = along(flat, targetForward) ?: return null
-        val other = abs(MassProperties.of(made).volume - MassProperties.of(through).volume)
+        val other = abs(MassProperties.taken(made, through, face.bounds))
         return through.takeIf { other > tolerance.linear * margin * margin }
     }
 
@@ -102,8 +132,11 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     /** Whether [filled] reaches past where a face beside this one, rising from it, ends: over the face that falls away there. */
     private fun standsOut(filled: Body): Boolean {
         val at = within ?: return false
-        val own = body.vertices.mapTo(LinkedHashSet()) { it.position }
-        val new = filled.vertices.map { it.position }.filter { it !in own }
+        val new = filled.facesSince(body).flatMapTo(LinkedHashSet()) { f ->
+            f.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+        }.filter { p ->
+            body.edgesMeeting(Aabb(p, p), tolerance.linear).none { it.startVertex.position == p || it.endVertex.position == p }
+        }
         return face.edges.any { edge ->
             val wall = body.facesOn(edge).firstOrNull { it !== face }?.takeIf { runsOver(edge, it) && rises(at, edge, it) }
             wall != null && endsOf(wall, wall.edges).any { end -> new.any { p -> end.inside(p) < -tolerance.linear } }
@@ -115,7 +148,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      * from it, though it runs smoothly into them, it runs on, for they end up buried.
      */
     private fun piece(drafted: Limit.At, cuts: Boolean, over: Boolean, made: (List<Limit.At>) -> Body?): Body? {
-        val limits = face.edges.map { edge -> limitAt(edge, cuts, over) ?: return null }.filterIsInstance<Limit.At>()
+        val limits = distinctLimits(face.edges.map { edge -> limitAt(edge, cuts, over) ?: return null }.filterIsInstance<Limit.At>())
         return made(listOf(drafted) + limits)?.takeIf { BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 
@@ -129,14 +162,18 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      */
     private fun throughCorner(flat: Plane): Plane? {
         val own = face.surface
-        val near = body.vertices.map { it.position }.filter {
+        val normal = flat.frame.z
+        val near = body.edgesWhere { box ->
+            val half = (abs(normal.x) * box.size.x + abs(normal.y) * box.size.y + abs(normal.z) * box.size.z) / 2.0
+            abs(flat.signedDistance(box.center)) <= half + tolerance.linear
+        }.flatMapTo(LinkedHashSet()) { listOf(it.startVertex.position, it.endVertex.position) }.filter {
             abs(flat.signedDistance(it)) <= tolerance.linear && abs(own.signedDistance(it)) > tolerance.linear
         }
         val corner = near.maxByOrNull { abs(flat.signedDistance(it)) } ?: return null
         val hinge = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.minBy { abs(flat.signedDistance(it)) }
-        val along = face.normalAt(hinge) cross flat.frame.z
-        val normal = (along cross (corner - hinge)).takeIf { it.length > tolerance.linear * tolerance.linear }?.normalized() ?: return null
-        return Plane(Frame.fromZ(hinge, if ((normal dot flat.frame.z) < 0.0) -normal else normal))
+        val along = face.normalAt(hinge) cross normal
+        val turned = (along cross (corner - hinge)).takeIf { it.length > tolerance.linear * tolerance.linear }?.normalized() ?: return null
+        return Plane(Frame.fromZ(hinge, if ((turned dot normal) < 0.0) -turned else turned))
     }
 
     /**
@@ -148,10 +185,10 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     fun deeper(made: Body, target: Surface, targetForward: Boolean): Body? {
         val cone = (target as? Cone)?.takeIf { face.surface is Cone || face.surface is Cylinder } ?: return null
         if (!holdsFace(cone, targetForward)) return null
-        val limits = face.edges.map { edge -> limitAt(edge, true) ?: return null }.filterIsInstance<Limit.At>()
+        val limits = distinctLimits(face.edges.map { edge -> limitAt(edge, true) ?: return null }.filterIsInstance<Limit.At>())
         val cut =
             cutWithin(listOf(Limit.At(cone, targetForward)) + limits) { lumps -> lumps.all { besideFace(it, cone.frame) } } ?: return null
-        val other = abs(MassProperties.of(made).volume - MassProperties.of(cut).volume)
+        val other = abs(MassProperties.taken(made, cut, face.bounds))
         return cut.takeIf { other > tolerance.linear * margin * margin && BodyCheck.wholeSince(it, listOf(body), tolerance) }
     }
 
@@ -180,13 +217,21 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
      * than theirs, the body's or [target] ends one.
      */
     private fun closedOff(side: Body, target: Surface, cuts: Boolean, taken: (Body) -> Outcome<Body>): List<Body>? {
-        val limits = face.edges.map { edge -> limitAt(edge, cuts) ?: return null }.filterIsInstance<Limit.At>() +
+        val rawLimits = face.edges.map { edge -> limitAt(edge, cuts) ?: return null }.filterIsInstance<Limit.At>() +
             face.edges.filter { cuts && it.liesOn(target) }.mapNotNull(::ownSideAt)
-        val held = body.faces.mapTo(LinkedHashSet()) { it.surface } + target + limits.map { it.surface }
+        val limits = distinctLimits(rawLimits)
+        val local = (listOf(target) + limits.map { it.surface }).toCollection(LinkedHashSet())
+        val allBody by lazy { body.faces.mapTo(LinkedHashSet()) { it.surface } }
         return limits.fold(side as Body?) { left, limit -> left?.within(limit) }
             ?.let { taken(it).orNull() }?.takeIf { it.faces.isNotEmpty() }
-            ?.let(::lumpsOf)?.takeIf { lumps -> lumps.all { lump -> lump.faces.all { it.liesOnOneOf(held) } } }
+            ?.let(::lumpsOf)?.takeIf { lumps -> lumps.all { lump -> lump.faces.all { it.liesOnHeld(local) { allBody } } } }
     }
+
+    private fun Face.liesOnHeld(local: Set<Surface>, allBody: () -> Set<Surface>): Boolean = liesOnOneOf(local) ||
+        body.anyFaceMeeting(bounds, tolerance.linear) {
+            it.surface == surface || edges.take(1).any { edge -> it.surface.coincidesWith(surface, tolerance, edge.midpoint) }
+        } ||
+        liesOnOneOf(allBody())
 
     private fun Face.liesOnOneOf(surfaces: Set<Surface>): Boolean =
         surface in surfaces || edges.take(1).any { edge -> surfaces.any { it.coincidesWith(surface, tolerance, edge.midpoint) } }
@@ -282,11 +327,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     }
 
     /** [filled] with each face of the body and what the fill carries it on by as one face: two that only meet, a union leaves apart. */
-    private fun carriedOn(filled: Body): Body {
-        val own = body.faces.toSet()
-        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
-        return Body(Simplifier(tolerance, names, across = { a, b -> a !in own || b !in own }).run(filled.faces))
-    }
+    private fun carriedOn(filled: Body): Body = body.mergeAcrossChanged(filled, tolerance)
 
     /** What lies open before the face's own surface, about the body: before a round one, within the first flat one of [limits]. */
     private fun beforeFace(limits: List<Limit.At>): Body? {
@@ -347,8 +388,10 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val flat = limits.first().surface
         val at = within ?: return null
         val beside = face.edges.flatMapTo(LinkedHashSet(), body::facesOn)
-        val flats = body.faces.filter { it.surface is Plane && it !in beside }.sortedBy { abs(it.surface.signedDistance(at)) }
         return lumps.flatMap { lump ->
+            val flats = body.facesMeeting(lump.bounds, tolerance.linear)
+                .filter { it.surface is Plane && it !in beside }
+                .sortedBy { abs(it.surface.signedDistance(at)) }
             flats.asSequence().filter { opening -> opening.loops.any { cutLengthwise(it, flat, lump) } }
                 .firstNotNullOfOrNull { mouth ->
                     lump.within(Limit.At(mouth.surface, !mouth.forward))?.let(::lumpsOf)
@@ -373,7 +416,33 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
             .any { lump.locate(edge.curve.point(it), tolerance) == Containment.BOUNDARY }
     }
 
-    private fun Aabb.holds(other: Aabb): Boolean = listOf(other.min - min, max - other.max).all { minOf(it.x, it.y, it.z) >= 0.0 }
+    private fun distinctLimits(limits: List<Limit.At>): List<Limit.At> {
+        if (limits.size <= 1) return limits
+        val unique = ArrayList<Limit.At>(limits.size)
+        for (limit in limits) {
+            if (unique.any { sameLimit(it, limit) }) {
+                DraftThroughWork.deduplicatedLimits++
+            } else {
+                unique.add(limit)
+            }
+        }
+        return unique
+    }
+
+    private fun sameLimit(a: Limit.At, b: Limit.At): Boolean {
+        if (a.forward == b.forward && a.surface == b.surface) return true
+        val pa = a.surface as? Plane ?: return false
+        val pb = b.surface as? Plane ?: return false
+        val na = if (a.forward) pa.frame.z else -pa.frame.z
+        val nb = if (b.forward) pb.frame.z else -pb.frame.z
+        return (na dot nb) > 1.0 - tolerance.angular && abs((pa.frame.origin - pb.frame.origin) dot na) <= tolerance.linear
+    }
+
+    private fun Aabb.holds(other: Aabb): Boolean = other.minX >= minX && other.maxX <= maxX && holdsY(other)
+
+    private fun Aabb.holdsY(other: Aabb): Boolean = other.minY >= minY && other.maxY <= maxY && holdsZ(other)
+
+    private fun Aabb.holdsZ(other: Aabb): Boolean = other.minZ >= minZ && other.maxZ <= maxZ
 
     private fun lumpsOf(piece: Body): List<Body>? {
         whileWanted(::wantedStill)
@@ -383,7 +452,7 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
     /** Whether [made] has a wall swept from an edge of the face that carries on no neighbour of the face. */
     private fun leavesWalls(made: Body): Boolean {
         val beside = face.edges.flatMap(body::facesOn).distinct().filter { it !== face }
-        return made.faces.filter { it.name.value.startsWith("${face.name.value}.prism.") }.any { wall ->
+        return made.facesSince(body).filter { it.name.value.startsWith("${face.name.value}.prism.") }.any { wall ->
             val at = wall.edges.first().midpoint
             beside.none { it.surface.coincidesWith(wall.surface, tolerance, at) && (it.normalAt(at) dot wall.normalAt(at)) > 0.0 }
         }
@@ -397,7 +466,9 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         val own = face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex.position, it.endVertex.position) }
         val corners = pockets.distinct().flatMap { wall -> wall.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
             .filterTo(LinkedHashSet()) { it !in own && taken.inside(it) > tolerance.linear }
-        return corners.isNotEmpty() && made.vertices.any { it.position in corners }
+        return corners.any { p ->
+            made.edgesMeeting(Aabb(p, p), tolerance.linear).any { it.startVertex.position == p || it.endVertex.position == p }
+        }
     }
 
     /** Whether no edge of the face reaches behind [surface], the side away from its normal, turned about where not [forward]. */
@@ -417,14 +488,24 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         return Plane(Frame.fromZ(edge.midpoint, inward, outThere))
     }
 
-    private val name = "${face.name.value}.draft"
+    private val name = draftToolName(face)
 
     /** What of this body lies on [limit]'s side of its surface; null where nothing does, or that surface bounds no solid here. */
     private fun Body.within(limit: Limit.At): Body? {
         whileWanted(::wantedStill)
         val fit = this@DraftThrough.tolerance
-        val about = grown(this@DraftThrough.body.bounds, margin)
         val surface = limit.surface
+        if (surface is Plane) {
+            if (boxMinSigned(bounds, surface, limit.forward) > fit.linear) {
+                DraftThroughWork.skippedLimitClips++
+                return this
+            }
+            if (boxMaxSigned(bounds, surface, limit.forward) < -fit.linear) {
+                DraftThroughWork.skippedLimitClips++
+                return null
+            }
+        }
+        val about = grown(this@DraftThrough.body.bounds, margin)
         val left = if (surface is Plane) {
             halfSpaceBox(surface, limit.forward, about to margin, name, fit)?.let { Booleans.intersect(this, it, fit) }
         } else {
@@ -439,4 +520,13 @@ internal class DraftThrough(private val body: Body, private val face: Face, priv
         is Cone -> coneSolid(surface, about, margin, name, tolerance)
         else -> null
     }
+}
+
+internal fun Body.mergeAcrossChanged(made: Body, tolerance: Tolerance): Body {
+    val changed = made.facesSince(this)
+    if (changed.isEmpty()) return made
+    val touched = changed + changed.flatMap { it.edges }.flatMap(made::facesOn)
+    val names = touched.flatMap { it.origins }.filterTo(LinkedHashSet()) { faceCalled(it) != null }
+    if (names.isEmpty()) return made
+    return Body(Simplifier(tolerance, names, across = { a, b -> !holds(a) || !holds(b) }).run(made.faces))
 }

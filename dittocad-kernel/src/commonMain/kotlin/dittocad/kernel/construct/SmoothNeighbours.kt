@@ -176,7 +176,8 @@ internal class SmoothNeighbours private constructor(
             return p + moved.normalAt(p) * distanceOf(moved)
         }
         val beside = faces.filter { it.name in bent && it !== moved }
-        val edge = moved.edges.filter { edge -> beside.any { edge in it.edges } }.minByOrNull { it.distanceTo(p) }
+        val besideEdges = beside.flatMapTo(LinkedHashSet()) { it.edges }
+        val edge = moved.edges.filter { it in besideEdges }.minByOrNull { it.distanceTo(p) }
             ?: return inner.cornerCarried(faces, p)
         val other = faces.firstOrNull { it !== moved && edge !in it.edges }
         val curve = tried { alongMoved(edge, moved, beside.first { edge in it.edges }) } ?: return null
@@ -438,7 +439,8 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
         private val loose: List<Double>,
     ) {
         private val edges = along.map { it.first }
-        private val others = face.edges.filter { it !in edges }
+        private val edgeSet = edges.toSet()
+        private val others = face.edges.filter { it !in edgeSet }
 
         /** Where the middles of the face's other edges lie: the side of a cut the face keeps. */
         private val inside = others.map { laid.paramsOf(it.midpoint) }
