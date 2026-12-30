@@ -20,6 +20,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
@@ -92,6 +93,27 @@ internal class MoveSupports(
     private fun heightOf(p: Vec3): Double = when (val surface = face.surface) {
         is Cylinder -> (surface.frame.offAxis(p) - surface.radius) * (if (outward) 1.0 else -1.0)
         else -> (p - at) dot up
+    }
+
+    // Only a straight edge can link the old rim to the landing. Without a link the entire loop bounds each side.
+    fun leavesOpenRim(): Boolean = distance > tolerance.linear && outward && wallOf.values.distinct().any { wall ->
+        val loop = wall.loops.singleOrNull() ?: return@any false
+        val rim = loop.coedges
+        rim.all { it.edge.curve is BSplineCurve } &&
+            rim.map { it.startVertex }.toSet().size == rim.size &&
+            rim.any { heightOf(it.startVertex.position) < -tolerance.linear } &&
+            rim.all { behindLanding(wall, it.edge) }
+    }
+
+    // The negative side of a plane and the inside of a cylinder are convex, so the control hull suffices.
+    private fun behindLanding(wall: Face, edge: Edge): Boolean {
+        val curve = edge.curve as? BSplineCurve ?: return false
+        if (edge.start < curve.from || edge.end > curve.to) return false
+        val gap = maxOf(tolerance.linear, FIT_MARGIN * maxOf(edge.endGap, wall.strays[edge] ?: 0.0))
+        val side = if (face.forward) 1.0 else -1.0
+        fun behind(p: Vec3) = landing.signedDistance(p) * side < -gap
+        MoveWork.rimEdges++
+        return behind(edge.startVertex.position) && behind(edge.endVertex.position) && curve.points.all(::behind)
     }
 
     /** [p], a point where the face lands, taken back to where the face was. */
