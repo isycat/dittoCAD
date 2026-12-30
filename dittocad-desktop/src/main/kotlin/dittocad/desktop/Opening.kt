@@ -16,13 +16,13 @@ const val OPENING_WINDOW = "Opening the window"
 val OPENING_STEPS = listOf(OPENING_WORKSPACE, OPENING_WINDOW)
 
 /**
- * The face of dittoCAD's opening card, drawn by compose-lib as other host apps draw theirs, laid out as the design mockup:
- * the name, "ditto" in the text colour and "CAD" in the accent, with the icon over its end, screen-blended onto it.
+ * The face of dittoCAD's opening card, drawn by compose-lib as other host apps draw theirs, laid out as the
+ * ditto apps' About: the icon over the name, "ditto" in the text colour and "CAD" bold in the accent.
  */
 fun dittoCard(): SplashArt {
     val colors = DarkColors
     return SplashArt(
-        name = listOf(SplashWord("ditto", colors.onSurface), SplashWord("CAD", colors.primary)),
+        name = listOf(SplashWord("ditto", colors.onSurface), SplashWord("CAD", colors.primary, bold = true)),
         colors = SplashColors(
             colors.surfaceLow,
             colors.outlineVariant,
@@ -31,8 +31,7 @@ fun dittoCard(): SplashArt {
             colors.onSurfaceVariant,
         ),
         cornerRadius = PanelCornerRadius.value,
-        // Measured from the mockup: the icon starts 0.54 of its size back from the name's end, its top 0.72 above the baseline.
-        layout = SplashLayout.OverNameEnd(across = -0.54f, up = 0.72f),
+        layout = SplashLayout.Titled,
     )
 }
 
