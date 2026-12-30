@@ -7,11 +7,13 @@ import dittocad.kernel.blend.CANNOT_TURN_ARC
 import dittocad.kernel.blend.CarriedChamferContext
 import dittocad.kernel.blend.ChamferAnalytic
 import dittocad.kernel.blend.ChamferAsk
+import dittocad.kernel.blend.ChamferAttempts
 import dittocad.kernel.blend.ChamferCurveSweep
 import dittocad.kernel.blend.ChamferSweepWork
 import dittocad.kernel.blend.LEAVES_NOTHING
 import dittocad.kernel.blend.OUTSIDE_PART
 import dittocad.kernel.blend.PAST_ITS_FACES
+import dittocad.kernel.blend.RolledChamfer
 import dittocad.kernel.blend.RuledWedge
 import dittocad.kernel.blend.RuledWedgeWork
 import dittocad.kernel.blend.Section
@@ -26,6 +28,7 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BALL_DOES_NOT_FIT
 import dittocad.kernel.geometry.BSplineCurve
@@ -245,6 +248,81 @@ class BlendThrownAwayCutsTest {
         assertNull(held.turnedBackLast { pass(tapered) })
         assertEquals(1, passes)
         assertNotNull(wedge.shape(0.0, 1.0, tapered))
+    }
+
+    private fun foldedRails(): List<BSplineCurve> {
+        val knots = listOf(0.0, 0.0, 1.0, 1.0)
+        return listOf(
+            BSplineCurve(1, knots, listOf(Vec3(0.0, 0.0, 9.0), Vec3(10.0, 0.0, 9.0))),
+            BSplineCurve(1, knots, listOf(Vec3(8.0, 1.0, 10.0), Vec3(1.0, 1.0, 10.0))),
+            BSplineCurve(1, knots, listOf(Vec3(0.0, -1.0, 11.0), Vec3(10.0, -1.0, 11.0))),
+        )
+    }
+
+    @Test
+    fun onlyTheDeferredWedgeRunsAgain() {
+        val box = Solids.box(Vec3(10.0, 10.0, 10.0), "box").orThrow()
+        val edge = box.edges.single { it.midpoint == Vec3(5.0, 0.0, 10.0) }
+        val rails = foldedRails()
+        for (count in listOf(10, 1_000)) {
+            val stock = withUnrelatedBoxes(box, count)
+            val ask = ChamferAsk(stock, listOf(edge), emptySet(), Section.Flat(1.0), "ch", fit)
+            val ctx = CarriedChamferContext(ask, edge, stock.facesOn(edge))
+            val before = ChamferSweepWork.turnedBackRetries
+            val visits = mutableListOf<String>()
+            val result = ChamferAttempts(ChamferCurveSweep(ctx)).cut { ways ->
+                ways.swept {
+                    visits += "run out"
+                    it.runOutOfRun(stock, edge.curve)
+                } ?: ways.swept {
+                    visits += "wedge"
+                    val wedge = it.ruled.shape(0.0, 1.0, rails)
+                    if (ctx.turnBack == TurnBack.CUT) assertNotNull(wedge) else assertNull(wedge)
+                    null
+                } ?: ways.independent {
+                    visits += "rolled"
+                    RolledChamfer(ctx, it).applyTo(stock)
+                } ?: ways.swept {
+                    visits += "rims"
+                    it.endedAtRims(stock, edge.curve)
+                }
+            }
+            assertEquals(listOf("run out", "wedge", "rolled", "rims", "wedge"), visits)
+            assertEquals(1L, ChamferSweepWork.turnedBackRetries - before)
+            assertNull(result)
+        }
+    }
+
+    @Test
+    fun aLaterCutCanRunWhenTheReleasedWedgeAvoidsAnEarlierFailure() {
+        val stock = Solids.box(Vec3(10.0, 10.0, 10.0), "box").orThrow()
+        val edge = stock.edges.single { it.midpoint == Vec3(5.0, 0.0, 10.0) }
+        val ask = ChamferAsk(stock, listOf(edge), emptySet(), Section.Flat(1.0), "ch", fit)
+        val ctx = CarriedChamferContext(ask, edge, stock.facesOn(edge))
+        val rails = foldedRails()
+        val cuts = mutableListOf<TurnBack>()
+        val result = ChamferAttempts(ChamferCurveSweep(ctx)).cut { ways ->
+            ways.swept { pass ->
+                if (pass.ruled.shape(0.0, 1.0, rails) == null) {
+                    val failure: Outcome<Nothing> = outcomeOf {
+                        pass.fullCuts.cut { fail(FailureKind.UNSUPPORTED_GEOMETRY, "not met", listOf(edge.midpoint)) }
+                    }
+                    assertIs<Outcome.Failed>(failure)
+                }
+                null
+            } ?: ways.swept { pass ->
+                outcomeOf {
+                    pass.fullCuts.cut {
+                        cuts += ctx.turnBack
+                        ChamferAnalytic(ctx).applyLine(stock, assertIs<Line>(edge.curve))
+                    }
+                }.orNull()
+            }
+        }
+        assertEquals(listOf(TurnBack.CUT), cuts)
+        val made = assertNotNull(result)
+        assertTrue(BodyCheck.wholeSince(made, listOf(stock), fit))
+        assertNear(995.0, checkedProperties(made).volume, 1e-6, "released cut volume")
     }
 
     @Test

@@ -53,7 +53,7 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
     private val setback = ctx.setback
     private val contacts = LinkedHashMap<Pair<Curve, JointEase?>, LinkedHashMap<Double, Triple<Vec3, Vec3, Vec3>?>>()
     internal val ruled = RuledWedge(ctx)
-    private val fullCuts = FullWedgeCuts { p ->
+    internal val fullCuts = FullWedgeCuts { p ->
         ctx.edge.curve.parameterRunOn(p) in min(ctx.edge.start, ctx.edge.end)..max(ctx.edge.start, ctx.edge.end)
     }
 
@@ -90,17 +90,25 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
      * exactly it would keep a flat end, which the run hides ([CarriedChamferContext.leavesNoWall]). Null for any other.
      */
     fun runOutOfRun(on: Body, curve: Curve): Body? =
-        if (ctx.convex && ctx.joints.isNotEmpty() && ctx.runsOnAtAnEnd) openSpan(curve)?.let { runOut(on, curve, it) } else null
+        if (ctx.runsOutFirst) openSpan(curve)?.let { runOut(on, curve, it) } else null
 
     /** General swept 3-rail ruled BSplineSurface chamfer wedge for any open or closed curve between two smooth surfaces. */
-    fun applyGeneralCurve(on: Body, curve: Curve, runOutTried: Boolean = false): Body? {
-        if (ctx.edge.isClosed) return applyClosedCurve(on, curve)
+    fun applyGeneralCurve(
+        on: Body,
+        curve: Curve,
+        runOutTried: Boolean = false,
+        attempts: ChamferAttempts = ChamferAttempts(this),
+    ): Body? {
+        if (ctx.edge.isClosed) return applyClosedCurve(on, curve, attempts)
         val sp = openSpan(curve) ?: return null
+        fun runPastEnd() = if (runOutTried) null else attempts.swept { it.runOut(on, curve, sp) }
+        fun sweepEdge() = attempts.swept { it.applyOpenCurve(on, curve, sp) }
+
         // The last edge of a run hides no end left standing, as one alone does: where it runs on, it is run out first.
         return if (ctx.joints.isNotEmpty() && ctx.runsOnAtAnEnd) {
-            (if (runOutTried) null else runOut(on, curve, sp)) ?: applyOpenCurve(on, curve, sp)
+            runPastEnd() ?: sweepEdge()
         } else {
-            applyOpenCurve(on, curve, sp) ?: (if (runOutTried) null else runOut(on, curve, sp))
+            sweepEdge() ?: runPastEnd()
         }
     }
 
@@ -351,7 +359,7 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
         }
     }
 
-    private fun applyClosedCurve(on: Body, curve: Curve): Body? {
+    private fun applyClosedCurve(on: Body, curve: Curve, attempts: ChamferAttempts): Body? {
         val from = min(ctx.edge.start, ctx.edge.end)
         val to = max(ctx.edge.start, ctx.edge.end)
         val span = to - from
@@ -359,7 +367,9 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
         val speedMid = curve.derivative(mid).length
         if (span <= 0.0 || span * speedMid <= fit.linear) return null
         return listOf(true, false).firstNotNullOfOrNull { tight ->
-            outcomeOf { buildClosedRing(curve, from..to, speedMid, tight)?.let { cutSingleOrIsolated(on, it) } }.orNull()
+            attempts.independent { pass ->
+                outcomeOf { pass.buildClosedRing(curve, from..to, speedMid, tight)?.let { pass.cutSingleOrIsolated(on, it) } }.orNull()
+            }
         }
     }
 

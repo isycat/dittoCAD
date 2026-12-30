@@ -143,7 +143,7 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
 
     /** An outside wedge whose rails turn back while [CarriedChamferContext.turnBack] holds such wedges back to last. */
     private fun heldBack(rails: List<BSplineCurve>): Boolean =
-        ctx.convex && ctx.turnBack == TurnBack.LAST && reversesNormal(rails).also { if (it) ctx.turnedBackHeld = true }
+        ctx.convex && ctx.turnBack == TurnBack.LAST && reversesNormal(rails).also { if (it) ctx.holdWedge() }
 
     /** Whether a ruled side between [rails] flips its surface normal across a ruling: the rails turn back. */
     fun reversesNormal(rails: List<BSplineCurve>): Boolean {
