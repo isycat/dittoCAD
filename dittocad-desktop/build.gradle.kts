@@ -720,3 +720,42 @@ tasks.withType<DefaultLaunch4jTask> {
         runtimes.get().asFile.listFiles { file -> file.name != runtime.get() }?.forEach { it.deleteRecursively() }
     }
 }
+
+// The host's packaging tool, whose sign-release signs a release for the app's own updates (docs/updates.md of the host).
+val releaseSigning: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+dependencies { releaseSigning("com.isycat:toolkit-package:${libs.versions.editor.module.host.get()}") }
+
+// `gradlew :dittocad-desktop:signRelease -PreleaseVersion=<x.y.z> -Prelease.dir=<folder>`, the key in RELEASE_KEY alone:
+// the folder has a folder for each system (windows-x64, linux-x64, macos-arm64) with the one file of it that updates, and
+// gets the release's manifest, update.json, beside them. The key goes to the tool on its input, never in a file or argument.
+val signRelease by tasks.registering(JavaExec::class) {
+    description = "Signs a release's files for the app's own updates"
+    group = "distribution"
+    classpath = releaseSigning
+    mainClass.set("toolkit.packaging.Cli")
+    outputs.upToDateWhen { false }
+    val folder = providers.gradleProperty("release.dir").map(::File)
+    val version = providers.gradleProperty("releaseVersion")
+    // The keys the app was built to know, where a check names its own; isycat's otherwise, which the tool knows itself.
+    val keys = providers.gradleProperty("release.publicKeys").map { it.split(',') }.orElse(emptyList())
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            val directory = folder.get()
+            val files = directory.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.map { system ->
+                val file = system.listFiles().orEmpty().singleOrNull()
+                    ?: throw GradleException("$system has more or less than one file")
+                "${system.name}=${file.absolutePath}"
+            }
+            listOf("sign-release", directory.resolve("update.json").absolutePath, "--program", "dittocad", "--version", version.get()) +
+                keys.get().flatMap { listOf("--public", it) } + files
+        },
+    )
+    doFirst {
+        val secret = System.getenv("RELEASE_KEY")?.takeIf { it.isNotBlank() }
+            ?: throw GradleException("the environment has no RELEASE_KEY to sign the release with")
+        (this as JavaExec).standardInput = secret.byteInputStream()
+    }
+}

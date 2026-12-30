@@ -109,6 +109,14 @@ by the owner of the Google Cloud project, lets release tags deploy the web app w
 Once the repository is public, every push to `main` puts its web app on a second site to try before a release
 ([preview.yml](.github/workflows/preview.yml)); the same script run once with `--preview` makes that site and its sign-in.
 
+A release's Windows exe updates itself from the releases after it (the editor module host's updater, its
+docs/updates.md): as it starts it looks for a newer release, and asks whether to take it now, for the next launch or not
+today. The release job signs the exe with the repository's secret `RELEASE_KEY` and attaches the signed manifest,
+`update.json`, beside it. Only a release's build has a version (`-PreleaseVersion`, shown in About), so an exe built
+from a branch is never replaced by a release. While the repository is private, GitHub shows its releases to nobody
+signed out, and the app finds nothing and asks nothing. The Linux folder and the Mac's bundle do not update yet.
+`tools/deploy/update-check.py` updates a build from one version to the next off a server of its own, with keys of its own.
+
 ### The installed exe
 
 The portable Windows executable can be cross-built on Linux. `tools/deploy/cloud-exe.sh --publish`, run from a

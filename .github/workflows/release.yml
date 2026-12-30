@@ -65,13 +65,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/gh
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
       - uses: actions/download-artifact@v4
         with:
           pattern: app-*
           merge-multiple: true
           path: release
+      # The app updates itself from the files update.json signs: the Windows exe, the one file of its program. Linux's
+      # folder and the Mac's bundle are not signed yet, so the app on them finds nothing to update to.
+      - name: Sign the files the app updates from
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          [ -n "$RELEASE_KEY" ] || { echo "::error::The repository has no secret RELEASE_KEY to sign the release with"; exit 1; }
+          mkdir -p signed/windows-x64
+          ln release/dittoCAD-windows-x64.exe signed/windows-x64/
+          ./gradlew --no-daemon :dittocad-desktop:signRelease "-PreleaseVersion=$VERSION" "-Prelease.dir=$PWD/signed" ||
+            { echo "::error::RELEASE_KEY is not a release key the app knows, so nothing was published"; exit 1; }
+          mv signed/update.json release/
       - name: Publish the GitHub Release with the apps
         run: |
           cd release
