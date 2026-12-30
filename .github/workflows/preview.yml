@@ -1,0 +1,76 @@
+name: Preview
+
+# Every push to main puts the web app of main's newest commit on a second Hosting site, so it can be tried before a
+# release. The live site changes with a release tag only (release.yml).
+#
+# It runs in a public repository only, on GitHub's own machine, and does nothing while the secret PREVIEW_SITE is not set.
+# It signs in to Google for the length of its job, with no key stored and as an account of its own:
+# tools/deploy/release-web-setup.py --preview makes that sign-in once and sets the three secrets named here.
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions: {}
+
+# A newer push takes the older one's place; the site changes in one step at the very end, never by halves.
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for this job, without a stored key
+    env:
+      ACCOUNT: ${{ secrets.PREVIEW_SERVICE_ACCOUNT }}
+      SITE: ${{ secrets.PREVIEW_SITE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      # An older commit's run started again must not replace a newer preview.
+      - name: Is there a preview site, and is this main's newest commit?
+        id: preview
+        run: |
+          if [ -z "$SITE" ]; then
+            echo "::notice::No preview site is set up: run tools/deploy/release-web-setup.py --preview once"
+          elif [ "$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on: its newest commit gets the preview"
+          else
+            project="${ACCOUNT#*@}"
+            echo "::add-mask::${project%%.*}"
+            echo "PROJECT=${project%%.*}" >> "$GITHUB_ENV"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.preview.outputs.publish
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.preview.outputs.publish
+        with:
+          cache-read-only: true
+      - uses: ./.github/actions/chrome
+        if: steps.preview.outputs.publish
+      - name: Build the web app and open it in a headless browser
+        if: steps.preview.outputs.publish
+        run: ./gradlew hostedStartCheck -Dorg.gradle.priority=normal
+      - uses: google-github-actions/auth@v2
+        if: steps.preview.outputs.publish
+        with:
+          workload_identity_provider: ${{ secrets.PREVIEW_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.PREVIEW_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.preview.outputs.publish
+      - name: Put it on the preview site
+        if: steps.preview.outputs.publish
+        run: ./gradlew deployApp "-PgoogleProject=$PROJECT" "-PhostingSite=$SITE" -Dorg.gradle.priority=normal

@@ -2,25 +2,40 @@
 where to deploy. Run once by the account that owns the Google Cloud project, signed in to gcloud; running it again
 changes nothing that is already there.
 
-    python tools/deploy/release-web-setup.py
+    python tools/deploy/release-web-setup.py             a release tag deploys the live site (release.yml)
+    python tools/deploy/release-web-setup.py --preview   a push to main deploys the preview site (preview.yml)
 
-The project and the site come from hosting.local.properties, as for `gradlew deployApp`. GitHub's own token for a run
-of release.yml on a tag release-<x.y.z> is exchanged for a service account's that holds Firebase Hosting Admin and the
-right to have its calls counted against the project, and no other role. The three secrets release.yml reads are set with
+The project and the site come from hosting.local.properties, as for `gradlew deployApp`; the preview's site is previewSite=
+there, or the live one's name with -preview after it, and is added to the project. GitHub's own token for a run of that
+one workflow, on a tag release-<x.y.z> or a push to main, is exchanged for a service account's that holds Firebase
+Hosting Admin and the right to have its calls counted against the project, and no other role. The two have an account and
+a pool each, so a push to main can never sign in as the release. The three secrets the workflow reads are set with
 GitHub's gh where it is signed in, else printed to be set by hand.
 """
+import json
 import shutil
 import subprocess
+import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # The repository by its number, which no other can take over.
 REPOSITORY, REPOSITORY_ID = "isycat/dittoCAD", "1449013855"
-POOL, PROVIDER, ACCOUNT = "github", "dittocad-release", "web-release"
 ROLES = ("roles/firebasehosting.admin", "roles/serviceusage.serviceUsageConsumer")
+PREVIEW = "--preview" in sys.argv[1:]
+if PREVIEW:
+    POOL, PROVIDER, ACCOUNT, SHOWN = "github-preview", "dittocad-preview", "web-preview", "Web preview from GitHub"
+    WHEN, WORKFLOW = "assertion.event_name == 'push' && assertion.ref == 'refs/heads/main'", "preview.yml"
+    SECRETS = ("PREVIEW_WORKLOAD_IDENTITY_PROVIDER", "PREVIEW_SERVICE_ACCOUNT", "PREVIEW_SITE")
+else:
+    POOL, PROVIDER, ACCOUNT, SHOWN = "github", "dittocad-release", "web-release", "Web release from GitHub"
+    WHEN, WORKFLOW = "assertion.ref_type == 'tag' && assertion.ref.startsWith('refs/tags/release-')", "release.yml"
+    SECRETS = ("GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_SERVICE_ACCOUNT", "HOSTING_SITE")
 CONDITION = (
-    f"assertion.repository_id == '{REPOSITORY_ID}' && assertion.ref_type == 'tag' && "
-    "assertion.ref.startsWith('refs/tags/release-') && assertion.workflow_ref.contains('/.github/workflows/release.yml@')"
+    f"assertion.repository_id == '{REPOSITORY_ID}' && {WHEN} && "
+    f"assertion.workflow_ref.contains('/.github/workflows/{WORKFLOW}@')"
 )
 
 
@@ -37,14 +52,39 @@ def gcloud(*arguments, check=True):
     return ran.stdout.strip() if not ran.returncode else None
 
 
+def add_site(project, site):
+    """Adds the Hosting site to the project; one that is there already is fine."""
+    request = urllib.request.Request(
+        f"https://firebasehosting.googleapis.com/v1beta1/projects/{project}/sites?siteId={site}", b"{}", method="POST",
+        headers={"Authorization": f"Bearer {gcloud('auth', 'print-access-token')}", "x-goog-user-project": project,
+                 "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(request).close()
+        return
+    except urllib.error.HTTPError as refused:
+        said = refused.read().decode()
+        request.method, request.data = "GET", None
+        request.full_url = f"https://firebasehosting.googleapis.com/v1beta1/projects/{project}/sites/{site}"
+        if refused.code != 409:
+            raise SystemExit(f"Hosting did not add the site: {said}")
+    try:
+        with urllib.request.urlopen(request) as answer:
+            json.load(answer)
+    except urllib.error.HTTPError as refused:
+        raise SystemExit("The preview site's name is taken by another project: say previewSite= in hosting.local.properties") from refused
+
+
 def main():
     kept = settings()
     project, site = kept["googleProject"], kept["hostingSite"]
+    if PREVIEW:
+        site = kept.get("previewSite") or f"{site}-preview"
+        add_site(project, site)
     here = f"--project={project}"
     gcloud("services", "enable", "iam.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com", here)
     member = f"{ACCOUNT}@{project}.iam.gserviceaccount.com"
     if gcloud("iam", "service-accounts", "describe", member, here, check=False) is None:
-        gcloud("iam", "service-accounts", "create", ACCOUNT, "--display-name=Web release from GitHub", here)
+        gcloud("iam", "service-accounts", "create", ACCOUNT, f"--display-name={SHOWN}", here)
         time.sleep(10)  # Google takes a moment to know a new account
     for role in ROLES:
         gcloud("projects", "add-iam-policy-binding", project, f"--member=serviceAccount:{member}", f"--role={role}",
@@ -61,11 +101,7 @@ def main():
     pools = f"projects/{number}/locations/global/workloadIdentityPools/{POOL}"
     gcloud("iam", "service-accounts", "add-iam-policy-binding", member, here, "--role=roles/iam.workloadIdentityUser",
            f"--member=principalSet://iam.googleapis.com/{pools}/attribute.repository_id/{REPOSITORY_ID}")
-    secrets = {
-        "GCP_WORKLOAD_IDENTITY_PROVIDER": f"{pools}/providers/{PROVIDER}",
-        "GCP_SERVICE_ACCOUNT": member,
-        "HOSTING_SITE": site,
-    }
+    secrets = dict(zip(SECRETS, (f"{pools}/providers/{PROVIDER}", member, site)))
     gh = shutil.which("gh")
     for name, value in secrets.items():
         done = gh and subprocess.run([gh, "secret", "set", name, "--repo", REPOSITORY], input=value, text=True).returncode == 0
