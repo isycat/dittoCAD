@@ -19,6 +19,7 @@ object MoveWork {
     internal var movingFacesAsked = 0L
     internal var cornersRead = 0L
     internal var edgesRead = 0L
+    internal var rimEdges = 0L
 
     var begun: Long = 0L
         internal set
