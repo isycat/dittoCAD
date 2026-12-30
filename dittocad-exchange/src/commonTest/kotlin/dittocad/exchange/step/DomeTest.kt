@@ -16,7 +16,7 @@ private const val R = 20.0
 
 /**
  * A dome: a hemisphere on a flat base, its curved face bounded by its rim alone, which runs once round the sphere and
- * leaves the pole inside the face . The face was taken to lie on the far
+ * leaves the pole inside the face. The face was taken to lie on the far
  * side of its rim from the pole: the ball's face was called inside out, and the NURBS dome's said to bound no area.
  * Each is read here on a sphere and on a NURBS patch closing to its pole, standing up and hanging down, so the face
  * runs both ways round and faces both ways.

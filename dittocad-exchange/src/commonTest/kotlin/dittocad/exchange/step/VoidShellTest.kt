@@ -16,8 +16,9 @@ private const val EXACT = 1e-9
 
 /**
  * A block with a hollow inside, written as a solid with a void. STEP writes a void's shell facing out of the void and
- * turned by its flag; some writers write the shell facing into the void already and turn it all the same. A public profile's foot came in so with its void facing out, and every cut of it was a shell inside out. Read
- * either way the void faces in, and the block is sound with the hollow taken out.
+ * turned by its flag; some writers write the shell facing into the void already and turn it all the same. A public
+ * profile's foot came in so with its void facing out, and every cut of it was a shell inside out. Read either way the
+ * void faces in, and the block is sound with the hollow taken out.
  */
 class VoidShellTest {
     private val hollow = Booleans.subtract(

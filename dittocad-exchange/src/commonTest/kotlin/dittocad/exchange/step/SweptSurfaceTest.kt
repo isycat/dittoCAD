@@ -18,8 +18,9 @@ private const val MINOR = 2.5
 private const val RING = 9.0
 
 /**
- * Faces on the surfaces a file sweeps from a curve: SURFACE_OF_LINEAR_EXTRUSION and SURFACE_OF_REVOLUTION, written for a side drawn from a sketch's curve. A face on one was not read, and its solid was open.
- * Each is read exactly: as a cylinder or a ball where it is one, and as a rational B-spline otherwise.
+ * Faces on the surfaces a file sweeps from a curve: SURFACE_OF_LINEAR_EXTRUSION and SURFACE_OF_REVOLUTION, written for
+ * a side drawn from a sketch's curve. A face on one was not read, and its solid was open. Each is read exactly: as a
+ * cylinder or a ball where it is one, and as a rational B-spline otherwise.
  */
 class SweptSurfaceTest {
     private fun file(entities: String, faces: String): String = """ISO-10303-21;

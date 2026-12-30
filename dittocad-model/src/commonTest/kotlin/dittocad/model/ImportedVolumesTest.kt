@@ -41,7 +41,8 @@ class ImportedVolumesTest {
         "2026-11-11T00:00:00",
     )
 
-    // The stand as one part, as a file of one product or an F3D archive opens; an assembly opens as parts (StepAssembliesTest).
+    // The stand as one part, as a file of one product or an F3D archive opens; an assembly opens as parts
+    // (StepAssembliesTest).
     private val part = StepDocuments.partOf(StepSplit.of(text, "stand"), "stand.step", "stand")
     private val opened = Document.of(part)
 

@@ -8,10 +8,10 @@ feature type: those are listed last as recommendations and wait for the maintain
 
 ### Decided by the maintainer, 2026-12-24
 
-- **A round face that is no fillet keeps its middle when its radius changes.** The face moves parallel to itself: a
-  bead made from 1.0 to 1.5 mm grows evenly all round, wider and higher, about the same axis. Dragging the face and
-  typing its radius give the same solid. The fillets at its foot go out with it and keep their own size. A real
-  fillet is still made anew between its two sides. The change adds no element kind and no stored type.
+- **A round face that is no fillet keeps its middle when its radius changes.** The face moves parallel to itself: a bead
+  made from 1.0 to 1.5 mm grows evenly all round, wider and higher, about the same axis. Dragging the face and typing
+  its radius give the same solid. The fillets at its foot go out with it and keep their own size. A real fillet is still
+  made anew between its two sides. The change adds no element kind and no stored type.
 - **A rounded edge a file stores as a free-form face is a Fillet where it is one.** Some systems write a fillet as a
   free-form face that lies a few microns off the true one. Opening or importing such a file, a face no further off a
   true fillet than the document counts (its own number of decimals, four unless changed) becomes a Fillet without a
@@ -53,24 +53,24 @@ feature type: those are listed last as recommendations and wait for the maintain
 ### Decided in design review; open to reversal
 
 - **A fillet that stops at a pocket's corner runs out onto the faces past its edge.** It rolls on past the edge's end
-  and is cut off by the part's own faces, instead of easing out to nothing before the corner or ending in a flat face
-  of its own. Where running out cannot be built, the fillet still eases
-  out as before. The order is set in one place (`smoothFallback` in `blend/Ending.kt`), so putting the easing first
-  reverses it. Nothing stored changes, and no element kind or stored type is added.
+  and is cut off by the part's own faces, instead of easing out to nothing before the corner or ending in a flat face of
+  its own. Where running out cannot be built, the fillet still eases out as before. The order is set in one place
+  (`smoothFallback` in `blend/Ending.kt`), so putting the easing first reverses it. Nothing stored changes, and no
+  element kind or stored type is added.
 
 ## 2026-12-21
 
 ### Decided by design review; open to reversal
 
-- **A chamfer compared with others is compared with the edges they chamfered.** Some carry a chamfer
-  along the edges its edge runs on into smoothly unless told not to; dittoCAD chamfers the edges named, and a person
-  who wants the chain picks it with "Select tangent edges". The comparison bench keeps its score of the one edge picked
-  and adds, beside it, a score with the chain "Select tangent edges" picks. The chain's score counts for a case only
-  where the other result changes as many of the solid's faces as the chain does and the one edge does not; where it
-  spreads part of the way or not at all, the one edge's score counts and the case is listed for study. The better of
-  the two scores is never taken. Both scores, the one that counted and why are reported per case. Nothing in the
-  kernel or the app changes, and no element kind or stored type is added. A chain result that is still worse than the
-  others stays a failure. Model rules it complies with: a chamfer element names its edges; nothing is hidden.
+- **A chamfer is scored on the edges chamfered.** A reference may carry a chamfer along the edges its edge runs on into
+  smoothly; dittoCAD chamfers the edges named, and a person who wants the chain picks it with "Select tangent edges".
+  The comparison bench keeps its score of the one edge picked and adds, beside it, a score with the chain "Select
+  tangent edges" picks. The chain's score counts for a case only where the reference changes as many of the solid's
+  faces as the chain does and the one edge does not; where it spreads part of the way or not at all, the one edge's
+  score counts and the case is listed for study. The better of the two scores is never taken. Both scores, the one that
+  counted and why are reported per case. Nothing in the kernel or the app changes, and no element kind or stored type is
+  added. A chain result that is still worse than the reference stays a failure. Model rules it complies with: a chamfer
+  element names its edges; nothing is hidden.
 
 ## 2026-12-15
 
@@ -346,14 +346,14 @@ dittoSPACE) and [design/construction-links.md](design/construction-links.md) (ta
 
 ### Decided by design review; open to reversal
 
-- **A STEP file's own small faces are read as the file writes them (KX-16).** A face is taken off at import only
-  where it is narrower than 1e-4 mm (the document's fixed precision floor, never the decimals setting, never widened
-  by the file's stated accuracy) and its removal, done, is proven to move the solid's boundary by no more than that,
-  with no other face renamed or resurfaced. The heal would run on every read of the file's text, so it depends on the
-  text alone. On Support Wabeco no face meets the rule: part 17's planar triangles close only by moving corners
-  5.5e-3 mm, and part 4's small face is 5e-3 mm wide, a real face. So nothing is built until a file
-  needs it; an unexpected face count is not a defect by itself. Joining faces that lie on one surface is a
-  separate question. Review: project files `design/kx16-import-sliver-heal-review-design review.md`.
+- **A STEP file's own small faces are read as the file writes them (KX-16).** A face is taken off at import only where
+  it is narrower than 1e-4 mm (the document's fixed precision floor, never the decimals setting, never widened by the
+  file's stated accuracy) and its removal, done, is proven to move the solid's boundary by no more than that, with no
+  other face renamed or resurfaced. The heal would run on every read of the file's text, so it depends on the text
+  alone. On Support Wabeco no face meets the rule: part 17's planar triangles close only by moving corners 5.5e-3 mm,
+  and part 4's small face is 5e-3 mm wide, a real face. So nothing is built until a file needs it; an unexpected face
+  count is not a defect by itself. Joining faces that lie on one surface is a separate question. Review: project files
+  `design/kx16-import-sliver-heal-review-design review.md`.
 
 - **Deleting a picked fillet face takes off the whole fillet (KX-19).** Delete on one face of a fillet takes off the
   fillet it belongs to, the whole tangent chain the face runs on into, and brings back the sharp edges it rounded: the
@@ -385,12 +385,11 @@ dittoSPACE) and [design/construction-links.md](design/construction-links.md) (ta
 ### Decided by the maintainer, 2026-12-14
 
 - **A shell's walls go inward, outward or both.** Until now a Shell element's walls went only inward from the solid's
-  faces. A shell may now also grow its walls outward, the solid their hollow. Which way the walls
-  go is chosen as a multi-select (inward, outward, either or both) and is stored: two attributes of the same Shell
-  element, with a format bump; older files read as inward. It adds no element kind and no stored type, and a negative
-  thickness is never the stored form. Open with The thickness of each side where both are chosen; until
-  that is decided a shell taking both is refused, saying so. Model rules it complies with: elements have attributes
-  and no operation is stored. Work: KB-43.
+  faces. A shell may now also grow its walls outward, the solid their hollow. Which way the walls go is chosen as a
+  multi-select (inward, outward, either or both) and is stored: two attributes of the same Shell element, with a format
+  bump; older files read as inward. It adds no element kind and no stored type, and a negative thickness is never the
+  stored form. Open with The thickness of each side where both are chosen; until that is decided a shell taking both is
+  refused, saying so. Model rules it complies with: elements have attributes and no operation is stored. Work: KB-43.
 
 ## 2026-12-13
 
@@ -398,10 +397,10 @@ dittoSPACE) and [design/construction-links.md](design/construction-links.md) (ta
 
 - **A Draft's neutral plane may be any plane or flat face.** Until now a Draft element could name only XY, XZ or YZ
   through a point as its neutral plane. It may now name any plane element or any flat face of the solid, with the pull
-  along that plane's normal. This changes what a Draft
-  element stores (an attribute of the same element, with a format bump and an upgrade for older files); it adds no
-  element kind. A face or plane named this way is read through the same reference and link mechanism every other
-  dependency uses, so the Draft follows it when it moves. Model rules it complies with: elements have attributes and
-  no operation is stored; one link mechanism for dependencies. Work: OWN-10. As built (format 152): the Draft holds
-  the same plane reference a mirror and a cut by a plane hold, so a plane element, a flat face of any solid and a
-  principal plane are one attribute, picked in one field, unlinked and linked again as theirs are.
+  along that plane's normal. This changes what a Draft element stores (an attribute of the same element, with a format
+  bump and an upgrade for older files); it adds no element kind. A face or plane named this way is read through the same
+  reference and link mechanism every other dependency uses, so the Draft follows it when it moves. Model rules it
+  complies with: elements have attributes and no operation is stored; one link mechanism for dependencies. Work: OWN-10.
+  As built (format 152): the Draft holds the same plane reference a mirror and a cut by a plane hold, so a plane
+  element, a flat face of any solid and a principal plane are one attribute, picked in one field, unlinked and linked
+  again as theirs are.

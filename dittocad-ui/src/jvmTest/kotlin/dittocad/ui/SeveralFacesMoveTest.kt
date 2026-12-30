@@ -15,9 +15,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Several faces moved at once: the faces picked, Move face, the
- * distance typed, each face moved along its own normal, one step to undo. Applied, each face is its own volume's face
- * moved, no element of its own (report 166).
+ * Several faces moved at once: the faces picked, Move face, the distance typed, each face moved along its own normal,
+ * one step to undo. Applied, each face is its own volume's face moved, no element of its own (report 166).
  */
 class SeveralFacesMoveTest {
     private val session =

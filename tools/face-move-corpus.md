@@ -38,8 +38,8 @@ says `fillet: false`. Volume changes are compared with the references' for every
 ## Format
 
 - `step`: the STEP file's name. `route`: how the drag is made (`drag`, the app's own).
-- `references`: what each reference letter stands for. A is a commercial kernel's face offset; B, where present, an
-  open-source kernel's; C, where present, another commercial kernel's offset faces, which carries the faces running
+- `references`: what each reference letter stands for. A, B and C are face offsets made apart from this
+  kernel, B and C only where present; C's offset faces, which carries the faces running
   smoothly into the one moved along with it, so its volumes are of another move and are not compared. Products are not
   named.
 - `classes`: the refusal classes, the first clause of the refusal with its numbers and face letters made general.

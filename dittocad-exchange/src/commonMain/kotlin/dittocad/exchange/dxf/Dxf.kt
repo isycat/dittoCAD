@@ -274,8 +274,9 @@ object Dxf {
     }
 
     /**
-     * An entity's own plane, by its extrusion direction: the drawing's when it points up, the drawing's seen from behind,
-     * x mirrored, when it points down (as the format's arbitrary-axis rule makes it); any other is out of the drawing's plane.
+     * An entity's own plane, by its extrusion direction: the drawing's when it points up, the drawing's seen from
+     * behind, x mirrored, when it points down (as the format's arbitrary-axis rule makes it); any other is out of the
+     * drawing's plane.
      */
     private class Plane(val flipped: Boolean) {
         val turn: Double get() = if (flipped) -1.0 else 1.0

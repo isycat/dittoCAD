@@ -111,8 +111,8 @@ internal object StepStyles {
     )
 
     /**
-     * Writes [styled], each item reference with its colour, into [writer] as styled items of a presentation in [context],
-     * one style per colour.
+     * Writes [styled], each item reference with its colour, into [writer] as styled items of a presentation in
+     * [context], one style per colour.
      */
     fun write(writer: StepWriter, styled: List<Pair<String, Colour>>, context: String) {
         if (styled.isEmpty()) return

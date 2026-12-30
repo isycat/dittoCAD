@@ -41,8 +41,8 @@ END-ISO-10303-21;
 
 /**
  * A round plateau whose wall the file writes as two half cylinders, each a rational B-spline surface of its own under
- * its own name: the seam between the halves separates nothing. The
- * halves are read as one face on the one closed surface they make together, its rims whole circles.
+ * its own name: the seam between the halves separates nothing. The halves are read as one face on the one closed
+ * surface they make together, its rims whole circles.
  */
 class SplineSplitWallTest {
     private val file = fileOf(0.0)

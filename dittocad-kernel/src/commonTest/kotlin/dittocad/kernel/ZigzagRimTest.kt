@@ -22,9 +22,9 @@ private const val SIDE = 10.0
 private const val MOST_EVALUATIONS = 400_000L
 
 /**
- * A rim a file writes as a B-spline of hundreds of control points running back and forth across a bore: every turn bends without bound over a sliver of its length, and the face's rim,
- * gauged in pieces as many as its bends ask for, asked for 120 million and ran out of memory. It is gauged in no more
- * pieces than an edge is drawn in.
+ * A rim a file writes as a B-spline of hundreds of control points running back and forth across a bore: every turn
+ * bends without bound over a sliver of its length, and the face's rim, gauged in pieces as many as its bends ask for,
+ * asked for 120 million and ran out of memory. It is gauged in no more pieces than an edge is drawn in.
  */
 class ZigzagRimTest {
     private fun line(from: Vertex, to: Vertex): Edge =

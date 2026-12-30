@@ -72,7 +72,8 @@ class ImportedSolid(
 object StepImport {
     /**
      * How far a writer's edge may stray from its faces and still be read as lying on them, in millimetres
-     * ([LOOSEST_FIT]). Writers fit an edge where two surfaces meet as a B-spline, mostly to well under this but often beyond the accuracy it states; an edge further off is named.
+     * ([LOOSEST_FIT]). Writers fit an edge where two surfaces meet as a B-spline, mostly to well under this but often
+     * beyond the accuracy it states; an edge further off is named.
      */
     const val EDGE_FIT = LOOSEST_FIT
 
@@ -346,9 +347,9 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     }
 
     /**
-     * The vertices an edge on [curve] runs from and to: one where the file writes the two apart in one place and the curve
-     * comes round to it, as a writer leaves a rim whose seam it took out. Read as two, the rim closed no loop. It is the one
-     * read already, where one was: the edges beside the rim end there. Ends further apart are an arc's own,
+     * The vertices an edge on [curve] runs from and to: one where the file writes the two apart in one place and the
+     * curve comes round to it, as a writer leaves a rim whose seam it took out. Read as two, the rim closed no loop. It
+     * is the one read already, where one was: the edges beside the rim end there. Ends further apart are an arc's own,
      * however loosely the file keeps its edges.
      */
     private fun endVertices(first: StepEntity, last: StepEntity, curve: Curve): Pair<Vertex, Vertex> {

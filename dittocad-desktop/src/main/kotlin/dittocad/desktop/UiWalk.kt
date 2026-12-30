@@ -19,9 +19,9 @@ import java.awt.event.KeyEvent
 /**
  * `flows-walk`: everyday flows on an opened file, each through the window as a user makes it (clicks on rows and the
  * model, keys), each written as a `WALK` line, `ok` or `GAP` with what was found, never stopping the check: the record
- * docs/3d-flows-vs-other.md's gap list is kept from. Looked at whole: a row picked, a part's fold arrow, a rename by
- * F2, the row's menu, Hide and Isolate by key after a row's click, the part's inspector, a face clicked on the model and
- * the selection's actions, and whether warnings show.
+ * of gaps is kept from it. Looked at whole: a row picked, a part's fold arrow, a rename by F2, the row's menu, Hide and
+ * Isolate by key after a row's click, the part's inspector, a face clicked on the model and the selection's actions,
+ * and whether warnings show.
  */
 internal fun UiRun.flowsWalk(session: Session): String {
     step("looking at the document whole") {

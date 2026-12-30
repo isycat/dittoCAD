@@ -23,16 +23,12 @@ kotlin {
     }
 }
 
-// The STEP samples tools/step-check reads with another kernel: written on asking, not in every test run, which they slow by minutes.
-val samples = "dittocad.exchange.step.StepSamplesTest"
-
 // F3D archives others published, kept out of the repository: every entry of each read and checked, on asking.
 val f3dSamples = "dittocad.exchange.archive.F3dArchivesCheck"
 val supportWall = "dittocad.exchange.step.SupportWallCheck"
 
 tasks.named<Test>("jvmTest") {
     filter {
-        excludeTestsMatching(samples)
         excludeTestsMatching(f3dSamples)
         excludeTestsMatching(supportWall)
     }
@@ -61,16 +57,5 @@ tasks.register<Test>("f3dSamples") {
     filter { includeTestsMatching(f3dSamples) }
     systemProperty("dittocad.f3d.samples", providers.gradleProperty("f3d").getOrElse("build/f3d-samples"))
     testLogging.showStandardStreams = true
-    outputs.upToDateWhen { false }
-}
-
-tasks.register<Test>("stepSamples") {
-    description = "Writes the STEP samples tools/step-check reads with another kernel into build/step-samples."
-    group = "verification"
-    val jvmTest = tasks.named<Test>("jvmTest")
-    testClassesDirs = jvmTest.get().testClassesDirs
-    classpath = jvmTest.get().classpath
-    useJUnitPlatform()
-    filter { includeTestsMatching(samples) }
     outputs.upToDateWhen { false }
 }

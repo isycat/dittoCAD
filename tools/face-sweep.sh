@@ -51,6 +51,7 @@ for ((i = 0; i < jobs; i++)); do
     run=(dittocad.bench.FaceMoveSweepKt "$out/part.$i.tsv" "$step" "$i/$jobs" "$by" "$limit" "$accuracy" "$how" "$solid" "$face")
   fi
   "$java" -Xmx3g -cp "$out/lib/*" "${run[@]}" \
+    > "$out/part.$i.log" 2>&1 || echo "share $i stopped early, see $out/part.$i.log" >&2 &
 done
 wait
 rm -rf "$out/lib"

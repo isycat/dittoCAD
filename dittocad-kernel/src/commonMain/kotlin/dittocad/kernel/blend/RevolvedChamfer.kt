@@ -27,10 +27,10 @@ import kotlin.math.abs
 
 /**
  * A chamfer round a circle where both its faces turn about the circle's axis (a flat face square to it, a cylinder or a
- * cone about it), and its cut runs past the end of one of them or of both: the face is a ring narrower than the chamfer. Every
- * section through the axis is the same, so the chamfer is that section's cut turned a whole turn about the axis and taken
- * from the solid, or added to it in an inside corner: it runs on past the narrow ring, and
- * stops at the face beyond a ring where it would run into the solid there or out of it.
+ * cone about it), and its cut runs past the end of one of them or of both: the face is a ring narrower than the
+ * chamfer. Every section through the axis is the same, so the chamfer is that section's cut turned a whole turn about
+ * the axis and taken from the solid, or added to it in an inside corner: it runs on past the narrow ring, and stops at
+ * the face beyond a ring where it would run into the solid there or out of it.
  */
 internal object RevolvedChamfer {
     /** [body] with [edge] chamfered [distance] either side as one turned cut or fill, or null where the edge is not such a ring's. */

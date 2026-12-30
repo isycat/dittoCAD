@@ -37,9 +37,9 @@ private const val REACH = 1.0
  * This solid with each edge that a writer fitted as a B-spline between two faces on surfaces of closed form, and that
  * strays from them further than [LOOSEST_FIT], laid on the curve where the two surfaces meet: the branch through its
  * vertices that the B-spline follows, kept within twice as far of it as the B-spline strays from its faces. A writer's
- * coarse fit is so read as the edge it stands for, on both faces exactly, and the solid is worked on at the model's resolution like one dittoCAD made. An edge no branch
- * follows is kept as it is written, and the check says how far off it lies. One that strays less is kept too, till an
- * edit changes a face near it ([laidBeside]).
+ * coarse fit is so read as the edge it stands for, on both faces exactly, and the solid is worked on at the model's
+ * resolution like one dittoCAD made. An edge no branch follows is kept as it is written, and the check says how far off
+ * it lies. One that strays less is kept too, till an edit changes a face near it ([laidBeside]).
  */
 fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
     val strays = LinkedHashMap<Edge, Double>()

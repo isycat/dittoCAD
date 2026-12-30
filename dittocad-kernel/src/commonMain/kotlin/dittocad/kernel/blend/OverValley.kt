@@ -18,9 +18,10 @@ import kotlin.math.tan
 /**
  * Where a fillet's ball, rolled along the outside corner [edge], would touch the face [over] only past its far border
  * [on], an inside corner where the next face rises from it, as a wall lower than the fillet is wide standing on a
- * countersink, or a knurl's tooth narrower than the ball: the ball keeps its radius and turns on that edge. Its centre lies its radius from the edge and from what it touches across the corner; the blend runs
- * from there to the edge, where it meets the next face at an angle, and the face passed over is gone. Carried on down
- * that face's surface instead, the cut is a slit behind the next face.
+ * countersink, or a knurl's tooth narrower than the ball: the ball keeps its radius and turns on that edge. Its centre
+ * lies its radius from the edge and from what it touches across the corner; the blend runs from there to the edge,
+ * where it meets the next face at an angle, and the face passed over is gone. Carried on down that face's surface
+ * instead, the cut is a slit behind the next face.
  */
 internal class OverValley(val edge: Edge, val over: Face, val on: Edge)
 

@@ -27,11 +27,11 @@ import kotlin.math.abs
 /**
  * Face drags generated to cover the ways a face move can go wrong, each with what it must come to: a solid of a volume
  * known in closed form, no solid at all (the face closes up or passes through its body), or, where no closed form is
- * known, a sound solid. The families are the cases of the face-move design review, section 13.6,
- * and the refusal classes of the face-move sweeps: walls leaning by angles of both signs and none (the weighted straight
- * skeleton), outlines with corners that turn back (pinching), fillets and chamfers riding along, curved walls, and far
- * faces reached and passed. Each drag's distance is placed from the geometry: before, at and past each level where the
- * face's outline changes shape ([FaceMoveOutlines]), never at a chosen step.
+ * known, a sound solid. The families are the cases of the face-move design review, section 13.6, and the refusal
+ * classes of the face-move sweeps: walls leaning by angles of both signs and none (the weighted straight skeleton),
+ * outlines with corners that turn back (pinching), fillets and chamfers riding along, curved walls, and far faces
+ * reached and passed. Each drag's distance is placed from the geometry: before, at and past each level where the face's
+ * outline changes shape ([FaceMoveOutlines]), never at a chosen step.
  *
  * The sweep's size is its count of drags, [tried]; nothing in it is timed.
  */
@@ -418,7 +418,8 @@ class FaceMoveFamilies(private val tolerance: Tolerance = Tolerance.DEFAULT) {
         /**
          * Faces reaching faces that are not their neighbours: a plate's top pulled up to, onto and past a boss's top
          * (the boss taken in), the boss's top pushed down to and past the plate, and a pocket's floor pulled up to and
-         * past the plate's top. Past a face pushed through its own base it is a matter of convention: a pocket or a refusal.
+         * past the plate's top. Past a face pushed through its own base it is a matter of convention: a pocket or a
+         * refusal.
          */
         fun farFaces(): List<Drag> {
             val area = PLATE_X * PLATE_Y

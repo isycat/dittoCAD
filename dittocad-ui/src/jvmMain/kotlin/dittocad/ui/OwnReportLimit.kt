@@ -22,7 +22,7 @@ import kotlin.io.path.writeText
  */
 class OwnReportLimit(
     private val bytes: Long = MOST_BYTES,
-    private val age: Duration = Duration.ofDays(MOST_DAYS),
+    private val age: Duration = MOST_AGE,
     private val always: Int = NEWEST,
     private val now: () -> Instant = Instant::now,
 ) {
@@ -65,8 +65,8 @@ class OwnReportLimit(
 
     private companion object {
         const val MOST_BYTES = 500L * 1024 * 1024
-        const val MOST_DAYS = 60L
         const val NEWEST = 5
+        val MOST_AGE: Duration = Duration.ofDays(60)
         val HEAVY = listOf(ReportFolders.DOCUMENT, ReportFolders.BEFORE, ReportFolders.HISTORY)
             .flatMap { listOf(it, it + ReportFolders.PACKED) }
     }

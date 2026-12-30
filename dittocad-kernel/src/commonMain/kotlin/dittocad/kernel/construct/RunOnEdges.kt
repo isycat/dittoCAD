@@ -17,13 +17,13 @@ import kotlin.math.abs
 
 /**
  * [body] with each of [runs], an edge between a face that stays and one that moves whose corners the move takes past
- * each other, run on the other way instead of given up: a chassis plate's bottom pushed
- * out past where its narrow front tab kicks up a few degrees keeps the tab's sides, which run back under the wide plate
- * as the walls of a notch whose roof is the kick-up's underside carried on. The face that stays then has the edges
- * either side of it crossing, where the faces at the edge's two ends meet it: both edges part there, and what of the
- * face's loop lies between the crossing and the edge becomes a face of its own, on the same surface facing the other
- * way, the notch's wall. Each edge keeps its faces; the only faces that meet anew are the two at the edge's ends, at the
- * crossing. Where the faces' loops would cross otherwise the run is not made, and the edge is given up ([EdgeFlips]).
+ * each other, run on the other way instead of given up: a chassis plate's bottom pushed out past where its narrow front
+ * tab kicks up a few degrees keeps the tab's sides, which run back under the wide plate as the walls of a notch whose
+ * roof is the kick-up's underside carried on. The face that stays then has the edges either side of it crossing, where
+ * the faces at the edge's two ends meet it: both edges part there, and what of the face's loop lies between the
+ * crossing and the edge becomes a face of its own, on the same surface facing the other way, the notch's wall. Each
+ * edge keeps its faces; the only faces that meet anew are the two at the edge's ends, at the crossing. Where the faces'
+ * loops would cross otherwise the run is not made, and the edge is given up ([EdgeFlips]).
  */
 internal class RunOnEdges(private val body: Body, private val runs: List<Run>) {
     /**

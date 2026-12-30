@@ -19,8 +19,8 @@ private const val RADIUS = 5.0
 
 /**
  * A fillet along the foot of a wall lower than its radius (report 162, KB-28): the ball that rolls on the floor and the
- * wall would touch the wall above its top, so it rolls on the floor and over the wall's top edge. The wall's face is gone under the fillet, whose cylinder runs through the top edge and meets the wall's top
- * there; never refused.
+ * wall would touch the wall above its top, so it rolls on the floor and over the wall's top edge. The wall's face is
+ * gone under the fillet, whose cylinder runs through the top edge and meets the wall's top there; never refused.
  */
 class FilletOverLowWallTest {
     // A floor 30 deep, its top at z = 0 for x from 0 to 20, and a wall 3 high on it for x from -10 to 0.

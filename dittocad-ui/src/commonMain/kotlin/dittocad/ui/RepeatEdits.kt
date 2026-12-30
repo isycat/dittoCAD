@@ -33,11 +33,11 @@ fun Session.volumesOf(repeated: Repeated): List<Volume> =
     repeated.body?.let { body -> listOfNotNull(evaluation.bodies[body]) } ?: volumesOf(repeated.feature)
 
 /**
- * Repeats [repeated], acting as its feature does, or as new bodies for a whole body: [PATTERN_COUNT] in all along X, each
- * a whole number of millimetres on from the last, half as far again as the volume is wide, so the copies stand apart.
- * Its count is open to type, and the next click on the model sets which way it goes:
- * a round face to repeat round, a straight edge, a construction line or a flat face square to an axis to repeat along.
- * One of those [given], picked with the volume, sets it at once, with nothing left to click.
+ * Repeats [repeated], acting as its feature does, or as new bodies for a whole body: [PATTERN_COUNT] in all along X,
+ * each a whole number of millimetres on from the last, half as far again as the volume is wide, so the copies stand
+ * apart. Its count is open to type, and the next click on the model sets which way it goes: a round face to repeat
+ * round, a straight edge, a construction line or a flat face square to an axis to repeat along. One of those [given],
+ * picked with the volume, sets it at once, with nothing left to click.
  */
 fun Session.pattern(repeated: Repeated, given: Pick? = null) {
     val bounds = volumesOf(repeated).map { it.bounds }.reduceOrNull(Aabb::union) ?: return

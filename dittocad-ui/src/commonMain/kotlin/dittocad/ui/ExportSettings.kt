@@ -35,10 +35,9 @@ import dittocad.model.exchange.MeshSettings
 import com.isycat.compose.ditto.Field as SharedField
 
 /**
- * How volumes are meshed for export and for slicers: Low, Medium or High detail, or
- * Custom, with its surface deviation, normal angle and longest side (blank for no limit) typed as any value is; the unit
- * the file counts in; and, where the number of [files] is asked, one file or a file per volume. Kept by [exporting] for
- * the next time.
+ * How volumes are meshed for export and for slicers: Low, Medium or High detail, or Custom, with its surface deviation,
+ * normal angle and longest side (blank for no limit) typed as any value is; the unit the file counts in; and, where the
+ * number of [files] is asked, one file or a file per volume. Kept by [exporting] for the next time.
  */
 @Composable
 fun MeshSettingsFields(exporting: MeshExporting, files: Boolean = true) {

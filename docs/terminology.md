@@ -92,10 +92,11 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   or "abstraction".
 - **Combine**: the command that puts what is selected into a new composite element. One word,
   never "Group" or "Group into a new element"; Ungroup takes it apart.
-- **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one. A document is an assembly (report 71). A part is never inside
-  a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
-  assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
-  adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
+- **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one. A document is an assembly
+  (report 71). A part is never inside a part: STEP and F3D open each product or component as a part, each sub-assembly
+  as an assembly inside its assembly, and each further use of a product as an instance of its part. **Add assembly**
+  (the elements panel's +) adds one in the assembly selected, else at the document's level. Never an element and never a
+  composite element.
 - **lock**: an element, a volume or a part locked keeps all it holds, however deep, and where it stands (a volume, the
   sketches it is made from too): an edit that would change any of it is refused, saying it is locked, until it is
   **Unlock**ed (regression case 487; volumes and parts). Its row shows a closed lock, which unlocks it;
@@ -249,7 +250,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **scale**: growing or shrinking a volume the same every way about its origin, by a factor, with the scale tool. A
   tool of its own, never part of a move: a move keeps every size. Never "resize", "stretch".
 - **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
-  parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is. See
+  parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is
+  state with dependencies, not operations. See
   [ux-standards.md §0](ux-standards.md#0-object-model).
 - **snap**: a drag landing exactly on something; it may make a link.
 - **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point

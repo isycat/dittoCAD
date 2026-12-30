@@ -34,8 +34,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Assemblies hold parts and other assemblies, and
- * any of them, a part or an element is copied as a linked instance, which unlinks as every instance does.
+ * Assemblies hold parts and other assemblies, and any of them, a part or an element is copied as a linked instance,
+ * which unlinks as every instance does.
  */
 class AssembliesTest {
     private val first = PartId("P1")

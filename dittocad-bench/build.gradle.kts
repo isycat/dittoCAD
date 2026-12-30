@@ -457,13 +457,13 @@ val stepMeshBench by tasks.registering(JavaExec::class) {
 }
 
 /**
- * Installs the kernel comparison's dittoCAD runner, its classes and the JVM that runs them, for
- * tools/bench-install/run.ps1 to start once per case: `gradlew :dittocad-bench:benchInstall`. Nothing depends on
- * it; it is run only by hand. Writes build/bench-install/lib and build/bench-install/java.txt.
+ * Installs the benchmarks' classes and the JVM that runs them, for the scripts in tools (kernel-gate.sh, kernel-loop.sh
+ * and the face ones) to start by themselves: `gradlew :dittocad-bench:benchInstall`. Writes build/bench-install/lib and
+ * build/bench-install/java.txt.
  */
 val benchInstall by tasks.registering(Sync::class) {
     group = "verification"
-    description = "Installs the kernel comparison's dittoCAD runner for tools/bench-install/run.ps1."
+    description = "Installs the benchmarks and the JVM that runs them for the scripts in tools."
     from(tasks.named("jar"))
     from(sourceSets["main"].runtimeClasspath.filter { it.isFile })
     into(layout.buildDirectory.dir("bench-install/lib"))

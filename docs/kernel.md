@@ -1,12 +1,7 @@
 # The dittoCAD kernel
 
-What the geometry kernel (`dittocad-kernel`) is, how it works, where it differs from the kernels CAD is built on
-today, and where it is the same as them. Written 2026-11-16 from the code as it stands on `dev`. This document
-says how the parts fit.
-
-What is said here of other kernels (another kernel) comes from their public documentation and
-published descriptions, except §8, which reports a measured comparison with another kernel on the same
-solids. That comparison is of results; speeds are in its own report and are not compared here.
+What the geometry kernel (`dittocad-kernel`) is, how it works. Written 2026-11-16 from the code as it stands on `dev`.
+This document says how the parts fit.
 
 ## 1. What it is
 
@@ -379,7 +374,7 @@ that ball rolls, the fillet lies between two faces that share no edge, and the r
 A concave fillet whose contact on a wall would lie past the wall's top edge, as along a pocket's wall lower than the
 fillet's contact on it (report 162), rolls over that edge: its ball touches the floor and passes through the top edge,
 its centre a radius from each, and the wall under it goes (`OverRim`). Its surface runs from its contact on the floor
-to the top edge itself and meets the face beyond there at an angle, as others makes it. A wall that closes
+to the top edge itself and meets the face beyond there at an angle. A wall that closes
 on itself, as a stepped shaft's or a shallow counterbore's, is rolled over the same way, in one face all the way round
 where the floor and the top edge are turned about one axis (`ClosedRim`). Along a rounded
 corner whose wall meets the floor at a changing angle, the contact comes to the top edge partway along: the edge, and
@@ -393,7 +388,7 @@ edge cut where the ball's centre lies over it, and the stretch beyond rolls on t
 the top face beyond the top edge comes under the ball before the stretch ends, it cuts the ball's end: the top edge
 is cut where the ball's centre stands a radius above the top face, the rest of it goes, and the blend ends on the
 curve its rings cut in the top face, each ring's point found in closed form and the curve fitted through them to the
-tolerance (the tray at 8 mm, as others makes it). Such a ball's path closes round the top edge, a centre on either
+tolerance (the tray at 8 mm). Such a ball's path closes round the top edge, a centre on either
 side of the wall, so the tube along it runs on the stretch of the path its balls roll alone (`IntersectionCurve.between`).
 At the cap the balls pivot on the top edge's end: the tube's u there runs as the root of the distance along its edges,
 a point's nearest place on a traced curve is closed in on by the offset along the curve, which still falls there where
@@ -717,111 +712,57 @@ Every test is headless common code. It runs on the JVM and again on Wasm (`:ditt
   `CoverageTest` holds cases the Boolean and corpus tests reach only in passing. Results are checked by the structural
   check and by comparing the volume with a value computed independently.
 - **Real files.** `dittocad-exchange`'s tests read the NIST PMI test files (`NistFileTest`, `NistCornerBlendTest`) and
-  others with STEP features the reader must handle. Audits run by hand read the whole NIST set, another app's test files
-  and the reference STEP files; what they find becomes regression tests.
-- **Comparison with other kernels.** `tools/bench-install/run.ps1` runs the same operations on the same solids in
-  dittoCAD, another kernel (another app's kernel). It reports whether each operation succeeded and
-  whether the results' volumes agree. It is run only by hand.
+  others with STEP features the reader must handle. Audits run by hand read the whole NIST set and the reference STEP
+  files; what they find becomes regression tests.
+## 9. What it is built on
 
-### The comparison run of 2026-11-16
-
-The latest full run (dittoCAD d7462720) did 163 operations on 7 solids from six STEP files (NIST CTC-01, CTC-02 and
-CTC-04, a plate with 100 holes, a grooved shaft, and two solids from the reference Wabeco assembly), on the whole Wabeco
-file and on a box. The
-operations were loading, meshing, fillets, chamfers, Booleans with a box, a cylinder and a moved copy of the solid
-itself, and face moves.
-
-| | Succeeded | Failed | Unsupported | Timed out |
-|---|---:|---:|---:|---:|
-| dittoCAD | 146 | 17 | 0 | 0 |
-| another kernel | 131 | 23 | 8 | 1 |
-| another kernel | 86 | 51 | 20 | 6 |
-
-dittoCAD and another kernel both succeeded on 126 of the 163. Only dittoCAD succeeded on 20, all of them face moves
-(push, pull, resizing a hole, a range of moves). Only another kernel succeeded on 5: fillets and chamfers on the Wabeco,
-CTC-02 and CTC-04 solids, which dittoCAD refused where a blend meets a corner it does not build. Since the run,
-CTC-02's fillet and chamfer have been fixed on `dev` (b573a27c). The others are still gaps. Of another kernel's 51 failures,
-32 were refusals because an operand already failed another kernel's own check: the loose files of §3.
-
-Where both kernels succeeded, the volumes agree to 10⁻³ on all but five operations:
-
-- **The Wabeco solid with B-spline faces: cut, union and intersection with a moved copy of itself.** dittoCAD's three
-  results are consistent with each other. Cut plus intersection is 874,755 mm³, which is the solid's volume (874,751 mm³
-  from another operation's result), and the union equals twice the volume minus the intersection, to within 3 mm³ of
-  1.6 million. another kernel's cut and intersection also add up to the volume, but give a different overlap (1,326 mm³
-  against dittoCAD's 135,034), and its union is empty, which cannot be right. Which overlap is correct was not checked
-  independently.
-- **The same solid cut by a cylinder**: 868,967 mm³ against 867,444 mm³ (0.18 %). Not yet explained.
-- **A small face of the 100-hole plate pulled 0.5 mm**: 72,088 mm³ against 73,562 mm³. Not yet explained.
-
-These differences are open. This document does not claim either kernel is right on them.
-
-## 9. What is different from other kernels
-
-| | dittoCAD | another kernel |
-|---|---|---|
-| Tolerances | One model resolution. No tolerance stored on any entity. A loose file is repaired on reading and worked at one coarser resolution for that solid, a micron at most | Tolerant modelling: edges and vertices carry their own tolerances, which operations read and may enlarge |
-| Curves where surfaces meet | Defined by the two surfaces; a trace picks the branch and is a cache. No fitting | another kernel keeps such curves by their two surfaces with a chart, much as here. another kernel keeps a definition with a fitted B-spline beside it. another kernel stores an approximating B-spline curve, with curves in each face's parameter plane |
-| Blend surfaces | Canonical surfaces where the blend is one, else exact procedural surfaces evaluated on demand | another kernel keep rolling-ball blends procedurally too, another kernel with a B-spline approximation; another kernel builds B-spline approximations |
-| Decisions | Exact orientation predicates in meshing and sketch regions, proven bounds in the intersection search; the resolution elsewhere ([numbers.md](numbers.md)) | Floating point compared against tolerances throughout |
-| Face and edge identity | Names made by the kernel in every operation, stable across evaluations | Not in the kernel: applications build persistent naming above it from tags, attributes and tracking data (another kernel offers one in its application framework) |
-| Change | Immutable bodies that share what did not change | Bodies changed in place, with roll-back or history kept by the kernel |
-| Failures | A typed value naming the cause, the faces, the points and a fix; results checked before they are returned | Error codes and status reports; checking a body is a call the application chooses to make |
-| Kinds of body | Closed manifold solids only | Also sheets, wires and, in another kernel, non-manifold and mixed-dimension bodies |
-| Platform | Kotlin common code: one source for the JVM and for Wasm in a browser | Native C or C++ libraries |
-| Breadth | The MVP's operations, many surface pairs and corner cases still gaps (plan §1) | Decades of coverage: guided lofts, general sweeps, variable blends, surfacing, healing, at industrial scale |
-
-What each row rests on:
-
-- **Tolerances.** `Tolerance.over`, `Body.looseness`, `Arrangement.loose` and `BodyCheck.newFindings` (§3). On the
-  comparison's NIST files, dittoCAD completed all nine Booleans of the three solids with moved copies of themselves,
-  and its volumes agree with another kernel's on all nine. another kernel refused 32 operations in that run because an operand already
-  failed its check (§8).
-- **Curves where surfaces meet.** `IntersectionCurve` holds only its two surfaces and a trace (§2). No B-spline is
-  fitted to it.
+- **Tolerances.** One model resolution, and no tolerance stored on any entity: `Tolerance.over`, `Body.looseness`,
+  `Arrangement.loose` and `BodyCheck.newFindings` (§3). A loose file is repaired on reading and worked at one coarser
+  resolution for that solid, a micron at most.
+- **Curves where surfaces meet.** `IntersectionCurve` holds only its two surfaces and a trace, which picks the branch
+  and is a cache (§2). No B-spline is fitted to it.
 - **Blend surfaces.** `blend/` builds cylinders, cones, tori and spheres where the blend is one, and `Pipe` and
   `Ruled` elsewhere. None is fitted (§2, *Exact and approximate*).
-- **Decisions.** `exact/Predicates` (§3); the exact definitions beside it are not called yet ([numbers.md](numbers.md)).
-- **Identity.** `FaceName` and `Face.origins` are set by each operation (§2, *Names*).
+- **Decisions.** Exact orientation predicates in meshing and sketch regions (`exact/Predicates`, §3), proven bounds in
+  the intersection search, the resolution elsewhere; the exact definitions beside it are not called yet
+  ([numbers.md](numbers.md)).
+- **Identity.** `FaceName` and `Face.origins` are set by each operation and stable across evaluations (§2, *Names*).
 - **Change.** No operation changes a `Body`. Results share unchanged entities by reference (§2, *Topology*).
-- **Failures.** Every operation returns an `Outcome`, and a returned body has passed `BodyCheck` (§4, §7). Each of
-  dittoCAD's 17 failures in the comparison says what was not built or what did not meet, and most name the face or edge.
-- **Face moves on imported solids.** dittoCAD moved faces in all 20 cases where another kernel's move failed or was not
-  offered (§8). `Resurfacing` and `FaceWalk` remake each neighbouring face on its own surface instead of offsetting the
-  whole solid. The cases still refused are listed in §11.
+- **Failures.** Every operation returns an `Outcome`, and a returned body has passed `BodyCheck` (§4, §7).
+- **Face moves on imported solids.** `Resurfacing` and `FaceWalk` remake each neighbouring face on its own surface
+  instead of offsetting the whole solid. The cases still refused are listed in §11.
+- **Kinds of body.** Closed manifold solids only.
 
-The last row is the honest size of the gap. The others are the bets: that a model with no stored approximation and no
-per-entity tolerance does not accumulate the drift that tolerant models have to be healed of, and that names and
-failures built into each operation make references and errors better than layers above a kernel can.
+The bets: that a model with no stored approximation and no per-entity tolerance does not accumulate drift that has to be
+healed, and that names and failures built into each operation make references and errors better than a layer above a
+kernel can.
 
-## 10. What is the same
+## 10. What is standard
 
 Most of what a kernel is has been settled for decades, and dittoCAD keeps it.
 
-- **The B-rep itself.** Body, shell, face, loop, coedge (another kernel's fin), edge, vertex; a face as a bounded region of
-  an unbounded surface with a sense flag; an edge as a bounded piece of a curve. This is the topology of another kernel, of
-  another kernel and of STEP AP203/214/242, which is why STEP solids map onto it one for one. Validity is the same too: closed
-  loops, each edge used twice in opposite senses, Euler–Poincaré.
+- **The B-rep itself.** Body, shell, face, loop, coedge, edge, vertex; a face as a bounded region of an unbounded
+  surface with a sense flag; an edge as a bounded piece of a curve. This is the topology of STEP AP203/214/242, which is
+  why STEP solids map onto it one for one. Validity is the same too: closed loops, each edge used twice in opposite
+  senses, Euler–Poincaré.
 - **The surface and curve types.** Plane, cylinder, cone, sphere, torus, NURBS; line, circle, ellipse, B-spline. Their
   parameterisations follow the usual conventions (an angle about the axis and a height or a second angle).
-- **A model resolution.** A linear and an angular resolution fixed for the model is how another kernel (10⁻⁸ of its unit,
-  10⁻¹¹ rad), another kernel (`resabs` 10⁻⁶, `resnor` 10⁻¹⁰) and another kernel (`Precision::Confusion` 10⁻⁷) work as well. The
-  difference is in what is layered on it, not in having one.
+- **A model resolution.** A linear and an angular resolution fixed for the model is usual. The difference is in what is
+  layered on it, not in having one.
 - **Surface intersection.** Closed forms for the simple pairs and marching from seeds for the rest, with separate
   treatment of points where surfaces touch, is the standard family of methods. What dittoCAD adds is that the cover
   the seeds come from and the bend of each step are proven, not sampled.
 - **The Boolean.** Imprint, split, classify by ray, select, merge: every B-rep kernel's Boolean has these stages.
 - **What a fillet and a chamfer are.** A constant-radius fillet is a rolling-ball blend, its centre path where the
-  offset faces meet, its rails the contact curves; corners are spheres, mitres and smaller balls rolled round larger fillets. These are the
-  definitions another kernel use, so a fillet made here and one made there on the same edge are the same surface.
-- **Direct editing.** Offsetting, moving, tapering and deleting faces with the neighbours extended to close the gap
-  are the local operations the commercial kernels offer; so is recognising blends on a body that carries no history.
+  offset faces meet, its rails the contact curves; corners are spheres, mitres and smaller balls rolled round larger
+  fillets. These are the usual definitions.
+- **Direct editing.** Offsetting, moving, tapering and deleting faces with the neighbours extended to close the gap are
+  the usual local operations; so is recognising blends on a body that carries no history.
 - **Mass properties** from integrals over the exact boundary, and **display meshes** from triangulating each face in
   its parameter plane with shared edge divisions, are done as everywhere.
 - **Tolerant modelling where a file needs it.** A loose solid's vertices accept the curves that reach them within the
-  file's own stray (§3, *Loose solids*), which is the job tolerant vertices and edges do in another kernel and Open
-  CASCADE. The difference is that here the reach belongs to the operation, not to the stored entity, so
-  it does not persist or grow from one operation to the next.
+  file's own stray (§3, *Loose solids*); the reach belongs to the operation, not to the stored entity, so it does not
+  persist or grow from one operation to the next.
 - **Spatial search** with box trees and sweeps over boxes.
 
 A file from another system therefore means here what it meant there, and a user's expectation of what a fillet, a

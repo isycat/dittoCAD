@@ -306,11 +306,10 @@ class LooseSolidBooleanTest {
     }
 
     /**
-     * Beyond the loosest a file may be, a solid is cut at the tolerance asked, and its fillet's edges are held as loosely
-     * as they lie off it: where the flat faces' cuts reach the fillet's edges,
-     * the fillet's cut carries them on, though it passes their ends that far off. Each part is made, and the two hold
-     * what the block holds (report 405: a NIST part's round lies 27 microns off its wall). Before, the fillet was left
-     * uncut and the cut refused.
+     * Beyond the loosest a file may be, a solid is cut at the tolerance asked, and its fillet's edges are held as
+     * loosely as they lie off it: where the flat faces' cuts reach the fillet's edges, the fillet's cut carries them
+     * on, though it passes their ends that far off. Each part is made, and the two hold what the block holds (report
+     * 405: a NIST part's round lies 27 microns off its wall). Before, the fillet was left uncut and the cut refused.
      */
     @Test
     fun aSolidTooLooseToBeRightIsCutHoldingItsFilletAsLooselyAsItLies() {

@@ -138,9 +138,9 @@ Every word a user reads follows [docs/terminology.md](docs/terminology.md): one 
   the kernel's code changed, the browser app opened in a headless browser (`:dittocad-web:startCheck`) when its code or
   the libraries' versions changed, then `tools/check-submodules.sh`. It ends with the work it did (Gradle tasks executed,
   tests run). Green: push.
-- The PC runs only what needs it: building and installing the exe and its window checks (`tools/deploy`), the
-  and the pointer-rate check. Work made on the PC goes to a work branch; the thread
-  fetches it in its cloud container, runs `tools/check.sh` there, and fast-forwards `dev` once it is green.
+- The PC runs only what needs it: building and installing the exe and its window checks (`tools/deploy`), and the
+  pointer-rate check. Work made on the PC goes to a work branch; the thread fetches it in its cloud container, runs
+  `tools/check.sh` there, and fast-forwards `dev` once it is green.
 - Gradle on the PC runs with two workers at low priority (`gradle.properties`), and `./gradlew --stop` after each run
   (deploys excepted while they are building).
 - One check per batch: commits in the same area share one `tools/check.sh` run and one push, not one each.
@@ -239,9 +239,8 @@ Every word a user reads follows [docs/terminology.md](docs/terminology.md): one 
   pushed branch, named `claude/<topic>`, and is handed over by branch and commit. Put finished changes on `dev` in few
   pushes: each push runs the full CI.
 - Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on
-  GitHub and locally, and its worktree. Probe, experiment, check and backup branches are never pushed: they stay
-  local and are deleted when the thread ends. A branch that is not worth landing is dropped with a line in
-  `docs/branch-triage.md`.
+  GitHub and locally, and its worktree. Probe, experiment, check and backup branches are never pushed: they stay local
+  and are deleted when the thread ends. A branch that is not worth landing is dropped.
 - `dev2` is a protected backup of `dev`, kept for reference only. It is never deleted, never pushed to, never merged
   into, and never checked out for work.
 

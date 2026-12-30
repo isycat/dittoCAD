@@ -19,10 +19,10 @@ import kotlin.math.tan
 import kotlin.test.Test
 
 /**
- * A chassis plate whose narrow front tab kicks up a few degrees (the RC buggy's chassis: its bottom
- * pushed out 11 mm was refused): pushed out, the bottom meets the kick-up's underside
- * far back along the plate, past where the plate narrows to the tab, so the tab's sides run back under the wide plate as
- * the walls of a notch whose roof is the kick-up's underside carried on.
+ * A chassis plate whose narrow front tab kicks up a few degrees (the RC buggy's chassis: its bottom pushed out 11 mm
+ * was refused): pushed out, the bottom meets the kick-up's underside far back along the plate, past where the plate
+ * narrows to the tab, so the tab's sides run back under the wide plate as the walls of a notch whose roof is the
+ * kick-up's underside carried on.
  */
 class KickedPlatePushedOutTest {
     /** The plate seen from the side, bottom at y = [BOTTOM], across its whole width, kicking up at the bend. */

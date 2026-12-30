@@ -684,8 +684,8 @@ internal class ParameterRim(
                 val (from, to) = coedge.startParameter to coedge.endParameter
                 // Through the knots its trace found on this very surface, where it kept their parameters: none searched for.
                 val knots = (coedge.edge.curve as? IntersectionCurve)?.drawnKnots(surface, from, to, MAX_POLYLINE_STEPS)
-                // Gauged in no more pieces than an edge is drawn in: a file's rim of 1 399 control points running back and
-                // forth across a bore asked for 120 million, and the memory for them.
+                // Gauged in no more pieces than an edge is drawn in: a file's rim of 1 399 control points running back
+                // and forth across a bore asked for 120 million, and the memory for them.
                 val steps = minOf(coedge.edge.curve.polylineSteps(from, to), MAX_POLYLINE_STEPS)
                 val along = knots?.let { listOf(from to null) + it + (to to null) }
                     ?: (0..steps).map { from + (to - from) * it / steps to null }

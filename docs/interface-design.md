@@ -1,9 +1,9 @@
 # dittoCAD interface design (M2)
 
-The design the interface is rebuilt to, before it is built (plan §7, §12 M2). It follows the manifesto (§4, §5, §7),
-the reference decisions (one app on every platform, composable elements edited in place, production grade, nothing
-faked) and, where those do not decide, this layout: panels floating over a viewport that fills the window.
-Drafted 2026-11-08 for the reference review; nothing here is built until it is agreed.
+The design the interface is rebuilt to, before it is built (plan §7, §12 M2). It follows the manifesto (§4, §5, §7), the
+reference decisions (one app on every platform, composable elements edited in place, production grade, nothing faked)
+and, where those do not decide, this layout: panels floating over a viewport that fills the window. Drafted 2026-11-08
+for the reference review; nothing here is built until it is agreed.
 
 ## Principles
 
@@ -355,8 +355,8 @@ Every tool (move, rotate, scale, and those to come) behaves the same way:
 
 ## Start page and settings
 
-- A new tab opens the start page: new part, open, import, recent files, samples. Settings open
-  as a tab: units, display, keys.
+- A new tab opens the start page: new part, open, import, recent files, samples. Settings open as a tab: units, display,
+  keys.
 - The start page is one column at most 580 dp wide, centred across and standing from the top (it never moves as the
   recent files come and go): the app's icon on a raised tile beside its name, with one muted line of what it makes;
   then cards (a small icon in the accent, a semi-bold title and one muted line, the keys that do the same at the end),

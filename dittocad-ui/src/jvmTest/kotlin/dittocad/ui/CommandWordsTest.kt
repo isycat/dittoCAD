@@ -19,7 +19,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The brief: every command findable in the Ctrl+Space palette and in Shortcuts, by its own name or by what the trade calls it, and every default key a letter of the command's own name, so it matches the label's language.
+ * The brief: every command findable in the Ctrl+Space palette and in Shortcuts, by its own name or by what the trade
+ * calls it, and every default key a letter of the command's own name, so it matches the label's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class CommandWordsTest {

@@ -25,8 +25,9 @@ import kotlin.test.assertTrue
 /**
  * The Wabeco "Anneau gradué" tick mark (KB-35): a groove up a ring's round wall from the chamfer round its foot to a
  * ceiling, its flanks 0.054 mm wide at 45° and a 0.3 mm round at its back between them. A flank moved out into the
- * groove narrows it: past 0.054 mm the round, put back after the move, is wider than both flanks. As a fillet too wide for its faces does, it rolls on the edges where they meet the ring's wall, and the flanks are gone:
- * the groove's section is the round alone, from wall to wall.
+ * groove narrows it: past 0.054 mm the round, put back after the move, is wider than both flanks. As a fillet too wide
+ * for its faces does, it rolls on the edges where they meet the ring's wall, and the flanks are gone: the groove's
+ * section is the round alone, from wall to wall.
  */
 class TickFlankRunOverTest {
     private fun ring(): Body {

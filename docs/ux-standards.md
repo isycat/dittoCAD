@@ -1329,8 +1329,9 @@ has a test:
 - **The path at the top of the view says where you are** (`Breadcrumbs`): each level from the document or part down to
   what is edited, the last one standing out; a click on a level goes out to it, as Escape goes out one. Beside it,
   while something is isolated, is the pill that ends the isolation (WindowContentTest, OperationContextTest).
-- **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
-  lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). New drawing is on its key and in the palette.
+- **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that
+  adds to what it lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in
+  it, at the top of the part). New drawing is on its key and in the palette.
 - **The hamburger holds files and the app** (replacing her 2026-11-16 placement of New drawing and
   Add part there): the host's own New, Open, Save, Save as and Close, then dittoCAD's under its name: Save as
   project…, Export, Print; the imports; Report a bug; then the host's Preferences. Quick search is on the title bar. Nothing that is on
@@ -1547,9 +1548,7 @@ the points alone are picked and the drawing is possible (SketchPointDrawingTest)
 Measures are not actions: the distance between two points, or along an edge, shows on the model as a size, typed into
 to set it (PickedSpans).
 
-another app start a construction or feature tool and then fill it from the selection or ask for
-its inputs; what they show beside a selection is much the same for every pick of one kind. Here the selection is the
-input: the bar lists exactly the actions it completes, each one press, and the matrix keeps it so.
+The selection is the input: the bar lists exactly the actions it completes, each one press, and the matrix keeps it so.
 
 ## 15. What is made goes where it belongs
 

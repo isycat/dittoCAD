@@ -404,10 +404,10 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     private fun use(edge: String, forward: Boolean) = w.add("ORIENTED_EDGE", "''", "*", "*", edge, flag(forward))
 
     /**
-     * The bounds of a face round the whole of a cylinder or cone, between its two rims, with the seam the kernel's faces
-     * never hold: a line up the surface from one rim's vertex to the other's, used once each way in one loop with both
-     * rims, as readers that build pcurves expect a periodic face. Null for any
-     * other face, or where the rims' vertices do not lie on one line of the surface; it is then written as it is.
+     * The bounds of a face round the whole of a cylinder or cone, between its two rims, with the seam the kernel's
+     * faces never hold: a line up the surface from one rim's vertex to the other's, used once each way in one loop with
+     * both rims, as readers that build pcurves expect a periodic face. Null for any other face, or where the rims'
+     * vertices do not lie on one line of the surface; it is then written as it is.
      */
     private fun seamed(surface: Surface, loops: List<Loop>): List<String>? {
         val (rims, others) = loops.partition { it.coedges.singleOrNull()?.edge?.isRim() == true }
@@ -430,10 +430,10 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     }
 
     /**
-     * The bounds of a whole face ([isWhole]), which has none of its own: its surface's seams, each used once each way in
-     * one loop, as readers that build pcurves expect a ball or a ring. A sphere's seam runs
-     * from pole to pole where its u starts; a torus's two, round its tube and round its axis, meet where both its u and
-     * its v start; a B-spline surface's two, along u and along v, where both start.
+     * The bounds of a whole face ([isWhole]), which has none of its own: its surface's seams, each used once each way
+     * in one loop, as readers that build pcurves expect a ball or a ring. A sphere's seam runs from pole to pole where
+     * its u starts; a torus's two, round its tube and round its axis, meet where both its u and its v start; a B-spline
+     * surface's two, along u and along v, where both start.
      */
     private fun wholeBounds(surface: Surface): List<String> {
         val seams = when (surface) {

@@ -169,13 +169,10 @@ that follow geometry or a parameter. Unlinking leaves the solved placement in pl
 from before that holds any other construction is refused with the reason and left as it is on disk. Repository files are rewritten
 rather than converting old variants on open. Links between parts are separate work (piece 7).
 
-## Other programs
+## Halfway
 
-another app all tie a construction plane to its picks for good: it is rebuilt from them, and the
-only way out is to delete it or replace a pick (another app: or to give up the timeline altogether). None lets one part
-be cut while the rest holds, and none keeps what a cut part read so it can be tied again. another app's mid plane also
-takes two planes that cross, as dittoCAD's does: `Anchor.Halfway` is the one place its location and facing are tied to, so
-it stays halfway as either moves, through where they come to lie side by side (CON-05).
+`Anchor.Halfway`, which also takes two planes that cross, is the one place its location and facing are tied to, so it
+stays halfway as either moves, through where they come to lie side by side (CON-05).
 
 ## Work
 

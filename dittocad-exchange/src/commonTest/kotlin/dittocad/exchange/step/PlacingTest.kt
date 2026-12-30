@@ -81,10 +81,10 @@ class PlacingTest {
     }
 
     /**
-     * Half a ball less a cap, as some files bound a turned ball's halves: a half circle round the cap's hole and two arcs
-     * of a great circle meeting at the far side, the sphere framed with its poles in the face (338). The face measures
-     * its true area so, its loop running once round the sphere about the pole it holds; and with the poles moved off it,
-     * through the hole, it does too, and meshes.
+     * Half a ball less a cap, as some files bound a turned ball's halves: a half circle round the cap's hole and two
+     * arcs of a great circle meeting at the far side, the sphere framed with its poles in the face (338). The face
+     * measures its true area so, its loop running once round the sphere about the pole it holds; and with the poles
+     * moved off it, through the hole, it does too, and meshes.
      */
     @Test
     fun halfABallLessACapIsFramedThroughTheHole() {

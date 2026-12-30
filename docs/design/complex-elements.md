@@ -139,10 +139,9 @@ COMP-03). A 118° point on a hole of radius r is a chamfer r across the floor an
 | Direction | square to the face it starts on; or along a picked line or edge | square to the face |
 | Position | see below | |
 
-Depth measured is a choice, not a second depth. Both figures are shown: the one typed, and the other, read-only,
-beside it. Drawings give the depth of the full diameter, which is why it is the default. another app added the same
-choice in 2020 (up to shoulder, up to tip). another app has no choice: its depth runs to where the point begins and the
-point angle (118°, 135°, flat or typed) adds to it.
+Depth measured is a choice, not a second depth. Both figures are shown: the one typed, and the other, read-only, beside
+it. Drawings give the depth of the full diameter, which is why it is the default. The point angle (118°, 135°, flat or
+typed) adds to it.
 
 Threads are left for when drawings need the callouts.
 
@@ -181,10 +180,6 @@ How it should work:
 The same everywhere: the offset is one component, used wherever a thing is placed on or from another: a hole on a
 face, a sketch on a face, a plane offset from a plane, a volume placed on a face, a pattern's start. Same look, same
 keys, same far-end drag, same Unlink. A test places each of them and checks the same component answers.
-
-Compared: another app places holes on sketch points only, so every position needs a sketch and its dimensions. another app
-positions holes in a second tab with a sketch. another app has "from edges", two picked edges with a distance each, which
-is the nearest to this, without re-picking by drag and without other kinds of reference.
 
 ## Gear
 
@@ -321,17 +316,6 @@ approval; the composite design does not change.
 Changing a size rebuilds only the children whose role reads it: teeth for module, the keyway for the bore. The teeth
 are built directly, with no cut per tooth. A drag of a handle must stay interactive; a test counts the work a size
 change does (rows rebuilt, cuts made), never the time.
-
-## Other programs
-
-| | Hole | Gear |
-|---|---|---|
-| another app | a Hole feature: simple, counterbore, countersink; blind, up to next, up to entity, through all; tip angle 118°, 135°, flat or typed; positions from sketch points; cannot be opened into plain features | none built in; community scripts |
-| another app | Hole Wizard: standards and threads; depth to shoulder or to tip; positions in a sketch; can be dissolved only by rebuilding by hand | Toolbox parts, standard sizes, not editable as features |
-| another app | a Hole feature: positions from edges or sketch points; drill point angle | an add-in script that writes plain features once and forgets its sizes |
-
-None has a hole or a gear that is edited by its own sizes, can be opened to see the ordinary features it is made of,
-and can be released into them without loss.
 
 ## What needs the maintainer's approval
 

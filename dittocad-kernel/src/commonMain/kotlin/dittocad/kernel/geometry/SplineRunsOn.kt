@@ -14,11 +14,11 @@ import kotlin.math.ulp
 /**
  * The cylinder or cone this surface lies on within [within], or null where it lies on none: a file writes a cone's or a
  * cylinder's wall as a B-spline that follows it to the file's accuracy, and past its border such a surface is only its
- * slope carried straight on, a little off the wall it stands for. The one proposed is fitted to the surface's own points
- * and normals, a cylinder and, where its radius changes along the wall by more than [within], a cone, and the plainer
- * that lies that near is taken, the cylinder before the cone: a narrow strip of a cone lies as near the cylinder that
- * touches it along its length. It is given only where the surface's points gauged lie
- * within [within] of it and every point of the surface is proven to lie within [between] ([liesOn]).
+ * slope carried straight on, a little off the wall it stands for. The one proposed is fitted to the surface's own
+ * points and normals, a cylinder and, where its radius changes along the wall by more than [within], a cone, and the
+ * plainer that lies that near is taken, the cylinder before the cone: a narrow strip of a cone lies as near the
+ * cylinder that touches it along its length. It is given only where the surface's points gauged lie within [within] of
+ * it and every point of the surface is proven to lie within [between] ([liesOn]).
  *
  * Every normal of a surface of revolution with straight sides makes one angle with its axis, so a cone's axis is the
  * direction the normals vary least along, and a cylinder's the one they lie least along; each normal's line passes

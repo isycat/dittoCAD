@@ -16,12 +16,11 @@ import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.linkOf
 
 /**
- * A STEP or F3D assembly opened: each
- * sub-assembly an assembly, nested as the file nests it; each product a part of its own in the assembly that uses it,
- * its solids standing where the file puts them; each further use of a product a linked instance of its first, placed
- * where the file places it, so an edit of any is an edit of all. Nothing becomes a composite element. Null for a file
- * of one product, which opens as one part. Each further use of a sub-assembly is a linked instance of its first, as
- * the file holds one product used again.
+ * A STEP or F3D assembly opened: each sub-assembly an assembly, nested as the file nests it; each product a part of its
+ * own in the assembly that uses it, its solids standing where the file puts them; each further use of a product a
+ * linked instance of its first, placed where the file places it, so an edit of any is an edit of all. Nothing becomes a
+ * composite element. Null for a file of one product, which opens as one part. Each further use of a sub-assembly is a
+ * linked instance of its first, as the file holds one product used again.
  */
 fun assemblyOf(uses: List<SolidUse>, file: String): Document? {
     val occurrences = uses.groupBy { it.occurrence }.values.toList()
@@ -111,7 +110,8 @@ private class Repeats(private val uses: List<SolidUse>) {
 }
 
 /**
- * The assembly the part of [occurrence] goes in: the assembly of its own name and place where it is one too, as an F3D component holds bodies beside components; else the innermost it stands in; null at the document's own level.
+ * The assembly the part of [occurrence] goes in: the assembly of its own name and place where it is one too, as an F3D
+ * component holds bodies beside components; else the innermost it stands in; null at the document's own level.
  */
 private fun holderOf(occurrence: List<SolidUse>, assemblies: Map<String, AssemblyId>): AssemblyId? =
     assemblies[occurrence.first().occurrence] ?: occurrence.first().within.lastOrNull()?.let { assemblies[it.key] }

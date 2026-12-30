@@ -18,9 +18,9 @@ import kotlin.test.assertTrue
 
 /**
  * A chamfer round a circle where one of its faces is a ring narrower than the chamfer: the chamfer runs on past the
- * ring, taking away at a ridge and filling in at a valley, and stops at the face past the ring
- * where it would run into the solid there (a cut) or out of it (a fill). Every section through the axis is the same polygon, so the
- * volume is that polygon's area times the way its centroid goes round.
+ * ring, taking away at a ridge and filling in at a valley, and stops at the face past the ring where it would run into
+ * the solid there (a cut) or out of it (a fill). Every section through the axis is the same polygon, so the volume is
+ * that polygon's area times the way its centroid goes round.
  */
 class RingPastChamferTest {
     /** The solid turned whole about Y from [outline], drawn in X (the radius) and Y (the height). */
