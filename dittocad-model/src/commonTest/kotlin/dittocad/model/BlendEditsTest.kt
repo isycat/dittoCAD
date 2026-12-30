@@ -25,9 +25,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The brief: fillets and chamfers survive edits to the faces beside them, where other systems lose them (the top
- * complaint of another app's users). Each case blends a native block, edits what the blend lies against, and recomputes:
- * the blend still stands, its faces its own, the volume sound and, where it can be worked out, the size it should be.
+ * Fillets and chamfers survive edits to the faces beside them, where other systems lose them. Each case blends a native
+ * block, edits what the blend lies against, and recomputes: the blend still stands, its faces its own, the volume sound
+ * and, where it can be worked out, the size it should be.
  */
 class BlendEditsTest {
     private val made = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))

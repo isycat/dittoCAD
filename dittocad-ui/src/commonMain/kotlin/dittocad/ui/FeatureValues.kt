@@ -223,7 +223,7 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
 }
 
 /**
- * Whether [polygon] is held regular, a constraint its inspector lists (owner, 2026-11-30): removed, each wall stands
+ * Whether [polygon] is held regular, a constraint its inspector lists: removed, each wall stands
  * where it is and moves alone; held again, the walls are regular once more.
  */
 private fun ExtrudeFeature.regularity(polygon: ProfileDefinition.Polygon, parameters: Map<String, Quantity>) = ToolInput.OnOff(

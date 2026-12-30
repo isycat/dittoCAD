@@ -126,7 +126,7 @@ class LeadingValueTest {
 
     @Test
     fun oneEscapeInTheRadiusTheFilletOpensWithTakesTheFilletBackAndLeavesIt() = uiTest {
-        // Escape discards and exits (owner): not the field first and the fillet on a second press.
+        // Escape discards and exits: not the field first and the fillet on a second press.
         workspace.foldPanels()
         setContent { DittoScreen(workspace) }
         val before = session.document

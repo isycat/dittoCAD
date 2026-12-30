@@ -7,7 +7,7 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 
 /**
- * The edges a double click on [start] selects, its chain of linked edges (owner, 2026-11-16, and the Wabeco round
+ * The edges a double click on [start] selects, its chain of linked edges (and the Wabeco round
  * table's rim, 2026-11-18), as [EdgeChains.chainOf] finds it, which a blend made of the chain finds again on the body
  * the features before it leave (report 642): from each end, on through the corner to the edge of [edges] there that carries on
  * smoothly, turning less than [smooth] radians, as the arcs of a circle a file wrote in pieces do; where none does, to

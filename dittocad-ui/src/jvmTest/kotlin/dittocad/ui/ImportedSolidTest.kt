@@ -30,7 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A solid read from a file is a solid like any other (owner, 2026-11-12): the elements panel calls it a solid, never an
+ * A solid read from a file is a solid like any other: the elements panel calls it a solid, never an
  * import, and its faces drag as any face does.
  */
 class ImportedSolidTest {
@@ -128,7 +128,7 @@ class ImportedSolidTest {
     }
 
     /**
-     * Delete on a face whose gap cannot be healed changes nothing (owner, 2026-11-16): no edit stands in the elements,
+     * Delete on a face whose gap cannot be healed changes nothing: no edit stands in the elements,
      * why is said, the face is still picked, and there is nothing to undo.
      */
     @Test

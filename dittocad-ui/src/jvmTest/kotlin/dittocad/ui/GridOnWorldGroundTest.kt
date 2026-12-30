@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.isycat.compose.ditto.GridLook
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepProduct
 import dittocad.exchange.step.StepSolid
@@ -47,19 +48,21 @@ class GridOnWorldGroundTest {
     private fun session() = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
 
     private fun grid(session: Session): GridLines =
-        Grids().of(Framing(session.view.worldCamera, 1600, 900), style, AROUND, session.viewFrame().inverse())
+        checkNotNull(Grids().of(Framing(session.view.worldCamera, 1600, 900), style, AROUND, session.viewFrame().inverse()))
 
     /** Each line, carried from where it is drawn into the world, lies on the ground; the X axis on X, the Y axis on Y. */
     private fun onWorldGround(session: Session) {
         val frame = session.viewFrame()
         val grid = grid(session)
+        val xAxis = Color.Red.copy(alpha = GridLook.axis(style.opacity)).toArgb()
+        val yAxis = Color.Green.copy(alpha = GridLook.axis(style.opacity)).toArgb()
         grid.lines.forEach { line ->
             val (from, to) = frame.point(line.from) to frame.point(line.to)
             assertTrue(abs(from.z) <= NEAR && abs(to.z) <= NEAR, "a grid line lies off the world's ground: $from to $to")
-            if (line.argb == Color.Red.toArgb()) assertTrue(abs(from.y) <= NEAR && abs(to.y) <= NEAR, "the X axis is off X: $from")
-            if (line.argb == Color.Green.toArgb()) assertTrue(abs(from.x) <= NEAR && abs(to.x) <= NEAR, "the Y axis is off Y: $from")
+            if (line.argb == xAxis) assertTrue(abs(from.y) <= NEAR && abs(to.y) <= NEAR, "the X axis is off X: $from")
+            if (line.argb == yAxis) assertTrue(abs(from.x) <= NEAR && abs(to.x) <= NEAR, "the Y axis is off Y: $from")
         }
-        assertTrue(grid.lines.any { it.argb == Color.Red.toArgb() }, "the X axis is drawn")
+        assertTrue(grid.lines.any { it.argb == xAxis }, "the X axis is drawn")
         assertTrue(abs(frame.point(grid.centre).z) <= NEAR, "the grid fades from a point on the ground")
     }
 
@@ -103,7 +106,7 @@ class GridOnWorldGroundTest {
         waitUntil { drawn?.shown != null }
         val field = checkNotNull(drawn?.shown).field
         assertEquals(1f, field.at(100.0, 75.0), "full round the base")
-        assertEquals(0f, field.at(100.0 + 125.0 * 8.2, 75.0), "and none past eight times as far as it reaches")
+        assertEquals(0f, field.at(100.0 + 125.0 * 4.2, 75.0), "and none past four times as far as it reaches")
         val made = session.view.gridFields
         repeat(ORBITS) {
             session.view.camera = session.view.camera.orbited(0.05, 0.01).let { it.copy(distance = it.distance * 1.01) }

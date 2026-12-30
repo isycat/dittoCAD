@@ -3,11 +3,13 @@ package dittocad.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import com.isycat.compose.ditto.GridLook
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.model.document.PartId
@@ -71,7 +73,10 @@ private fun circleOf(box: Aabb, world: Transform): GroundCircle {
 internal fun rememberGridField(session: Session, scene: Scene): State<GroundField?> {
     val field = remember(session) { mutableStateOf<GroundField?>(null) }
     val found = remember(session) { GroundCircles() }
-    val circles = if (session.view.gridRoundParts) {
+    val shown = remember(session) {
+        derivedStateOf { session.view.grid && session.view.gridRoundParts && GridLook.strong(session.view.gridOpacity) > 0f }
+    }.value
+    val circles = if (shown) {
         found.of(scene, session.viewFrame(), session.view.drawing::partOf).ifEmpty { NOTHING }
     } else {
         null

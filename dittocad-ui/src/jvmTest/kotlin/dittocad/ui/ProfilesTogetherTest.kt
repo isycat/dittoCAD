@@ -29,7 +29,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Profiles picked together, however each was picked, offer every sweep that takes them: a face of the model and a sketch, its regions, or several
+ * Profiles picked together, however each was picked, offer every sweep that takes them: a
+ * face of the model and a sketch, its regions, or several
  * faces, go in together as profiles; the tool asks for what is missing, a revolve's axis or a sweep's path, and an edge
  * picked with them is that. Each makes one of each profile in one edit, one undo.
  */

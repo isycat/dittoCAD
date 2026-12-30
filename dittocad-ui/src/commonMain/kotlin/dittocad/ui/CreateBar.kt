@@ -48,7 +48,7 @@ internal fun heldTool(
 /**
  * The keys that run [command]: its own, or for a way of a hold menu without keys of its own, its tool's keys and then
  * its letter in the menu, "P F" (report 627): keys pressed one after another are written with a space between them,
- * never a comma, which would read as separate shortcuts (owner, 2026-11-24). Null where no keys reach it.
+ * never a comma, which would read as separate shortcuts. Null where no keys reach it.
  */
 fun keysReaching(workspace: Workspace, command: String): String? = workspace.keymap.keysFor(command)
     ?: HoldTools.menuOf(command)?.let { (tool, way) -> workspace.keymap.keysFor(tool.tool)?.let { "$it ${way.letter}" } }

@@ -96,13 +96,18 @@ class ViewCubeOnWorldTest {
     /** The grid's lines carried back into the world's frame, rounded to a micrometre. */
     private fun gridInWorld(session: Session): List<String> {
         val frame = session.viewFrame()
-        val lines = Grids().of(
-            Framing(session.view.worldCamera, 1600, 900),
-            style,
-            GroundField.of(GroundCircle(0.0, 0.0, 100.0)),
-            frame.inverse(),
+        val lines = checkNotNull(
+            Grids().of(
+                Framing(session.view.worldCamera, 1600, 900),
+                style,
+                GroundField.of(GroundCircle(0.0, 0.0, 100.0)),
+                frame.inverse(),
+            ),
         ).lines
-        fun Vec3.shown() = "%.3f %.3f %.3f".format(x, y, z)
+
+        // A zero is written the same whichever side a turn's rounding left it on.
+        fun Double.rounded() = "%.3f".format(this).let { if (it == "-0.000") "0.000" else it }
+        fun Vec3.shown() = "${x.rounded()} ${y.rounded()} ${z.rounded()}"
         return lines.map { "${frame.point(it.from).shown()} ${frame.point(it.to).shown()} ${it.argb}" }
     }
 

@@ -131,7 +131,7 @@ fun Session.answerLink(answer: LinkAnswer) {
     }
     if (answer == LinkAnswer.ALWAYS || answer == LinkAnswer.YES) {
         linking(link)
-        // Making the link ends the move it was offered by, as confirming it (owner, 2026-11-18).
+        // Making the link ends the move it was offered by, as confirming it.
         if (view.tool != null) applyMove()
     }
 }
@@ -159,7 +159,7 @@ internal fun Session.linksFollowed(): Document? {
 internal fun Session.releasing(next: Document): Document {
     val kept = next.snapLinks.mapNotNull { link -> if (link in document.snapLinks) heldPartOf(link, next) else link }
     if (kept == next.snapLinks) return next
-    // A link let go, whole or in part, is said in the heads-up, with a way to keep it (owner, 2026-11-18).
+    // A link let go, whole or in part, is said in the heads-up, with a way to keep it.
     val gone = next.snapLinks.filter { it !in kept }
     view.letGo = (view.letGo + gone.map(next::measured)).distinct()
     return gone.fold(next, Document::unlinkingSnap).copy(snapLinks = kept)
@@ -264,7 +264,7 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
 
 /**
  * Whether a link holding [handle] to a place of part [part] that reads [reads] would read what reads what the handle
- * moves: a cycle in the dependency graph (owner, report 315), which a link would chase. A part's own place moves all
+ * moves: a cycle in the dependency graph (report 315), which a link would chase. A part's own place moves all
  * of it, and every part whose place is held to it.
  */
 private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<FeatureId>): Boolean {

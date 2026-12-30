@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /**
  * Materials: what a feature's volumes and faces look like, kept in the document (format 70), read from the colours
- * older files kept, and written to a STEP file as one colour (the owner, 2026-11-16).
+ * older files kept, and written to a STEP file as one colour.
  */
 class MaterialsTest {
     private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "5 mm")

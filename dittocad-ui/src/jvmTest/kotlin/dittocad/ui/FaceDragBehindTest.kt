@@ -12,7 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A face dragged by its arrow while the steps of the drag are evaluated behind it (owner reports 145 and 146: the round
+ * A face dragged by its arrow while the steps of the drag are evaluated behind it (the round
  * table's top on the Wabeco support flung 818 mm by one drag, then refused): each step moves the face to where the
  * pointer is, however far behind the shown evaluation is, and a face dragged back to where it was holds no move.
  */

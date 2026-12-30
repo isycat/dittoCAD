@@ -93,7 +93,7 @@ internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, inside: Rows
         val before = tree.flatMap { readers[it.id].orEmpty() }.filterNot(treeIds::contains).mapNotNull(rowOf)
             .map(ordered::indexOf).filter { it >= 0 }.minOrNull() ?: ordered.size
         // Building on nothing listed, as a sketch on a base plane, it stands where it was made: right after the row made
-        // just before it, never past what builds on it (owner, 2026-11-20).
+        // just before it, never past what builds on it.
         val after = tree.flatMap { it.buildsOn() }.filterNot(treeIds::contains).mapNotNull(rowOf).map(ordered::indexOf).maxOrNull()
             ?: if (freeFirst) -1 else minOf(madeBefore(root, rowOf, ordered), before - 1)
         val end = maxOf(before, after + 1)

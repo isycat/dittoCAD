@@ -443,6 +443,7 @@ dynamic-grid = 동적 격자
 library = 라이브러리
 the-grid-shows-only-round = 격자를 부품 주위에만 표시합니다.
 grid-only-in-ortho = 직교 뷰에서만 격자 표시
+grid-opacity = 격자 불투명도
 group-into = { $name }(으)로 그룹화
 halfway-along = { $point }은(는) { $line }의 중간
 halfway-along-the-line = 선의 중간

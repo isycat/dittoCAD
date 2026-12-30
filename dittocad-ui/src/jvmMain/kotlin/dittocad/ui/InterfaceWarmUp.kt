@@ -22,11 +22,12 @@ private val CHAMFER_SIZES = listOf("1 mm", "1.5 mm", "2 mm")
 
 /**
  * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
- * the feature that made the first, nothing, and from the document as a whole the part and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
- * owner's PC found a first click spending 204 ms on the window's thread, a third of it loading the inspector's classes
- * and the rest composing and laying out its text for the first time (2026-11-18). Then it shows the start page and
- * the model's tab in turn, [TAB_TURNS] times, the tab composing the whole part screen as a tab first shown does: a
- * second file's tab first shown held the window's thread 402 to 605 ms on her PC running that code cold (2026-11-26).
+ * the feature that made the first, nothing, and from the document as a whole the part and nothing: the first face a
+ * user clicks then builds no inspector, sizes or action bar cold. The stall watch on a desktop PC found a first click
+ * spending 204 ms on the window's thread, a third of it loading the inspector's classes and the rest composing and
+ * laying out its text for the first time (2026-11-18). Then it shows the start page and the model's tab in turn,
+ * [TAB_TURNS] times, the tab composing the whole part screen as a tab first shown does: a second file's tab first shown
+ * held the window's thread 402 to 605 ms there running that code cold (2026-11-26).
  *
  * It runs on the window's thread, a frame of it at a time with [between] waiting between them, so the window's own
  * frames go on: Compose hands a scene's layout callbacks to the window's thread whatever thread draws the scene, and a
@@ -88,7 +89,7 @@ private class WarmUp(private val session: Session) : AutoCloseable {
     private val part = session.document.parts.first().id
 
     // Then, from the document as a whole, the part picked, as a click on it there picks it, and nothing: a first part
-    // clicked on an assembly's model held the window's thread 58 ms on her PC after the warm-up, composing the part's
+    // clicked on an assembly's model held the window's thread 58 ms on that PC after the warm-up, composing the part's
     // inspector and its action bar cold (2026-11-26). Then back into the part, for the tabs shown after.
     private val picks: List<() -> Unit> = faces.map { face -> { session.view.select(Selection.Faces(listOf(face))) } } +
         chamfered(faces.first()) +

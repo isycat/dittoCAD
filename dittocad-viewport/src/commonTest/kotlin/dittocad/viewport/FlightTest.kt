@@ -23,7 +23,7 @@ class FlightTest {
 
     @Test
     fun theCapMovesTheModelTheWayItIsPushed() {
-        // As the device reports each push (SixAxis), checked on a SpaceMouse by hand (owner, 2026-11-19).
+        // As the device reports each push (SixAxis), checked on a SpaceMouse by hand.
         val origin = camera.pixelOf(camera.target)
         val right = camera.flown(SixAxis(tx = -0.5), 0.1, pivot).pixelOf(camera.target)
         assertTrue(right.x > origin.x + 1 && abs(right.y - origin.y) < 1e-6, "right moves the model right")

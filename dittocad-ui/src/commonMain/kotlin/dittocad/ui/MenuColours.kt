@@ -7,7 +7,7 @@ import com.isycat.compose.ditto.DittoColors
 
 /**
  * The colours of a menu the platform draws, as a text field's Cut, Copy, Paste and Select all: those of the app's own
- * menus, so no menu is the platform's bright white in a dark window (owner, 2026-11-24).
+ * menus, so no menu is the platform's bright white in a dark window.
  */
 data class MenuColours(val background: Color, val text: Color, val hover: Color, val disabled: Color)
 

@@ -9,8 +9,8 @@ import kotlin.math.round
 
 /**
  * [end] of the distances a face can be moved to, to the step drags are written to (the last of [Document.DECIMALS]
- * places): the step it is, where it lies within a double's rounding of one, so an exact limit is never shaved (owner
- * report 317: a stop at -7.99 for -8); else the step next to it the [inward] way, +1 or -1, so a drag never writes a
+ * places): the step it is, where it lies within a double's rounding of one, so an exact limit is never shaved (a stop
+ * at -7.99 for -8); else the step next to it the [inward] way, +1 or -1, so a drag never writes a
  * size past it. An end that is none, infinite, stays so.
  */
 internal fun reachEnd(end: Double, inward: Double): Double {

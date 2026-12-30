@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The inspector follows what is picked in an open sketch (owner, 2026-11-16): a line, a point or a region picked shows
+ * The inspector follows what is picked in an open sketch: a line, a point or a region picked shows
  * its own values and sizes, and only the constraints that involve it, never the sketch's name, Suppress and Delete;
  * those, with every constraint, show only for the sketch itself.
  */

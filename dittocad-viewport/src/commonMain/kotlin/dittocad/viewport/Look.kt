@@ -36,7 +36,7 @@ const val BLACK_LEVEL_MOST = 0.5f
 /**
  * How an edge is drawn where the two faces it bounds meet smoothly, as a fillet meets the faces it rounds between: as
  * any edge, fainter, or not at all. A narrow fillet's two such edges run a few pixels apart and read as one doubled
- * line (owner, 2026-11-13). [shows] is the share of an edge's line that shows.
+ * line. [shows] is the share of an edge's line that shows.
  */
 enum class TangentEdges(val title: String, val shows: Float) {
     VISIBLE("Visible", 1f),

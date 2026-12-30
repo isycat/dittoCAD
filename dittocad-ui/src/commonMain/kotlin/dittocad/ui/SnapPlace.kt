@@ -101,14 +101,14 @@ internal fun Session.rimsPicked(picks: List<Pick>, edgesOf: (String) -> List<Edg
 }
 
 /**
- * Brings what waits for a place to [place], as a click on it would: a handle's size to it, linked as the settings say;
+ * Brings what waits for a place to [place], listed under a press held at [at], as a click on it would: a handle's size to it, linked as the settings say;
  * the move tool's origin there, or its next point.
  */
-internal fun Session.snapTo(place: SnapPlace) {
+internal fun Session.snapTo(place: SnapPlace, at: Offset) {
     view.reaching?.takeIf { !it.handle.ring }?.let { waiting ->
         val handle = waiting.handle
         val length = handle.lengthReaching(place.point)
-        val reach = Reach(place.point, view.through?.at ?: Offset.Zero, length, place.on, place.plane, handle.canBe(length))
+        val reach = Reach(place.point, at, length, place.on, place.plane, handle.canBe(length))
         return bringTo(waiting, reach)
     }
     val tool = view.tool ?: return
@@ -126,8 +126,8 @@ internal fun Session.snapTo(place: SnapPlace) {
 }
 
 /**
- * The circle or arc of the open sketch [feature] a press held still on it, or on its centre, offers both of (owner
- * report 630, for picking in constraints), where it is picked already or a constraint waits for picks: the curve, then
+ * The circle or arc of the open sketch [feature] a press held still on it, or on its centre, offers both of (for
+ * picking in constraints), where it is picked already or a constraint waits for picks: the curve, then
  * its centre. None anywhere else.
  */
 internal fun Session.roundSketchItems(feature: FeatureId, under: SketchItem?): List<SketchItem> {

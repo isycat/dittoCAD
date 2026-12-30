@@ -105,7 +105,7 @@ class BlendFacesTest {
     /**
      * A blend saved with the tangent switch files kept until format 134 (report 396), picked on one straight edge of a
      * top rounded at one corner: it went on round the corner's arc to the next straight edge. Opened now, it names those
-     * three edges, blends what it blended, and is written with no switch (owner, 2026-11-20).
+     * three edges, blends what it blended, and is written with no switch.
      */
     @Test
     fun aBlendSavedWithTheTangentSwitchOpensNamingTheEdgesItTook() {

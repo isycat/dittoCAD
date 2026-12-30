@@ -443,6 +443,7 @@ dynamic-grid = Dynamisches Raster
 library = Bibliothek
 the-grid-shows-only-round = Das Raster erscheint nur um die Teile herum.
 grid-only-in-ortho = Raster nur in orthogonaler Ansicht
+grid-opacity = Raster-Deckkraft
 group-into = In { $name } gruppieren
 halfway-along = { $point } auf halber Strecke entlang { $line }
 halfway-along-the-line = Auf halber Strecke entlang der Linie

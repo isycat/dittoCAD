@@ -140,7 +140,7 @@ class SketchedCodeTest {
         assertNear(volumeOf(evaluated(visual)), volumeOf(evaluated(scripted(CodeFeature(picked, sketches = mapOf("outline" to sketch))))))
     }
 
-    /** The hole's inside is a region too (owner report, 2026-11-16): a script names it, and naming none still leaves the hole. */
+    /** The hole's inside is a region too: a script names it, and naming none still leaves the hole. */
     @Test
     fun aScriptPicksTheInsideOfAHoleByName() {
         val regions = evaluated(scripted()).sketches.getValue(sketch).regions.orThrow()

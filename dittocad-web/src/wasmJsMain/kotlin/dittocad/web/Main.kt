@@ -1,11 +1,13 @@
 package dittocad.web
 
+import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.DittoOnHost
 import dittocad.ui.FileRequest
+import dittocad.ui.LICENCE_LIST
 import dittocad.ui.LoadLink
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
@@ -28,7 +30,7 @@ import toolkit.files.Preferences
 @OptIn(ExperimentalWasmJsInterop::class)
 fun main() {
     lateinit var workspace: Workspace
-    val program = dittoProgram("dittocad") { workspace }
+    val program = dittoProgram("dittocad", licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
     val store = Preferences.shared()
     val settings = dittoHostSettings(store, program)

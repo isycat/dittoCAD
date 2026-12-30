@@ -41,9 +41,9 @@ interface McpHost {
 }
 
 /**
- * dittoCAD as an MCP server (owner, 2026-11-16): every command of the window a tool, run as a click on it runs, with
+ * dittoCAD as an MCP server: every command of the window a tool, run as a click on it runs, with
  * tools to read the document, pick what commands act on, and write the document whole, each change one undo step.
- * Off until turned on in Settings, and kept so (owner, 2026-11-25: AI features are never forced on users); it
+ * Off until turned on in Settings, and kept so (AI features are never forced on users); it
  * listens on this machine alone.
  */
 class Mcp(private val preferences: Preferences, private val host: McpHost?, private val workspace: () -> Workspace) {

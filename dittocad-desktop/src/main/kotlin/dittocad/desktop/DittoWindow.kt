@@ -115,6 +115,7 @@ internal fun runDittoWindow(
                 }
             }
             val session = running.session
+            androidx.compose.runtime.SideEffect { ditto.documents = session.documents }
             LaunchedEffect(Unit) { running.projects?.run() }
             LaunchedEffect(Unit) { running.keepRestored(workspace) }
             run.quitAfter?.let { seconds ->

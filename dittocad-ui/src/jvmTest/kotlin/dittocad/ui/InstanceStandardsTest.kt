@@ -102,7 +102,7 @@ class InstanceStandardsTest {
         assertNotNull(session.part.element(boss.id).takeIf { it.joined }, "one undo")
     }
 
-    /** A composite element's one volume adds, cuts or intersects as a volume's does, set by the same Type (owner, 2026-11-25). */
+    /** A composite element's one volume adds, cuts or intersects as a volume's does, set by the same Type. */
     @Test
     fun anElementsTypeMakesItAddCutOrIntersectAndIsOneNamedUndoStep() = uiTest {
         val workspace = workspace()

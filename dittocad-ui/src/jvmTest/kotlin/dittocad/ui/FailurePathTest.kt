@@ -17,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Every failure goes one way (owner brief: failures explained in the viewport): what failed, where on the model, why
+ * Every failure goes one way: what failed, where on the model, why
  * as the model said it, and fixes to click, whether a feature failed, an edit was refused or a reference broke.
  */
 class FailurePathTest {

@@ -227,7 +227,7 @@ object SketchCommands {
 
     /**
      * The profiles picked together that [sweep] can be made of, each one: sketches, their regions and flat faces, with the
-     * edges beside them (owner, 2026-11-20: a face and a profile picked offer Extrude, Revolve and Sweep).
+     * edges beside them (a face and a profile picked offer Extrude, Revolve and Sweep).
      */
     private fun Workspace.profilesFor(sweep: Sweep) = front?.let { session ->
         session.profilesPicked()?.takeIf { session.sweepsAll(it, sweep) }?.let { session to it }

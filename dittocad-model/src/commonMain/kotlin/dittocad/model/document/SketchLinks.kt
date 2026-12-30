@@ -1,10 +1,10 @@
 package dittocad.model.document
 
 /*
- * A sketch's points and lines held to the model are held by ordinary links (Model: links, one link mechanism; owner,
- * decision 4, 2026-11-30): a point to a corner, a spot along an edge, an edge's middle, a round edge's centre or a spot on
- * a face; a line along an axis or a straight edge. Each is a [SnapLink] whose handle is the sketch's point or line, so it
- * shows, unlinks and says why it is not holding as every link does.
+ * A sketch's points and lines held to the model are held by ordinary links (Model: links, one link
+ * mechanism; docs/decisions.md): a point to a corner, a spot along an edge, an edge's middle, a round edge's centre or
+ * a spot on a face; a line along an axis or a straight edge. Each is a [SnapLink] whose handle is the sketch's point or
+ * line, so it shows, unlinks and says why it is not holding as every link does.
  */
 
 /** The handle of point [point] of sketch [sketch] in part [part], as a link holds it at its place. */

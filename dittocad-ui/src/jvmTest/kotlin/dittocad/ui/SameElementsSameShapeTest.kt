@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The model is a function of its elements (owner reports 314, 315): the sample's block chamfered on its top edge and
+ * The model is a function of its elements: the sample's block chamfered on its top edge and
  * its top face pulled up 10 mm gives one shape however that was reached, the chamfer following the moved top, its size
  * kept at the new top. Pulling the top moves the block's own top and adds no element (report 166).
  */

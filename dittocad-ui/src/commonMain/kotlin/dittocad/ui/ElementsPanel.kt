@@ -129,8 +129,8 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
     is DraftFeature -> "draft"
     is FaceDeleteFeature -> Language.spoken.deletedFaces()
     is FaceConstraintFeature -> definition.holds.word
-    // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
-    // One made as a sphere is a solid too, still called a sphere (owner, 2026-11-16).
+    // A solid read from a file is a solid, as it is: where it came from is its history, not its kind.
+    // One made as a sphere is a solid too, still called a sphere.
     is ImportedFeature -> if (definition.sphere != null) "sphere" else "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
@@ -471,7 +471,7 @@ private fun partLevel(
 
 /**
  * The rows of the halves a cut divided blend [id] into, [depth] deep, each named after the blend and counted from 1
- * (owner, 2026-11-19: the blend forks at the cut, never split).
+ * (the blend forks at the cut, never split).
  */
 private fun Session.halfRows(id: FeatureId, depth: Int): List<ListRow> {
     if (part.featureOrNull(id)?.definition !is BlendFeature) return emptyList()

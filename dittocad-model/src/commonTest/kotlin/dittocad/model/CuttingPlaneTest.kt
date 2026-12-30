@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
 
 /**
  * A cutting plane: a property of a plane that splits every volume it crosses by the whole plane into derived pieces,
- * which edits of what they came from reach and which can be edited on their own (owner reports 245 to 250 and 258).
+ * which edits of what they came from reach and which can be edited on their own.
  */
 class CuttingPlaneTest {
     /** A 20 x 10 x [height] block from the origin. */

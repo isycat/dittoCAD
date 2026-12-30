@@ -32,7 +32,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** Edges and vertices picked on the model as faces are, with what they measure (owner reports 36, 94 and 102). */
+/** Edges and vertices picked on the model as faces are, with what they measure. */
 @OptIn(ExperimentalTestApi::class)
 class EdgesAndVerticesTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
@@ -97,7 +97,7 @@ class EdgesAndVerticesTest {
         sample.view.select(Selection.Edges(listOf(topFront, topLeft, topBack)))
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        // Once, as the title, with the volume they are of linked (owner, 2026-11-24).
+        // Once, as the title, with the volume they are of linked.
         onAllNodesWithText("3 edges").assertCountEquals(1)
         onNodeWithText("Total length").assertExists()
     }
@@ -168,7 +168,7 @@ class EdgesAndVerticesTest {
         model.performMouseInput { click(at(sample.view.camera, Vec3(35.0, 0.0, 20.0), width, height)) }
         waitForIdle()
         assertEquals(Selection.Edges(listOf(topFront)), sample.view.selection)
-        // Titled without an article, wrapping, its volume a link (owner, 2026-11-16); where it runs and its faces below.
+        // Titled without an article, wrapping, its volume a link; where it runs and its faces below.
         onNodeWithText("Edge between top and front faces of plate").assertExists()
         onNodeWithTag(MADE_BY).assertTextEquals("plate")
         listOf("Direction", "Start", "End", "Faces").forEach { onNodeWithText(it).assertExists() }

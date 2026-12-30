@@ -27,7 +27,7 @@ internal const val ROW_PRIORITY_CHECK = "row-priority"
 internal const val ROW_ACROSS_CHECK = "row-across"
 
 /**
- * `row-priority` (the brief's feature list, owner priority 2: priority set by dragging a row, refused with a reason where
+ * `row-priority` (the feature list's priority 2: priority set by dragging a row, refused with a reason where
  * a row it builds on would come after it): a block, a post and a fillet on the block, listed block, Fillet, post, the
  * Fillet right after the block it builds on (2026-11-20). The Fillet's row carried above the block's says, while
  * carried, that it comes after the block it builds on, and let go there changes nothing; the post's row carried above

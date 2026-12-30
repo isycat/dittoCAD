@@ -39,7 +39,7 @@ fun Session.pickRegion(region: Input.Region, adding: Boolean) {
         emptyList()
     }
     val next = if (region.region in held) held - region.region else held + region.region
-    // With Ctrl, the other profiles picked and the faces and edges beside them stay picked with it (owner, 2026-11-20).
+    // With Ctrl, the other profiles picked and the faces and edges beside them stay picked with it.
     view.select(if (adding) withRegions(view.selection, region.sketch, next) else Selection.Regions(region.sketch, next))
 }
 

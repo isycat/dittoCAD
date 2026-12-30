@@ -15,7 +15,7 @@ import kotlin.time.Duration
 import kotlin.time.TimeSource
 
 /**
- * What editing a real assembly costs, counted and timed: run only on a file the owner gave, never in the suite
+ * What editing a real assembly costs, counted and timed: run only on a file named to it, never in the suite
  * (`gradlew :dittocad-ui:jvmTest --tests '*AssemblyFileCostTest*' -PassemblyFile=<file>`). Each step's parts
  * evaluated anew, bodies meshed and files read, and how long it took, go to build/assembly-cost.md beside the test's
  * output. The reference priority is performance: Wabeco and the RC buggy are the files this is for.

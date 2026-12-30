@@ -45,7 +45,7 @@ private const val INSIDE = 3
 
 /**
  * The grid lies on the world's ground, so where the ground is nearer the eye than the model it is drawn over the model
- * (owner, 2026-11-24: looking up from below, the grid was not over the model where it should be). Where the model is
+ * (looking up from below, the grid was not over the model where it should be). Where the model is
  * nearer, the model hides it.
  */
 class GridPictureTest {
@@ -137,7 +137,7 @@ class GridPictureTest {
     /** Shown round a part, its lines end where the part's field does: straight down, only the picture's middle has any. */
     @Test
     fun inAFieldTheLinesEndWithIt() {
-        val field = GroundField.of(GroundCircle(SIZE.x / 2, SIZE.y / 2, 10.0))
+        val field = GroundField.of(GroundCircle(SIZE.x / 2, SIZE.y / 2, 20.0))
         val round = GridLines(grid.lines, grid.centre, grid.reach, grid.width, GridShown(field))
         val camera = Camera(target = Vec3(40.0, 20.0, 0.0), distance = 500.0, yaw = 0.0, pitch = 1.5, projection = Projection.ORTHOGRAPHIC)
         val rgb = drawn(camera, round)

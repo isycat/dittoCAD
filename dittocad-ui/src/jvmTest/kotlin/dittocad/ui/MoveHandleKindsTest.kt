@@ -22,8 +22,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Every selectable thing with a placement shows the move handle when selected and moves by it (owner reports 273,
- * 180, 185, 208): each kind listed here, so a new kind cannot go without.
+ * Every selectable thing with a placement shows the move handle when selected and moves by it: each kind listed here,
+ * so a new kind cannot go without.
  */
 class MoveHandleKindsTest {
     private val plate = FeatureId("F1")

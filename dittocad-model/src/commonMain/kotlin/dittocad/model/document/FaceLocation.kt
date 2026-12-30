@@ -28,7 +28,7 @@ fun Feature.locatedAt(location: FaceLocation): Feature {
 /**
  * The part with the face locations [holder] holds set to [locations], those that move nothing left out; an extension
  * or cut of a face alone that then moves nothing at all is taken away, never kept as a move of nothing (Model: we keep
- * the current state, not its history; owner, 2026-11-26).
+ * the current state, not its history).
  */
 fun Part.locatingIn(holder: FeatureId, locations: List<FaceLocation>): Part {
     val next = updating(holder) { it.locating(locations.filterNot { location -> location.location.all(::isNothing) }) }

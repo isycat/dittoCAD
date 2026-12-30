@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * What the view turns about: its own centre, the selection's middle, or what is under the pointer; and never a point the
- * user neither pointed at nor looks at (owner reports 390 to 393).
+ * user neither pointed at nor looks at.
  */
 class OrbitAboutTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
@@ -108,7 +108,7 @@ class OrbitAboutTest {
 
     /**
      * The pointer over no volume, with the origin of what is opened in view and drawn nearer it than any of the model,
-     * turns the view about that origin, about the world's vertical through it, never rolled (owner, 2026-11-26).
+     * turns the view about that origin, about the world's vertical through it, never rolled.
      */
     @Test
     fun theCursorOverNothingTurnsAboutTheOriginInView() {

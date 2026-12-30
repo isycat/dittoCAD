@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
  * A block's foot chamfered all round, pressed up past a hole through the block (regression case 632: the door stop's bottom
  * drags down but not up, once it reaches the magnet's bore). The chamfers are all that keep the walls from running on
  * along the move, so they come off, the foot goes by its slab and they are cut again at the width they had: a chamfer
- * carried with its face keeps its width (owner, 2026-11-18). The hole opens into the foot as a channel, parting the
+ * carried with its face keeps its width. The hole opens into the foot as a channel, parting the
  * foot and the chamfers at its ends in two.
  */
 class ChamferedFootPressTest {

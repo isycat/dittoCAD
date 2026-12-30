@@ -5,7 +5,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** Every command the Keyboard page lists says in one line what it does, so two of the same name can be told apart. */
+/**
+ * Every command the Keyboard page lists says in one line what it does, so two of the same name can be told apart, and
+ * stands under its menu's heading.
+ */
 class CommandExplainsTest {
     private val declarations =
         CadKeys(dittoHostSettings(null, dittoProgram("dittocad") { error("no workspace") }).keymap).declarations
@@ -27,5 +30,12 @@ class CommandExplainsTest {
     fun aGroupsLineNamesItsNumber() {
         assertTrue("3" in explainsOf("group.select.3"))
         assertTrue("7" in explainsOf("view.quick-list.7"))
+    }
+
+    @Test
+    fun everyCommandStandsUnderItsMenusHeading() {
+        val byId = Commands.STANDARD.associateBy { it.id }
+        val wrong = declarations.filter { declaration -> byId[declaration.id]?.category != declaration.heading }.map { it.id }
+        assertEquals(emptyList(), wrong)
     }
 }

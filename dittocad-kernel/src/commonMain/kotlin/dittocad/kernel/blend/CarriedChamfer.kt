@@ -388,25 +388,14 @@ internal class CarriedChamferContext(val ask: ChamferAsk, val edge: Edge, faces:
     fun applyTo(on: Body): Body? {
         val sweep = ChamferCurveSweep(this)
         val flatBevel = { if (ask.flatly) sweep.applyPlanarBevel(on, edge.curve) else null }
-        val runOutFirst = convex && joints.isNotEmpty() && runsOnAtAnEnd
-        val primary = when (val curve = edge.curve) {
-            is Line -> applyLine(on, sweep, curve, runOutFirst)
-            is Circle -> sweep.runOutOfRun(on, curve)
-                ?: extrudedOrRevolved(on)
-                ?: sweep.applyGeneralCurve(on, curve, runOutTried = runOutFirst)
+        return when (val curve = edge.curve) {
+            is Line -> sweep.runOutOfRun(on, curve) ?: extrudedOrRevolved(on) ?: sweep.applyGeneralCurve(on, curve)
+                ?: sweep.applyPlanarBevel(on, curve)
+            is Circle -> sweep.runOutOfRun(on, curve) ?: extrudedOrRevolved(on) ?: sweep.applyGeneralCurve(on, curve)
                 ?: flatBevel()
             else -> sweep.applyGeneralCurve(on, curve) ?: flatBevel()
-        }
-        return primary ?: outcomeOf { RolledChamfer(this, sweep).applyTo(on) }.orNull() ?: sweep.goneStraightOn(on, edge.curve)
+        } ?: outcomeOf { RolledChamfer(this, sweep).applyTo(on) }.orNull() ?: sweep.goneStraightOn(on, edge.curve)
             ?: sweep.endedAtRims(on, edge.curve) ?: PassedSides(this).applyTo(on)
-    }
-
-    private fun applyLine(on: Body, sweep: ChamferCurveSweep, curve: Line, runOutFirst: Boolean): Body? {
-        sweep.runOutOfRun(on, curve)?.let { return it }
-        val analytic = if (stopsAslant) null else ChamferAnalytic(this)
-        return analytic?.applyLine(on, curve)
-            ?: sweep.applyGeneralCurve(on, curve, runOutTried = runOutFirst)
-            ?: sweep.applyPlanarBevel(on, curve, skipStoppedFull = analytic?.triedStoppedPlanarLine == true)
     }
 
     /** The chamfer cut in one piece, whose ends are square to the edge; null where it [stopsAslant] or the edge is no line or circle. */

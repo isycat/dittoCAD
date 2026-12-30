@@ -57,8 +57,8 @@ class DeleteWholeTest {
 
     /**
      * A chamfer round the top of a block with rounded corners: a flat piece of it cannot go alone, the turn beside it
-     * having no corner to end at, and goes with the whole chamfer, which comes off and leaves the rim sharp (owner
-     * regression case 425: the chamfer round the foot of the reference part).
+     * having no corner to end at, and goes with the whole chamfer, which comes off and leaves the rim sharp
+     * (regression case 425: the chamfer round the foot of the reference part).
      */
     @Test
     fun aPieceOfAChamferGoesWithTheChamferRoundItsCorners() {

@@ -7,7 +7,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The tool taken now, chosen again by its button or its key, is put down (owner, 2026-11-20): every tool alike. */
+/** The tool taken now, chosen again by its button or its key, is put down: every tool alike. */
 class ToolToggleTest {
     @Test
     fun aSketchToolChosenAgainIsPutDown() {

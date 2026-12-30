@@ -162,7 +162,7 @@ class SlabMoveTest {
 
     /**
      * A chamfered through-bore with a cross-hole widened by more than its end chamfers are wide: the chamfers ride along at
-     * their width (owner, 2026-12-03), in one shell.
+     * their width, in one shell.
      */
     @Test
     fun aChamferedBoreWithACrossHoleWidensCleanlyPastItsChamfers() {

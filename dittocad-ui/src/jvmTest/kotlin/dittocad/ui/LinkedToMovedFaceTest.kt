@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Owner, 2026-11-25 (Model: links): a block moved onto a plate's top and linked there follows the top as the top itself is
+ * A block moved onto a plate's top and linked there follows the top as the top itself is
  * pushed and pulled, not only as the plate moves; on a top already split off by a plane as well.
  */
 class LinkedToMovedFaceTest {

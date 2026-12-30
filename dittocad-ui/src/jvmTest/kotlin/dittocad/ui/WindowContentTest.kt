@@ -275,12 +275,12 @@ class WindowContentTest {
         assertTrue(listed.size >= 2, "the top and what is under it: $listed")
         // Letting go is a click as any other (regression case 394): the top is picked, and the list stays to pick through.
         assertEquals(selectionOf(listed[0]), session.view.selection, "letting go picks what a click picks")
-        onNodeWithTag("$THROUGH:1").performMouseInput {
+        heldRow(session, 1).performMouseInput {
             moveTo(center)
             moveBy(Offset(2f, 0f))
         }
         assertEquals(selectionOf(listed[1]), session.view.pointing, "pointing at an entry lights it")
-        onNodeWithTag("$THROUGH:1").performClick()
+        heldRow(session, 1).performClick()
         waitForIdle()
         assertEquals(selectionOf(listed[1]), session.view.selection, "a click picks the face behind")
         assertEquals(null, session.view.through)
@@ -312,12 +312,12 @@ class WindowContentTest {
             "the edge before the faces: $listed",
         )
         val names = listed.indices.map {
-            onNodeWithTag("$THROUGH:$it").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            heldRow(session, it).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
         }
         assertEquals(names.distinct(), names, "no two rows read the same")
         assertTrue("Edge between top and front faces of plate" in names, "$names")
         val edge = listed.indexOfFirst { it is Pick.OnEdge }
-        onNodeWithTag("$THROUGH:$edge").performClick()
+        heldRow(session, edge).performClick()
         waitForIdle()
         assertEquals(selectionOf(listed[edge]), session.view.selection, "a click picks the edge")
     }
@@ -369,7 +369,7 @@ class WindowContentTest {
         workspace.newDocument()
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
         // The lasting preferences are in Settings, View, not in the eye's menu (regression case 499), but for what the
-        // view orbits about, which the menu keeps too (owner, 2026-11-19).
+        // view orbits about, which the menu keeps too.
         onNodeWithTag(VIEW_MENU).performClick()
         listOf("Show only significant sizes", "Handles", "Smooth edges", "Selection through objects")
             .forEach { onNodeWithText(it).assertDoesNotExist() }
@@ -626,6 +626,22 @@ class WindowContentTest {
             "no Inspector toggle in menu",
         )
         assertEquals(null, dittoHostSettings(null, dittoProgram("dittocad") { workspace }).overPanels)
+    }
+
+    @Test
+    fun aboutLeadsToTheLicencesOfWhatTheAppIsPackedWith() = uiTest {
+        val workspace = workspace()
+        val list = "\u001EFirst library\nFirst library (Someone)\nIts terms\n\u001ESecond library\nThe second's terms\n"
+        setContent { DittoScreen(workspace, licences = { list }) }
+        onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
+        onNodeWithText("About $APP_NAME").performClick()
+        onNodeWithText("First library").assertDoesNotExist()
+        onNodeWithText("Third-party licences").performClick()
+        waitForIdle()
+        onNodeWithText("Its terms", substring = true).assertExists()
+        onNodeWithText("Second library").performClick()
+        waitForIdle()
+        onNodeWithText("The second's terms", substring = true).assertExists()
     }
 }
 

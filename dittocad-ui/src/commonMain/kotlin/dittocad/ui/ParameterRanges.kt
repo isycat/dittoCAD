@@ -26,7 +26,7 @@ fun Session.setParameterRange(scope: ParameterScope, name: String, min: String?,
 )
 
 /**
- * A parameter's least and most values, opened from its name (owner, 2026-11-30), side by side in one row: each typed as
+ * A parameter's least and most values, opened from its name, side by side in one row: each typed as
  * any value is, of what the parameter is, a length staying a length; left empty, none.
  */
 @Composable

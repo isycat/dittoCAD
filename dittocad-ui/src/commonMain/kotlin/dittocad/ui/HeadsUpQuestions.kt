@@ -4,15 +4,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.LocalQuestions
 import com.isycat.compose.ditto.Prompt
+import com.isycat.compose.ditto.Questions
 import com.isycat.compose.ditto.Answer as PromptAnswer
 
 /**
@@ -42,28 +43,33 @@ class Question(val text: String, val tag: String, val answers: List<Answer>, val
 }
 
 /**
- * The question [Session]'s heads-up place asks now, if it asks one: a snap's "Create link?", a joint offered where a
- * part was let go, or whether a sketch on a face uses its outline, [told] hearing what an answer has to say. Null while an interaction under way holds the place ([HeadsUp]), so keys answer only what shows.
+ * Every question [Session] has unanswered: a delete's "these build on it", a snap's "Create link?", a locked parameter's
+ * unlock, a joint offered where a part was let go, or whether a sketch on a face uses its outline, [told] hearing what
+ * an answer has to say. Which of them shows is for the view's shared [Questions] to say ([AskedQuestions]).
  */
-fun Session.question(told: (Notice) -> Unit = {}): Question? {
+fun Session.questions(told: (Notice) -> Unit = {}): List<Question> {
     val view = view
     val joint = view.jointOffer
-    return when {
-        view.holdsHeadsUp -> null
-        view.deleteOffer?.takeIf { it.from === part } != null -> deleteQuestion(checkNotNull(view.deleteOffer))
-        linkOffer != null -> linkQuestion()
-        view.unlockOffer != null -> unlockQuestion(checkNotNull(view.unlockOffer))
-        joint != null -> Question(
-            Language.spoken.makeAJoint(joint.holds.word),
-            JOINT_QUESTION,
-            listOf(
-                Answer(NOT_NOW, escape = true) { view.jointOffer = null },
-                Answer(MAKE_JOINT, default = true) { acceptJointOffer() },
-            ),
-        )
-        else -> outlineQuestion(told)
-    }
+    return listOfNotNull(
+        view.deleteOffer?.takeIf { it.from === part }?.let(::deleteQuestion),
+        linkOffer?.let { linkQuestion() },
+        view.unlockOffer?.let(::unlockQuestion),
+        joint?.let {
+            Question(
+                Language.spoken.makeAJoint(it.holds.word),
+                JOINT_QUESTION,
+                listOf(
+                    Answer(NOT_NOW, escape = true) { view.jointOffer = null },
+                    Answer(MAKE_JOINT, default = true) { acceptJointOffer() },
+                ),
+            )
+        },
+        outlineQuestion(told),
+    )
 }
+
+/** The question [Session] asks, where it asks one and no interaction under way holds the heads-up place. */
+fun Session.question(told: (Notice) -> Unit = {}): Question? = if (view.holdsHeadsUp) null else questions(told).firstOrNull()
 
 private fun Session.linkQuestion() = Question(
     CREATE_LINK,
@@ -85,7 +91,7 @@ private fun Session.unlockQuestion(offer: Unlocking) = Question(
 )
 
 /** Whether an interaction under way holds the heads-up place, or a tool waits there for its picks. */
-private val PartView.holdsHeadsUp: Boolean
+internal val PartView.holdsHeadsUp: Boolean
     get() = listOf(
         sketch.typed,
         sketch.arming,
@@ -97,26 +103,58 @@ private val PartView.holdsHeadsUp: Boolean
     ).any { it != null } || sketch.placing || cut?.let { it.cutter == null } == true ||
         construct?.let { it.made == null } == true || tool?.waiting == true
 
-/** Answers the question the front part's heads-up place asks with [keys], where they answer it; returns whether they did. */
-fun Workspace.answerQuestion(keys: String): Boolean = front?.let { part ->
-    part.question { notices.notify(Tab.Part(part), it) }
-}?.answerFor(keys)?.let { answer ->
-    answer.give()
-    true
-} ?: false
+/**
+ * Answers the question that shows in the front part's heads-up place with [keys], where they answer it, for keys that
+ * reach the window rather than the question itself; returns whether they did. A question no view has taken up yet is
+ * answered as it is asked.
+ */
+fun Workspace.answerQuestion(keys: String): Boolean {
+    val part = front ?: return false
+    val shared = part.view.sharedQuestions?.takeIf { it.stands }
+    val answer = if (shared != null) {
+        when (keys) {
+            ESCAPE -> shared.standing?.let { it::dismiss }
+            ENTER -> shared.standing?.let { it::accept }
+            else -> null
+        }
+    } else {
+        part.question { notices.notify(Tab.Part(part), it) }?.answerFor(keys)?.give
+    }
+    answer?.invoke()
+    return answer != null
+}
 
-/** [question] over the model, its answers beneath it; the keyboard goes back to the window's own home once it is answered. */
+/**
+ * Every one of [session]'s [questions], asked of the view's shared [Questions], which show one at a time, the first asked
+ * first. An interaction under way holds them all back, each keeping its place in line.
+ */
+@Composable
+internal fun AskedQuestions(session: Session, modifier: Modifier, told: (Notice) -> Unit) {
+    val view = session.view
+    val shared = LocalQuestions.current
+    val held by remember(view) { derivedStateOf { view.holdsHeadsUp || view.partDragSays != null } }
+    // Before the questions, so none shows for a frame of the interaction that holds them.
+    if (shared != null && shared.held != held) shared.held = held
+    DisposableEffect(view, shared) {
+        view.sharedQuestions = shared
+        onDispose { if (view.sharedQuestions === shared) view.sharedQuestions = null }
+    }
+    session.questions(told).forEach { question -> key(question.tag) { HeadsUpQuestion(question, modifier) } }
+}
+
+/**
+ * [question] over the model, its answers beneath it, asked of the view's shared [Questions], which give Enter and Escape
+ * their answers; the keyboard goes back to the window's own home once it is answered.
+ */
 @Composable
 fun HeadsUpQuestion(question: Question, modifier: Modifier) {
     val home = LocalHome.current
     DisposableEffect(question.tag) { onDispose { home?.requestFocus() } }
     Prompt(
         question.text,
-        question.answers.map { PromptAnswer(it.label, it.deletes, it.give) },
         // Escape gives the answer that changes nothing, which need not be the first one.
-        modifier.testTag(question.tag).onPreviewKeyEvent { event ->
-            (event.type == KeyEventType.KeyDown && event.key == Key.Escape).also { if (it) question.answers.first(Answer::escape).give() }
-        },
+        question.answers.map { PromptAnswer(it.label, it.deletes, escapes = it.escape, onClick = it.give) },
+        modifier.testTag(question.tag),
         question.about,
         question.icon,
     )

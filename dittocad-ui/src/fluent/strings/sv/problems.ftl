@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = Vinkeln, axeln eller profilen för en revolu
 problem-a-revolution-s-profile-reaches = Profilen för en revolution når över axeln den vrids kring
 problem-a-rim-of-radius-does = En topp med radien { $a1 } når inte förbi rötterna, vid { $a2 }
 problem-a-ruled-surface-folds = En linjerad yta viker sig tillbaka över sig själv
+problem-a-ruled-surface-has = En linjerad yta har ingen normal i sin punkt
 problem-a-rolling-ball-touching-four = En rullande kula som rör fyra eller fler ytor vid ett hörn av ett större lock är inte byggd än
 problem-a-round-face-drafted-must = En rund yta med släppvinkel måste löpa längs dragriktningen, med axeln vinkelrät mot det neutrala planet
 problem-a-round-face-that-crosses = En rund yta som inte korsar det neutrala planet i någon cirkel har ingen att vridas kring

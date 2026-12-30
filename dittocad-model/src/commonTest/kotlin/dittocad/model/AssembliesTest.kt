@@ -34,8 +34,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * The owner, 2026-11-16: assemblies hold parts and other assemblies, as another app hold sub-assemblies, and
- * "we should be able to just make an instanced copy of an assembly/part/element", linked, "with unlink option as per normal".
+ * Assemblies hold parts and other assemblies, and
+ * any of them, a part or an element is copied as a linked instance, which unlinks as every instance does.
  */
 class AssembliesTest {
     private val first = PartId("P1")

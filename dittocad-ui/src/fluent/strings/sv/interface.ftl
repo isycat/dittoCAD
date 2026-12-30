@@ -443,6 +443,7 @@ dynamic-grid = Dynamiskt rutnät
 library = Bibliotek
 the-grid-shows-only-round = Rutnätet visas bara runt delarna.
 grid-only-in-ortho = Rutnät bara i ortografisk vy
+grid-opacity = Rutnätets opacitet
 group-into = Gruppera i { $name }
 halfway-along = { $point } halvvägs längs { $line }
 halfway-along-the-line = Halvvägs längs linjen

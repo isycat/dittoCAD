@@ -19,8 +19,8 @@ private const val NANOS_IN_MILLI = 1_000_000L
 
 /**
  * Watches the window's thread and, when it stops answering, writes where every thread stands to [FREEZES] in [folder],
- * with what the collector took meanwhile and how full the heap is, and a line in the error log naming it: a freeze the
- * owner meets arrives with its cause (2026-11-19, a click on a part of the RC buggy froze the app and left nothing).
+ * with what the collector took meanwhile and how full the heap is, and a line in the error log naming it: a freeze met
+ * in use arrives with its cause.
  *
  * Every [askEvery] it hands the window's thread ([ask]) a note to answer, which costs it nothing it would notice. When
  * one goes unanswered for [stalledAfter], the stacks are written; again each [againAfter] it stays so, [mostTold] times

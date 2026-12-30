@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * A sweep of a sketch's regions apart from each other is split into a sweep per region from its menu, side by side in a
- * composed element, and a setting makes every such sweep so (owner reports 255, 316); regions that share an edge stay one.
+ * composed element, and a setting makes every such sweep so; regions that share an edge stay one.
  */
 class SplitByRegionTest {
     /** Two squares apart, and two that share a side, as one sketch. */

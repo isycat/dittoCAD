@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A face a file wrote as a B-spline moves as any face of its shape does (owner reports 470, 496). */
+/** A face a file wrote as a B-spline moves as any face of its shape does. */
 class SplineFaceMoveTest {
     /** [body] with its side facing +x written as a B-spline of [degree] each way through the plane it lies on. */
     private fun splineSided(body: Body, degree: Int = 1): Body {

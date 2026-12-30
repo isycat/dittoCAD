@@ -59,6 +59,9 @@ class SettingsSearchTest {
         onNodeWithText("Hold time").assertExists()
         onNodeWithText("Line tool repeats").assertExists()
         onAllNodesWithText(SMOOTHING_TITLE).assertCountEquals(0)
+        search("floor")
+        onNodeWithText("Grid").assertExists()
+        onNodeWithText("Grid opacity").assertExists()
     }
 
     /** A value typed into a box shows only where the search finds it, as every other setting does. */

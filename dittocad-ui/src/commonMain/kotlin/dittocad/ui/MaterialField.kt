@@ -50,7 +50,7 @@ const val MATERIAL_VALUE = "material-popup:value"
 /**
  * A material to choose, labelled [label]: a dot of its base colour and what it is called, by the name it is saved under
  * or its code, that opens a popup beside it where the base colour, how metallic and how rough it is, the colour it glows in and its opacity are set,
- * the model showing each as it is set (the owner, 2026-11-16). [chosen] is the user's own choice, null where they have
+ * the model showing each as it is set. [chosen] is the user's own choice, null where they have
  * made none; then the dot shows [shown], what the surface is otherwise, and its words where that comes from, [given]. A
  * choice can be taken back, which shows the given one again. All that is set while the popup is open is one edit, [begin] to [end]. Where
  * [opening], as a command asks, the popup opens at once, and [opened] says it did.

@@ -46,7 +46,7 @@ private const val STEP = 0.5
 private const val PULLS = 20
 
 /**
- * Owner's report: the Wabeco round plate's top ("Plateau rond", face 123 of Extrusion3) pulled 5 mm where the plate is
+ * The Wabeco round plate's top ("Plateau rond", face 123 of Extrusion3) pulled 5 mm where the plate is
  * placed in its assembly was refused, though pulled where the file draws it, it moved. Its counterbores widen upwards
  * and are rounded at the rim, the cone and the round each in two halves, so the round is made anew beside the cone and
  * a corner of it lies where the halves' seams meet. The middle lines of the round's two halves are one circle; turned

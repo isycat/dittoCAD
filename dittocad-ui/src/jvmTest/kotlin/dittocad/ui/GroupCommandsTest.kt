@@ -16,8 +16,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Ctrl+G groups what is selected into a new element and Ctrl+Shift+G ungroups (regression case 323; owner, 2026-11-20; Ctrl+Alt+G unlinks): rows picked together
- * with Ctrl, under one element or several, each action one undo step, every volume where it stood.
+ * Ctrl+G groups what is selected into a new element and Ctrl+Shift+G ungroups (regression case 323; Ctrl+Alt+G
+ * unlinks): rows picked together with Ctrl, under one element or several, each action one undo step, every volume where
+ * it stood.
  */
 @OptIn(ExperimentalTestApi::class)
 class GroupCommandsTest {

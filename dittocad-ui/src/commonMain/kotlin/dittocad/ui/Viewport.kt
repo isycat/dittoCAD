@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerButton
@@ -41,6 +40,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
+import com.isycat.compose.ditto.HeldList
+import com.isycat.compose.ditto.gridLine
+import com.isycat.compose.ditto.gridX
+import com.isycat.compose.ditto.gridY
 import com.isycat.compose.ui.listenForWheelNotches
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
@@ -233,13 +237,14 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         LaunchedEffect(session.view.sketch.spaceLock) { session.view.sketch.spacePointer?.let { sketchPointer?.hover(it) } }
         val home = LocalHome.current
         val motion = LocalMotion.current
+        val listColors by rememberUpdatedState(colors)
         val actions =
             ViewportActions(hover = {
                 session.view.hovering = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer }, flying = {
                 motion?.input?.moving == true
             })
-        val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
+        val gestures = remember(session) { ViewportGestures(session, { current }, actions, colors = { listColors }) }
         motion?.let { motion ->
             FlyEachFrame(session, motion) {
                 orbitPivot(session, current.aim, current.pickables, session.view.orbitAbout, session.view.pointer)
@@ -253,9 +258,9 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val gridStyle = GridStyle(
             with(density) { GRID_PIXELS.toPx() },
             with(density) { GRID_LINE.toPx() },
-            colors.onSurfaceVariant,
-            Color(0xFFE5534B).copy(alpha = AXIS_ALPHA),
-            Color(0xFF57AB5A).copy(alpha = AXIS_ALPHA),
+            colors.gridLine,
+            colors.gridX,
+            colors.gridY,
         )
         val grids = remember { Grids() }
         val gridField = rememberGridField(session, painted)
@@ -292,7 +297,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             val grid = if (session.view.gridVisible && (field != null || !session.view.gridRoundParts)) {
                 grids.of(
                     Framing(session.view.worldCamera, w, h),
-                    gridStyle,
+                    gridStyle.copy(opacity = session.view.gridOpacity),
                     field,
                     grids.drawnFrom(viewFrame),
                 )
@@ -339,6 +344,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         if (curvesShown(session)) CurvesOverlay(session, shownCameraNow, width, height)
         if (regionsShown(session)) RegionsOverlay(session, shownCameraNow, width, height)
+        // Under the marks and sizes, so that they stay on top of it and take their own clicks.
+        if (sketching != null) SketchChosenHandle(session, shownCameraNow, width, height) { sketchPointer }
         if (sketching != null) ConstraintMarks(session, shownCameraNow, width, height)
         if (session.view.sketch.placing) {
             PlacingOverlay(session.view.sketch.aimed, shownCameraNow, width, height)
@@ -348,7 +355,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             }
         }
         SizesAndHandles(session, shownAimNow, shownCameraNow, width to height, menu, grips, gestures::clickOnHandle)
-        session.view.through?.let { ThroughList(session, it) }
+        if (session.view.through != null) ClosesOnEscape(session.view.held::close)
+        HeldList(session.view.held)
         if (session.failing.isNotEmpty()) FailureOverlay(session, shownCameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null && !session.offersAStart()) {
             Caption(
@@ -478,7 +486,7 @@ private fun SizesAndHandles(
                 session.view.reaching = null
                 session.view.startingHold?.letGo()
             },
-            // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
+            // Escape discards and exits: in the field a tool opened with, it cancels the tool too, not the field alone.
             escaped = { if (!session.endWait() && session.toolOpen) session.cancelTool() },
             // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
             opened = session.typed::begin,
@@ -611,7 +619,7 @@ internal class Picture(
     }
 
     /**
-     * Everything at [at] that may be picked, as the list under a held press shows it (owner reports 286 and 512): the
+     * Everything at [at] that may be picked, as the list under a held press shows it: the
      * vertices and edges seen within reach, nearest first, so the first is what a click picks, the construction geometry
      * there, hidden or not, every face under it, nearest first, then the vertices and edges within reach hidden behind
      * the model.
@@ -692,18 +700,23 @@ private class ViewportActions(
 )
 
 /** A press held still in the open sketch at [at]: a round there, picked or wanted by a constraint, listed with its centre. */
-private fun Session.listInSketch(sketch: SketchPointer, at: Offset): Boolean {
-    val feature = view.sketch.feature ?: return false
-    val items = roundSketchItems(feature, sketch.itemAt(at)).takeIf { it.isNotEmpty() } ?: return false
-    view.through = Through(at, emptyList(), items = items)
-    return true
+private fun Session.listInSketch(sketch: SketchPointer, at: Offset, colors: DittoColors) {
+    val feature = view.sketch.feature ?: return
+    val items = roundSketchItems(feature, sketch.itemAt(at)).takeIf { it.isNotEmpty() } ?: return
+    view.underHeld.show(Through(at, emptyList(), items = items)) { rowsUnder(it, colors) }
 }
 
 /**
  * The pointer's gestures over the viewport, one at a time: hover, click, double click, drags and the wheel. While a
  * sketch is open, hovering, clicking and dragging its free points go to the sketch.
  */
-private class ViewportGestures(private val session: Session, private val picture: () -> Picture, private val actions: ViewportActions) {
+private class ViewportGestures(
+    private val session: Session,
+    private val picture: () -> Picture,
+    private val actions: ViewportActions,
+    /** The colours a held press's list draws its rows' icons in. */
+    private val colors: () -> DittoColors,
+) {
     private var held: PointerButton? = null
     private var start = Offset.Zero
     private var last = Offset.Zero
@@ -762,7 +775,7 @@ private class ViewportGestures(private val session: Session, private val picture
         if (step.kind == StepKind.HELD_STILL) {
             heldStill = true
             val sketch = actions.sketch()
-            if (sketch == null) session.listThrough(picture(), start) else session.listInSketch(sketch, start)
+            if (sketch == null) session.listThrough(picture(), start, colors()) else session.listInSketch(sketch, start, colors())
             return
         }
         followCtrl(step)
@@ -851,6 +864,7 @@ private class ViewportGestures(private val session: Session, private val picture
         val away = (at - start).getDistance()
         if (button != null && !dragging && away > slop) {
             dragging = true
+            session.view.held.close()
             if (button == PointerButton.Primary) last = start + (at - start) * (slop / away)
             if (movingView) OrbitStarts.log?.leftDeadZone()
         }
@@ -970,6 +984,7 @@ private class ViewportGestures(private val session: Session, private val picture
         val choosing = heldStill && session.view.through?.chooses == true
         heldStill = false
         if (!dragging && !choosing) clicked(button, at, adding, time, configuration)
+        session.view.held.letGo()
         held = null
     }
 
@@ -1204,7 +1219,7 @@ private class ViewportGestures(private val session: Session, private val picture
 
     /**
      * A click on nothing while a tool is open that works on what is selected (a move, a fillet, a chamfer, a cut): it is
-     * done with, as Enter does, and closes (owner reports 590, 611: deselecting confirms, every tool alike). One waiting
+     * done with, as Enter does, and closes (deselecting confirms, every tool alike). One waiting
      * for a pick, or a move waiting for a point, still takes the click as that pick.
      */
     private fun confirmedOnNothing(at: Offset): Boolean {
@@ -1497,7 +1512,7 @@ private fun locationHandles(session: Session, feature: FeatureId): List<Handle> 
     session.locationHandlesOf(session.moversOf(Selection.Feature(feature)))
 
 /**
- * The move handle a feature picked shows: a volume's location (owner, 2026-11-18),
+ * The move handle a feature picked shows: a volume's location,
  * else, for what makes none, as a plane or a cut, the arrows at the origin it is drawn from.
  */
 private fun placeHandles(session: Session, feature: FeatureId): List<Handle> =
@@ -1551,7 +1566,7 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
 
 /**
  * The handle of [face], a face of a composite seen as one solid: it moves alone, as any face of one volume no size of
- * its own maker moves; none of the composite's children's numbers is its to set (owner, 2026-11-20).
+ * its own maker moves; none of the composite's children's numbers is its to set.
  */
 private fun compositeFaceHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>>? {
     val moving = session.part.faceMoving(face.name, null)?.let(session.part::feature)
@@ -1662,7 +1677,7 @@ private fun placingHandleOf(session: Session, face: FaceKey, on: BodyId?, pressi
 
 /**
  * The handles of [face], a face of a pattern's or a mirror's copy: those of [original], the face it copies, standing on
- * the copy, so dragging any copy edits the original and every copy follows (owner, 2026-11-16). They are the original
+ * the copy, so dragging any copy edits the original and every copy follows. They are the original
  * maker's sizes that move it, else the face move of the original face where the copies follow one; none otherwise.
  */
 private fun copyHandles(
@@ -1820,9 +1835,6 @@ internal fun faceMiddle(key: FaceKey): Vec3 {
 
 /** The middle of [key] ([faceMiddle]) where the view draws it: its volume read through its placement. */
 internal fun Session.drawnMiddle(key: FaceKey): Vec3 = view.shown.asDrawn(key).drawnAt(faceMiddle(key))
-
-// How strongly the grid draws the X and Y axes.
-private const val AXIS_ALPHA = 0.7f
 
 // Planes whose normals' cross product is this short are parallel; half is half.
 private const val PARALLEL = 1e-9

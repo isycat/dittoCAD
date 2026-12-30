@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import com.isycat.compose.ditto.DarkColors
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
@@ -28,7 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The list under a held press (owner reports 512 and 514): vertices and edges hidden behind the model are in it too,
+ * The list under a held press: vertices and edges hidden behind the model are in it too,
  * and after everything under the press, the volume, the element that made it and, looking at the document whole, the part.
  */
 class HoldListTest {
@@ -49,7 +50,7 @@ class HoldListTest {
         val shown = view.shown
         val aimed = Aim(shown, Picking(shown), from, size, REACH)
         val datums = DatumIndex(shownDatums(this), DatumReach.of(this))
-        listThrough(Picture({ aimed }, { true }, Pickables(shown), REACH to REACH, datums), pixelOf(point, from))
+        listThrough(Picture({ aimed }, { true }, Pickables(shown), REACH to REACH, datums), pixelOf(point, from), DarkColors)
         return view.through
     }
 
@@ -100,7 +101,7 @@ class HoldListTest {
         assertEquals(setOf(plane, axis, point), held.picks.filterIsInstance<Pick.OnDatum>().map { it.feature }.toSet())
         assertTrue(held.picks.any { it is Pick.OnEdge })
         assertTrue(held.picks.any { it is Pick.OnVertex })
-        placed.view.through = null
+        placed.view.held.close()
         placed.view.select(Selection.Empty)
         assertTrue(Workspace(placed).runCommand(Commands.DRAFT))
         val filtered = assertNotNull(placed.hold(Vec3(1.0, 1.0, 0.0)))

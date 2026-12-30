@@ -21,7 +21,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * Where parts overlap, as the owner checked it on the RC buggy (reports 618–620, 622): a warning in the warning colour,
+ * Where parts overlap, as checked on the RC buggy (reports 618–620, 622): a warning in the warning colour,
  * never a failure's red; each row of the list as tall as its two lines; the parts picked from it listed as links; and
  * nothing of a part's under the document's heading.
  */

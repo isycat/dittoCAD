@@ -54,13 +54,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **timeline**, **history**, **feature order** for the hierarchy: the hierarchy of elements holds what a person has,
   ordered by dependencies and priority. Never "timeline", "history", "rollback".
 
-- **row** when speaking to the owner or a user: ambiguous between an element and a constraint (owner, 2026-11-30).
+- **row** when speaking to the maintainer or a user: ambiguous between an element and a constraint.
   Say **element** for an element, and **constraint** for a constraint listed in an element's inspector, which can be
   removed. The word may stay in the code and in these docs for the elements panel's lines.
 
 ## Things in a document
 
-- **file** and **project** (owner, 2026-12-03): a single self-contained dittoCAD file is a **file**, "a dittoCAD
+- **file** and **project**: a single self-contained dittoCAD file is a **file**, "a dittoCAD
   file"; a dittoCAD directory is a **project**, "a dittoCAD project", never a "folder". So "project" always means the
   directory kind and "file" always means one self-contained file, in every label, message, doc and backlog item. Any
   other directory is a **directory**, never a "folder", but where the system's own setting is named so.
@@ -69,8 +69,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   `project.dittocad` or `<project name>.dittocad`, whose header says it is a project's, and a `.dittocad` file for
   each assembly, part and top-level element in directories beside it. Every file is YAML and named `.dittocad`.
   Opening its own file opens the project; opening an assembly's file opens that assembly with all in its directory, and
-  a part's or an element's file opens that part, each by itself, with only what it names read besides (owner,
-  2026-12-02: the file system is composable). The same document as one file holds. Never "folder", "document
+  a part's or an element's file opens that part, each by itself, with only what it names read besides (the file system
+  is composable). The same document as one file holds. Never "folder", "document
   folder", "repository" or "workspace" in a label; the directory it lives in is only ever named by
   its location.
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
@@ -78,27 +78,27 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **prism**: a volume made by sweeping a regular polygon, by its radius to the corners, its sides, its angle and its
   depth; **Add prism** makes one, as Add box and Add cylinder make theirs. Never "polygon extrusion" on a label. It is
   regular by its **Regular** constraint, listed in its inspector: while it is there, a wall dragged moves every wall
-  alike; removed, each wall drags on its own (owner, 2026-11-30).
+  alike; removed, each wall drags on its own.
 - **element**: anything listed in the elements panel: a volume, a sketch, a plane, a composite element. What the
-  document stores is elements, not history (owner, 2026-11-10). Never "feature" or "operation" in anything a user reads;
+  document stores is elements, not history. Never "feature" or "operation" in anything a user reads;
   "feature" is the code's name for what defines an element.
 - **composite element**: an element that holds other elements, opened and edited as one. Dissolving it puts its
   children in its place. Never "group" or "folder". Its **Type** says what its one volume does, as a volume's does:
   **New volume** (its volumes its own), **Add**, **Cut** or **Intersect**, on the volumes it meets, listed under
-  **Volumes** with a switch each (owner, 2026-11-25).
+  **Volumes** with a switch each.
 - **complex element**: a higher-level composite element of one **complex element type**, as a Hole or a Gear, with
-  that type's sizes, inspector and tool; it holds ordinary elements its sizes keep in step (owner's terms, 2026-11-25).
+  that type's sizes, inspector and tool; it holds ordinary elements its sizes keep in step .
   **Convert to composite element** makes it a plain composite element. Never "managed composite", "abstracted element"
   or "abstraction".
-- **Combine**: the command that puts what is selected into a new composite element (owner, 2026-11-20). One word,
+- **Combine**: the command that puts what is selected into a new composite element. One word,
   never "Group" or "Group into a new element"; Ungroup takes it apart.
-- **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one, as another app hold them (owner, 2026-11-16). A document is an assembly (owner, report 71). A part is never inside
+- **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one. A document is an assembly (report 71). A part is never inside
   a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
   assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
   adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
 - **lock**: an element, a volume or a part locked keeps all it holds, however deep, and where it stands (a volume, the
   sketches it is made from too): an edit that would change any of it is refused, saying it is locked, until it is
-  **Unlock**ed (regression case 487; volumes and parts, owner 2026-11-20). Its row shows a closed lock, which unlocks it;
+  **Unlock**ed (regression case 487; volumes and parts). Its row shows a closed lock, which unlocks it;
   the row selected of one unlocked shows an open lock, which locks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
@@ -106,7 +106,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   apart. Never as the everyday word for a volume. Also the kind of an element given as it is, as a solid read from a
   STEP file: the file is where it came from, never its kind ("import" is not a kind of geometry).
   A shape is a way of making a solid, never a kind: a **sphere** is a solid, still called Sphere where a user reads it
-  (its name, icon, radius handle and inspector), as any later shape will be (owner, 2026-11-16).
+  (its name, icon, radius handle and inspector), as any later shape will be.
 - **tool volume**: the volume a cut, add or intersection uses on the volumes it changes; drawn see-through.
 - **derived volume**, **piece**: one of the volumes a volume falls into when a cutting plane or a cut divides it; it
   follows its source's edits and takes its own on top. Never "split body", "copy".
@@ -202,10 +202,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   **mirror**: a copy reflected in a plane.
 - **instance**: an element, a part or an assembly linked to another of its kind, its source, and placed: it stands for everything the source holds, its
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
-  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked
-  (owner, 2026-11-16). An assembly's instance holds an instance of each part
+  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An
+  assembly's instance holds an instance of each part
   and assembly its source holds. **Copy as instance** makes one of what is selected, and **Paste** (Ctrl+V) one of what
-  was copied; **Paste as copy** (Ctrl+Shift+V) pastes a copy of its own instead; **Make independent** (owner, 2026-11-18)
+  was copied; **Paste as copy** (Ctrl+Shift+V) pastes a copy of its own instead; **Make independent**
   makes any instance, a clone of a feature too, a thing of its own, holding a copy of what it held where it stood;
   **Unlink** is for links a thing follows, never for being an instance. Never
   "reference", "linked copy". **Clone for each interaction** (report 451) makes a linked copy of a
@@ -238,19 +238,18 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **pivot**: the point the move tool's rings rotate about while it is open, picked on the model with Pick pivot. Part of
   the tool, never kept: what moves keeps its origin, and the rotation about the pivot sets its location and rotation.
   No row, field, arrow or tip that sets where a thing stands says "origin": a rectangle's or circle's extrusion and a
-  code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location
-  (owner, 2026-11-18).
+  code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location.
 - **mode**: one of the ways a tool works, chosen by the toggle at its head, one at a time: the move tool's Move
   and Rotate. Never "handle" or "tab" in what a user reads.
 - **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
   point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
-  never changes an origin (owner, 2026-11-16, 2026-11-18).
+  never changes an origin.
 - **stop**: where a drag goes no further: the face would run into its own volume there, or a fillet or chamfer after it
   would no longer hold. Said with the distance, "at most": "Move it 1 mm at most". Never "limit", "clamp", "max".
 - **scale**: growing or shrinking a volume the same every way about its origin, by a factor, with the scale tool. A
   tool of its own, never part of a move: a move keeps every size. Never "resize", "stretch".
 - **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
-  parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is (owner, 2026-11-16). See
+  parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is. See
   [ux-standards.md §0](ux-standards.md#0-object-model).
 - **snap**: a drag landing exactly on something; it may make a link.
 - **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point
@@ -295,7 +294,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **mesh export**: STL, 3MF or OBJ, the volumes written as triangles; its **detail** is Low, Medium, High or Custom:
   **surface deviation** (how far a triangle may stray from the exact surface), **normal angle** (how far the surface may
   turn across one triangle) and **longest side**. Never "tessellation", "resolution", "quality" in a label.
-- **slicer**: the printing program a mesh is sent to; **Print** (Ctrl+P; never "Send to slicer", owner 2026-12-02) writes one mesh of what is picked, or of the
+- **slicer**: the printing program a mesh is sent to; **Print** (Ctrl+P; never "Send to slicer") writes one mesh of what
+  is picked, or of the
   document, and opens it in the slicer last chosen in **Export**, whose last kind is **Slicer** (none chosen yet: the
   first found on the computer). Each slicer in Settings has a name, a form and how it starts: a program and its
   arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address. The list starts as the slicers
@@ -351,9 +351,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 
 ## Open
 
-Questions not yet decided by the owner:
+Questions not yet decided by the maintainer:
 
 - Whether "feature" may appear anywhere a user reads (the inspector's kind words, for example), or only "element".
 - Whether "profile" or "region" is the word shown on an extrusion's input row.
-- **Dismiss**: the answer that closes a question or a card and changes nothing, everywhere the same word (owner,
-  2026-11-20); never "Keep locked", "Cancel" or "Close" for that.
+- **Dismiss**: the answer that closes a question or a card and changes nothing, everywhere the same word; never "Keep
+  locked", "Cancel" or "Close" for that.

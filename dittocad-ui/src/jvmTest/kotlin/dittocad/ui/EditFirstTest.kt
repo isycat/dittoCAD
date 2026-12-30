@@ -25,7 +25,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 
 /**
- * A drag edits what already defines the thing before it adds anything (owner reports 281, 283): for each kind of
+ * A drag edits what already defines the thing before it adds anything: for each kind of
  * element, a picked face of it drags that element's own number, and the elements list keeps what it had.
  */
 class EditFirstTest {

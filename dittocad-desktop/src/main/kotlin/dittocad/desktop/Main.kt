@@ -65,7 +65,7 @@ private fun neverCollectOnASchedule() {
 
 /**
  * Gives every window the app makes the app's background as it is made, before Windows creates it: a window given it
- * only once shown painted its first frame white under the interface (owner, 2026-11-18). A
+ * only once shown painted its first frame white under the interface. A
  * window made by a check is given it as it is made too ([checkWindow]). A see-through window keeps its own
  * ([takesBackground]).
  */
@@ -122,7 +122,7 @@ fun main(args: Array<String>) {
     val card = if (launch.unseen) null else OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, kept.resolve(OPENING_TIMINGS))
     val engine = EngineThread()
     // The model drawn into pictures the host's interface shows, on the same GPU; or read back into the interface.
-    val drawing = if (launch.gpuReadback) gpuDrawing() else sharedDrawing()
+    val drawing = if (launch.readsBack) gpuDrawing() else sharedDrawing()
     logOrbitStarts(launch, kept, drawing)
     val program = DittoProgram(offScreen = launch.checking, restored = launch.recover?.let { Recovery.runOf(Path.of(it)) })
     val window = HostedWindow()
@@ -334,7 +334,7 @@ private val Launch.unseen: Boolean get() = orbitCheck != null
 
 /** Whether the model is drawn into pictures the interface shows ([sharedDrawing]), as the app's window and its checks do. */
 private val Launch.sharesPictures: Boolean
-    get() = !gpuReadback && !mcpCheck && listOf(snapshot, thumbnail, gpuCheck, uiCheck).all { it == null }
+    get() = !readsBack && !mcpCheck && listOf(snapshot, thumbnail, gpuCheck, uiCheck).all { it == null }
 
 /** Whether the app runs one of its checks, not for a person. */
 internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()
@@ -399,14 +399,23 @@ private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
     }
 }
 
+/** Whether the model is read back into the window: asked for, or on a system wgpu shares no pictures on (all but Windows). */
+internal val Launch.readsBack: Boolean
+    get() = gpuReadback || !System.getProperty("os.name").orEmpty().startsWith("Windows")
+
 /**
- * Starts the app again on the documents [manifest] names ([Recovery]): the exe as it was started, or the JVM with the
- * arguments it was given, where it runs from a build.
+ * Starts the app again on the documents [manifest] names ([Recovery]): the packed app as it was started, or the JVM with
+ * the arguments it was given, where it runs from a build.
  */
 private fun relaunch(manifest: Path) {
     val info = ProcessHandle.current().info()
     val command = info.command().orElse(null) ?: return
     val given = info.arguments().orElse(emptyArray()).toList()
-    val args = if (command.endsWith(".exe", ignoreCase = true) && !command.endsWith("java.exe", ignoreCase = true)) emptyList() else given
-    ProcessBuilder(listOf(command) + args + listOf(Launch.RECOVER, manifest.toString())).inheritIO().start()
+    val packed = System.getProperty("jpackage.app-path") != null ||
+        (command.endsWith(".exe", ignoreCase = true) && !command.endsWith("java.exe", ignoreCase = true))
+    val args = if (packed) emptyList() else given
+    ProcessBuilder(listOf(command) + args + listOf(Launch.RECOVER, manifest.toString())).inheritIO()
+        // jpackage's Linux launcher marks its process, and one started with the mark takes its arguments for the JVM's.
+        .apply { environment().remove("_JPACKAGE_LAUNCHER") }
+        .start()
 }

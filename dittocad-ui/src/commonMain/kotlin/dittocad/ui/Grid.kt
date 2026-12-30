@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.GridLook
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
@@ -19,8 +20,18 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.tan
 
-/** A grid's lines about [apart] pixels apart and [lineWidth] wide, in [line], its X axis in [xAxis], its Y axis in [yAxis]. */
-data class GridStyle(val apart: Float, val lineWidth: Float, val line: Color, val xAxis: Color, val yAxis: Color)
+/**
+ * A grid's lines about [apart] pixels apart and [lineWidth] wide, in [line], its X axis in [xAxis], its Y axis in
+ * [yAxis], scaled by [opacity] (0 to 1, [GridLook.OPACITY] by default) through [GridLook].
+ */
+data class GridStyle(
+    val apart: Float,
+    val lineWidth: Float,
+    val line: Color,
+    val xAxis: Color,
+    val yAxis: Color,
+    val opacity: Float = GridLook.OPACITY,
+)
 
 /**
  * The grids of one view, frame after frame. A grid's lines depend only on where its lattice starts, how far apart its
@@ -69,24 +80,19 @@ internal class Grids {
      * camera is the view's in the world's frame ([PartView.worldCamera]), and the lines are carried into the frame the
      * model is drawn in by [drawnFrom] (the world's frame into it) alone, as the model's camera is.
      *
-     * Its spacing hangs only on how far the camera is from the ground along the line of sight through the middle of the
-     * view ([groundDepth]), so turning about where that line meets the ground keeps it, and the same view, however it
-     * was come to, has the same grid. It fades from where that line meets the ground, or, looking up, the eye's foot.
+     * Its spacing goes by [Camera.gridDistance] in both perspective and parallel views, so turning, panning, looking at
+     * another depth or locking face-on never changes it.
      *
-     * In a [field] it shows round the parts, in [RINGS] rings of ever coarser lines that reach a hundred times as far over
-     * the ground, whatever the view: where that line meets the ground near the eye, as looking up at a model from below,
-     * the first ring's lines alone stop well short of the model and read as a second ground somewhere else. With none it
-     * is one ring of lines, falling with the square of how far they are from the ground right under the camera.
+     * In a [field] it shows round the parts, in [RINGS] rings of ever coarser lines centred on the foot of the target
+     * on the ground, so tilting the camera never changes a ground spot's ring fade. With none it is one ring of lines,
+     * falling with the square of how far they are from the ground right under the camera.
      */
-    fun of(framing: Framing, style: GridStyle, field: GroundField?, drawnFrom: Transform = Transform.IDENTITY): GridLines {
-        val (camera, width, height) = framing
-        val ray = camera.ray(width / 2.0, height / 2.0, width, height)
-        val origin = ray.origin
-        val direction = ray.direction
-        val meets = direction.z.takeIf { abs(it) > GRAZING }?.let { -origin.z / it }?.takeIf { it >= ray.from }
-        val under = Vec3(camera.eye.x, camera.eye.y, 0.0)
-        val centre = if (field == null) under else meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
-        val step = gridStep(camera, height, style.apart, groundDepth(origin, direction))
+    fun of(framing: Framing, style: GridStyle, field: GroundField?, drawnFrom: Transform = Transform.IDENTITY): GridLines? {
+        if (GridLook.strong(style.opacity) <= 0f) return null
+        val (camera, _, height) = framing
+        val point = if (field == null) camera.eye else camera.target
+        val centre = Vec3(point.x, point.y, 0.0)
+        val step = gridStep(camera, height, style.apart)
         val start = Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0)
         val rings = if (field == null) 1 else RINGS
         val cached = made
@@ -107,13 +113,6 @@ internal class Grids {
         return GridLines(lines, drawnFrom.point(centre), step * LINES, style.lineWidth, shown)
     }
 }
-
-/**
- * How far from the ground the line of sight through [origin] along unit [direction] runs, in the world: to where it
- * meets the ground, ahead or, looking up, behind. A line nearly level counts as tilted [LEVEL] off level, so the
- * spacing grows smoothly to a bound there rather than without end.
- */
-internal fun groundDepth(origin: Vec3, direction: Vec3): Double = abs(origin.z) / maxOf(abs(direction.z), LEVEL)
 
 /**
  * Where a grid's lattice starts on the world's ground ([start]), how far apart its lines are, its style, how the world
@@ -137,18 +136,22 @@ private fun linesOf(lattice: Lattice): List<GridLine> = (0 until lattice.rings).
 
 private fun ringOf(start: Vec3, step: Double, style: GridStyle, drawnFrom: Transform, level: Int): List<GridLine> {
     val (x0, y0) = start.x to start.y
-    val (line, xAxis, yAxis) = Triple(style.line, style.xAxis, style.yAxis)
+    val strong = style.line.copy(alpha = GridLook.strong(style.opacity)).toArgb()
+    val thin = style.line.copy(alpha = GridLook.thin(style.opacity)).toArgb()
+    val axisAlpha = GridLook.axis(style.opacity)
+    val xAxis = style.xAxis.copy(alpha = axisAlpha).toArgb()
+    val yAxis = style.yAxis.copy(alpha = axisAlpha).toArgb()
     val reach = step * LINES
 
     // A point of the world's ground, where the model is drawn.
     fun at(x: Double, y: Double) = drawnFrom.point(Vec3(x, y, 0.0))
 
     // A line of constant x, then one of constant y: an axis in its colour, every fifth stronger, the rest faint.
-    fun colour(at: Double, axis: Color, index: Int): Int = when {
+    fun colour(at: Double, axis: Int, index: Int): Int = when {
         abs(at) < step / 2 -> axis
-        index.mod(MAJOR) == 0 -> line.copy(alpha = MAJOR_ALPHA)
-        else -> line.copy(alpha = MINOR_ALPHA)
-    }.toArgb()
+        index.mod(MAJOR) == 0 -> strong
+        else -> thin
+    }
     return (-LINES..LINES).flatMap { k ->
         val (x, y) = x0 + k * step to y0 + k * step
         listOf(
@@ -160,11 +163,10 @@ private fun ringOf(start: Vec3, step: Double, style: GridStyle, drawnFrom: Trans
 
 /**
  * How far apart the grid's lines are, a round number of the unit lengths are shown in, about [apart] pixels on a view
- * [height] pixels tall as [camera] shows what is [depth] away along its line of sight; a parallel view as its size says.
+ * [height] pixels tall at [camera]'s [Camera.gridDistance].
  */
-internal fun gridStep(camera: Camera, height: Int, apart: Float, depth: Double): Double {
-    val seen = if (camera.orthographic) camera.distance else depth
-    val perPixel = 2.0 * tan(camera.fieldOfView / 2) * seen / height
+internal fun gridStep(camera: Camera, height: Int, apart: Float): Double {
+    val perPixel = 2.0 * tan(camera.fieldOfView / 2) * camera.gridDistance / height
     return roundStep((apart * perPixel).toFloat())
 }
 
@@ -186,18 +188,10 @@ private fun roundStep(millimetres: Float): Double {
 internal val GRID_PIXELS = 28.dp
 private const val LINES = 80
 private const val MAJOR = 5
-private const val MINOR_ALPHA = 0.16f
-private const val MAJOR_ALPHA = 0.32f
 internal val GRID_LINE = 1.dp
 
-// Each line is drawn in this many pieces, so one running behind the eye still shows where it is in front.
-private const val GRAZING = 1e-9
-
-// How far off level, as the sine of the angle, a line of sight is taken as tilted at least: about a degree.
-private const val LEVEL = 0.02
-
 // The rings a grid is drawn in, the last reaching a hundred times as far as the first: so it reaches the ground far off
-// however near the eye the view's middle meets it, and the same for every view, so turning makes no lines.
+// however close the spacing is, and the same for every view, so turning makes no lines.
 private const val RINGS = 3
 private const val MIN_STEP = 1e-6
 private const val STEP_TWO = 2.0

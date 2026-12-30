@@ -29,7 +29,7 @@ internal fun testModelDrawing(): ModelDrawing {
 }
 
 /**
- * Types [distance] as the depth of the extrusion made last, which starts at 0 (owner, 2026-11-20), as its field or its
+ * Types [distance] as the depth of the extrusion made last, which starts at 0, as its field or its
  * arrow sets it.
  */
 internal fun Session.typeDepth(distance: String = "10 mm") {
@@ -39,3 +39,7 @@ internal fun Session.typeDepth(distance: String = "10 mm") {
 
 /** [text] as the window draws a value in it ([valueText]): what a test finds on the screen for "10 mm". */
 internal fun drawn(text: String): String = valueText(text).text
+
+/** What is called [name] by its words, or by its description where a narrow row shows its icon alone. */
+internal fun called(name: String): androidx.compose.ui.test.SemanticsMatcher =
+    androidx.compose.ui.test.hasText(name) or androidx.compose.ui.test.hasContentDescription(name)

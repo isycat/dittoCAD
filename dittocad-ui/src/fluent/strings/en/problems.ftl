@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = a revolution's angle, axis or profile is not
 problem-a-revolution-s-profile-reaches = a revolution's profile reaches across the axis it turns about
 problem-a-rim-of-radius-does = a rim of { $a1 } radius does not reach past the roots, at { $a2 }
 problem-a-ruled-surface-folds = a ruled surface folds back on itself
+problem-a-ruled-surface-has = a ruled surface has no normal at its point
 problem-a-rolling-ball-touching-four = a rolling ball touching four or more faces at one corner of a larger cap is not built yet
 problem-a-round-face-drafted-must = a round face drafted must run along the pull, its axis square to the neutral plane
 problem-a-round-face-that-crosses = a round face that crosses the neutral plane in no circle has none to turn about

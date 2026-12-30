@@ -89,6 +89,7 @@ class NumbersShownRuleTest {
             // Saved settings.
             "MotionSettings.change",
             "Viewing.setBlackLevel\$dittoCAD_dittocad_ui",
+            "Viewing.setGridOpacity",
             "PanelsKt.overPanelsPlaces",
         )
     }

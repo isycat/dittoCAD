@@ -13,7 +13,7 @@ class EmbeddedDocumentTest {
 
     /** A document longer than one piece, with quotes, backslashes, line ends and characters past ASCII. */
     private val document = buildString {
-        append("{\"format\":\"dittocad\",\"name\":\"Ella's bracket \\\\ été ✓\",\n\"text\":\"")
+        append("{\"format\":\"dittocad\",\"name\":\"Anna's bracket \\\\ été ✓\",\n\"text\":\"")
         repeat(1500) { append("line $it, ") }
         append("\"}\n")
     }

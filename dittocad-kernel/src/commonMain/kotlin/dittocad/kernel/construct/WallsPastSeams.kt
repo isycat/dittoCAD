@@ -335,3 +335,11 @@ internal class WallsPastSeams(
 
     private fun subtract(target: Body, tool: Body): Body? = Booleans.subtract(target, tool, fit).orNull()?.takeUnless { it.isEmpty }
 }
+
+/** Whether some corner of [box] lies past [limit] along [out]: the corner farthest along it does. */
+internal fun reachesPlane(box: Aabb, out: Vec3, limit: Double): Boolean {
+    val x = if (out.x < 0) box.minX else box.maxX
+    val y = if (out.y < 0) box.minY else box.maxY
+    val z = if (out.z < 0) box.minZ else box.maxZ
+    return x * out.x + y * out.y + z * out.z > limit
+}

@@ -38,7 +38,7 @@ value class SketchCurveId(val value: String) {
  * so a sketch solves to the shape nearest what was drawn. Its place is the solver's to change, not a size the user set.
  * A flat point, drawn on the sketch's plane, has no [z]: nothing can lift it off. A free point, drawn in 3D, has one,
  * how far off the plane it is; it is held on anything else by links. Only a deliberate act of the person turns one into
- * the other, never solving or dragging (owner, decision 3, 2026-11-30).
+ * the other, never solving or dragging (decision 3, 2026-11-30).
  */
 @Serializable
 data class SketchPoint(val id: SketchPointId, val x: Double, val y: Double, val z: Double? = null) {

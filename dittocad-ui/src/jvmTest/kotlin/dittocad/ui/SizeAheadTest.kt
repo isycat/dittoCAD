@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 /**
  * "Make it as large as fits" is searched for as a fillet's failure shows, behind everything else, before anyone asks:
- * pressed then, the size found is written at once, with no search begun as it is pressed (owner report, 2026-12-02: it
+ * pressed then, the size found is written at once, with no search begun as it is pressed (it
  * took about a minute on the Wabeco). Pressed while the search is under way, it is written as the search ends. An edit
  * before it is pressed drops the search for the document it no longer stands for.
  */

@@ -26,7 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A STEP assembly opens as another app open one, which nest no parts (owner, 2026-11-16): a part for each
+ * A STEP assembly opens with no part nested in another: a part for each
  * product, held where it stands, and each product used again a linked instance of its first use.
  */
 class StepAssembliesTest {

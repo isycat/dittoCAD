@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 
 /**
  * Pieces apart, a property of any feature: what it leaves in pieces that do not touch goes on as one derived volume per
- * piece, each edited on its own on top while edits of what made it still reach it (owner reports 255 and 263).
+ * piece, each edited on its own on top while edits of what made it still reach it.
  */
 class ApartTest {
     /** A 30 x 10 x 10 bar, and a slot 10 mm wide cut through its middle, whose feature is [apart] or not. */

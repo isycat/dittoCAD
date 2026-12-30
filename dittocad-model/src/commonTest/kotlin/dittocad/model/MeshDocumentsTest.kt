@@ -79,7 +79,7 @@ class MeshDocumentsTest {
 
     /**
      * Written from the evaluations the window has and the meshes kept from before, nothing is evaluated or meshed again
-     * and the file is the same; a volume an edit made again is the one meshed (owner, 2026-12-02: Print took 3 s).
+     * and the file is the same; a volume an edit made again is the one meshed (Print took 3 s).
      */
     @Test
     fun whatIsEvaluatedAndMeshedAlreadyIsNeverMadeAgain() {

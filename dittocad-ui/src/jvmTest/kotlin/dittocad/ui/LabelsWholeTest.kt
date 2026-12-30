@@ -74,7 +74,7 @@ class LabelsWholeTest {
 
     @Test
     fun theDocumentsOverlapThresholdKeepsItsLabelOnOneLineInANarrowInspector() = uiTest {
-        // As the owner saw it (2026-11-24): the box took all the room it could and the label wrapped onto three lines.
+        // As it was once seen: the box took all the room it could and the label wrapped onto three lines.
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         session.view.enterPart(null)
         session.view.select(Selection.Empty)

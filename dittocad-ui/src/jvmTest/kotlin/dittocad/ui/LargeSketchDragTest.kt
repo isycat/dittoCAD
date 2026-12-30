@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
 /**
  * Dragging a point of an open sketch of 50 squares, 400 entities, extruded: each step solves the sketch on the UI thread
  * once, moving the dragged square alone, and sweeps, meshes and unites nothing there; the extrude follows off it, from
- * the newest step each time the engine is free, one at a time (owner, performance: a drag step well inside a frame, the
+ * the newest step each time the engine is free, one at a time (performance: a drag step well inside a frame, the
  * solid following live; counted, never timed).
  */
 class LargeSketchDragTest {

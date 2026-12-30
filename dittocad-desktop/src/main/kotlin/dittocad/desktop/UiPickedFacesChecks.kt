@@ -38,7 +38,7 @@ internal const val COMBINE_CHECK = "combine-command"
 /**
  * `two-faces-picked`: two blocks 14 mm apart, the top of each picked. Nothing on the model says "Moves" or "Stays"; each
  * top shows its own arrow; the pointer over the second's lights that one alone, white; dragging it raises both
- * picked tops as far, as several picked faces pull together (owner, 2026-11-20).
+ * picked tops as far, as several picked faces pull together.
  */
 internal fun UiRun.twoFacesPicked(): String {
     val session = twoBlocks()

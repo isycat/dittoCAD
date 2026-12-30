@@ -423,8 +423,8 @@ internal class UiRun(
     }
 
     /**
-     * A double click on an edge as a user gives it, on the edge nearest the viewer: its chain of linked edges is selected
-     * (owner, 2026-11-16), not what the edge belongs to.
+     * A double click on an edge as a user gives it, on the edge nearest the viewer: its chain of linked edges is
+     * selected, not what the edge belongs to.
      */
     private fun edgeChainCheck() {
         val session = workspace.front ?: fail("$name: no part to double-click in")
@@ -606,7 +606,7 @@ internal class UiRun(
     /**
      * A sketch's tools as a user clicks them: two circles made touching with the Touching tool, which waits for more
      * until Escape ends it, a right click never; then the Offset tool on a circle, whose copy follows the pointer out until a click
-     * places it (owner reports 504, 538 and 540).
+     * places it.
      */
     private fun sketchToolChecks() {
         val session = workspace.front ?: fail("$name: no part to sketch in")

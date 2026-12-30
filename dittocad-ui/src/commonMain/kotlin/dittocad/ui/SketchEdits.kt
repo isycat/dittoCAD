@@ -40,7 +40,7 @@ fun Session.newSketch(
 ) {
     val name = freeName("sketch", part.features.map { it.name })
     val definition = SketchDefinition(plane, origin, face, on = on, faceLink = faceLink)
-    // In the innermost element holding what it is drawn on, as any feature made (owner reports 450, 458).
+    // In the innermost element holding what it is drawn on, as any feature made.
     val level = part.levelFor(SketchFeature(definition), view.editing, evaluation)
     val (next, id) = part.adding(name, SketchFeature(definition), element = level)
     change(next)
@@ -129,7 +129,7 @@ enum class Sweep(private val titleSaid: () -> String, val noun: String) {
  */
 fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     // A sweep runs along another sketch's curves; with none there yet it waits, as a face's does, for the edges or
-    // curves clicked next (owner, 2026-11-20: a profile offers Sweep as a face does).
+    // curves clicked next (a profile offers Sweep as a face does).
     val path = if (sweep == Sweep.SWEEP) pathFor(sketch) ?: PathReference.Edges(emptyList()) else null
     // The regions picked in the sketch open, or on the model out of it (report 633), are what it sweeps; none picked, all.
     val open = view.sketch.picked.takeIf { view.sketch.feature == sketch }.orEmpty()
@@ -228,7 +228,7 @@ private fun refersOnlyTo(constraint: SketchConstraint, points: Set<SketchPointId
 
 /**
  * A size as a dimension or a drag writes it: the length now, to four places of a millimetre, which the solver then
- * holds; the fewest a size is shown to, so what is written is what shows (owner reports 317 and 353).
+ * holds; the fewest a size is shown to, so what is written is what shows.
  */
 fun startingSize(length: Double): String = Units.written.length(length)
 
@@ -237,7 +237,7 @@ fun startingAngle(radians: Double): String = Units.written.angle(radians)
 
 // How deep a new extrusion starts, of a sketch or of a face, and the finest step a new dimension starts at, through the
 // one formatter.
-// It starts at 0, making nothing until dragged or typed, with no failure (owner, 2026-11-20).
+// It starts at 0, making nothing until dragged or typed, with no failure.
 internal const val DEPTH = "0 mm"
 
 /**

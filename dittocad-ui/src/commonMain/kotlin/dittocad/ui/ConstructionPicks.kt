@@ -114,8 +114,8 @@ internal object ConstructionPicks {
 
     /**
      * Of faces, edges and points picked together, two kinds or more, the mean of one place for each pick, each counting
-     * once: a face at its centroid by area, an edge at its middle, a corner or construction point where it is. A default
-     * the owner may overrule (implementation plan §7); null where only one kind is picked, or a line or plane with them.
+     * once: a face at its centroid by area, an edge at its middle, a corner or construction point where it is. Null
+     * where only one kind is picked, or a line or plane with them.
      */
     private fun mixedCentroidOf(session: Session): Vec3? {
         val picks = session.view.selection.picks

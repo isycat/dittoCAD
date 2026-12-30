@@ -25,8 +25,8 @@ import kotlin.test.assertTrue
 
 /**
  * A face pressed or pulled after a shell or a blend was made, added as the app's face drag adds it
- * ([pressingOrPulling]). A face move places the face, and what reads the face follows it (owner reports 311, 314,
- * 315): a chamfer on its edge keeps its size, and a shell's walls keep their thickness round it, whichever was made
+ * ([pressingOrPulling]). A face move places the face, and what reads the face follows it: a chamfer on its edge keeps
+ * its size, and a shell's walls keep their thickness round it, whichever was made
  * first and whether or not the rows had been dragged into an order, which gives each its place as its priority. A
  * face of the hollow is the shell's own, so a move of it follows the shell and changes that wall alone.
  * A 40 × 30 × 20 block, its walls 2 mm, its 40 mm side pulled out 5 mm.

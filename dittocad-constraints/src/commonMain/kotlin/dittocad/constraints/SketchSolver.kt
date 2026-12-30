@@ -170,7 +170,7 @@ sealed interface SketchSolution {
 /**
  * What solving has cost, counted as it goes: the steps taken, the unknowns each step solved for, summed, and the most
  * any one step solved for. A sketch is solved a piece at a time, each piece the points and radii its relations tie
- * together, so a drag that moves one piece of a large sketch steps only that piece (owner, performance).
+ * together, so a drag that moves one piece of a large sketch steps only that piece (performance).
  */
 class SolverWork {
     /** The pieces solved, rather than found as an earlier solve left them. */

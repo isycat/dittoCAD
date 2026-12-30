@@ -17,8 +17,7 @@ val START_TITLE: String get() = Language.spoken.start()
 
 /**
  * The groups of rows of dittoCAD's menu: every command in [Commands.MENU]'s groups. With no document in front, as on the
- * start tab, it lists only what can run there: what acts on a document is not offered where there is none (owner,
- * 2026-12-02).
+ * start tab, it lists only what can run there: what acts on a document is not offered where there is none.
  */
 internal fun appMenuGroups(workspace: Workspace): List<List<Command>> {
     val noDocument = workspace.front == null

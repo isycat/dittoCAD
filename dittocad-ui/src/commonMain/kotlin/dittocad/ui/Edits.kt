@@ -176,6 +176,13 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
     }
     is Target.Of -> withChange(part, target.feature, target.inner, expression)
     is Target.Run -> part.withRunSized(target.run, expression).first
+    // An offset's copies are drawn again that far off, so the curves they copy stay as they are.
+    is Target.SketchSize -> part.updating(checkNotNull(feature)) { current ->
+        (current.definition as? SketchFeature)?.let { drawn ->
+            val sketch = drawn.sketch.resizedAt(target.index, expression, evaluation.sketches[feature], evaluation.parameters.inScope)
+            current.made(drawn.copy(sketch = sketch))
+        } ?: current
+    }
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
 }
 
@@ -214,7 +221,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
     is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
         copy(sketch = sketch.sketch.withNumber(target, expression))
     } ?: this
-    // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend (owner, 2026-11-19).
+    // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend.
     is Target.Half -> (this as? BlendFeature)?.let { blend ->
         blend.copy(
             forks = blend.forks.map {
@@ -321,7 +328,7 @@ fun Part.deleting(feature: FeatureId): Part = removing(setOf(feature))
 
 /**
  * Adds a feature named after [base], numbered past those already named so, and selects it. It is made in the innermost
- * element holding everything it acts on and depends on ([levelFor], owner reports 374, 450), which is opened where it is
+ * element holding everything it acts on and depends on ([levelFor]), which is opened where it is
  * outside the one being edited. Shown by an operation still open, it is not [select]ed: what is picked is its inputs.
  * Where [tied] is given, it stands and is tied as that says.
  */

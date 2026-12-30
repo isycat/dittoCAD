@@ -18,7 +18,7 @@ class HeldKey(val key: String, val command: String, internal val before: Documen
 /**
  * Tap, hold and release for tools' keys (docs/ux-standards.md §2). A sketch tool starts as its key goes down, for one
  * use; a construction tool acts as its key is let go when tapped, as a click on it does. Held to the long-press time,
- * its button lit: a construction tool's hold menu opens at once, as a held button's does (owner, 2026-11-20); a sketch
+ * its button lit: a construction tool's hold menu opens at once, as a held button's does; a sketch
  * tool stays while the key is held, drawing again, and let go unused opens its menu. A hold is one input: the key's
  * repeats while it is held do nothing at all ([repeats]), never a letter in the menu or the tool it opened.
  */
@@ -26,7 +26,7 @@ class HeldKeys {
     var held: HeldKey? by mutableStateOf(null)
         private set
 
-    /** Whether [key], by its name, going down is the held key repeating: one hold, so it does nothing (owner, 2026-11-20). */
+    /** Whether [key], by its name, going down is the held key repeating: one hold, so it does nothing. */
     fun repeats(key: String): Boolean = held?.key == key
 
     /** Key [key], by its name, went down bound to [command] where it acts; returns whether this takes it, as a tool's key. */
@@ -45,7 +45,7 @@ class HeldKeys {
     fun recognise(workspace: Workspace, key: HeldKey) {
         if (held !== key) return
         key.recognised = true
-        // Held, a construction tool's hold menu opens at once, to choose a method (owner, 2026-11-20).
+        // Held, a construction tool's hold menu opens at once, to choose a method.
         HoldTools.of(key.command)?.let {
             workspace.holdMenus.open(it, workspace)
             return

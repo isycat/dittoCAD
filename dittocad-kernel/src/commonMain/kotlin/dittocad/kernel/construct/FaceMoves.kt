@@ -96,7 +96,7 @@ internal object FaceMoves {
         going: () -> Boolean,
     ): Body {
         val made = unchamfered(body, face, distance, tolerance, ready, going)
-        // The chamfers round the face's rim ride along at their width, as a fillet does (owner, 2026-12-03): taken off, the
+        // The chamfers round the face's rim ride along at their width, as a fillet does: taken off, the
         // face moved on the sharp body, and cut again. Tried once the face is known to move at all, so that a move refused
         // costs no second try, and only where the move without them leaves them chamfers still.
         val ridden = ChamferedSlabs.laidBack(body, face, tolerance, kept = made) { sharp ->

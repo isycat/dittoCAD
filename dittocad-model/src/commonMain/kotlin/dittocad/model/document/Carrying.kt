@@ -13,8 +13,8 @@ sealed interface Carrying {
 }
 
 /**
- * This document with [pieces], elements and volumes of part [from], taken out of it and put in part [to] (owner report
- * 650): each given an id of its own there, as a paste gives one, what they name of each other naming them still, and
+ * This document with [pieces], elements and volumes of part [from], taken out of it and put in part [to]: each given an
+ * id of its own there, as a paste gives one, what they name of each other naming them still, and
  * the parameters of [from] they read going with them where [to] has none of that name. [pieces] are as they will stand
  * in [to], at its own level where they are outermost; [gone] is every id of [from] they stand for.
  *

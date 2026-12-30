@@ -13,7 +13,7 @@ import dittocad.model.document.sketchLinksOf
 /**
  * Whether [feature] of this part, defined as [definition] instead, would read a feature that reads it, itself or
  * through others, [links] (what features read through links made by snapping) among what they read: a cycle in the
- * dependency graph, which no order can evaluate. An edit that would make one is never offered (owner, 2026-11-11: every
+ * dependency graph, which no order can evaluate. An edit that would make one is never offered (every
  * operation respects the dependency graph).
  */
 fun Part.wouldCycle(feature: FeatureId, definition: FeatureDefinition, links: Map<FeatureId, Set<FeatureId>> = emptyMap()): Boolean {

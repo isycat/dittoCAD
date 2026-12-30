@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The elements panel keeps the hierarchy coherent as rows are added (owner, 2026-11-20): a new row stands right after
+ * The elements panel keeps the hierarchy coherent as rows are added: a new row stands right after
  * what it builds on, never with rows it has nothing to do with between them, while a row that acts on another still
  * comes after it.
  */

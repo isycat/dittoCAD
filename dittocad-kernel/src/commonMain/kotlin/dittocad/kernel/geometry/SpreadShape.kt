@@ -35,5 +35,10 @@ internal class SpreadShape(basisU: Basis, basisV: Basis, private val evaluate: (
         SpreadRows(basisU, basisV, { i, j, _ -> valueAt(i, j).point }, beside::reach)
     }
 
+    /**
+     * How far a point of each piece may lie from the nearest of the spread of points, or of the lines, a search starts
+     * from: a gap of that spread along u and one along v, where half of each would reach the nearest, measured between
+     * neighbours of the spread.
+     */
     val covers by lazy(LazyThreadSafetyMode.PUBLICATION) { PieceCovers(basisU, basisV) { i, j -> valueAt(i, j).point } }
 }

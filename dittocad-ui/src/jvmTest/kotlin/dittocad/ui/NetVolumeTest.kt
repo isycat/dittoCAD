@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 /**
  * Volumes selected say on the model how much space they take up together, each place once, or what cuts take away;
- * measured once for each result, never again as the same volumes are selected again (owner, 2026-11-16).
+ * measured once for each result, never again as the same volumes are selected again.
  */
 class NetVolumeTest {
     private fun block(x: String = "0 mm", height: String = "10 mm", operation: Operation = Operation.NewBody) =

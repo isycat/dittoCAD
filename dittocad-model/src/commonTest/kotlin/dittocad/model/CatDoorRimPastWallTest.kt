@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The cat door handle's rims blended wider than its 2 mm wall (owner, report 638): the handle's top is turned 15°,
+ * The cat door handle's rims blended wider than its 2 mm wall (report 638): the handle's top is turned 15°,
  * so where it meets the rounded corners the rim runs along ellipses, and a blend wider than the wall runs on past the
  * other rim. Up to the wall the blend is swept; past it, cut away along the rim with its section carried along each
  * edge. The cut was refused for any edge whose section changes along it, and on the inner rim, over the cavity's

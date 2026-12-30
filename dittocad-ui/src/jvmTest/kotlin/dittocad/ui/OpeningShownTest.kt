@@ -8,8 +8,8 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * A document being opened says so in the middle of the window from its first frame until its model is made (owner
- * report 386: a large file sat on a dark window that looked broken): its name, and what it is doing.
+ * A document being opened says so in the middle of the window from its first frame until its model is made (a large
+ * file sat on a dark window that looked broken): its name, and what it is doing.
  */
 @OptIn(ExperimentalTestApi::class)
 class OpeningShownTest {

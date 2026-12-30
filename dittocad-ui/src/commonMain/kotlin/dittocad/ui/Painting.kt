@@ -129,7 +129,7 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
 
 /**
  * How a volume with no material of its own answers light: the default material's finish, 60% metallic and 30% rough,
- * in its part's colour (owner, 2026-11-19).
+ * in its part's colour.
  */
 internal val INHERITED_FINISH = Finish(metallic = 0.6, roughness = 0.3)
 

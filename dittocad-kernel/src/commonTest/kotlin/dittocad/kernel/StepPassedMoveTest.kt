@@ -20,8 +20,8 @@ private const val BORE = 6.0
 private const val HOLE = 3.0
 
 /**
- * A plate's top pushed below the floor of a counterbore in it, or pulled above the top of a boss on it (owner's report:
- * the Wabeco round plate's top pushed 5 mm into its 4 mm counterbores was refused). Only the top moves: the counterbore's
+ * A plate's top pushed below the floor of a counterbore in it, or pulled above the top of a boss on it (the Wabeco
+ * round plate's top pushed 5 mm into its 4 mm counterbores was refused). Only the top moves: the counterbore's
  * floor stands above it round its hole, and the boss's top lies sunk in it.
  */
 class StepPassedMoveTest {

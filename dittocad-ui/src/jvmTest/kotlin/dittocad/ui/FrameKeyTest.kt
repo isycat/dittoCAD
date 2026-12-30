@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
-/** Report 497: "f shortcut should work on selection, only everything when no selection". */
+/** Report 497: F frames what is selected, and everything only with nothing selected. */
 class FrameKeyTest {
     private val session = Session(SampleModel.document(), SampleModel.TITLE)
     private val view = session.view

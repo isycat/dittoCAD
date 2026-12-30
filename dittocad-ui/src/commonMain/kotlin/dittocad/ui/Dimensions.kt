@@ -55,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
@@ -436,7 +437,7 @@ private fun SizeEditor(
     val confirm = LocalConfirmTool.current
     // Whether anything typed was taken.
     val set = remember { booleanArrayOf(false) }
-    // Escape cancels the whole edit: all taken live goes back as one, leaving nothing to undo (owner, 2026-11-19).
+    // Escape cancels the whole edit: all taken live goes back as one, leaving nothing to undo.
     val cancelled = remember { booleanArrayOf(false) }
     DisposableEffect(Unit) {
         opened()
@@ -454,7 +455,8 @@ private fun SizeEditor(
                 // The keyboard leaving a cancelled edit takes nothing of what was typed.
                 { if (!cancelled[0]) kept.set(it) },
                 size.label,
-                Modifier.testTag("$NUMBER_FIELD:${size.label}").typingField { it.hasFocus }
+                Modifier.testTag("$NUMBER_FIELD:${size.label}")
+                    .typingField { it.hasFocus }
                     .then(keyboardIn(entered = {}, left = close))
                     .leavesForHistory()
                     .onPreviewKeyEvent { event ->
@@ -489,15 +491,14 @@ private fun SizeEditor(
                 sum = shown.sum,
                 onSum = { if (!cancelled[0]) kept.sum(it) },
                 word = size.label,
-                width = SIZE_EDITOR_WIDTH,
+                // As wide as its text, as the size being drawn is.
+                width = Dp.Unspecified,
                 focused = true,
                 error = shown.wrong,
             )
         }
     }
 }
-
-internal val SIZE_EDITOR_WIDTH = 160.dp
 
 /**
  * [layout] drawn at [topLeft] as every text on the model is: stroked in black a pixel wide round each letter, with its

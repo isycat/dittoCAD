@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Each right-click menu holds only what acts on what it was opened on (owner reports 260 and 263): an item's menu its
+ * Each right-click menu holds only what acts on what it was opened on: an item's menu its
  * own actions, the void's the view's commands and what can be made.
  */
 class ContextMenuTest {
@@ -112,7 +112,7 @@ class ContextMenuTest {
         val disc = FeatureId("F2")
         val face = bracket.scene.faces.first { dittocad.model.evaluation.makerOf(it.face.name) == disc }
         bracket.view.select(Selection.Faces(listOf(face)))
-        // Outside it, the boss is one solid: it holds the pick, none of its children does (owner, 2026-11-20).
+        // Outside it, the boss is one solid: it holds the pick, none of its children does.
         assertTrue(!bracket.holdsPick(Selection.Feature(disc)), "not its child")
         assertTrue(bracket.holdsPick(Selection.Element(boss)), "the element it is one solid of")
         assertTrue(!bracket.holdsPick(Selection.Feature(FeatureId("F1"))), "not another volume")

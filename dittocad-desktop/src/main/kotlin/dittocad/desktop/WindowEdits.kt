@@ -35,11 +35,11 @@ internal const val PREFERENCES_REPORT = "preferences-report"
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
 internal val WINDOW_EDITS = setOf(
     FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, DIALOG_TYPING, OWNER_LOOK, GRAPHICS_LOST,
-    TWO_DOCUMENTS, VIEW_CUBE_EDIT, INTERFACE_FAILS,
+    TWO_DOCUMENTS, VIEW_CUBE_EDIT, INTERFACE_FAILS, ABOUT_LICENCES,
 )
 
 /**
- * `fillet-enter` (owner report: Fillet, then Enter, left the radius box open in the exe): in a new document's box, a
+ * `fillet-enter` (Fillet, then Enter, left the radius box open in the exe): in a new document's box, a
  * top edge picked and Fillet run as its button runs it; once the fillet is evaluated and its radius open, Enter is
  * pressed as the system hands a key over, pressed, typed and let go, to the component the window hears keys on. The
  * fillet's tool and its radius must both be closed after it, the fillet kept.
@@ -179,7 +179,7 @@ internal fun bugReport(
     // The box drawn: a frame presented since it was made, so the window's middle is read with the box in it.
     surface?.let { drawn -> awaitUntil("a frame of the box presented") { drawn.presented > framesBefore } }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
-    // Report 1. The window's middle is as light
+    // Report 1: the window went dark before F12 and after Cancel. The window's middle is as light
     // as F12 takes it and once Escape has closed the dialog as before.
     val window = SwingUtilities.getWindowAncestor(target)
     // Read as the report reads it, the model's own picture over the viewport: Windows' picture of a window off the

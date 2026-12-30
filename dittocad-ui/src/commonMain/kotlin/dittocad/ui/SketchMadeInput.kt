@@ -56,7 +56,8 @@ private fun Session.sizeChange(made: MadeSize, text: String): ((SketchDefinition
     val values = evaluation.parameters.inScope
     val written = definitionOf(text, Dimension.LENGTH, values)
     evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 } ?: return null
-    return { it.resizedAt(made.index, written) }
+    val solved = view.sketch.feature?.let(evaluation.sketches::get)
+    return { it.resizedAt(made.index, written, solved, values) }
 }
 
 /** Opens [input] or goes on typing in it: the sketch follows at once, all of it one step to undo. */
@@ -73,8 +74,7 @@ internal fun Session.placeMade(input: MadeInput): Boolean {
     if (!input.ready) return false
     val mode = view.sketch
     mode.stopTyping()
-    mode.sizing = null
-    mode.patterning = null
+    mode.closeSize()
     placeOffset()
     return true
 }
@@ -96,11 +96,24 @@ internal fun SketchMode.stopTyping() {
     input.made.finish()
 }
 
+/**
+ * The size typed for what was just made, or for the pattern picked, is closed: the next key is no size until something is
+ * made or picked again. An offset still following the pointer goes on waiting for its distance.
+ */
+internal fun SketchMode.closeSize() {
+    sizing = null
+    patterning = null
+    closed = picked.singleOrNull() as? SketchItem.Constraint
+}
+
 /** Whether a click goes to the size typed for what was just made: it places an offset, and nothing while what is typed is no size. */
 internal fun Session.placeOnClick(): Boolean {
     val input = view.sketch.madeInput ?: return false
     val offsets = view.sketch.offsetting != null
-    if (input.blank) dropTyped()
+    if (input.blank) {
+        dropTyped()
+        view.sketch.closeSize()
+    }
     return !input.blank && (!placeMade(input) || offsets)
 }
 

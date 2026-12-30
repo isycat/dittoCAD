@@ -1,7 +1,7 @@
 package dittocad.ui
 
 /**
- * Where a part's evaluations run (docs/threads.md): off the UI thread where the platform has a way, so the interface
+ * Where a part's evaluations run: off the UI thread where the platform has a way, so the interface
  * never waits on the engine. A run started later supersedes every earlier one, whose result is then never handed over.
  */
 interface Evaluations {

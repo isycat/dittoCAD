@@ -50,7 +50,7 @@ class TypedKeysTest {
 
     /**
      * Every key a typist presses in a field: alone, with Shift, with Ctrl for the editing chords, with AltGr. Ctrl+Z and
-     * Ctrl+Y in a value field undo and redo the model, as the owner chose (report 576): only [history] presses them.
+     * Ctrl+Y in a value field undo and redo the model, as decided (report 576): only [history] presses them.
      */
     private fun ComposeUiTest.typeEverything(field: SemanticsMatcher, history: Boolean = false) {
         onNode(field).performKeyInput {

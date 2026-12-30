@@ -488,7 +488,7 @@ private class GatedNeeds(private val explicit: Map<OrderStep, Set<OrderStep>>, p
 }
 
 /**
- * What placed the faces each feature reads, which it comes after whatever their priorities (owner reports 314, 315): an
+ * What placed the faces each feature reads, which it comes after whatever their priorities: an
  * edge lies where its two faces do, and a face where its moves leave it. Every face move or draft of a face it blends
  * round or reads by link, or of any face of a volume it blends whole; a shell comes after the face moves of every
  * face of the volumes it hollows, a loft after those of every face of a volume a profile of it is a face of, a draft
@@ -531,7 +531,7 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
  * made before it leave them (one extruding a linked face, a blend, a shell, a draft), the features made before it that
  * could change those bodies, those of their scopes and the scopes around them, that add, cut, intersect, move, draft,
  * blend or hollow, less any that build on it. So a blend, shell or draft picked on the model as it stands applies to
- * what was picked on (owner reports 367, 374); only a lower priority, the user's own say, puts it before one of them.
+ * what was picked on; only a lower priority, the user's own say, puts it before one of them.
  */
 private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, level: ElementId?): FeatureNeeds {
     val (alsoNeeds, readsShape) = reading

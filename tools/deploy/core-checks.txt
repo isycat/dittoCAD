@@ -10,3 +10,4 @@ orbit-check
 two-documents
 interface-fails
 view-cube
+about-licences

@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner. Opening a file of several parts fills one bar from empty to full once: each part's volumes meshed add to it,
+ * Opening a file of several parts fills one bar from empty to full once: each part's volumes meshed add to it,
  * whichever part meshes first, and it never goes back, nor starts again for the next part.
  */
 class OpeningBarOnceTest {

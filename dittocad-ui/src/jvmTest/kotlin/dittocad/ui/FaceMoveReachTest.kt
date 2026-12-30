@@ -18,7 +18,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A face drag goes as far as moving the face can go where the move applies (owner reports 311, 312): what is applied
+ * A face drag goes as far as moving the face can go where the move applies: what is applied
  * after the move, a fillet, a chamfer, a draft, a shell, follows it and never limits it, and nothing caps a pull at the
  * volume's size. Each kind is listed, so a new one cannot go without.
  */

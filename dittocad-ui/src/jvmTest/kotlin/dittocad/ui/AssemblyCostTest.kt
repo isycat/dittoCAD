@@ -16,7 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A STEP assembly opened as parts costs what it cost as one part (owner, on the Wabeco file, 29 products each used
+ * A STEP assembly opened as parts costs what it cost as one part (on the Wabeco file, 29 products each used
  * twice: parts per product were switched off because it drew slowly, a speed to fix, not a reason to keep composites).
  * Counted, not timed: files read, bodies meshed. Each product is read and meshed once however often it is used, and an
  * edit of one part makes that part alone again.

@@ -68,7 +68,7 @@ class RegionInspectorTest {
         shows(Units.shown.area(measured.area))
         shows(Units.shown.length(measured.perimeter))
         shows("1")
-        onNode(hasText("Extrude") and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).performClick()
+        onNode(called("Extrude") and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).performClick()
         waitForIdle()
         val made = part.part.features.last().definition as ExtrudeFeature
         assertEquals(listOf(holed.name), (made.profile as ProfileDefinition.Sketched).regions, "it sweeps the region picked alone")

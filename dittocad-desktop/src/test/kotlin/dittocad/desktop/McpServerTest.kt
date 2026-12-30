@@ -7,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The MCP server listens on this machine alone and refuses a request that names another host (owner, 2026-11-19). */
+/** The MCP server listens on this machine alone and refuses a request that names another host. */
 class McpServerTest {
     private val server = McpServer()
 

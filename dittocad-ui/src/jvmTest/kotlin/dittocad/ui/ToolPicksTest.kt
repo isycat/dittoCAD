@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Nothing picked is a state every tool passes through (owner, 2026-11-20): the last pick of a fillet or chamfer can be
+ * Nothing picked is a state every tool passes through: the last pick of a fillet or chamfer can be
  * taken out by a click, and a small × in every tool that works on picked geometry lets go of them all, one shared path
  * ([clearToolPicks]); the tool stays open, with no failure, and applied with nothing picked it makes nothing.
  */
@@ -77,7 +77,7 @@ class ToolPicksTest {
     @Test
     fun aClickInTheConstructionToolIsItsPickAndTheInspectorStaysTheTools() {
         // With the point tool open, a click on a face is the tool's pick: the inspector shows the tool, never the face
-        // as if the tool were left (owner, 2026-11-20).
+        // as if the tool were left.
         sample.view.select(Selection.Empty)
         workspace.runCommand(checkNotNull(HoldTools.POINT.opener).id)
         assertTrue(sample.inspectsPicks.not(), "the panel is the tool's")

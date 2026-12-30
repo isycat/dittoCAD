@@ -11,8 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A double click on a face opens the feature that made it (report 647), on a vertex climbs one level at a time (owner
- * report 292; on an edge it selects the edge's chain, EdgeChainTest), Edit opens what has an edit context (293), what is
+ * A double click on a face opens the feature that made it (report 647), on a vertex climbs one level at a time (on an
+ * edge it selects the edge's chain, EdgeChainTest), Edit opens what has an edit context (293), what is
  * opened is selected (327), and Delete on a picked face takes away what made it, or only the cutting of that volume
  * (309).
  */
@@ -25,7 +25,7 @@ class ClimbingTest {
     @Test
     fun aDoubleClickOnAFaceSelectsItsWholeFirstThenOpensTheFeatureThatMadeIt() {
         // Every feature that made a face, of each model, the boss's disc inside an element among them (report 647). The
-        // first double click selects what the face belongs to, whole; only the next opens it (owner, 2026-11-20).
+        // first double click selects what the face belongs to, whole; only the next opens it.
         listOf(BracketModel.document() to BracketModel.TITLE, SampleModel.document() to SampleModel.TITLE).forEach { (document, title) ->
             val makers = Session(document, title).let { session -> session.scene.faces.groupBy { makerOf(it.face.name) } }
             makers.forEach { (maker, faces) ->
@@ -40,7 +40,7 @@ class ClimbingTest {
                 assertEquals(null, session.view.operation, "${made.name}: and opens nothing")
                 climb(session, face, before = whole!!)
                 if (composite != null) {
-                    // A face of a composite seen as one solid opens the composite (owner, 2026-11-20).
+                    // A face of a composite seen as one solid opens the composite.
                     assertEquals(composite, session.view.editing, "${made.name}'s composite opened")
                 } else if (session.hasContext(maker)) {
                     assertEquals(maker, session.view.operation, "${made.name} opened")

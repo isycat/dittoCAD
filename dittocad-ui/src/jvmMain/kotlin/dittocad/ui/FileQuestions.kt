@@ -29,9 +29,13 @@ import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 import com.isycat.compose.ditto.Field as SharedField
 
-/** A kind of file the file dialog offers, by its [name] and the [extensions] (no dot) its files end in. */
-data class FileType(val name: String, val extensions: List<String>) {
-    internal val kind get() = FileKind(name, extensions.map { ".$it" })
+/**
+ * A type of file the file dialog offers, by its [name] and the [extensions] (no dot) its files end in; with none it is a
+ * project's directory, a new one or one there that is empty or as git just cloned it. [about] says what it is for, and
+ * one that saves a [project] can be set up for git.
+ */
+data class FileType(val name: String, val extensions: List<String>, val about: String = "", val project: Boolean = false) {
+    internal val kind get() = FileKind(name, extensions.map { ".$it" }, about, intoEmpty = extensions.isEmpty())
 }
 
 /**
@@ -44,8 +48,10 @@ class FileQuestion(
     val types: List<FileType> = emptyList(),
     val name: String = "",
     val start: Path? = null,
-    val offerGit: Boolean = false,
-)
+) {
+    /** Whether a project can be saved, which can be set up for git. */
+    internal val savesProjects get() = work == FileWork.Save && types.any { it.project }
+}
 
 /** What the file dialog answers: the [path] chosen, the [type] chosen with it, and the [git] setup asked for with a project. */
 class ChosenFile(val path: Path, val type: FileType?, val git: ProjectGitSetup?)
@@ -66,7 +72,10 @@ class FileQuestions(
     /** What is being asked now, shown while it waits for an answer. */
     private class Asking(val request: FileQuestion, val browser: FileBrowser, alreadyInGit: Boolean = false) {
         val answer = CompletableDeferred<Path?>()
-        val kinds = request.types.zip(browser.kinds)
+        private val kinds = request.types.zip(browser.kinds)
+
+        /** The type of file chosen now. */
+        val type: FileType? get() = kinds.firstOrNull { (_, kind) -> kind === browser.kind }?.first
 
         /** Whether the directory currently shown is already inside a Git repository, so `git init` is off. */
         var alreadyInGit by mutableStateOf(alreadyInGit)
@@ -74,7 +83,7 @@ class FileQuestions(
         /** Whether a project saved is set up for git, and the address of its repository elsewhere, if any. */
         var setUpGit by mutableStateOf(false)
         var gitRemote by mutableStateOf("")
-        val gitFits get() = alreadyInGit || !setUpGit || ProjectGit.parseRemote(gitRemote) !is RemoteInput.Invalid
+        val gitFits get() = type?.project != true || alreadyInGit || !setUpGit || ProjectGit.parseRemote(gitRemote) !is RemoteInput.Invalid
     }
 
     private var asking by mutableStateOf<Asking?>(null)
@@ -101,18 +110,16 @@ class FileQuestions(
     /** Asks [request] in the window, and waits: what is chosen, or null where it is cancelled. */
     suspend fun ask(request: FileQuestion): ChosenFile? = one.withLock {
         val at = withContext(io) { FileDisk.startDirectory(request.start, last) }
-        val inGit = request.offerGit && inGitRepo(at)
+        val inGit = request.savesProjects && inGitRepo(at)
         val now = Asking(request, FileBrowser(disk, at?.toString(), request.types.map { it.kind }, words = dittoWords), inGit)
         asking = now
         try {
             now.answer.await()?.let { chosen ->
                 last = if (request.work == FileWork.Directory) chosen else chosen.parent
-                val type = now.kinds.firstOrNull { (_, kind) -> kind === now.browser.kind }?.first
-                val setup = if (request.offerGit && now.setUpGit && !inGitRepo(chosen.parent)) {
-                    ProjectGitSetup(ProjectGit.remoteUrlOf(now.gitRemote))
-                } else {
-                    null
-                }
+                val type = now.type
+                val directory = if (type?.extensions?.isEmpty() == true) chosen else chosen.parent
+                val startsGit = request.savesProjects && type?.project == true && now.setUpGit
+                val setup = if (startsGit && !inGitRepo(directory)) ProjectGitSetup(ProjectGit.remoteUrlOf(now.gitRemote)) else null
                 ChosenFile(chosen, type, setup)
             }
         } finally {
@@ -163,7 +170,7 @@ class FileQuestions(
                 ::cancel,
                 Modifier.testTag(FILE_DIALOG),
                 request.name,
-                options = if (request.offerGit) ({ GitSetup(now) }) else null,
+                options = if (request.savesProjects) ({ if (now.type?.project == true) GitSetup(now) }) else null,
             )
         }
     }

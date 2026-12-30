@@ -16,7 +16,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * What the pointer asks for, done once a frame, the latest asked for winning: so a mouse that reports four thousand
- * times a second costs no more than one that reports sixty (owner, 2026-11-12 and 2026-11-19). An event only keeps the
+ * times a second costs no more than one that reports sixty. An event only keeps the
  * work it asks for; [FlushEachFrame] does it in the next frame, before that frame is drawn, so it is never late and
  * never done twice in a frame. Work that adds up, as a drag's steps do, keeps what it adds up itself and reads it there.
  */

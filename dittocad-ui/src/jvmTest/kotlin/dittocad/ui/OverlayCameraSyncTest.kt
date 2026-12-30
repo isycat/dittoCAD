@@ -269,7 +269,7 @@ class OverlayCameraSyncTest {
         val c0 = START
         val c1 = START.orbited(TURN, 0.0)
         val arrowTag = "$DRAG_HANDLE:${HandleName.DISTANCE}"
-        // Picture belongs to another tab's owner: overlays must fall back to the live camera, not the other tab's.
+        // Picture belongs to another tab's Overlays must fall back to the live camera, not the other tab's.
         surface.showImmediate(owner = Any(), camera = c0)
         session.view.camera = c0
         stepFrame()

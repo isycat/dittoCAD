@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = 旋轉體的角度、軸或輪廓不是有�
 problem-a-revolution-s-profile-reaches = 旋轉體的輪廓越過了它所繞的軸
 problem-a-rim-of-radius-does = 半徑為{ $a1 }的齒頂圓沒有超出齒根，位置{ $a2 }
 problem-a-ruled-surface-folds = 直紋面折回到自身之上
+problem-a-ruled-surface-has = 直紋面在其點處沒有法線
 problem-a-rolling-ball-touching-four = 在較大端帽的一個角處接觸四個或更多面的滾球尚未實現
 problem-a-round-face-drafted-must = 要拔模的圓面必須沿拔模方向延伸，其軸垂直於中性面
 problem-a-round-face-that-crosses = 與中性面不相交於圓的圓面沒有可繞其轉動的圓

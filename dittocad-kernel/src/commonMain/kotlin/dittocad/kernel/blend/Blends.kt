@@ -117,27 +117,14 @@ object Blends {
         val outright = overUprights(body, picked, section, name, tolerance)
             ?: wholeChamfer(body, picked, section, name, tolerance, splitUnpicked)
         outright?.let { return@outcomeOf it }
-        val past = pastFacesFailure(body, picked, section, tolerance)
-        val built = past?.let { Outcome.Failed(it) } ?: outcomeOf { blended(body, picked, section, name, tolerance) }
+        val built = outcomeOf { blended(body, picked, section, name, tolerance) }
         if (built is Outcome.Failed) {
             acrossLand(body, picked, section, name, tolerance)?.let { return@outcomeOf it }
         }
-        val direct = if (past != null) built else directChamfer(body, picked to section, name, tolerance, built)
-        finishChamfer(on, picked to section, name, direct, splitUnpicked)
-    }.closedUp(on.body)
-
-    private fun finishChamfer(
-        on: NearEdit,
-        ask: Pair<List<Edge>, Section.Flat>,
-        name: String,
-        direct: Outcome<Body>,
-        splitUnpicked: Boolean,
-    ): Body {
-        val (body, tolerance) = on.body to on.tolerance
-        val (picked, section) = ask
+        val direct = directChamfer(body, picked to section, name, tolerance, built)
         val made = direct.orNull()
-        if (made?.showsCutter(body, name) == false) return made
-        return carriedChamfer(
+        if (made?.showsCutter(body, name) == false) return@outcomeOf made
+        carriedChamfer(
             body,
             picked,
             section,
@@ -148,7 +135,7 @@ object Blends {
             openTried = splitUnpicked && made == null,
         )?.takeIf { made == null || it.faces.size < made.faces.size }
             ?: direct.orHollowBevelled(body, picked, section, name, tolerance).orFail()
-    }
+    }.closedUp(on.body)
 
     private fun requirePositive(section: Section.Flat) {
         if (section.distance < 0.0 || section.second < 0.0) {
@@ -336,30 +323,25 @@ object Blends {
         apart?.let { return@outcomeOf it }
         picked.singleOrNull()?.let { alone(body, it, radius, name, tolerance) }?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
-        if (smooth.isEmpty()) return@outcomeOf rolledSharp(body, picked, radius, name, tolerance)
+        if (smooth.isEmpty()) {
+            val roll = { on: Body -> inside(on, picked, Section.Round(radius), tolerance) { blended(on, picked, it, name, tolerance) } }
+            val made = outcomeOf { roll(body) }
+            // Where the ball cannot rest inside an inside corner's tighter round it runs along, and the corner is not built
+            // otherwise, the round is made again with it, the fillet easing into it.
+            if (made is Outcome.Done) return@outcomeOf made.value.smoothAtEnds(body, picked, radius, roll)
+            acrossStrips(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            if ((made as Outcome.Failed).failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+                closedRing(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            }
+            overTighterRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            return@outcomeOf made.retryAtEnds(body, picked, radius, roll)
+        }
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(LinkedHashSet()) { it.first }).flatMap { edge ->
             body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
         }.distinct()
         if (rest.isEmpty()) return@outcomeOf resized
-        val section = Section.Round(radius)
-        pastFacesFailure(resized, rest, section, tolerance)?.let { throw FailureException(it) }
-        inside(resized, rest, section, tolerance) { blended(resized, rest, it, name, tolerance) }
-    }
-
-    private fun rolledSharp(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body {
-        val section = Section.Round(radius)
-        val roll = { on: Body -> inside(on, picked, section, tolerance) { blended(on, picked, it, name, tolerance) } }
-        val past = pastFacesFailure(body, picked, section, tolerance)
-        val made = past?.let { Outcome.Failed(it) } ?: outcomeOf { roll(body) }
-        // Where the ball cannot rest inside an inside corner's tighter round it runs along, and the corner is not built
-        // otherwise, the round is made again with it, the fillet easing into it.
-        if (made is Outcome.Done) return made.value.smoothAtEnds(body, picked, radius, roll)
-        val unsupported = (made as Outcome.Failed).failure.kind == FailureKind.UNSUPPORTED_GEOMETRY
-        val fallback = acrossStrips(body, picked, radius, name, tolerance)
-            ?: (if (unsupported) closedRing(body, picked, radius, name, tolerance) else null)
-            ?: overTighterRounds(body, picked, radius, name, tolerance)
-        return fallback ?: if (past != null) made.orFail() else made.retryAtEnds(body, picked, radius, roll)
+        inside(resized, rest, Section.Round(radius), tolerance) { blended(resized, rest, it, name, tolerance) }
     }
 
     /**
@@ -396,18 +378,15 @@ object Blends {
         if (!resized) ThinRib(body, chained, radius, tolerance.over(body)).requireRoom()
         roundedCorners(body, chained, section, name, tolerance)?.let { return@outcomeOf it }
         val ends = MadeUpEnds(body, chained, radius, name, tolerance)
-        val joined = filletJoined(body, chained, radius, name, tolerance)
-        if (joined is Outcome.Failed && joined.failure.isUnliftableByPieceSplit()) throw FailureException(joined.failure)
-        joined?.orNull()?.let(ends::offOrGoneOn)
-            ?.takeUnless(ends.checks::folded)?.takeIf { ends.checks.exposedContact(it) == null }
-            ?.let { return@outcomeOf it.closedUp(body) }
+        filletJoined(body, chained, radius, name, tolerance)?.let(ends::offOrGoneOn)
+            ?.takeUnless(ends.checks::folded)?.let { return@outcomeOf it.closedUp(body) }
         val made = filletAsCut(ends.checks, chained, radius, tolerance)
         ends.finished(made) { cutWhole(body, chained, radius, name, tolerance) }.closedUp(body)
     }
 
-    /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none. */
-    private fun filletJoined(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body>? =
-        body.withPiecesJoined(edges, tolerance)?.let { filletAsCut(CutterChecks(it.body, name), it.edges, radius, tolerance) }
+    /** This fillet with the pieces a file split an edge into joined ([withPiecesJoined]); null where there are none, or it is not made so. */
+    private fun filletJoined(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? =
+        body.withPiecesJoined(edges, tolerance)?.let { filletAsCut(CutterChecks(it.body, name), it.edges, radius, tolerance).orNull() }
 
     /** [filletMade] of [chained], what its cutter left of its own ends still standing. */
     private fun filletAsCut(checks: CutterChecks, chained: List<Edge>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
@@ -730,13 +709,6 @@ object Blends {
         return InTurn(body, edges, tolerance, again).result()
             ?: throw FailureException(orPastItsFaces(body, edges, section, refusal(overRims, made, refused)))
     }
-
-    /** Refusal when [section] exceeds a face of [picked] with no wide face beyond, keeping [tightCorner] precedence. */
-    private fun pastFacesFailure(body: Body, picked: List<Edge>, section: Section, tolerance: Tolerance): Failure? =
-        pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE)?.let { past ->
-            BlendWork.pastFacesSkip()
-            tightCorner(body, picked, section, tolerance) ?: past
-        }
 
     /** What is [said] of a blend, or, where that is not of its size, that it reaches past its faces if it does. */
     private fun orPastItsFaces(body: Body, edges: List<Edge>, section: Section, said: Failure): Failure =
@@ -1718,14 +1690,6 @@ internal object BlendWork {
 
     fun cutWholeTry() {
         cutWholeTries++
-    }
-
-    @Volatile
-    var pastFacesSkips = 0L
-        private set
-
-    fun pastFacesSkip() {
-        pastFacesSkips++
     }
 
     @Volatile

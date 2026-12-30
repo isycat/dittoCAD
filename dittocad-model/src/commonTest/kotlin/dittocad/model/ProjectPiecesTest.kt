@@ -16,7 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * A piece of a project opens by itself (owner, 2026-12-02: the file system is composable): an assembly's file opens the
+ * A piece of a project opens by itself (the file system is composable): an assembly's file opens the
  * assembly with all in its directory, a part's file the part, and only the files they name are read besides; saved,
  * only those files and the project's own are written, every entry about what was not read kept as it was.
  */

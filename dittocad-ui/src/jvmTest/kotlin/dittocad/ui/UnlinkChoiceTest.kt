@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /**
  * An element with several links is valid, and Unlink, by its button or Ctrl+Alt+G, lists them to pick which to cut;
- * with one it cuts it at once (owner, 2026-11-16).
+ * with one it cuts it at once.
  */
 @OptIn(ExperimentalTestApi::class)
 class UnlinkChoiceTest {

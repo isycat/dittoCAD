@@ -9,8 +9,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * A picked face's handle asks how far the face can move without working it out on the window's thread (owner report
- * 378: picking a face of the Wabeco file froze the app, the window's thread moving a B-spline face trial after trial).
+ * A picked face's handle asks how far the face can move without working it out on the window's thread (picking a face
+ * of the Wabeco file froze the app, the window's thread moving a B-spline face trial after trial).
  * The reach is worked out aside, once a face, and is there to read when it comes.
  */
 class SelectingFaceFreezesNothingTest {

@@ -443,6 +443,7 @@ dynamic-grid = 动态网格
 library = 库
 the-grid-shows-only-round = 仅在零件周围显示网格。
 grid-only-in-ortho = 仅在正交视图中显示网格
+grid-opacity = 网格不透明度
 group-into = 归入 { $name }
 halfway-along = { $point } 位于 { $line } 的中点
 halfway-along-the-line = 位于直线中点

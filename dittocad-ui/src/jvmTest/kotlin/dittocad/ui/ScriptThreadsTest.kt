@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 /**
  * The window and the engine each run scripts on their own runner, which runs one script at a time: the window asking
  * whether a script converts, at every step of a drag, while the engine runs the document's scripts on its own thread,
- * failed both with "a script started while another was running" (owner reports 481, 486).
+ * failed both with "a script started while another was running".
  */
 class ScriptThreadsTest {
     private val session = Session(Part().adding("block", CodeFeature(BLOCK)).first, "block")

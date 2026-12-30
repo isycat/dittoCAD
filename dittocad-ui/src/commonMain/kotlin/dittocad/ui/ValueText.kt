@@ -26,7 +26,7 @@ import dittocad.numbers.withoutFloatNoise
 import androidx.compose.material3.Text as MaterialText
 
 /*
- * How every value is drawn, one way wherever it shows (owner, 2026-12-09): an angle in degrees with the degree sign
+ * How every value is drawn, one way wherever it shows: an angle in degrees with the degree sign
  * against its number, 90°, never "90 deg"; any other unit smaller than its number, a narrow space before it, 10 mm. The
  * app's own [Text] draws every text through [valueText], and what is drawn on the
  * model through [valueText] too, so no value is drawn another way (ValueTextTest checks that no file draws text past

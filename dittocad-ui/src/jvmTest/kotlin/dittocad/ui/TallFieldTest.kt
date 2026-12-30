@@ -17,7 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Owner, 2026-11-26 (UX-24): a field of several lines, as the bug report's description, starts its text at the top,
+ * A field of several lines, as the bug report's description, starts its text at the top,
  * with no gap above the first line, however tall the box.
  */
 @OptIn(ExperimentalTestApi::class)

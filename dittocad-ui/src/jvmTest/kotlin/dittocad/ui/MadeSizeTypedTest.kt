@@ -87,6 +87,7 @@ class MadeSizeTypedTest {
         assertNull(mode.typed)
         type("4")
         assertTrue(session.placeTyped())
+        assertFalse(session.typeSize('3'), "closed, it takes no more keys")
         session.undo()
         assertEquals(first, radii(), "all that was typed is one step")
         session.undo()
@@ -202,5 +203,32 @@ class MadeSizeTypedTest {
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
         assertEquals(first, distances())
         assertEquals(SketchTool.CHAMFER, mode.tool)
+        onRoot().performKeyInput { pressKey(Key.Five) }
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
+        assertEquals(first, distances(), "closed, it takes no more keys")
+        click(0.0, 20.0)
+        onRoot().performKeyInput { pressKey(Key.Five) }
+        onNodeWithTag(SIZE_EDITOR).assertExists("the next corner made waits for its size again")
+    }
+
+    @Test
+    fun aPickedPatternsClosedCountTakesNoMoreKeysUntilItIsPickedAgain() = uiTest {
+        pattern()
+        assertTrue(session.typeSize('4'))
+        assertTrue(session.placeTyped())
+        val index = drawn().constraints.indexOfFirst { it is SketchConstraint.LinearPattern }
+        mode.pick(SketchItem.Constraint(index), adding = false)
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        onRoot().performKeyInput { pressKey(Key.Six) }
+        assertEquals(6, circles().size)
+        onNode(textOf(hasTestTag(SIZE_EDITOR))).performKeyInput { pressKey(Key.Escape) }
+        assertEquals(4, circles().size)
+        onRoot().performKeyInput { pressKey(Key.Five) }
+        onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
+        assertEquals(4, circles().size)
+        mode.pick(SketchItem.Constraint(index), adding = false)
+        onRoot().performKeyInput { pressKey(Key.Five) }
+        assertEquals(5, circles().size)
     }
 }

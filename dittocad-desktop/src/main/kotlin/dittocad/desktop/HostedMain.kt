@@ -4,11 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.ImageBitmap
+import dittocad.ui.LICENCE_LIST
 import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import dittocad.ui.overPanelsPlaces
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.ui.host.AppWindowScope
@@ -23,7 +26,10 @@ import toolkit.ui.host.SceneWindow
 internal class DittoProgram(offScreen: Boolean, val restored: String? = null) {
     private lateinit var workspace: Workspace
 
-    val program = dittoProgram(PROGRAM_ID, { rememberAppIcon() }) { workspace }
+    /** The host's documents of the window it runs in, once it stands: what the window check opens About in. */
+    @Volatile var documents: com.isycat.editormodule.host.HostDocuments? = null
+
+    val program = dittoProgram(PROGRAM_ID, { rememberAppIcon() }, { withContext(Dispatchers.IO) { packedLicences() } }) { workspace }
 
     /** Where the host keeps dittoCAD's window, keys and logs: beside dittoCAD's own choices, in a folder of its own. */
     val home: java.nio.file.Path = Product.home().resolve(HOST_HOME)
@@ -92,3 +98,8 @@ private const val HOST_HOME = "host"
 
 /** Who makes dittoCAD, as the toolkit names the app on the taskbar: isycat.dittocad. */
 internal const val COMPANY = "isycat"
+
+/** The licences of what the app is packed with, as the build wrote them into its resources. */
+internal fun packedLicences(): String =
+    checkNotNull(DittoProgram::class.java.getResourceAsStream("/dittocad/$LICENCE_LIST")) { "dittocad/$LICENCE_LIST is not in the app" }
+        .use { it.readBytes().decodeToString() }

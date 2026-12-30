@@ -36,8 +36,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Construction planes and lines placed from what is picked, rays, and extrusions run up to a picked face (owner report
- * 27), from the selection's actions and the inspector.
+ * Construction planes and lines placed from what is picked, rays, and extrusions run up to a picked face, from the
+ * selection's actions and the inspector.
  */
 @OptIn(ExperimentalTestApi::class)
 class ConstructionPicksTest {

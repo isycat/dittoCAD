@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec2
@@ -217,7 +216,7 @@ class ProfilePickingTest {
         holds(80.0, 10.0, 10.0)
         assertTrue("Region of foot" in listed())
         assertTrue(session.view.through?.picks.orEmpty().filterIsInstance<Pick.OnFace>().any { it.key.name.value == "${tower.value}.top" })
-        onNodeWithTag("$THROUGH:0").performClick()
+        heldRow(session, 0).performClick()
         waitForIdle()
         assertEquals(Selection.Regions(foot, listOf(low.region)), session.view.selection)
         clicks(80.0, 10.0, 10.0)
@@ -347,15 +346,15 @@ class ProfilePickingTest {
         holds(30.0, 10.0)
         assertEquals(listOf("Region of shared", "Top face of block", "Bottom face of block"), listed())
         assertEquals(Selection.Empty, session.view.selection, "letting go picks nothing: the list asks which")
-        onNodeWithTag("$THROUGH:2").performClick()
+        heldRow(session, 2).performClick()
         waitForIdle()
         assertEquals("Bottom face of block", describe(session, session.view.selection))
         assertNull(session.view.through)
         holds(30.0, 10.0)
-        onNodeWithTag("$THROUGH:0").performMouseInput { moveTo(center) }
+        heldRow(session, 0).performMouseInput { moveTo(center) }
         waitForIdle()
         assertEquals(Input.Region(base, right), session.view.regionHovered, "pointed at, it is lit")
-        onNodeWithTag("$THROUGH:0").performClick()
+        heldRow(session, 0).performClick()
         waitForIdle()
         assertTrue(ProfileDefinition.Sketched(base, listOf(right)) in loft().second.profiles)
     }
@@ -367,7 +366,7 @@ class ProfilePickingTest {
         holds(30.0, 10.0)
         assertTrue("Region of shared" in listed(), "${listed()}")
         assertEquals("Top face of block", describe(session, session.view.selection), "letting go is a click as any other")
-        onNodeWithTag("$THROUGH:${session.view.through?.picks.orEmpty().size}").performClick()
+        heldRow(session, session.view.through?.picks.orEmpty().size).performClick()
         waitForIdle()
         assertEquals(Selection.Regions(base, listOf(right)), session.view.selection)
         session.view.select(Selection.Empty)
@@ -389,13 +388,13 @@ class ProfilePickingTest {
         assertTrue(names.any { it.endsWith("face of block") }, "$names")
         assertTrue(session.view.sketch.placing, "letting go starts no sketch: the list asks where")
         val at = names.indexOf("The XY plane")
-        onNodeWithTag("$THROUGH:$at").performMouseInput {
+        heldRow(session, at).performMouseInput {
             moveTo(center)
             moveBy(Offset(1f, 0f))
         }
         waitForIdle()
         assertEquals(SketchPlace.OnPlane(OriginPlane.XY), session.view.sketch.aimed, "lit where it is")
-        onNodeWithTag("$THROUGH:$at").performClick()
+        heldRow(session, at).performClick()
         waitForIdle()
         assertNotNull(session.view.sketch.feature, "chosen, the sketch starts there")
     }

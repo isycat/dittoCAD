@@ -13,7 +13,7 @@ import dittocad.viewport.InPart
 import dittocad.viewport.keyOf
 
 /**
- * "Select tangent edges" (owner, 2026-11-20): with it on, a click on an edge in a tool that picks edges picks every edge
+ * "Select tangent edges": with it on, a click on an edge in a tool that picks edges picks every edge
  * that edge runs on into smoothly with it, through corners where they carry on tangent. It acts only on the click: what
  * is picked already stays as it is when it is switched, and switching it is no edit, so undo and redo pass it by.
  */

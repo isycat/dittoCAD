@@ -92,7 +92,7 @@ private const val PRESS_DISTANCE = "5 mm"
 private val TURN_ANGLE: String get() = Language.spoken.t10Deg2()
 
 /**
- * The rings that tilt flat [face], picked alone, once Rotate is asked for it (owner, 2026-11-18): about its own two
+ * The rings that tilt flat [face], picked alone, once Rotate is asked for it: about its own two
  * axes in its plane, through its middle, each turning it by a turn of the face, never a move of its volume. None for a
  * face that is not flat.
  */

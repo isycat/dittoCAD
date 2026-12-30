@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * "Select tangent edges" (docs/ux-standards.md, owner 2026-11-20): a way of picking in a tool that picks edges, never a
+ * "Select tangent edges" (docs/ux-standards.md): a way of picking in a tool that picks edges, never a
  * setting of a blend. With it on, a click on an edge picks the edges it runs on into smoothly too; switching it changes
  * nothing picked and is no edit.
  */

@@ -22,7 +22,7 @@ internal const val FILLET_HALVES_CHECK = "fillet-halves"
  * `fillet-halves`: a new document's box filleted along a top edge, then a slot cut right through it across the fillet.
  * The fillet forks into two halves, both linked; one unlinked, dragging its face changes only its own radius, and
  * dragging the other half's face changes the fillet's; linked again, the half keeps its radius stored. The fillet's
- * own definition is never split (owner, 2026-11-19).
+ * own definition is never split.
  */
 internal fun UiRun.filletHalves(): String {
     val (session, box) = boxDocument()

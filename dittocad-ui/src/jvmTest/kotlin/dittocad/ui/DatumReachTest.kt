@@ -17,7 +17,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * Where a construction plane shows (owner reports 242, 254 and 357): it picks wherever its flat sheet is drawn, out to
+ * Where a construction plane shows: it picks wherever its flat sheet is drawn, out to
  * its sharp edges and no further, and its reach stays put while other things change.
  */
 class DatumReachTest {

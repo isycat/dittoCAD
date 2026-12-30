@@ -34,7 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The inspector looks one way throughout (owner, 2026-12-09): a heading's button stands on its words' line and its rule
+ * The inspector looks one way throughout: a heading's button stands on its words' line and its rule
  * runs the panel's width; a name longer than its box reads from its start; an angle reads with the degree sign, and a
  * value shown so is not taken anew for being left untouched.
  */

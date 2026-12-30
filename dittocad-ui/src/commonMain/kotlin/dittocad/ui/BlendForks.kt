@@ -11,7 +11,7 @@ import dittocad.model.evaluation.blendHalves
 import dittocad.model.evaluation.shellAt
 
 /*
- * A cut that divides a volume a blend rounds forks the blend (owner, 2026-11-19): under its row, one row for each half,
+ * A cut that divides a volume a blend rounds forks the blend: under its row, one row for each half,
  * linked to the blend's size until unlinked, each half's handle and size then its own. The blend is never split or
  * rewritten: a half's own size is kept on it, and stays while the half is linked again or the cut is gone.
  */

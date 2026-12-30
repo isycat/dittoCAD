@@ -214,6 +214,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** The size a fillet or a chamfer just made holds, by its place among the sketch's constraints, while it can be typed. */
     var sizing: Int? by mutableStateOf(null)
 
+    /** The pattern picked whose size was closed, which takes no more keys until it is picked again. */
+    internal var closed: SketchItem.Constraint? = null
+
     /** The offset being placed, while one is, following the pointer until it is placed. */
     var offsetting: OffsetPlacing? by mutableStateOf(null)
 
@@ -328,7 +331,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /**
      * [next] chosen by its button or its key: taken for one use, or where it is the tool taken now, put down, back to
-     * picking (owner, 2026-11-20).
+     * picking.
      */
     fun choose(next: SketchTool) = if (tool == next && next != SketchTool.SELECT) use(SketchTool.SELECT) else use(next, Taking.ONCE)
 
@@ -399,6 +402,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** Picks [item], or with [adding] adds it to what is picked or takes it out; null picks nothing. */
     fun pick(item: SketchItem?, adding: Boolean) {
+        closed = null
         picked = when {
             item == null -> if (adding) picked else emptyList()
             adding -> if (item in picked) picked - item else picked + item

@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 /**
  * A face dragged by its handle costs the same whatever the pointer's rate: the same drag made by a mouse reporting 500
  * times a second and one reporting 40,000 moves the face as many times and evaluates the part as many times, once a
- * frame at most, the frame's newest place standing for the moves before it (owner: no work for each of a mouse's reports).
+ * frame at most, the frame's newest place standing for the moves before it (no work for each of a mouse's reports).
  */
 @OptIn(ExperimentalTestApi::class)
 class HandleDragRateTest {

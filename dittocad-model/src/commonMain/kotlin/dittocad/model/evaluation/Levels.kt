@@ -24,8 +24,8 @@ import dittocad.model.document.TargetMode
  * the element holding both. What it depends on is each feature that makes or changes the bodies it reads or acts on,
  * and each feature it reads by name, as a sweep's sketch or a pattern's source; a sketch, the face, plane or sketch it
  * is drawn on: an element is made on its own before
- * anything outside it applies, so a feature inside it could not follow one outside it, and it applies after all of them
- * (owner reports 374, 450). A feature that depends on nothing found, or that acts on whatever its volume meets when it
+ * anything outside it applies, so a feature inside it could not follow one outside it, and it applies after all of
+ * them. A feature that depends on nothing found, or that acts on whatever its volume meets when it
  * applies, is made where it was asked for. For a feature made already, [before], only what applies before it counts.
  * One that acts on a volume a composite element's Combine children made of several goes after that element, which
  * is one solid to what follows it.

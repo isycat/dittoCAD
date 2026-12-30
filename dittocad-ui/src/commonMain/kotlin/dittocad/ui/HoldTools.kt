@@ -38,7 +38,7 @@ class Way(
 
     /**
      * What it reads from the selection, at most, of each kind: what is picked is a start on it where it is a part of
-     * one of these, so its tool is offered for that selection to go on picking in (owner, 2026-11-20).
+     * one of these, so its tool is offered for that selection to go on picking in.
      */
     internal var takes: List<Takes> = emptyList()
         private set
@@ -366,7 +366,7 @@ object HoldTools {
         val icon = checkNotNull(iconOfTool(tool.tool))
         val opener = checkNotNull(tool.opener)
         // The tool itself, its way chosen in it or inferred from what is picked; offered beside a selection that is a
-        // start on one of its ways where none places anything yet: a vertex alone, for a plane (owner, 2026-11-20).
+        // start on one of its ways where none places anything yet: a vertex alone, for a plane.
         val opens = Command(
             opener.id,
             opener.title,
@@ -484,7 +484,7 @@ internal class WaysPlaced {
 
 /**
  * Whether what is picked is a start on a way of [tool], its first picks, and no way of it places anything from them yet:
- * the tool is offered for it, to go on picking in it (owner, 2026-11-20). One vertex is a start on a plane from 3 points,
+ * the tool is offered for it, to go on picking in it. One vertex is a start on a plane from 3 points,
  * through a line and a point, parallel through a point and the rest.
  */
 fun Workspace.startsOn(tool: HoldTool): Boolean {
@@ -499,15 +499,15 @@ fun Workspace.inferredWays(tool: HoldTool): List<Way> =
     if (front?.view?.selection == Selection.Empty) emptyList() else tool.ways.filter { places(it) }
 
 /**
- * Whether [tool] has a hold menu now: always, whatever is picked, nothing included (owner, 2026-11-20). Kept as a
+ * Whether [tool] has a hold menu now: always, whatever is picked, nothing included. Kept as a
  * question so a tool without one says so in one place.
  */
 @Suppress("UnusedReceiverParameter")
 fun Workspace.hasHoldMenu(tool: HoldTool): Boolean = tool.ways.isNotEmpty()
 
 /**
- * The rows of [tool]'s hold menu: an inferred tool's "Create ... from ...", which opens the tool, first (owner,
- * 2026-11-20), then every way, in the tool's order, so no row moves, vanishes or greys out with what is picked.
+ * The rows of [tool]'s hold menu: an inferred tool's "Create ... from ...", which opens the tool, first, then every
+ * way, in the tool's order, so no row moves, vanishes or greys out with what is picked.
  */
 @Suppress("UnusedReceiverParameter")
 fun Workspace.holdRows(tool: HoldTool): List<Way> = listOfNotNull(tool.opener) + tool.ways

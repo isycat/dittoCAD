@@ -14,9 +14,6 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import java.io.File
 
-/** Where the Wabeco assembly is on a local machine: read in place, never copied. `-Pwabeco=<file>` names another place. */
-private const val WABECO = "F:/Projects/pc/wabeco/Support Wabeco.STEP"
-
 /** How far a face of the largest solid is moved, in millimetres. */
 private const val PULL = 0.5
 
@@ -26,9 +23,11 @@ private const val HOLE_SHARE = 0.1
 /**
  * The Wabeco assembly's work, as specified in the benchmark, the operations and not its loading alone
  * (report 563): its solids read one by one, meshed, a flat face of its largest solid moved and a cylinder cut through
- * the middle of that solid. Where the file is not on this machine, nothing is timed and the report says why.
+ * the middle of that solid. `-Pwabeco=<file>` names the file, read in place, never
+ * copied; without one nothing is timed and the report says why.
  */
-internal fun wabecoTimings(path: String = System.getProperty("dittocad.wabeco") ?: WABECO): Pair<List<Timing>, String?> {
+internal fun wabecoTimings(path: String = System.getProperty("dittocad.wabeco").orEmpty()): Pair<List<Timing>, String?> {
+    if (path.isEmpty()) return emptyList<Timing>() to "Wabeco is not timed: name its file with -Pwabeco=<file>."
     val file = File(path)
     if (!file.isFile) return emptyList<Timing>() to "Wabeco is not timed: $path is not on this machine."
     val steps = StepSplit.of(fileText(file.readBytes()), file.nameWithoutExtension).map { it.step }.distinct()

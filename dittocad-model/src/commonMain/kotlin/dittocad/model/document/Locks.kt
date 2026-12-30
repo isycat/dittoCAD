@@ -1,8 +1,8 @@
 package dittocad.model.document
 
 /**
- * The locked element or volume [next] changes from this part, where it changes one (report 487; volumes,
- * owner 2026-11-20): an element locked in both whose features or elements, however deep, or whose own place, are not as
+ * The locked element or volume [next] changes from this part, where it changes one (report 487; volumes): an element
+ * locked in both whose features or elements, however deep, or whose own place, are not as
  * they were; a volume locked in both that is not as it was, or whose sketches are not. Locking and unlocking change
  * nothing a lock guards, and nor does a rename. Null where every locked one is as it was.
  */
@@ -48,7 +48,7 @@ fun Part.locking(feature: FeatureId, locked: Boolean): Part =
 fun Part.isLocked(feature: FeatureId): Boolean = featureOrNull(feature)?.let { it.locked || it.element?.let(::isLocked) == true } == true
 
 /**
- * The locked part [next] changes from this document, where it changes one (owner, 2026-11-20): a part locked
+ * The locked part [next] changes from this document, where it changes one: a part locked
  * in both that holds anything but as it did, or stands anywhere but where it stood. Locking and unlocking it change nothing
  * its lock guards, and nor does a rename. Null where every locked part is as it was.
  */

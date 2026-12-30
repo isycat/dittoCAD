@@ -137,17 +137,17 @@ internal fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
 /**
  * A double click on [pick] climbs one level (regression case 292): it selects what the pick belongs to, whole, and opens it
  * only where that whole was selected already, before the double click's first click or by it. On nothing, it goes back
- * up one edit context. A face of what is not selected selects it first, as every pick does (owner, 2026-11-20); once it
+ * up one edit context. A face of what is not selected selects it first, as every pick does; once it
  * is selected, a double click on its face opens the feature that made it, wherever it was made (report 647), and a face
  * of a composite seen as one solid opens the composite.
  */
 fun climb(session: Session, pick: Pick?, before: Selection) {
     val whole = pick?.let { wholeOf(session, it) } ?: return backUp(session)
-    // Not selected yet, the double click selects it, whatever it is; only the next one opens it (owner, 2026-11-20).
+    // Not selected yet, the double click selects it, whatever it is; only the next one opens it.
     if (whole != before && whole != session.view.selection) return session.view.select(whole)
     val face = (pick as? Pick.OnFace)?.key?.takeIf { session.view.inPart }
     // A face of a composite seen as one solid opens the composite, as a volume's face opens the volume's tool: none of
-    // its children made it, as far as anything outside it knows (owner, 2026-11-20).
+    // its children made it, as far as anything outside it knows.
     face?.let(session::compositeOf)?.let { return session.view.enter(it) }
     face?.let { makerOpening(session, makerOf(it)) }?.let { return it() }
     opening(session, whole)?.invoke()

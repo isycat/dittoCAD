@@ -324,7 +324,7 @@ private fun notesFound(session: Session, own: FaceSizesFound): Notes = when (val
         val lines = lineSizes(session, picked)
         Notes { view, driven -> lines.at(view).filterNot { size -> drawnDriven(size, driven, blended = false) } }
     }
-    // Any two picks, construction geometry among them, show the least distance between them (owner's ask).
+    // Any two picks, construction geometry among them, show the least distance between them.
     is Selection.Mixed -> (picked.each() + picked.datums.map(Pick::OnDatum)).takeIf { it.size == 2 }?.let { (a, b) ->
         withLeast(
             session.view.shown,

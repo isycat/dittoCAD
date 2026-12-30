@@ -365,7 +365,7 @@ class SurfaceView(private val target: FrameTarget) {
             // The window may have changed size since the rectangle was laid out: no more of it than the surface has.
             val within = shown.at?.intersection(pixels()) ?: pixels()
             // Nothing of the view's place is on the surface yet: nothing is presented, not even the clearing below,
-            // which left the surface dark until the next change (owner, 2026-11-17), and it is tried again when shown again.
+            // which left the surface dark until the next change, and it is tried again when shown again.
             if (within.isEmpty) return@runBlocking false
             val model = checkNotNull(view)
             model.place(ModelPlace(within.x, within.y, within.width, within.height))

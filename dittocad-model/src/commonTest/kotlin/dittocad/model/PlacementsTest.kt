@@ -21,7 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Placements (format 29, owner reports 185 and 208): a part and each element stand at an origin of their own, and
+ * Placements (format 29): a part and each element stand at an origin of their own, and
  * everything placed in them by its own numbers stands from there; what is outside stays where it is.
  */
 class PlacementsTest {

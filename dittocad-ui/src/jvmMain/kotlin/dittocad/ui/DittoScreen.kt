@@ -32,12 +32,12 @@ import toolkit.ui.TextFocus
  * and what both draw over it, its keys routed as the window routes them ([InputRouter]). Open and Save As ask in
  * dittoCAD's own picker where the workspace has one. The host reads and writes files one at a time on Java's IO threads,
  * as the desktop's host does, each counted as work off the window's thread ([OffWindow]), so what waits for the window
- * to settle waits for a save the host began, as for one of dittoCAD's own.
+ * to settle waits for a save the host began, as for one of dittoCAD's own. Its About shows [licences], where given.
  */
 @Composable
-fun DittoScreen(workspace: Workspace) {
+fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null) {
     val scope = rememberCoroutineScope()
-    val program = remember(workspace) { dittoProgram("dittocad") { workspace } }
+    val program = remember(workspace) { dittoProgram("dittocad", licences = licences) { workspace } }
     val state = remember(workspace) {
         // Keyed as the workspace is: one keymap, the workspace's, made before the screen.
         val settings =

@@ -1,9 +1,8 @@
 # The dittoCAD kernel
 
 What the geometry kernel (`dittocad-kernel`) is, how it works, where it differs from the kernels CAD is built on
-today, and where it is the same as them. Written 2026-11-16 from the code as it stands on `dev`. The plan
-([implementation-plan.md](implementation-plan.md), §1 and §3) says what is proven by tests and what is still a gap; this
-document says how the parts fit, and does not repeat that table.
+today, and where it is the same as them. Written 2026-11-16 from the code as it stands on `dev`. This document
+says how the parts fit.
 
 What is said here of other kernels (another kernel) comes from their public documentation and
 published descriptions, except §8, which reports a measured comparison with another kernel on the same
@@ -12,8 +11,7 @@ solids. That comparison is of results; speeds are in its own report and are not 
 ## 1. What it is
 
 A boundary-representation (B-rep) solid modeller written in Kotlin, in common code: the same source builds for the JVM
-(the desktop app) and for Wasm (the browser). It has no native part and no other kernel underneath
-([manifesto](dittoCAD-MANIFESTO.md) §3.4). About 27,800 lines in 116 files, with 674 tests in common code (2026-11-16). Its one
+(the desktop app) and for Wasm (the browser). It has no native part and no other kernel underneath. About 27,800 lines in 116 files, with 674 tests in common code (2026-11-16). Its one
 dependency is `dittocad-numbers`, the exact numbers and the messages failures are written in.
 
 | Package | What it holds |
@@ -395,7 +393,7 @@ edge cut where the ball's centre lies over it, and the stretch beyond rolls on t
 the top face beyond the top edge comes under the ball before the stretch ends, it cuts the ball's end: the top edge
 is cut where the ball's centre stands a radius above the top face, the rest of it goes, and the blend ends on the
 curve its rings cut in the top face, each ring's point found in closed form and the curve fitted through them to the
-tolerance (the tray at 8 mm, as another app makes it). Such a ball's path closes round the top edge, a centre on either
+tolerance (the tray at 8 mm, as others makes it). Such a ball's path closes round the top edge, a centre on either
 side of the wall, so the tube along it runs on the stretch of the path its balls roll alone (`IntersectionCurve.between`).
 At the cap the balls pivot on the top edge's end: the tube's u there runs as the root of the distance along its edges,
 a point's nearest place on a traced curve is closed in on by the offset along the curve, which still falls there where
@@ -569,7 +567,7 @@ across the patch, read off the edges, since along a rail a file's patch may bend
 blend whose arcs lie further off it than `LOOSEST_FIT` is still refused. A chamfer with one side carried, and every
 other face it meets carried or running on along the move, goes with them and keeps its width, as the chamfer round
 the foot of a wall and its round along the floor (`CarriedChamferTest`, the door stop's 41 and 32), or a countersink
-under a top's lip, which keeps its size as the top moves (`RoundAnewTest`). The owner chose this on 2026-11-18: met
+under a top's lip, which keeps its size as the top moves (`RoundAnewTest`). Met
 anew, a chamfer would grow, shrink or close up by the move.
 
 A face that stays and met a moved face smoothly is carried along the edges the two share (`SmoothNeighbours`,
@@ -707,7 +705,7 @@ it, so they give the same answer on every machine.
 Every test is headless common code. It runs on the JVM and again on Wasm (`:dittocad-kernel:jvmTest`,
 `:dittocad-kernel:wasmJsTest`), and builds what it needs in code or from a small STEP text in the test.
 
-- **Regression tests.** Every geometry report from the owner, and every failure found on a real file, becomes a test
+- **Regression tests.** Every geometry report and every failure found on a real file, becomes a test
   that builds the smallest shape showing it: `DrilledBlindHoleTest` (a drill point's cone at the bottom of a blind
   hole), `HalvedDrillPointCutTest`, `CrossedTouchingCylindersTest`, `OverlappingLumpsTest` and others. Each test's
   documentation names the report or file it came from.

@@ -89,12 +89,12 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * the element with no id, so [parent] null means the part. [priority] orders it among the features and elements beside
  * it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands where its
  * [location] and [rotation] put it in what holds it ([Locating]): moving it moves all of it as it is. Where [joined],
- * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them (owner,
- * 2026-11-16); otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element
+ * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each
+ * stays a volume of its own, as an imported file's solids and an assembly's do. An element
  * with a [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed
  * again. Where [locked] (regression case 487), nothing in it, however deep, nor where it stands, can be changed until it
  * is unlocked ([Part.lockedChanged]). Its [operation] is what it does with the one volume all it makes adds up to, as a
- * volume's is (owner, 2026-11-25): a new volume of its own, as it always was where it does not say, or a cut, an add or
+ * volume's is: a new volume of its own, as it always was where it does not say, or a cut, an add or
  * an intersection of the volumes it meets in what holds it, targets inferred and overridable. Format 138.
  */
 @Serializable
@@ -116,16 +116,16 @@ data class Element(
 }
 
 /**
- * What makes an element an instance of element [source] (owner, 2026-11-16): it stands for everything the source holds,
+ * What makes an element an instance of element [source]: it stands for everything the source holds,
  * its elements and features, however deep, each volume the same as the source makes it, standing where the instance's
  * own location and rotation put it. It follows every edit of the source, and an edit made on it is made on the source,
- * but for where it stands, which is its own (owner, 2026-11-18). Unlinked, it holds a copy of its own.
+ * but for where it stands, which is its own. Unlinked, it holds a copy of its own.
  */
 @Serializable
 data class ElementLink(val source: ElementId)
 
 /**
- * Where a thing stands in what holds it (owner, 2026-11-18): its
+ * Where a thing stands in what holds it: its
  * [location], X, Y and Z, is where its own [origin] stands; its [rotation], A, B and C, turns it about X, then Y, then Z
  * through that origin. Move, drag, snap, point to point and the rotate rings set location and rotation only; the origin
  * changes only by Set origin, which never moves what it holds.
@@ -187,7 +187,7 @@ data class Parameter(
     val name: String,
     val expression: String,
     val drivable: Boolean = false,
-    /** The least it is given to be, typed as any value is; with [max] too, its value is dragged between them (owner, 2026-11-30). */
+    /** The least it is given to be, typed as any value is; with [max] too, its value is dragged between them. */
     val min: String? = null,
     /** The most it is given to be, typed as any value is. */
     val max: String? = null,
@@ -216,7 +216,7 @@ sealed interface ProfileDefinition {
     /**
      * A regular polygon of [sides] centred on the sketch origin, its corners on a circle of [radius], the first turned
      * [angle] from the plane's first axis towards its second. Regular while [walls] is empty, by its Regular
-     * constraint (owner, 2026-11-30); that removed, [walls] holds how far each wall stands out past where the regular
+     * constraint; that removed, [walls] holds how far each wall stands out past where the regular
      * polygon's does, one a side, the first between the first two corners.
      */
     @Serializable
@@ -561,7 +561,7 @@ sealed interface FeatureDefinition {
     /**
      * The faces the feature reads as the features made before it leave them: a blend's edges' faces, a shell's open
      * faces, the faces a draft tilts. It applies after each earlier feature that could change their bodies, unless
-     * that one builds on it (owner reports 367, 374), as a feature extruding a linked face does.
+     * that one builds on it, as a feature extruding a linked face does.
      */
     val facesRead: List<FaceReference> get() = pathRead?.facesRead.orEmpty()
 
@@ -587,7 +587,7 @@ sealed interface FeatureDefinition {
      */
     fun without(reference: FeatureReference): FeatureDefinition? = this
 
-    /** The references it reads that a user can take away, each as [without] takes it (owner reports 364, 452). */
+    /** The references it reads that a user can take away, each as [without] takes it. */
     val references: List<FeatureReference> get() = emptyList()
 
     /**
@@ -920,7 +920,7 @@ data class Part(
     // Whether where it overlaps other parts is meant, as a press fit or a spring is: no warning says so (report 573).
     val ignoreOverlaps: Boolean = false,
     val place: Int = 0,
-    // Where locked, all it holds and where it stands are kept until it is unlocked (owner, 2026-11-20). Format 133.
+    // Where locked, all it holds and where it stands are kept until it is unlocked. Format 133.
     val locked: Boolean = false,
     val fileMaterialName: String? = null,
     val fileDensityKgPerM3: Double? = null,
@@ -1100,18 +1100,18 @@ data class Document(
     val snapLinks: List<SnapLink> = emptyList(),
     /**
      * How many places after the point a length is shown to, in millimetres, and an angle in degrees: never fewer than
-     * four, which say a thou (0.0254 mm) exactly (owner reports 317 and 353). A larger unit shows as many more as it
+     * four, which say a thou (0.0254 mm) exactly. A larger unit shows as many more as it
      * needs to say as much.
      */
     val decimals: Int = DECIMALS,
     /**
      * How thick, on average, two parts' overlap must be to be warned of, a length as typed and read exactly: "0 mm",
-     * where every overlap is warned of (owner, 2026-11-18).
+     * where every overlap is warned of.
      */
     val overlapThreshold: String = NO_THRESHOLD,
     /**
      * Whether its parts' overlaps are ignored, every part's, as an assembly's are for those in it: none is looked for,
-     * at no cost (owner, 2026-12-01).
+     * at no cost.
      */
     val ignoreOverlaps: Boolean = false,
     /** The joints holding parts to each other. */
@@ -1560,8 +1560,8 @@ data class Document(
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:
-         * four, so a thou, 0.0254 mm, and every multiple of one shows exactly and a micrometre with room to spare (owner
-         * reports 317 and 353: three made 25.4254 mm read 25.425).
+         * four, so a thou, 0.0254 mm, and every multiple of one shows exactly and a micrometre with room to spare
+         * (three made 25.4254 mm read 25.425).
          */
         const val DECIMALS = 4
 

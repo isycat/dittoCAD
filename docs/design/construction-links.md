@@ -5,7 +5,7 @@ from, what the code does today, and the work between the two.
 
 ## The rule
 
-Decided by the owner (2026-11-25):
+Decided by the maintainer (2026-11-25):
 
 - A link is a link: an optional thing that ties elements together. An element has links or has none. There is no
   linked kind of element and no unlinked kind, and no stored variant of an element that stands for "linked".

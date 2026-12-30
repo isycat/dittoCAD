@@ -52,7 +52,7 @@ class FaceInspectorTest {
         listOf("Area", "Perimeter").forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
-        // Report 531: "we do not show these 3 controls of parent on the inspector of child face".
+        // Report 531: a face's inspector shows none of the controls of the element it belongs to.
         listOf("Shape", "Edit", SUPPRESS, "Delete", SEPARATE_VOLUMES).forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isEmpty(), "the fillet's $it is its own, not its face's")
         }

@@ -14,8 +14,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A blend made after a shell of the same body applies after it, as its edge lies on the shelled body (owner report
- * 367); one made before it keeps its place, so the shell hollows what it rounded.
+ * A blend made after a shell of the same body applies after it, as its edge lies on the shelled body; one made before
+ * it keeps its place, so the shell hollows what it rounded.
  */
 class BlendAfterShellTest {
     private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")

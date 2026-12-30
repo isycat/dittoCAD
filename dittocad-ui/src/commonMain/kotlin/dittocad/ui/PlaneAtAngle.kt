@@ -54,7 +54,7 @@ internal object PlaneAtAngle {
     }
 
     /**
-     * The line through the one point picked square to the one straight line picked with it (owner, 2026-11-18): off the
+     * The line through the one point picked square to the one straight line picked with it: off the
      * line, towards the point, from the point at 0; on it, at 0 along the face the edge bounds or the model's plane
      * that holds the line, its angle about the line open to type, or dragged by a ring, either way.
      */

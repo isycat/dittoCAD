@@ -21,8 +21,8 @@ import kotlin.test.assertTrue
 
 /**
  * An edit that makes something newly fail is kept as a report by the app itself, with no one asking: the document
- * before the edit and after it, and the undo history, so the failure arrives with its own reproduction (owner,
- * 2026-11-19: the app does these things itself, never handing her manual steps).
+ * before the edit and after it, and the undo history, so the failure arrives with its own reproduction (the app does
+ * these things itself, never handing her manual steps).
  */
 @OptIn(ExperimentalTestApi::class)
 class FailureReportTest {
@@ -70,7 +70,7 @@ class FailureReportTest {
     }
 
     /**
-     * Owner, 2026-11-26 (reports 95 and 106 named the part on screen, not the part that failed): a failure in another
+     * A failure in another
      * part is named by that part's path through its assemblies and its own element.
      */
     @Test

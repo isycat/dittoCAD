@@ -25,7 +25,7 @@ fun Session.wholeAt(feature: FeatureId, under: Under): Input? {
 
 /**
  * [input], where adding it to [feature] keeps the dependency graph free of cycles: a feature never takes what it made
- * itself or what is made from it (owner, 2026-11-11: every operation respects the dependency graph). Null where adding
+ * itself or what is made from it (every operation respects the dependency graph). Null where adding
  * it would make one; taking away an input it has never does.
  */
 internal fun Session.acyclic(feature: FeatureId, input: Input?): Input? = input?.takeIf { candidate ->

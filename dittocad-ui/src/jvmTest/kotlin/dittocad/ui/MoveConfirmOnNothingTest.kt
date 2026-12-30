@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * A click on nothing in the view after a move confirms it, as Enter does, whether the move tool was opened with M or by
- * dragging the move handle: only Escape takes it back (owner, 2026-11-19).
+ * dragging the move handle: only Escape takes it back.
  */
 @OptIn(ExperimentalTestApi::class)
 class MoveConfirmOnNothingTest {

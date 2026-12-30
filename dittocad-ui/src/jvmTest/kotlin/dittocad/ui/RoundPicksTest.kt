@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.geometry.Circle
@@ -107,7 +106,7 @@ class RoundPicksTest {
         assertEquals(10.0, distanceOf(post), "letting go of the held press snapped nothing")
         val through = assertNotNull(sample.view.through, "the places on the boss are listed")
         assertEquals(Snapped.CENTRE, through.places.first().on)
-        onNodeWithTag("$THROUGH:0").performClick()
+        heldRow(sample, 0).performClick()
         waitForIdle()
         assertEquals(30.0, distanceOf(post), 1e-9, "up to the centre of the boss's top")
         sample.answerLink(LinkAnswer.YES)
@@ -119,7 +118,7 @@ class RoundPicksTest {
     }
 
     /**
-     * Owner, 2026-11-26: a press held on a flat face, waiting for a place, lists everything under it to snap to:
+     * A press held on a flat face, waiting for a place, lists everything under it to snap to:
      * letting go snaps nothing, and a row clicked brings the handle there, never picking it instead.
      */
     @Test
@@ -138,7 +137,7 @@ class RoundPicksTest {
         val top = through.places.indexOfFirst { it.on == Snapped.FACE }
         assertTrue(top >= 0, "the plate's top is offered as a place: ${through.places.map { it.name }}")
         val picked = sample.view.selection
-        onNodeWithTag("$THROUGH:$top").performClick()
+        heldRow(sample, top).performClick()
         waitForIdle()
         assertEquals(20.0, distanceOf(post), 1e-9, "up to the plate's top")
         assertEquals(picked, sample.view.selection, "the row snaps; it picks nothing")

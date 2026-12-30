@@ -32,7 +32,7 @@ private const val REFUSED_EVERY = 3
  * A frame whose surface gives no texture to draw it into is left undrawn, and the frames after it are drawn as ever.
  * A window's surface gives none while it is out of date, as it is whenever its window changes size between the
  * surface's being configured and the frame's being drawn, on Vulkan most of all; the renderer drew such a frame into
- * the texture it had not been given, and the GPU's library ended the process (owner, 2026-11-16). Nothing the GPU is
+ * the texture it had not been given, and the GPU's library ended the process. Nothing the GPU is
  * asked for in such a frame, or after it, is refused.
  */
 class NoTextureFrameTest {

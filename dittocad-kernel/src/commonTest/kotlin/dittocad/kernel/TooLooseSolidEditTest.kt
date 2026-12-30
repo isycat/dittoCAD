@@ -24,9 +24,9 @@ import kotlin.test.assertTrue
 
 /**
  * Faces deleted and moved on a solid a file wrote too loosely to be worked on at its own accuracy, an edge of it
- * further than [LOOSEST_FIT] off its face: what the file left loose is not the edit's fault, and stops none (owner
- * regression case 425: no face of a solid of the reference STEP file could be deleted, a vertex of it lying a third of a micron off
- * its edge).
+ * further than [LOOSEST_FIT] off its face: what the file left loose is not the edit's fault, and stops none
+ * (regression case 425: no face of a solid of the reference STEP file could be deleted, a vertex of it lying a third of
+ * a micron off its edge).
  */
 class TooLooseSolidEditTest {
     private val plate = box(60.0, 40.0, 10.0, name = "plate")

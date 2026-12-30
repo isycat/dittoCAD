@@ -19,7 +19,7 @@ internal fun Session.pickedParts(picked: Selection = view.selection): Set<PartId
     else -> null
 }
 
-/** What sending a mesh to the slicer last chosen in Export is called. */
+/** What sending a mesh to the slicer last chosen in Export is called: Print, on Ctrl+P. */
 val PRINT_TITLE: String get() = Language.spoken.print()
 
 /** Whether what is picked is for a mesh of its own: parts or assemblies, one or several, or nothing, for the whole document. */

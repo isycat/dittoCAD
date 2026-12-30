@@ -82,7 +82,7 @@ private fun List<FaceLink>.wholeOrNull(): List<FaceLink>? = map { it.whole() }.d
 
 /**
  * What each feature of part [part] reads through the links made by snapping that hold its numbers, or its element's
- * place: what the place each reaches reads, in the same part. A link is a dependency like any other (owner, report
+ * place: what the place each reaches reads, in the same part. A link is a dependency like any other (report
  * 315): what it reaches comes first, and a link that would read what reads it is a cycle.
  */
 fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {

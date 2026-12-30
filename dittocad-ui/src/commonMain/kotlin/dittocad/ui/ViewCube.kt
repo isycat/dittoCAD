@@ -46,4 +46,3 @@ private fun Vec3.negated() = SharedVec3(-x, -y, -z)
 private fun Vec3.shared() = SharedVec3(x, y, z)
 
 private fun SharedVec3.ours() = Vec3(x, y, z)
-

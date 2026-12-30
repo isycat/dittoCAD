@@ -95,8 +95,9 @@ class HealsTest {
 
     /**
      * A fillet round a disc's rim with a pocket in the wall below that breaks into it: the fillet deleted, the wall goes
-     * on up to the sharp rim and the pocket's rim lies whole in it, as the disc drilled before it was rounded (owner
-     * regression case 425: the fillet round the top of the reference part, a magnet's pocket cutting into it, would not come off).
+     * on up to the sharp rim and the pocket's rim lies whole in it, as the disc drilled before it was rounded
+     * (regression case 425: the fillet round the top of the reference part, a magnet's pocket cutting into it, would
+     * not come off).
      */
     @Test
     fun aFilletComesOffWhereAPocketBesideItCutsIntoIt() {

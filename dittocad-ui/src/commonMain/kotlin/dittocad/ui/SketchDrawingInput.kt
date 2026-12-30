@@ -1,7 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,9 +15,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.unit.dp
-import com.isycat.compose.components.outerShadow
-import com.isycat.compose.ditto.Field
+import com.isycat.compose.ditto.OnModelText
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
@@ -36,15 +32,14 @@ internal fun DrawingSizeField(session: Session) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val shape = RoundedCornerShape(8.dp)
-    Field(
+    OnModelText(
         input.current,
         { typed ->
             if (typed != input.current) session.editSize(typed)
             if (mode.sizeInput == null) home?.requestFocus()
         },
         Language.spoken.size(),
-        Modifier.width(SIZE_EDITOR_WIDTH).outerShadow(FIELD_SHADOW, shape).testTag(SIZE_EDITOR).focusRequester(focus)
+        Modifier.testTag(SIZE_EDITOR).focusRequester(focus)
             .typingField { it.hasFocus }.onPreviewKeyEvent { event ->
                 val command = event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter ||
                     event.key == Key.Escape || (event.key == Key.Backspace && input.current.isEmpty())
@@ -57,9 +52,6 @@ internal fun DrawingSizeField(session: Session) {
         selection = { TextRange(it.length) },
     )
 }
-
-// The shadow of the field on the model, which has no ground under it but its own.
-private val FIELD_SHADOW = 6.dp
 
 internal data class DrawingValue(val written: String, val value: Double)
 

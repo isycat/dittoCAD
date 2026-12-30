@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 /**
  * A sketch of 200 lines and more, extruded, does work as the shapes it holds are near each other, never as their number
- * squared (owner, performance): counted, never timed.
+ * squared (performance): counted, never timed.
  */
 class LargeSketchWorkTest {
     /** [count] squares of 10, [gap] apart, each side held level or upright and the first sized: 8 entities each. */

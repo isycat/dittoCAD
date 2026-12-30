@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = Winkel, Achse oder Profil einer Drehung ist 
 problem-a-revolution-s-profile-reaches = Das Profil einer Drehung reicht über die Achse hinaus, um die es sich dreht
 problem-a-rim-of-radius-does = Ein Kopfkreis mit dem Radius { $a1 } reicht nicht über die Zahnfüße hinaus, bei { $a2 }
 problem-a-ruled-surface-folds = Eine Regelfläche faltet sich auf sich selbst zurück
+problem-a-ruled-surface-has = Eine Regelfläche hat an ihrem Punkt keine Normale
 problem-a-rolling-ball-touching-four = Eine rollende Kugel, die an einer Ecke einer größeren Kappe vier oder mehr Flächen berührt, ist noch nicht umgesetzt
 problem-a-round-face-drafted-must = Eine runde Fläche mit Formschräge muss entlang der Ausformrichtung verlaufen, ihre Achse senkrecht zur neutralen Ebene
 problem-a-round-face-that-crosses = Eine runde Fläche, die die neutrale Ebene in keinem Kreis schneidet, hat keinen, um den sie sich drehen könnte

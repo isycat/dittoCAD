@@ -3,7 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.DittoColors
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
@@ -32,24 +32,25 @@ internal fun Session.listed(place: SketchPlace): HeldRow = HeldRow(
  * pick one through the others, a round face picked listing its rims after it; where something waits for a place, on a
  * round face, the places on it to snap to instead.
  */
-internal fun Session.listThrough(picture: Picture, at: Offset) {
+internal fun Session.listThrough(picture: Picture, at: Offset, colors: DittoColors) =
+    view.underHeld.show(foundThrough(picture, at)) { rowsUnder(it, colors) }
+
+private fun Session.foundThrough(picture: Picture, at: Offset): Through? {
     if (waitsForPlace) {
-        // Waiting for a place, the list offers places to snap to, never things to pick (owner, 2026-11-26): on a round
+        // Waiting for a place, the list offers places to snap to, never things to pick: on a round
         // face its rims and centres, elsewhere everything under the press; the planes through the origin where they show.
         val places = planePlaces(picture.aim, at) + picture.placesAt(this, at).ifEmpty { picture.placesThrough(this, at) }
-        view.through = places.takeIf { it.isNotEmpty() }?.let { Through(at, emptyList(), places = it) }
-        return
+        return places.takeIf { it.isNotEmpty() }?.let { Through(at, emptyList(), places = it) }
     }
     if (view.sketch.placing) {
         val places = placesUnder(picture.aim, at, picture.planesAt(at), picture.reach)
-        view.through = places.takeIf { it.size > 1 }?.let { Through(at, emptyList(), listed = it.map(::listed), chooses = true) }
-        return
+        return places.takeIf { it.size > 1 }?.let { Through(at, emptyList(), listed = it.map(::listed), chooses = true) }
     }
     val found = picture.everythingAt(at)
     val picks = rimsPicked(found) { body -> picture.pickables.edgesOf(body).map { it.key } }?.let { (face, rims) ->
         found.flatMap { pick -> if (pick == Pick.OnFace(face)) listOf(pick) + rims.map(Pick::OnEdge) else listOf(pick) }
     } ?: found
-    view.through = heldList(at, picks, picture)
+    return heldList(at, picks, picture)
 }
 
 internal fun Session.heldList(at: Offset, picks: List<Pick>, picture: Picture): Through? {
@@ -200,9 +201,3 @@ private fun Session.listed(region: Input.Region, take: (Boolean) -> Unit): HeldR
 
 private fun Session.listed(sketch: FeatureId, take: (Boolean) -> Unit): HeldRow =
     HeldRow(nameOf(sketch), light = { on -> view.through?.sketch = sketch.takeIf { on } }, take)
-
-/** [listed] in the list of what is under the press, said as [name]: lit, it lights on the model; chosen, picked, Shift [adding] it. */
-internal fun Session.menuItemOf(through: Through, listed: HeldRow, name: String, adding: Boolean): MenuItem = MenuItem(name, onLit = {
-    lightNothing(through)
-    listed.light(true)
-}) { listed.take(adding) }

@@ -3,7 +3,6 @@ package dittocad.kernel
 import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.WallWalk
 import dittocad.kernel.construct.WallWalks
-import dittocad.kernel.construct.crossing
 import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.geometry.BSplineSurface

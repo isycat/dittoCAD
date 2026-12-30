@@ -26,7 +26,7 @@ import java.awt.event.KeyEvent
 internal const val MENUS_FIT_CHECK = "menus-fit"
 
 /**
- * `menus-fit` (owner reports 597, 599, 600, 601, 603, 612: each command where it belongs): a new document's box.
+ * `menus-fit` (each command where it belongs): a new document's box.
  * Its part picked, the action bar holds neither Material, Copy as instance nor Rename, and a right click on the part's
  * row lists all three. The box picked, neither the bar nor its row's menu holds Move up or Move down. On the home tab,
  * Ctrl+Space lists none of Undo, Redo, Save, Export, Add part or Close tab. In a sketch, a right click on the circle tool

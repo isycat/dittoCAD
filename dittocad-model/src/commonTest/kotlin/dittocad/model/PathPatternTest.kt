@@ -237,7 +237,7 @@ class PathPatternTest {
         assertEquals(cutting, DocumentFormat.decode(DocumentFormat.encode(Document.of(cutting))).parts.single())
     }
 
-    /** owner, 2026-11-16: pattern on path. Each copy unlinked stands as it stood. */
+    /** A pattern on a path unlinks as any instance does. Each copy unlinked stands as it stood. */
     @Test
     fun everyCopyTurnedAlongThePathUnlinksWhereItStood() {
         val (sketch, curves) = bend()

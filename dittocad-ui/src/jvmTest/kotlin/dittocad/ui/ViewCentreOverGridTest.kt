@@ -11,7 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Geometry always comes before the grid (owner, 2026-11-25): with the middle of the view over the far ground and the
+ * Geometry always comes before the grid: with the middle of the view over the far ground and the
  * model drawn nearer, the view's centre, which it turns about, and what a pan grabs and a wheel zooms towards over the
  * ground are at the model's depth, never at the far grid's.
  */

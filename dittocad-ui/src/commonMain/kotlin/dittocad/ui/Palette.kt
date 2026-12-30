@@ -12,7 +12,7 @@ import dittocad.model.document.ElementId
 import dittocad.numbers.withoutFloatNoise
 
 /**
- * The commands that can run where the window is now, and only those (owner, 2026-11-18): the selection's actions first,
+ * The commands that can run where the window is now, and only those: the selection's actions first,
  * then those run from it last, each with its menu, icon and keys.
  */
 @Composable

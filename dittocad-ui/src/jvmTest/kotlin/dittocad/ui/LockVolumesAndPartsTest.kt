@@ -15,7 +15,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A volume and a part lock as an element does (owner, 2026-11-20): Lock on one selected, or its row's open lock, keeps
+ * A volume and a part lock as an element does: Lock on one selected, or its row's open lock, keeps
  * it, and a part where it stands, until it is unlocked; an edit that would change it is refused and says why.
  */
 @OptIn(ExperimentalTestApi::class)

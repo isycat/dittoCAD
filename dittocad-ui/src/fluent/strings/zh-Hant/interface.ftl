@@ -443,6 +443,7 @@ dynamic-grid = 動態格線
 library = 庫
 the-grid-shows-only-round = 僅在零件周圍顯示格線。
 grid-only-in-ortho = 僅在正交視圖中顯示格線
+grid-opacity = 格線不透明度
 group-into = 歸入 { $name }
 halfway-along = { $point } 位於 { $line } 的中點
 halfway-along-the-line = 位於直線中點

@@ -137,4 +137,27 @@ class CameraViewTest {
         val above = front.orbited(0.4, Camera.MAX_PITCH - 4 * degree).copy(orthoWhenFaceOn = true, faceOnWithin = 5 * degree)
         assertTrue(above.lockedAbout(pivot).orthographic, "looking nearly straight down locks to the top")
     }
+
+    @Test
+    fun gridDistanceUpdatesOnZoomAndFitAndStaysSteadyOnTurnPanLookAndLock() {
+        val degree = PI / 180
+        val framed = Camera.framing(block.bounds)
+        assertEquals(framed.distance, framed.gridDistance, 1e-12, "framing sets gridDistance")
+        val pivot = Vec3(10.0, 5.0, 25.0)
+        assertEquals(framed.gridDistance, framed.orbited(0.4, -0.3).gridDistance, 1e-12, "orbited")
+        assertEquals(framed.gridDistance, framed.orbitedAbout(pivot, 0.4, -0.3).gridDistance, 1e-12, "orbitedAbout")
+        assertEquals(framed.gridDistance, framed.panned(40.0, -25.0, height).gridDistance, 1e-12, "panned")
+        assertEquals(framed.gridDistance, framed.turnedTo(-Vec3.Y).gridDistance, 1e-12, "turnedTo")
+        val looked = framed.lookingAt(framed.eye + (framed.target - framed.eye) * 0.4)
+        assertEquals(framed.gridDistance, looked.gridDistance, 1e-12, "lookingAt")
+        val near = framed.turnedTo(-Vec3.Y).orbitedAbout(pivot, 2 * degree, -2 * degree)
+            .copy(orthoWhenFaceOn = true, faceOnWithin = 5 * degree)
+        assertEquals(near.gridDistance, near.lockedAbout(pivot).gridDistance, 1e-12, "lockedAbout")
+        val zoomed = framed.zoomed(0.5, width / 2.0, height / 2.0, width, height)
+        assertEquals(framed.gridDistance * 0.5, zoomed.gridDistance, 1e-12, "zoomed")
+        val turned = framed.flown(SixAxis(rz = 0.5, tx = 0.3), 0.1, pivot)
+        assertEquals(framed.gridDistance, turned.gridDistance, 1e-12, "flown turn/pan")
+        assertTrue(framed.flown(SixAxis(ty = -0.5), 0.1, pivot).gridDistance < framed.gridDistance, "flown zoom in")
+        assertTrue(framed.flown(SixAxis(ty = 0.5), 0.1, pivot).gridDistance > framed.gridDistance, "flown zoom out")
+    }
 }

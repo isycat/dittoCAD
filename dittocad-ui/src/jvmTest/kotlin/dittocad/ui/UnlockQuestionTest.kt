@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
- * Every lock asks one question (owner, 2026-11-20): a locked parameter and a locked volume an edit would change ask the
+ * Every lock asks one question: a locked parameter and a locked volume an edit would change ask the
  * same "name is locked", with the same line under it and the same answers, Unlock and Dismiss; Unlock unlocks it.
  */
 class UnlockQuestionTest {

@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * What the inspector says of an element, an instance, a pattern's rows and the MCP setting, in words a user reads without
- * knowing the code (owner, 2026-11-16): each thing says what it is,
+ * knowing the code: each thing says what it is,
  * each action is worded, and each says in a tooltip what it does.
  */
 @OptIn(ExperimentalTestApi::class)

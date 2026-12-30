@@ -211,7 +211,7 @@ internal fun Session.focusShared(rows: List<Selection>) {
 /**
  * The settings several things picked share, each once: the value where they all hold it, mixed where they differ; a
  * change sets it on every one of them in one step, named for how many ("Ignore overlaps on 17 parts"). Parameters some
- * of them lack are left out, as a value set on all could not reach them (owner reports 623, 624).
+ * of them lack are left out, as a value set on all could not reach them.
  */
 @Composable
 internal fun SharedSettings(session: Session, rows: List<Selection>) {

@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Patterns in a sketch as a user makes them (the another app comparison, docs/sketch-flows-vs-other.md): pick what to
+ * Patterns in a sketch as a user makes them: pick what to
  * copy, the pattern's command, and type how many and how far apart; the copies stay linked to what they copy.
  */
 class SketchPatternFlowTest {

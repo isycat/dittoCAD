@@ -2,8 +2,6 @@ package dittocad.kernel
 
 import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.WallWalk
-import dittocad.kernel.construct.crossing
-import dittocad.kernel.construct.followed
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane

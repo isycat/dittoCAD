@@ -102,8 +102,8 @@ sealed interface Selection {
     data class Rows(val rows: List<Selection>) : Selection
 
     /**
-     * Regions of sketch [sketch] picked on the model, out of the sketch, as the profiles a sweep takes (owner report
-     * 633); never none, and the sketch stays drawn while they are picked.
+     * Regions of sketch [sketch] picked on the model, out of the sketch, as the profiles a sweep takes; never none, and
+     * the sketch stays drawn while they are picked.
      */
     data class Regions(val sketch: FeatureId, val regions: List<String>) : Selection
 

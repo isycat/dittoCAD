@@ -406,7 +406,7 @@ private fun sketchMoving(sketch: SketchedProfile, frame: Frame, out: Vec3): List
 
 /**
  * Which way along its plane's normal an extrusion [distance] long runs: against it where negative, else along it, 0
- * included, so its arrow at 0 points out and drags it out, as its tool starts there (owner, 2026-11-20).
+ * included, so its arrow at 0 points out and drags it out, as its tool starts there.
  */
 private fun wayOf(distance: Double): Double = if (distance < 0.0) -1.0 else 1.0
 

@@ -30,7 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A double click on an edge selects its chain of linked edges (owner, 2026-11-16): on through each corner while the
+ * A double click on an edge selects its chain of linked edges: on through each corner while the
  * next edge stays within 30° of the reference plane, a face selected before where it bounds the edge, else the face
  * the view sees more squarely; a box's face is one chain, which its other edges leave.
  */

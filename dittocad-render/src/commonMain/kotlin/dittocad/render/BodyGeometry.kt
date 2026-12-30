@@ -89,7 +89,7 @@ internal object BodyGeometry {
             val a = bounded.first(edge.edge)
             val b = bounded.second(edge.edge)
             // Where one curved surface is held as several faces, as a cylinder's wall in halves, the edges between
-            // them are no edges of the shape: the wall is one, and shows no line down it (owner, 2026-11-13). Such an
+            // them are no edges of the shape: the wall is one, and shows no line down it. Such an
             // edge is an outline, as the sides between the wall's triangles are: shown only where the wall turns away
             // from the eye there.
             if (a >= 0 && b >= 0 && seam(mesh.faces[a], mesh.faces[b])) {

@@ -28,6 +28,7 @@ const val HEADS_UP = "heads-up"
 fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
     val view = session.view
     val dragging = view.dragging
+    AskedQuestions(session, modifier, told)
     when {
         view.sketch.typed != null -> Unit
         // A locked parameter's handle held: its size stays, and the place says so with the lock.
@@ -47,9 +48,10 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
             modifier,
         )
         view.partDragSays != null -> checkNotNull(view.partDragSays).let { (said, note) -> Readout(said, note, modifier) }
-        else -> session.question(told)?.let { HeadsUpQuestion(it, modifier) }
-            ?: view.announced?.let { Pulse(view, it, modifier) }
-            ?: session.groupShown?.let { GroupName(session, it, modifier) }
+        session.question(told) == null -> {
+            view.announced?.let { Pulse(view, it, modifier) }
+                ?: session.groupShown?.let { GroupName(session, it, modifier) }
+        }
     }
 }
 

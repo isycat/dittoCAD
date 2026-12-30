@@ -474,7 +474,7 @@ object Commands {
             inBar = false,
             available = { it.hasPart { session -> session.view.sketch.feature == null && session.linkedSelection() } },
         ) { it.session.unlinkSelected() },
-        // Any instance, a clone, an element, a part or an assembly, made a thing of its own (owner, 2026-11-18).
+        // Any instance, a clone, an element, a part or an assembly, made a thing of its own.
         Command(
             MAKE_INDEPENDENT,
             MAKE_INDEPENDENT_TITLE,
@@ -730,7 +730,7 @@ object Commands {
             // A volume written as code, its size a parameter, open to edit: the code beside the model.
             it.session.add("code", CodeFeature(CODE_START))
         } + listOf(
-            // The elements panel's rows folded and opened by key, as a code editor folds (owner, 2026-11-19).
+            // The elements panel's rows folded and opened by key, as a code editor folds.
             Command(FOLD, Language.spoken.fold(), ELEMENT, Icons.Outlined.UnfoldLess, available = {
                 it.onPart { session -> session.foldRows(open = false, picked = true, apply = false) }
             }) {
@@ -864,7 +864,7 @@ private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(i
 
 /**
  * Whether a blend is offered beside what is picked: on edges and faces, not on whole volumes, where rounding every edge
- * is reached from the palette and its key (owner, 2026-11-18). A shell is offered on a volume or an element whole,
+ * is reached from the palette and its key. A shell is offered on a volume or an element whole,
  * which it hollows (regression case 645).
  */
 private fun onEdgesOrFaces(workspace: Workspace): Boolean = workspace.front?.pickedBodies()?.isEmpty() == true

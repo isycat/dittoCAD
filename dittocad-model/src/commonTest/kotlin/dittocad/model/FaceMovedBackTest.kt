@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A face moved back to where it was holds no move (owner, 2026-11-26: a face edit of 0, 0, 0 kept is bloat; we keep the
+ * A face moved back to where it was holds no move (a face edit of 0, 0, 0 kept is bloat; we keep the
  * current state, not its history): its location is taken away, and an extension or cut of the face alone, made only to
  * hold it, goes with it.
  */

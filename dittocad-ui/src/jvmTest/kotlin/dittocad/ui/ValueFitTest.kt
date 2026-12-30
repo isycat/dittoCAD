@@ -27,8 +27,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A number too long for its value box never vanishes or is cut off (owner, 2026-11-20: the point tool's x, y and z
- * boxes showed empty), nor is drawn smaller than any other (owner, 2026-12-09): a point's boxes are as wide as their
+ * A number too long for its value box never vanishes or is cut off (the point tool's x, y and z
+ * boxes showed empty), nor is drawn smaller than any other: a point's boxes are as wide as their
  * values need at the document's places (2026-12-13); a box given less shows it rounded, then with "…", until it takes
  * the keyboard.
  */

@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A cut that divides a filleted volume forks the fillet (owner, 2026-11-19): one half on each side of the cut, linked
+ * A cut that divides a filleted volume forks the fillet: one half on each side of the cut, linked
  * to the fillet's radius, each unlinkable to a radius of its own; the fillet itself never split nor rewritten.
  */
 class BlendForkTest {

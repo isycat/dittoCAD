@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The move handle brought to a corner (owner reports 191 and 192): an arrow reaches any corner along its axis, on
+ * The move handle brought to a corner: an arrow reaches any corner along its axis, on
  * either side of the origin and in line with it; its origin point, dragged onto a corner or clicked and then a corner,
  * goes there in all three axes at once, as one edit.
  */

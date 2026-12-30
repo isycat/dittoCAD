@@ -61,7 +61,7 @@ internal fun tappedSize(
     if (sizes.any { it.key == editing }) return null
     val (feature, handles) = shown ?: return null
     val handle = handles.singleOrNull { it.drags && tapKeyOf(it) == editing } ?: return null
-    // Written and read as the handle's own kind of number: a ring's an angle, never a length (owner, 2026-11-24).
+    // Written and read as the handle's own kind of number: a ring's an angle, never a length.
     val shown = handle.says?.invoke(handle.length) ?: Units.onModel.length(handle.length)
     val size = DrivenSize(
         sizeLabelOf(handle),

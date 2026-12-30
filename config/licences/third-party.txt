@@ -1,0 +1,46 @@
+# What dittoCAD is packed with that others made, and on what terms. The build writes the licences its About dialog shows
+# from these lines (buildSrc, dittocad.packing.Licences) and fails where something packed has none.
+#
+# A line: what it covers (group:name patterns, space separated, * any run of characters; build:project for a submodule's;
+# file:name for what the build scripts name) | what it is and whose | licence | where it comes from | the texts, beside
+# this file, or * for the licences inside the libraries. NOTICE files inside the libraries are always added.
+#
+# The Java runtime's licences come from the runtime, and those of the Rust libraries in wgpu from their sources.
+
+org.jetbrains.kotlin:* | Kotlin standard library (JetBrains s.r.o. and Kotlin contributors) | Apache-2.0, BSL-1.0, BSD-3-Clause | https://github.com/JetBrains/kotlin | Apache-2.0.txt kotlin/boost_LICENSE.txt kotlin/threetenbp_license.txt
+org.jetbrains.kotlinx:* | kotlinx libraries: coroutines, serialization, datetime, io, browser, atomicfu (JetBrains s.r.o.) | Apache-2.0 | https://github.com/Kotlin | Apache-2.0.txt
+org.jetbrains:annotations org.jetbrains.runtime:jbr-api | JetBrains annotations and Runtime API (JetBrains s.r.o.) | Apache-2.0 | https://github.com/JetBrains | Apache-2.0.txt
+org.jetbrains.compose.*:* org.jetbrains.androidx.*:* androidx.*:* | Compose Multiplatform and AndroidX (JetBrains s.r.o., The Android Open Source Project), with Material icons (Google) | Apache-2.0 | https://github.com/JetBrains/compose-multiplatform | Apache-2.0.txt
+org.jetbrains.skiko:* | Skiko (JetBrains s.r.o.), with Skia (Google) and the libraries in it: FreeType, HarfBuzz, ICU, libpng, zlib, libjpeg-turbo, libwebp, expat, Wuffs, piex, the DNG SDK (Adobe) | Apache-2.0, BSD-3-Clause, FTL, MIT, Unicode-3.0, libpng-2.0, Zlib, IJG, Adobe-DNG-SDK | https://github.com/JetBrains/skiko | Apache-2.0.txt skia/skia.txt skia/freetype.txt skia/harfbuzz.txt skia/icu.txt skia/libpng.txt skia/zlib.txt skia/libjpeg-turbo.md skia/libjpeg-turbo-ijg.txt skia/libwebp.txt skia/libwebp-patents.txt skia/expat.txt skia/wuffs.txt skia/piex.txt skia/dng-sdk.txt
+com.isycat:fluent-core* | fluent-kotlin (isycat), with plural rules and number symbols from CLDR (Unicode, Inc.) | Apache-2.0, Unicode-3.0 | https://github.com/isycat/fluent-kotlin | Apache-2.0.txt cldr.txt
+com.isycat.compose:* | compose-lib (isycat): its fonts Roboto (Google), Roboto Flex, JetBrains Mono and Source Code Pro, and its code themes | MIT, Apache-2.0, OFL-1.1 | https://github.com/isycat/compose-lib | compose-lib.txt * Apache-2.0.txt
+com.isycat:* | Editor module host and toolkit (isycat): what they hold of others' | As each says | https://github.com/isycat/ditto-editor-module-host | *
+kool:* | kool (Max Thum), with Fira Sans (The Mozilla Foundation, Telefonica S.A.) | Apache-2.0, OFL-1.1 | https://github.com/fabmax/kool | Apache-2.0.txt *
+kotl:* | kotl (isycat), from Kotlite (Sunny Chung) | MIT | https://github.com/sunny-chung/kotlite | kotl.txt
+file:jetbrains-mono | JetBrains Mono, the letters of text in sketches (The JetBrains Mono Project Authors) | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | JetBrainsMono-OFL.txt
+io.ygdrasil:rococoa | Rococoa (wgpu4k) | MIT | https://github.com/wgpu4k/rococoa | rococoa.txt
+io.ygdrasil:* | wgpu4k and its WebGPU types (Alexandre Mommers) | MIT | https://github.com/wgpu4k/wgpu4k | wgpu4k.txt
+org.lwjgl:* | LWJGL (Lightweight Java Game Library), with GLFW, SDL, jemalloc, Native File Dialog Extended, stb, msdfgen, FreeType and libffi | BSD-3-Clause, Zlib, BSD-2-Clause, MIT, FTL | https://github.com/LWJGL/lwjgl3 | lwjgl.txt lwjgl/glfw.txt lwjgl/sdl.txt lwjgl/jemalloc.txt lwjgl/nfd.txt lwjgl/stb.txt lwjgl/msdfgen.txt lwjgl/freetype.txt libffi.txt
+org.lwjglx:lwjgl3-awt | lwjgl3-awt (Kai Burjack) | MIT | https://github.com/LWJGLX/lwjgl3-awt | *
+net.java.dev.jna:* | Java Native Access, with libffi (Anthony Green, Red Hat, Inc and others) | Apache-2.0, MIT | https://github.com/java-native-access/jna | * Apache-2.0.txt libffi.txt
+org.hid4java:hid4java | hid4java (Gary Rowe), with HIDAPI (Alan Ott, Signal 11 Software) | MIT, BSD-3-Clause | https://github.com/gary-rowe/hid4java | hid4java.txt hidapi.txt
+it.krzeminski:* | snakeyaml-engine-kmp (Piotr Krzemiński), from SnakeYAML Engine | Apache-2.0 | https://github.com/krzema12/snakeyaml-engine-kmp | Apache-2.0.txt
+net.thauvin.erik.urlencoder:* | UrlEncoder (Erik C. Thauvin) | Apache-2.0 | https://github.com/ethauvin/urlencoder | Apache-2.0.txt
+co.touchlab:* | Kermit (Touchlab) | Apache-2.0 | https://github.com/touchlab/Kermit | Apache-2.0.txt
+io.github.oshai:* | kotlin-logging (Ohad Shai) | Apache-2.0 | https://github.com/oshai/kotlin-logging | Apache-2.0.txt
+io.github.kevinnzou:* | Compose WebView Multiplatform (Kevin Zou) | Apache-2.0 | https://github.com/KevinnZou/compose-webview-multiplatform | Apache-2.0.txt
+dev.datlag:kcef | KCEF (DatL4g) | Apache-2.0 | https://github.com/DatL4g/KCEF | Apache-2.0.txt
+dev.datlag:jcef | Java Chromium Embedded Framework (Marshall A. Greenblatt, Google Inc.) | BSD-3-Clause | https://github.com/chromiumembedded/java-cef | jcef.txt
+org.jogamp.jogl:* | JOGL (JogAmp Community) | BSD-2-Clause and others | https://jogamp.org | jogl.txt
+org.jogamp.gluegen:* | GlueGen (JogAmp Community) | BSD-2-Clause and others | https://jogamp.org | gluegen.txt
+io.ktor:* | Ktor (JetBrains s.r.o.) | Apache-2.0 | https://github.com/ktorio/ktor | Apache-2.0.txt
+com.squareup.okhttp3:* com.squareup.okio:* | OkHttp and Okio (Square, Inc.) | Apache-2.0 | https://github.com/square | Apache-2.0.txt
+com.github.weisj:jsvg | JSVG (Jannis Weis) | MIT | https://github.com/weisJ/jsvg | *
+org.apache.commons:* commons-*:* | Apache Commons: Compress, Codec, IO, Lang (The Apache Software Foundation) | Apache-2.0 | https://commons.apache.org | *
+cglib:cglib | cglib (The Apache Software Foundation and contributors) | Apache-2.0 | https://github.com/cglib/cglib | *
+org.ow2.asm:* | ASM (INRIA, France Telecom) | BSD-3-Clause | https://asm.ow2.io | asm.txt
+antlr:antlr | ANTLR 2 (Terence Parr) | Public domain | https://www.antlr2.org | antlr2.txt
+ch.qos.logback:* | Logback (QOS.ch) | LGPL-2.1, chosen of the two it offers | https://github.com/qos-ch/logback | logback.txt lgpl-2.1.txt
+org.slf4j:* | SLF4J (QOS.ch Sarl) | MIT | https://github.com/qos-ch/slf4j | *
+org.jspecify:* | JSpecify | Apache-2.0 | https://github.com/jspecify/jspecify | Apache-2.0.txt
+org.webjars.npm:js-joda__core | js-joda (Philipp Thürwächter, Pattrick Hüper and others) | BSD-3-Clause | https://github.com/js-joda/js-joda | *

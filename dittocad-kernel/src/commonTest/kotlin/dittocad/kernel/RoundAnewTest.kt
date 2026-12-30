@@ -185,7 +185,7 @@ class RoundAnewTest {
 
     private fun <T> built(work: () -> T): Pair<T, Long> = MoveWork.built.let { before -> work() to MoveWork.built - before }
 
-    /** The countersinks and their lips go with the top and keep their size, as a chamfer keeps its width (owner, 2026-11-18). */
+    /** The countersinks and their lips go with the top and keep their size, as a chamfer keeps its width. */
     @Test
     fun aTopPulledOverRoundedCountersinksIsThePlateMadeThatThick() = listOf(0.5, 3.0, -0.5, -1.5, -6.0).forEach { by ->
         val (moved, bodies) = built { Shells.moveFace(plate(THICK, SINK), top, by).orThrow() }

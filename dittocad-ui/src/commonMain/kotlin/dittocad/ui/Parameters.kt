@@ -106,7 +106,7 @@ internal fun PanelStack.ParametersSection(session: Session, scope: ParameterScop
 
 /**
  * [parameter] in its list: its name, its value with what is done to it at its end, its lock, and its least and most values
- * once a click on its name unfolds them (owner, 2026-11-30).
+ * once a click on its name unfolds them.
  */
 @Composable
 private fun parameterItem(

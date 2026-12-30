@@ -128,7 +128,7 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
 
 /**
  * Adds [input] to what [feature] acts on, or takes it away where it has it, as one change. A blend's last edge, face or
- * volume, and a loft's profiles, can be taken out: nothing picked is a state the tool passes through (owner, 2026-11-20). A profile's last
+ * volume, and a loft's profiles, can be taken out: nothing picked is a state the tool passes through. A profile's last
  * region or a path's last curve stays.
  */
 fun Session.toggleInput(feature: FeatureId, input: Input) {
@@ -225,7 +225,7 @@ private fun toggled(blend: BlendFeature, input: Input, on: Boolean): BlendFeatur
         else -> blend
     }
     // The last taken out leaves it acting on nothing, which is fine while it is open: it makes nothing until picked
-    // again (owner, 2026-11-20). Applied so, it is not made (applyOperation).
+    // again. Applied so, it is not made (applyOperation).
     return next
 }
 

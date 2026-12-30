@@ -430,19 +430,39 @@ internal class Reimprint(
          */
         private fun cut(curve: Curve, through: List<Sheet>, region: Aabb): Boolean {
             // A line or a closed curve clear of where its sheets may reach cuts nothing there.
-            val loop = curve.period?.let { period ->
-                Aabb.of((curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), 0.0, period) + 0.0).map(curve::point))
-            }
+            val loop = loopBox(curve)
             if (loop != null && !loop.overlaps(region, tol)) return true
             val (span, closed) = spanOf(curve, region) ?: return curve is Line
             val bounds = if (closed && curve is IntersectionCurve) curve.boxOver(span) ?: loop else loop
             val stops = stopsOn(curve, span, through, region, bounds)
             if (closed && stops.size > 1 && stops.first().vertex === stops.last().vertex) stops.removeAt(stops.size - 1)
-            val ways = through.associateWith { s -> through.filter { it !== s }.flatMap { o -> oldWays(s, o, curve) }.toSet() }
+            CurvePieces(curve, through, region, closed).add(stops, span)
+            return true
+        }
+
+        /** The box round a closed [curve]'s whole turn; null for an open one. */
+        private fun loopBox(curve: Curve): Aabb? = curve.period?.let { period ->
+            Aabb.of((curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), 0.0, period) + 0.0).map(curve::point))
+        }
+
+        /** The pieces [curve], which [through] meet on, is cut into between its stops, as [cut] keeps them. */
+        private inner class CurvePieces(val curve: Curve, val through: List<Sheet>, val region: Aabb, val closed: Boolean) {
+            private val ways = through.associateWith { s -> through.filter { it !== s }.flatMap { o -> oldWays(s, o, curve) }.toSet() }
+
+            fun add(stops: List<Stop>, span: ClosedFloatingPointRange<Double>) {
+                stops.zipWithNext().forEach { (from, to) -> piece(from, to) }
+                if (closed) {
+                    val period = span.endInclusive - span.start
+                    val first = stops.firstOrNull() ?: Stop(span.start, points.at(curve.point(span.start)))
+                    val last = stops.lastOrNull() ?: first
+                    piece(last, Stop(first.at + period, first.vertex))
+                }
+            }
+
             // A closed curve is cut at every corner on it, near or far; a piece of it wholly outside where both its sheets
             // may reach is no edge between them, as the circle a ring's wall meets one tick mark's ceiling on, round past
             // the other marks.
-            val piece = { from: Stop, to: Stop ->
+            private fun piece(from: Stop, to: Stop) {
                 val within = listOf(from.at, (from.at + to.at) / 2, to.at).any { region.contains(curve.point(it), tol) }
                 if ((!closed || within) && !alongRim(curve, from, to, through)) {
                     val middle = curve.point((from.at + to.at) / 2)
@@ -450,14 +470,6 @@ internal class Reimprint(
                     pieces += Piece(curve, from, to, through, ways, onOld)
                 }
             }
-            stops.zipWithNext().forEach { (from, to) -> piece(from, to) }
-            if (closed) {
-                val period = span.endInclusive - span.start
-                val first = stops.firstOrNull() ?: Stop(span.start, points.at(curve.point(span.start)))
-                val last = stops.lastOrNull() ?: first
-                piece(last, Stop(first.at + period, first.vertex))
-            }
-            return true
         }
 
         /**

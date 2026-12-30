@@ -34,7 +34,7 @@ internal const val OWNER_LOOK = "owner-look"
 internal const val OWNER_LOOK_FILE = "dittocad.windowCheck.file"
 
 /**
- * `owner-look` (owner, 2026-12-01): the file [OWNER_LOOK_FILE] names opened in the real window and a picture of the
+ * `owner-look`: the file [OWNER_LOOK_FILE] names opened in the real window and a picture of the
  * window taken at each step, for a person to look at: the bar while it opens; a part's fillet read from the file
  * selected, then its round picked on the model; a face dragged past where the part builds and back in one drag; a
  * failure's card with its fixes beside the inspector's buttons; the overlap switches of the document, of a part and

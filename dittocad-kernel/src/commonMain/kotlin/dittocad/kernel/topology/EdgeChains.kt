@@ -15,7 +15,7 @@ internal object EdgeChainsWork {
 }
 
 /**
- * Chains of linked edges on a body: what a double click on an edge selects (owner, 2026-11-16), and what a blend that
+ * Chains of linked edges on a body: what a double click on an edge selects, and what a blend that
  * holds such a chain blends of the body as the features before it leave it, so a feature put before the blend, as a
  * corner round, adds the edges it makes to the chain as picking it then would have (report 642).
  */

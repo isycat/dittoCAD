@@ -28,7 +28,7 @@ internal object Arranged {
         val face = body.faceCalled(name)?.takeIf { (it.surface is Plane || it.surface is Cylinder) && it.edges.isNotEmpty() } ?: return null
         val supports = MoveSupports(body, face, distance, tolerance)
         // A neighbour running smoothly into the face leaves a step, which the walls the step meets are not yet cut for.
-        if (supports.swept.isNotEmpty() || supports.leavesOpenRim()) return null
+        if (supports.swept.isNotEmpty()) return null
         val continued = supports.sharp.mapNotNull { wall -> supports.continued[wall]?.let { wall to it } }.toMap()
         val cuts = SupportOutlines.of(supports.patch, supports.sharp, continued, tolerance).orFail()
         // A piece of the landing is the face's where the face, taken back, holds the piece's inside point.

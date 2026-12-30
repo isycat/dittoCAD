@@ -294,7 +294,7 @@ class Workspace(
     fun runCommand(id: String): Boolean {
         val command = commandsById[id]?.takeIf { it.actsOnPicks(this) && it.available(this) }
             ?: return false.also { if (id == Commands.DELETE) notifyLastPartKept() }
-        // The tool open, chosen again by its button or its key, closes, as leaving it does (owner, 2026-11-20).
+        // The tool open, chosen again by its button or its key, closes, as leaving it does.
         if (front?.closesTool(id) == true) return true
         // Another tool started ends the one open first, as going anywhere else does (report 590), what is picked kept for
         // the new one.

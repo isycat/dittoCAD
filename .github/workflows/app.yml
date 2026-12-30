@@ -1,0 +1,140 @@
+name: App
+
+# Builds the desktop app for Windows, macOS and Linux, starts the macOS and Linux ones as packed, and keeps the three
+# files for a day. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
+# publishes nothing.
+#
+# Windows' exe is made on Linux by tools/deploy/cloud-exe.sh, as every exe installed so far was. A private repository's
+# Linux jobs run on our own machines, a public one's on GitHub's; macOS is always GitHub's.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version the app carries, x.y.z
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version || '0.0.0' }}
+
+jobs:
+  windows:
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/rust
+      - name: Install the Windows cross compilers
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mingw-w64 mono-mcs mono-devel unzip
+      - name: Build the exe
+        run: |
+          tools/deploy/cloud-exe.sh --version "$VERSION"
+          mkdir -p out
+          cp build/cloud-exe/dittoCAD-*.exe out/dittoCAD-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-windows
+          path: out/dittoCAD-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  desktop:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos, runner: '"macos-15"', file: dittoCAD-macos-arm64.zip }
+          - { system: linux, runner: '["self-hosted", "linux", "x64", "gcp-spot"]', file: dittoCAD-linux-x64.tar.gz }
+    runs-on: ${{ (github.event.repository.private || matrix.system == 'macos') && fromJSON(matrix.runner) || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    env:
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      # Azul's JDK: the app's Java runtime is linked from its jmods, which Temurin's no longer has.
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/rust
+      - name: Build the app
+        run: |
+          ./gradlew :dittocad-desktop:appImage "-PreleaseVersion=$VERSION" \
+            "-Porg.gradle.java.installations.paths=$JAVA_HOME" "-PruntimeJdk=$JAVA_HOME" -Dorg.gradle.priority=normal
+      - name: Pack it
+        run: |
+          mkdir -p out
+          cd dittocad-desktop/build/app-image
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -c -k --keepParent dittoCAD.app "$GITHUB_WORKSPACE/out/$FILE"
+          else
+            tar -czf "$GITHUB_WORKSPACE/out/$FILE" dittoCAD
+            # The oldest glibc a system may have to run it.
+            objdump -T dittoCAD/lib/app/*.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+          fi
+      - name: Install a screen and a software graphics driver
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb x11-apps imagemagick mesa-vulkan-drivers libgl1 libegl1 libegl-mesa0 libfontconfig1
+      # The file as a person downloads it, unpacked and run: it opens a model and draws it.
+      - name: Start the packed app
+        timeout-minutes: 10
+        run: |
+          app="$RUNNER_TEMP/app"
+          mkdir -p "$app"
+          sample="$GITHUB_WORKSPACE/samples/sample-model.dittocad"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -x -k "out/$FILE" "$app"
+            codesign --verify --deep --strict "$app/dittoCAD.app"
+            program="$app/dittoCAD.app/Contents/MacOS/dittoCAD"
+          else
+            tar -xzf "out/$FILE" -C "$app"
+            program="$app/dittoCAD/bin/dittoCAD"
+            Xvfb :7 -screen 0 1440x900x24 &
+            export DISPLAY=:7
+          fi
+          "$program" --snapshot "$app/picture.png" "$sample"
+          test -s "$app/picture.png"
+          # Then its own window, which must still be open, with no frame failed, after half a minute.
+          "$program" "$sample" > "$app/run.log" 2>&1 &
+          started=$!
+          sleep 30
+          if [ "$RUNNER_OS" = macOS ]; then screencapture -x "$app/screen.png" || true
+          else xwd -root | convert xwd:- "$app/screen.png"; fi
+          cat "$app/run.log"
+          kill -0 $started || { echo "::error::The app closed by itself"; exit 1; }
+          if grep -E "dittoCAD failed|a frame failed" "$app/run.log"; then echo "::error::The app failed as it ran"; exit 1; fi
+          kill $started
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.system }}
+          path: ${{ runner.temp }}/app/*.png
+          if-no-files-found: ignore
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.system }}
+          path: out/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

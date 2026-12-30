@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run before every push to dev (tools/check-submodules.sh runs it): where the commits about to be pushed add, remove or
 # rename a stored kind of element (a FeatureDefinition's serial name), one of them must name the model rule it complies
-# with on a line of its own, "Model: <name>", from AGENTS.md's model rules. The owner approves a change of kinds first.
+# with on a line of its own, "Model: <name>", from AGENTS.md's model rules. The maintainer approves a change of kinds first.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 base=$(git merge-base HEAD origin/dev)

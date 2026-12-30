@@ -17,6 +17,7 @@ import dittocad.viewport.GroundCircle
 import dittocad.viewport.GroundField
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -145,10 +146,10 @@ class OrbitFrameWorkTest {
         val field = GroundField.of(GroundCircle(40.0, 20.0, 45.0))
         val viewFrame = Transform.translation(Vec3(25.0, -10.0, 5.0))
         val camera = Camera(Vec3(12.3, 33.6, 0.0), 300.0, yaw = 0.2, pitch = 0.6)
-        val first = grids.of(Framing(camera, VIEW_WIDTH, VIEW_HEIGHT), style, field, grids.drawnFrom(viewFrame))
+        val first = assertNotNull(grids.of(Framing(camera, VIEW_WIDTH, VIEW_HEIGHT), style, field, grids.drawnFrom(viewFrame)))
         repeat(GRID_FRAMES) { frame ->
             val turned = camera.orbitedAbout(camera.target, frame * ORBIT, 0.0)
-            val drawn = grids.of(Framing(turned, VIEW_WIDTH, VIEW_HEIGHT), style, field, grids.drawnFrom(viewFrame))
+            val drawn = assertNotNull(grids.of(Framing(turned, VIEW_WIDTH, VIEW_HEIGHT), style, field, grids.drawnFrom(viewFrame)))
             assertTrue(drawn.lines === first.lines, "grid lines recreated on orbit frame $frame")
             assertTrue(drawn.shown === first.shown, "GridShown recreated on orbit frame $frame")
         }

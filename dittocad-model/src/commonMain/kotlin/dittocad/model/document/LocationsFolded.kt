@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A file from before things stood by one location and one rotation (owner, 2026-11-18), read as one that does: an
+ * A file from before things stood by one location and one rotation, read as one that does: an
  * element's origin, which carried what it held, is its location, and the angles an instance was turned by its rotation;
  * a volume's placement, carried, turned about a line and grown about a pivot, is its location, its rotation and its
  * scale about its own origin, its mirror plane kept. A turn about X, Y or Z through a point keeps its expressions; one

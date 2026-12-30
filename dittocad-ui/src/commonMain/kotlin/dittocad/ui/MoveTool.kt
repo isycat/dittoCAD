@@ -31,8 +31,8 @@ enum class ToolHandle(private val titleSaid: () -> String) {
 }
 
 /**
- * The move tool, open on [movers]: it sets where each stands, its location and rotation, never its origin (owner,
- * 2026-11-18), shown as it is edited, made one edit when it is applied (Enter, Apply, or
+ * The move tool, open on [movers]: it sets where each stands, its location and rotation, never its origin, shown as it
+ * is edited, made one edit when it is applied (Enter, Apply, or
  * what it moves picked away) and taken back whole when it is cancelled (Escape). Nothing is added to the part. [handle]
  * is the handle it shows: arrows along what moves' own axes, rings about them, or the scale arrow; each rotation, by a
  * ring or about a line picked ([about]), composes into the one rotation. While [pointing], the next two places clicked
@@ -127,7 +127,7 @@ fun Session.openMove(handle: ToolHandle) {
  * second, as point to point would.
  */
 private fun Session.openOnPicked(handle: ToolHandle) {
-    // A flat face picked alone is tilted by rings of its own, a turn of the face (owner, 2026-11-18).
+    // A flat face picked alone is tilted by rings of its own, a turn of the face.
     if (handle == ToolHandle.ROTATE && faceToTurn() != null) {
         view.faceRings = true
         return

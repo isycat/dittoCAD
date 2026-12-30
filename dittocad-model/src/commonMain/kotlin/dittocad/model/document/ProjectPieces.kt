@@ -13,7 +13,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 /**
- * A piece of a project opened by itself (owner, 2026-12-02: the file system is composable): an assembly's file opens
+ * A piece of a project opened by itself (the file system is composable): an assembly's file opens
  * that assembly with everything in its directory, a part's file or an element's file opens that part, and nothing else
  * of the project is read but what they name. The project's own file is read for what it holds of the whole (its
  * parameters, and the joints, links, places and patterns between parts); what the piece names outside its directory,

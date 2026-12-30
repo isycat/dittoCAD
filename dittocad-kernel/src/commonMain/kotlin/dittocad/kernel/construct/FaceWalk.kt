@@ -23,7 +23,6 @@ object MoveWork {
     internal var bodiesAssembled = 0L
     internal var wallWalks = 0L
     internal var wallWalksReused = 0L
-    internal var rimEdges = 0L
 
     var begun: Long = 0L
         internal set

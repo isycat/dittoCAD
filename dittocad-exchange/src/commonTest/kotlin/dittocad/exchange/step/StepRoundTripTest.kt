@@ -163,7 +163,7 @@ class StepRoundTripTest {
 
     @Test
     fun namesWithApostrophesAndAccentsSurvive() {
-        val name = "Ella's bracket, été"
+        val name = "Anna's bracket, été"
         val back = StepImport.read(StepExport.write(name, listOf(StepSolid(name, box(1.0, 1.0, 1.0))), "2026-11-10T00:00:00"))
         assertEquals(name, back.single().name)
     }

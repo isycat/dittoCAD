@@ -54,7 +54,7 @@ fun Modifier.valueKeys(
         when {
             // Enter takes the value, changed or not, and confirms the tool open, which ends (regression case 611); then the
             // keyboard goes back to the viewport, unless taking it sent the keyboard elsewhere or [refused] what is
-            // typed, which stays to be put right (owner, 2026-12-02: a field kept the keyboard after Enter).
+            // typed, which stays to be put right (a field kept the keyboard after Enter).
             down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also {
                 take(event.isCtrlPressed)
                 confirm?.invoke()

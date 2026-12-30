@@ -143,7 +143,7 @@ class InferredToolsTest {
     @Test
     fun aHeldKeysRepeatsDoNothing() {
         // P held, with nothing picked: the platform sends P down again and again while it is held. One hold is one
-        // input: no way is chosen by the repeats, as "Plane parallel through point" by its letter P was (owner, 2026-11-20).
+        // input: no way is chosen by the repeats, as "Plane parallel through point" by its letter P was.
         val keys = workspace.heldKeys
         view.select(Selection.Empty)
         val before = sample.part.features.size
@@ -180,7 +180,7 @@ class InferredToolsTest {
     @Test
     fun aVertexAloneOffersThePlaneToolToGoOnPickingIn() {
         // A vertex is a start on a plane from 3 points, through a line and a point, and the rest, but places none yet:
-        // the bar offers the plane tool, and the vertex is its first pick (owner, 2026-11-20).
+        // the bar offers the plane tool, and the vertex is its first pick.
         view.select(Selection.Vertices(listOf(corner(0))))
         val bar = workspace.commands.filter { it.onBar(workspace) }.map { it.title }
         assertTrue("Create plane from ..." in bar, "a vertex offers the plane tool: $bar")

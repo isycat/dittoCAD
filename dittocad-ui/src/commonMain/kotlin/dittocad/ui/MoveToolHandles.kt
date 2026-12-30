@@ -10,7 +10,7 @@ import kotlin.math.PI
  * The handle the open move tool shows, with the volume's maker where it moves one: three arrows along what it moves'
  * own axes from its origin, as every move handle has, or rings about those axes through it; the scale tool's, its shafts and balls. With a
  * line picked to rotate about, one ring about that line. Every ring rotates from where what moves stands as the drag
- * starts, so rotations compose into the one rotation (owner, 2026-11-18). None
+ * starts, so rotations compose into the one rotation. None
  * while the tool is closed or moves nothing.
  */
 internal fun Session.toolHandles(): Pair<FeatureId?, List<Handle>>? {

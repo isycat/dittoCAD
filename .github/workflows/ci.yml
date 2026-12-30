@@ -27,12 +27,17 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # GitHub's own machines are smaller than ours
+  WORKERS: ${{ github.event.repository.private && '8' || '2' }}
+
 jobs:
   lint-and-core-tests:
     # Agents run tools/check.sh themselves, so their pull requests start no paid runner; a person's do.
     if: ${{ !startsWith(github.head_ref, 'claude/') && !startsWith(github.head_ref, 'rbt/') }}
-    # A pull request from a fork runs on GitHub's own machine: a job on gcp-spot can act as that machine's Google account.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') }}
+    # Our own machines take a private repository's jobs only, and never a fork's: a job on gcp-spot can act as that
+    # machine's Google account. Everything else runs on GitHub's.
+    runs-on: ${{ (!github.event.repository.private || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') }}
     permissions:
       contents: read
     steps:
@@ -55,7 +60,7 @@ jobs:
       - name: Run ktlint and detekt
         run: |
           chmod +x gradlew
-          ./gradlew lint --max-workers=8 -Dorg.gradle.priority=normal
+          ./gradlew lint --max-workers="$WORKERS" -Dorg.gradle.priority=normal
 
       # A lint failure fails the job but never hides the test results.
       - name: Run headless CPU-only kernel & core JVM tests
@@ -78,11 +83,11 @@ jobs:
             :dittocad-viewport:jvmTest \
             :dittocad-revision:jvmTest \
             :dittocad-strings:jvmTest \
-            $EXTRA --max-workers=8 -Dorg.gradle.priority=normal
+            $EXTRA --max-workers="$WORKERS" -Dorg.gradle.priority=normal
 
   wasm-tests:
     if: github.ref == 'refs/heads/main' || inputs.full == true
-    runs-on: [self-hosted, linux, x64, gcp-spot]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -106,12 +111,12 @@ jobs:
           if [ "${{ inputs.full }}" != "true" ]; then
             EXTRA="-PlandingCheck"
           fi
-          ./gradlew wasmTests $EXTRA --max-workers=8 -Dorg.gradle.priority=normal
+          ./gradlew wasmTests $EXTRA --max-workers="$WORKERS" -Dorg.gradle.priority=normal
 
   ui-render-desktop-tests:
     # Gated manual-only: CPU-only gcp-spot runners do not run heavy software-Vulkan GPU render suites on push/PR.
     if: github.event_name == 'workflow_dispatch' && inputs.include_gpu == true
-    runs-on: [self-hosted, linux, x64, gcp-spot]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -157,4 +162,4 @@ jobs:
             :dittocad-render:jvmTest \
             :dittocad-ui:jvmTest \
             :dittocad-desktop:test \
-            $EXTRA --max-workers=8 -Dorg.gradle.priority=normal
+            $EXTRA --max-workers="$WORKERS" -Dorg.gradle.priority=normal

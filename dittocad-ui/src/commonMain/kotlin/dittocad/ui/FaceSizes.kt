@@ -273,7 +273,7 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
 
 /**
  * Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to
- * [expression], as written: what the box holds is what the number is (owner, 2026-11-24). An expression that reads a
+ * [expression], as written: what the box holds is what the number is. An expression that reads a
  * parameter follows it; a plain value typed over one that did is the feature's own, the parameter left as it is, and
  * the heads-up place says the number no longer follows it. Dragging the size's handle sets the parameter instead. Set
  * [on] a picked fillet a file made, it is the size of that one's run, not of the others its element holds.

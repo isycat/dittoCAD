@@ -153,7 +153,7 @@ class SnapTest {
     }
 
     /**
-     * Owner, 2026-11-26 (PERF-57): a drag weighs only the faces near each other, never every face of the part against
+     * A drag weighs only the faces near each other, never every face of the part against
      * every face near it, and looks only at the faces of the parts near it that are near its own. A block over one corner
      * of a plate holed 20 by 20 times: of its faces and the plate's 400 holes, the faces looked at and the pairs weighed
      * are those within reach of each other, counted, never timed.
@@ -203,7 +203,7 @@ class SnapTest {
     }
 
     /**
-     * Owner, 2026-11-26 (PERF-57): narrowing what a drag looks at changes nothing it finds. Blocks, a pin and a ball
+     * Narrowing what a drag looks at changes nothing it finds. Blocks, a pin and a ball
      * dragged to many places and turns over a holed plate, a block beside it and a plate joined to it, each step kept in
      * one scope as a drag keeps it: every snap is the one weighing every pair of faces found, joint and placements.
      */

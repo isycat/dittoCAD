@@ -6,7 +6,7 @@ import dittocad.model.document.PartId
 
 /**
  * [this] as shown while [open], an element of [part], is edited in place: that element and the elements it stands in
- * keep their children apart, each its own piece to see and pick, as only that context shows them (owner, 2026-11-18).
+ * keep their children apart, each its own piece to see and pick, as only that context shows them.
  * Everywhere else, as saved.
  */
 internal fun Document.apartIn(part: PartId, open: ElementId?): Document {

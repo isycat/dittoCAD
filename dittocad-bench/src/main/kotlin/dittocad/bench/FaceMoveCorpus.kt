@@ -13,15 +13,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
- * A face-move corpus (tools/face-move-corpus/<file>.yaml): the drags of one STEP file that dittoCAD refused when it was
- * made, each with what the reference kernels did, grouped by refusal class, face surface, direction and the reference's
- * outcome, with one representative a group. Read by [FaceMoveCorpusRun] and [FaceMoveCorpusReport]; its format is in
- * tools/face-move-corpus/README.md.
+ * A face-move corpus, a YAML file kept outside the repository: the drags of one STEP file that dittoCAD refused when it
+ * was made, each with what the reference kernels did, grouped by refusal class, face surface, direction and the
+ * reference's outcome, with one representative a group. Read by [FaceMoveCorpusRun] and [FaceMoveCorpusReport]; its
+ * format is in tools/face-move-corpus.md.
  */
 internal class FaceMoveCorpus(val file: File) {
     private val tree = Yaml.read(file.readText()).jsonObject
 
-    /** The STEP file's name: where it is kept is the runner's to be told, as owners' files never enter the repository. */
+    /** The STEP file's name: where it is kept is the runner's to be told, as the files never enter the repository. */
     val step: String = tree.getValue("step").jsonPrimitive.content
 
     val classes: List<String> = tree.getValue("classes").jsonArray.map { it.jsonPrimitive.content }

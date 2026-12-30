@@ -5,7 +5,7 @@
 # -CloudExe installs an exe the cloud built (tools/deploy/cloud-exe.sh, downloaded by install-cloud-exe.ps1) in place of
 # building one here: it is unpacked to find its runtime and jar, the worktree is checked out at the commit its jar names
 # (for the checks' files), and every check runs on it as on one built here.
-# Two stages, so the exe is installed within minutes of a push (owner rule: 5 minutes from dev to the installed exe):
+# Two stages, so the exe is installed within minutes of a push (5 minutes from dev to the installed exe):
 # 1. Before the install: the build, the GPU and MCP checks, the pack, and the packed
 #    exe's own window check, alone in an empty folder. A failure installs nothing.
 # 2. After the install: every other check (the window check on every file, UI check, orbit, UI edits, window edits, face
@@ -18,7 +18,7 @@
 # The settings file (see deploy.example.psd1) names the build worktree, the install folder (PortableDir), the JDK the
 # image ships, a folder for state and logs, and optional extra files: STEP files to open in the checks, and face moves that once crashed the app. It writes nowhere else: no launcher folder, no images.
 # Each deploy adds a line to StateDir	imings.log with how long each step took.
-# Rules it keeps (owner 2026-11-12): one build at a time, only when dev moved and something the exe ships changed;
+# Rules it keeps: one build at a time, only when dev moved and something the exe ships changed;
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
 param([Parameter(Mandatory)][string]$Config, [switch]$Force, [string]$CloudExe)
 $ErrorActionPreference = 'Continue'
@@ -143,7 +143,7 @@ $jvm = @('-XX:ActiveProcessorCount=2', '-Djpackage.app-version=1.0', '--enable-n
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
-# Nothing the deploy starts takes more than two cores, at low priority (owner, 2026-12-15): cores 2 and 3, mask 0xC,
+# Nothing the deploy starts takes more than two cores, at low priority: cores 2 and 3, mask 0xC,
 # which a JVM started under it inherits, and -XX:ActiveProcessorCount=2 in $jvm for the JVMs.
 function Limit-Cores($process) { try { $process.PriorityClass = 'BelowNormal'; $process.ProcessorAffinity = [IntPtr]12 } catch { } }
 # A check's java process, started and not waited for: Wait-Java gives its failure, or null where it passed.
@@ -348,7 +348,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'view-cube', 'graphics-lost', 'two-documents', 'interface-fails')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers', 'dialog-typing', 'view-cube', 'graphics-lost', 'two-documents', 'interface-fails', 'about-licences')
 foreach ($w in $windowEdits) { $jobs += , (Edit-Job "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w)) @($w) (Blocks $w)) }
 Run-Pool $jobs $width
 # Judged here, in the script's own scope: a script block kept with a job sees none of the lists above where another script

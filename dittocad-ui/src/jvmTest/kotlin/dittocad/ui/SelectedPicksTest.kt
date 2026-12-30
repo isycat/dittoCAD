@@ -78,7 +78,7 @@ class SelectedPicksTest {
         // Where the round off the top meets the side at y = 0: an edge of the round, not one to blend.
         shiftClick(session, 20.0, 0.0, 18.0)
         assertEquals(emptyList(), blend().edges, "no edge named by the blend's own faces: ${blend().edges}")
-        // It stands for the face it rounds, taken out as any pick, the last too: nothing picked is no failure (owner, 2026-11-20).
+        // It stands for the face it rounds, taken out as any pick, the last too: nothing picked is no failure.
         assertEquals(emptyList(), blend().faces, "it stands for the face it rounds, taken out")
         assertEquals(emptyList(), session.evaluation.problems)
     }

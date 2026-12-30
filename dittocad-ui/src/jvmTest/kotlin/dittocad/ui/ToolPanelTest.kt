@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 
 /**
  * Every tool open shows its panel, with nothing selected as with something, its Apply and Cancel named without keys,
- * which are in their tooltips (owner, 2026-11-20); picking while the move tool is
+ * which are in their tooltips; picking while the move tool is
  * open changes what it moves, and picking nothing leaves it open and shown (docs/ux-standards.md §8).
  */
 @OptIn(ExperimentalTestApi::class)
@@ -121,7 +121,7 @@ class ToolPanelTest {
 
     /**
      * Cancel and Escape each take back all a tool did and close it, back to plain picking: nothing left
-     * open, nothing changed, no step to undo or redo (owner, 2026-11-16).
+     * open, nothing changed, no step to undo or redo.
      */
     @Test
     fun cancelTakesBackAllEveryToolDidAndLeavesIt() = kinds.forEach { kind ->
@@ -238,6 +238,8 @@ class ToolPanelTest {
             ToolHandle.MOVE to listOf(POINT_TO_POINT, LOCATION_ROW),
             ToolHandle.ROTATE to listOf(PICK_AXIS, PICK_PIVOT, ROTATION_ROW),
         )
+        // A row's label is words; its fields are described by it too.
+        val says = { name: String -> if (name == LOCATION_ROW || name == ROTATION_ROW) hasText(name) else called(name) }
         own.forEach { (handle, shown) ->
             val fresh = ToolPanelTest()
             fresh.sample.view.select(Selection.Body(plate))
@@ -248,9 +250,9 @@ class ToolPanelTest {
                 own.keys.forEach { onNode(mode(it)).assertIsDisplayed() }
                 assertEquals(0, onAllNodes(mode(ToolHandle.SCALE)).fetchSemanticsNodes().size, "no Scale mode")
                 assertEquals(0, onAllNodesWithText(ToolHandle.SCALE.title).fetchSemanticsNodes().size, "${handle.title} shows no Scale")
-                shown.forEach { onAllNodesWithText(it).assertCountEquals(1) }
+                shown.forEach { onAllNodes(says(it)).assertCountEquals(1) }
                 (own.values.flatten() - shown.toSet()).forEach { other ->
-                    assertEquals(0, onAllNodesWithText(other).fetchSemanticsNodes().size, "${handle.title} shows no $other")
+                    assertEquals(0, onAllNodes(says(other)).fetchSemanticsNodes().size, "${handle.title} shows no $other")
                 }
                 assertEquals(0, onAllNodesWithText("Space switches", substring = true).fetchSemanticsNodes().size, "no line naming a key")
             }

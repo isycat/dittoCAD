@@ -6,7 +6,7 @@ package dittocad.model.evaluation
  * by `Z`, outsides clockwise and holes counterclockwise.
  *
  * Generated from JetBrains Mono Regular, Copyright 2020 The JetBrains Mono Project Authors
- * (https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font License 1.1 (docs/licenses/JetBrainsMono-OFL.txt).
+ * (https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font License 1.1 (config/licences/JetBrainsMono-OFL.txt).
  */
 internal object TextGlyphs {
     const val UNITS = 1000.0

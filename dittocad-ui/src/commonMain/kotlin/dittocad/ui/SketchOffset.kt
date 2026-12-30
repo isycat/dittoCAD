@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.SplineCrossings
 import dittocad.kernel.geometry.between
 import dittocad.kernel.geometry.offsetInPlane
@@ -13,6 +15,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.splineOf
 import kotlin.math.PI
 import kotlin.math.abs
@@ -22,7 +25,7 @@ import kotlin.math.sqrt
 
 /**
  * [this] sketch with [curves] drawn again alongside, as [solved] has them, [at] from them or else a tenth of their size,
- * out from the middle of them all or, [inward], in towards it, each held that far off the curve it copies by one size
+ * out from the outline they make or, [inward], in from it, each held that far off the curve it copies by one size
  * that stands for the whole chain: a line along its line, two lines that met at a corner meeting again where their
  * copies cross; a circle or an arc round the same centre, its radius that much more or less; a spline its shape that
  * far off it, joined to the next copy by an arc round the corner where they turn away from each other, cut where they
@@ -44,8 +47,8 @@ fun SketchDefinition.offset(
 }
 
 /**
- * An offset of [curves], whose points stand at [places], as [solved] has them, out from their middle where [side] is 1
- * and in towards it where it is -1, [at] from them or else a tenth of their size.
+ * An offset of [curves], whose points stand at [places], as [solved] has them, out from the outline they make where
+ * [side] is 1 and in from it where it is -1, [at] from them or else a tenth of their size.
  */
 private class Offsetting(
     private val solved: SolvedSketch,
@@ -56,30 +59,29 @@ private class Offsetting(
 ) {
     private val points = solved.geometry.points
     private val lines = curves.filterIsInstance<SketchCurve.Line>()
-    private val middle = places.fold(Vec2(0.0, 0.0)) { sum, place -> sum + place } * (1.0 / places.size)
     private val extent = maxOf(places.maxOf { it.x } - places.minOf { it.x }, places.maxOf { it.y } - places.minOf { it.y })
     val distance = at?.millimetres ?: maxOf(round(extent * SHARE * HUNDRED) / HUNDRED, 1 / HUNDRED)
     private val written = at?.written ?: startingSize(distance)
 
-    // Each line's way out from the middle, or in towards it, a unit square to it.
+    // The side of each curve, by its own run from start to end, that its outward copy stands on: 1 its left, -1 its
+    // right. Read from the chain or loop it is part of, so that every curve of one outline goes out the same way, round
+    // its corners that turn in as round those that turn out.
+    private val outSides = outSidesOf(curves, solved)
+
+    // Each line's way out, or in where [side] is -1, a unit square to it.
     private val out = lines.associate { line ->
         val (a, b) = points.getValue(line.start) to points.getValue(line.end)
         val left = (b - a).let { Vec2(-it.y, it.x) * (1 / sqrt(it dot it)) }
-        line.id to (if ((((a + b) * HALF) - middle) dot left >= 0.0) left else left * -1.0) * side
+        line.id to left * (outSides.getValue(line.id) * side)
     }
 
-    /** Whether [copy], a point of the copy of line [line], lies out from the middle of the curves. */
+    /** Whether [copy], a point of the copy of line [line], lies out from the outline of the curves. */
     fun isOutward(line: SketchCurve.Line, copy: Vec2): Boolean =
         ((copy - points.getValue(line.start)) dot out.getValue(line.id)) * side >= 0.0
 
-    // Each spline's way out from the middle, or in towards it, as the side of it its offset is drawn to: 1 its left, -1
-    // its right, read where it is halfway along.
+    // Each spline's side its offset is drawn to: 1 its left, -1 its right.
     private val splineSides = curves.filterIsInstance<SketchCurve.Spline>().associate { spline ->
-        val shape = solved.geometry.splines.getValue(spline.id)
-        val half = (shape.from + shape.to) * HALF
-        val (at, runs) = shape.point(half) to shape.derivative(half)
-        val outward = (at.x - middle.x) * -runs.y + (at.y - middle.y) * runs.x
-        spline.id to (if (outward >= 0.0) 1.0 else -1.0) * side
+        spline.id to outSides.getValue(spline.id) * side
     }
 
     /** [spline]'s copy, [distance] off it on its side. */
@@ -88,7 +90,7 @@ private class Offsetting(
             solved.geometry.splines.getValue(spline.id).offsetInPlane(distance * splineSides.getValue(spline.id), Vec3.Z, SPLINE_FIT)
     }
 
-    /** Whether [copy], a point of the copy of [spline], lies out from the middle of the curves. */
+    /** Whether [copy], a point of the copy of [spline], lies out from the outline of the curves. */
     fun isOutward(spline: SketchCurve.Spline, copy: Vec2): Boolean {
         val shape = solved.geometry.splines.getValue(spline.id)
         val nearest = shape.parameter(Vec3(copy.x, copy.y, 0.0))
@@ -295,7 +297,18 @@ private class Offsetting(
         return withCopy.constrained(SketchConstraint.Offset(id, curve.id, written))
     }
 
-    fun radius(curve: SketchCurve): Double = (solved.geometry.radii[curve.id] ?: 0.0) + distance * side
+    /**
+     * The radius of [curve]'s copy: a circle's grows going out; an arc's grows where going out leaves its centre, as at a
+     * corner that turns out, and shrinks where it comes nearer it, as at a corner that turns in. An arc runs
+     * anticlockwise, so its left is towards its centre.
+     */
+    fun radius(curve: SketchCurve): Double = (solved.geometry.radii[curve.id] ?: 0.0) + distance * side * growth(curve)
+
+    /** Whether a copy of the circle or arc [round], [copied] in radius, lies out from the outline of the curves. */
+    fun isOutward(round: SketchCurve, copied: Double): Boolean = (copied - (solved.geometry.radii[round.id] ?: 0.0)) * growth(round) >= 0.0
+
+    // How a round's radius changes going out: 1 it grows, -1 it shrinks.
+    private fun growth(curve: SketchCurve): Double = if (curve is SketchCurve.Arc) -outSides.getValue(curve.id) else 1.0
 
     /** The copy of [line]'s end [end]: the point at its corner, or a new one straight out from it. */
     private fun end(sketch: SketchDefinition, line: SketchCurve.Line, end: SketchPointId): Pair<SketchDefinition, SketchPointId> =
@@ -312,6 +325,49 @@ private class Offsetting(
         val at = (points.getValue(end) - centre).let { centre + it * (radius(arc) / sqrt(it dot it)) }
         return sketch.addingPoint(at.x, at.y)
     }
+}
+
+/**
+ * The side of each of [curves], by its own run from start to end, that is out from the outline it is part of: 1 its
+ * left, -1 its right. Curves that share ends make one chain, or a loop; going along it, out is the right where it turns
+ * anticlockwise as a whole and the left where it turns clockwise, an open chain counted as closed by the straight line
+ * between its ends. A circle stands alone and grows going out.
+ */
+private fun outSidesOf(curves: List<SketchCurve>, solved: SolvedSketch): Map<SketchCurveId, Double> {
+    val runs = curves.filter { it.ends.size == 2 }
+    val byEnd = runs.flatMap { curve -> curve.ends.distinct().map { it to curve } }.groupBy({ it.first }, { it.second })
+    val placed = mutableMapOf<SketchCurveId, Double>()
+    runs.forEach { first ->
+        if (first.id in placed) return@forEach
+        val chain = chainOf(first, byEnd)
+        val run = chain.flatMap { (curve, along) -> curvePoints(curve, solved).let { if (along) it else it.reversed() } }
+        val turn = run.indices.sumOf { i -> run[i].let { a -> run[(i + 1) % run.size].let { b -> a.x * b.y - b.x * a.y } } }
+        // Anticlockwise, out is the right of the chain's way; a straight chain goes out to the left.
+        val outLeft = if (turn > 0.0) -1.0 else 1.0
+        chain.forEach { (curve, along) -> placed[curve.id] = if (along) outLeft else -outLeft }
+    }
+    return placed
+}
+
+/** The chain of curves [first] is part of, joined end to end through [byEnd], in order, each with whether it runs the chain's way. */
+private fun chainOf(first: SketchCurve, byEnd: Map<SketchPointId, List<SketchCurve>>): List<Pair<SketchCurve, Boolean>> {
+    val chain = ArrayDeque(listOf(first to true))
+    val taken = mutableSetOf(first.id)
+
+    // From [from], on along the chain past its end where [atEnd], else back past its start.
+    fun extend(from: SketchPointId, atEnd: Boolean) {
+        var tip = from
+        while (true) {
+            val next = byEnd[tip].orEmpty().firstOrNull { it.id !in taken } ?: return
+            taken += next.id
+            val along = if (atEnd) next.ends.first() == tip else next.ends.last() == tip
+            if (atEnd) chain.addLast(next to along) else chain.addFirst(next to along)
+            tip = if (along == atEnd) next.ends.last() else next.ends.first()
+        }
+    }
+    extend(first.ends.last(), atEnd = true)
+    extend(first.ends.first(), atEnd = false)
+    return chain
 }
 
 /** Why an offset was not made, and what to do instead: said by the curves it would copy, at [at]. */
@@ -390,11 +446,66 @@ private fun jointsOf(sketch: SketchDefinition, offsets: Collection<SketchConstra
     }.map { it.id }
 }
 
-/** [this] sketch with its size at [index] written as [expression]: an offset's for every offset of its chain, which share one distance. */
-fun SketchDefinition.resizedAt(index: Int, expression: String): SketchDefinition {
+/**
+ * [this] sketch with its size at [index] written as [expression]: an offset's for every offset of its chain, which share
+ * one distance. Given how it is [solved] now and the [values] of the parameters in scope, an offset's copies are drawn
+ * again that far off, so that solving moves nothing and the curves they copy stay as they are.
+ */
+fun SketchDefinition.resizedAt(
+    index: Int,
+    expression: String,
+    solved: SolvedSketch? = null,
+    values: Map<String, Quantity> = emptyMap(),
+): SketchDefinition {
     val chain = offsetChain(this, index).toSet()
-    return copy(constraints = constraints.mapIndexed { at, constraint -> if (at in chain) resized(constraint, expression) else constraint })
+    val written = copy(
+        constraints = constraints.mapIndexed { at, constraint ->
+            if (at in
+                chain
+            ) {
+                resized(constraint, expression)
+            } else {
+                constraint
+            }
+        },
+    )
+    val millimetres = evaluateExpression(expression, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
+    if (constraints.getOrNull(index) !is SketchConstraint.Offset || solved == null || millimetres == null) return written
+    val redrawn = offsetAgain(solved, index, flip = false, at = OffsetDistance(millimetres, expression)) ?: return written
+    return written.placedAs(redrawn, chain.map { constraints[it] as SketchConstraint.Offset })
 }
+
+/**
+ * [this] sketch with the copies of [chain] where [redrawn] draws them again: each point and radius of a copy taken from
+ * the new copy of the same curve, and a spline's copy drawn through the new copy's shape, the copies themselves, their
+ * ids, their points and their constraints kept, so the corners a copy shares with the next move with both.
+ */
+private fun SketchDefinition.placedAs(redrawn: SketchDefinition, chain: List<SketchConstraint.Offset>): SketchDefinition {
+    val again = redrawn.constraints.filterIsInstance<SketchConstraint.Offset>().associateBy { it.from }
+    val pairs = chain.mapNotNull { held ->
+        val old = curvesById[held.curve]
+        val new = again[held.from]?.let { redrawn.curvesById[it.curve] }?.takeIf { old != null && it::class == old::class }
+        if (old == null || new?.points?.size != old.points.size) null else old to new
+    }
+    val places = pairs.flatMap { (old, new) -> old.points.zip(new.points) }.associate { (old, new) ->
+        old to
+            redrawn.pointsById.getValue(new)
+    }
+    val radii = pairs.mapNotNull { (old, new) -> new.radiusOrNull()?.let { old.id to it } }.toMap()
+    val shapes = pairs.mapNotNull { (old, new) -> (new as? SketchCurve.Spline)?.let { old.id to it } }.toMap()
+    return copy(
+        points = points.map { point -> places[point.id]?.let { point.copy(x = it.x, y = it.y) } ?: point },
+        curves = curves.map { curve ->
+            radii[curve.id]?.let(curve::withRadius) ?: shapes[curve.id]?.let { (curve as SketchCurve.Spline).shapedAs(it) } ?: curve
+        },
+    )
+}
+
+/** This spline, its id, ends and whether it is construction kept, drawn through the shape of [other]. */
+private fun SketchCurve.Spline.shapedAs(other: SketchCurve.Spline) =
+    copy(degree = other.degree, knots = other.knots, controls = other.controls, weights = other.weights, piece = other.piece)
+
+private fun SketchCurve.radiusOrNull(): Double? = (this as? SketchCurve.Round)?.radius
 
 /** Whether the size at [index] of [sketch] is shown: an offset's is shown once for its whole chain, on its first. */
 fun shownOnce(sketch: SketchDefinition, index: Int): Boolean = offsetChain(sketch, index).first() == index
@@ -436,7 +547,7 @@ fun SketchDefinition.offsetAgain(solved: SolvedSketch, index: Int, flip: Boolean
         across to Offsetting(solved, froms, places, 1.0, null).isOutward(from, standing)
     } else {
         val (r, s) = radii.getValue(copy.id) to radii.getValue(from.id)
-        abs(r - s) to (r > s)
+        abs(r - s) to Offsetting(solved, froms, places, 1.0, null).isOutward(from, r)
     }
     // The copies go, and the arcs that join them round corners.
     val copies = chain.map { it.curve }

@@ -91,7 +91,7 @@ class PartClickWhileOpeningTest {
             recording.stop()
             val costliest = spans[firstOpening + opening.indices.maxBy { opening[it] }]
             val sampled = Files.createTempFile("opening", ".jfr").also { recording.dump(it) }.also { recording.close() }
-            // Then picked on the model, by a face of it, as the owner clicked it.
+            // Then picked on the model, by a face of it, as a user clicks it.
             val face = session.scene.faces.firstOrNull { session.view.drawing.partOf(it.body) in parts }
             session.view.select(null)
             frame()

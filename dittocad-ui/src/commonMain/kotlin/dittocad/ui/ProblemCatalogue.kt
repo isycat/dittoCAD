@@ -340,6 +340,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemARimOfRadiusDoes(a[0], a[1]) },
     "a ruled surface folds back on itself" to
         { s, a -> s.problemARuledSurfaceFolds() },
+    "a ruled surface has no normal at its point" to
+        { s, a -> s.problemARuledSurfaceHas() },
     "a rolling ball touching four or more faces at one corner of a larger cap is not built yet" to
         { s, a -> s.problemARollingBallTouchingFour() },
     "a round face drafted must run along the pull, its axis square to the neutral plane" to

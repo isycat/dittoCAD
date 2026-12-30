@@ -162,14 +162,14 @@ private fun Session.faceAwaited(): String =
 
 /**
  * Whether the inspector shows what is picked under the open tool's head: not while a tool takes the picks as its own
- * inputs, a construction tool or one waiting for its picks, whose clicks belong to it alone (owner, 2026-11-20). A
+ * inputs, a construction tool or one waiting for its picks, whose clicks belong to it alone. A
  * feature open in its context is what is picked, its values shown.
  */
 internal val Session.inspectsPicks: Boolean get() = openTool().let { it !is OpenTool.Construct && it !is OpenTool.Awaiting }
 
 /**
- * Closes the tool open where [command] is the one that opens it, as choosing it again by its button or its key does
- * (owner, 2026-11-20): what it made is kept and one waiting for picks is cancelled, as leaving it does. Returns whether it did.
+ * Closes the tool open where [command] is the one that opens it, as choosing it again by its button or its key does:
+ * what it made is kept and one waiting for picks is cancelled, as leaving it does. Returns whether it did.
  */
 internal fun Session.closesTool(command: String): Boolean {
     val opens = when (val tool = openTool()) {
@@ -220,7 +220,7 @@ fun Session.applyTool() {
 
 /**
  * Cancels the tool open, as Escape or Cancel does: all it did is taken back and it closes, nothing waiting
- * for a pick, the part back to plain picking (owner, 2026-11-16).
+ * for a pick, the part back to plain picking.
  */
 fun Session.cancelTool() {
     view.startingHold?.letGo()

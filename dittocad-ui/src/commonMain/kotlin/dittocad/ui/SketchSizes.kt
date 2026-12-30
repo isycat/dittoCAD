@@ -45,7 +45,7 @@ fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters:
         SketchSize(
             size,
             on = measuredOn(sketch.constraints[index], sketch, solved),
-            set = { definition, expression -> definition.resizedAt(index, expression) },
+            set = { definition, expression -> definition.resizedAt(index, expression, solved, parameters) },
             place = middle?.let { from ->
                 { definition, at -> changed(definition) { shownAt(it, ShownAt(at.x - from.x, at.y - from.y)) } }
             },

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.GridLook
 import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
@@ -52,6 +53,19 @@ class Viewing(private val preferences: Preferences) {
         set(round) {
             gridRoundParts.value = round
             preferences[DYNAMIC_GRID] = if (round) "on" else "off"
+        }
+
+    private val gridStrength = mutableStateOf(
+        preferences[GRID_OPACITY]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: GridLook.OPACITY,
+    )
+
+    /** How strongly the grid shows, 0 (none) to 1 (solid); [GridLook.OPACITY] at first; kept between runs as it is set. */
+    var gridOpacity: Float
+        get() = gridStrength.value
+        set(opacity) {
+            val clamped = opacity.coerceIn(0f, 1f)
+            gridStrength.value = clamped
+            preferences[GRID_OPACITY] = clamped.toString()
         }
 
     /** Whether what glows spreads its light round it (bloom); on at first; kept between runs as it is set. */
@@ -226,6 +240,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.grid = grid
         session.view.gridOnlyInOrtho = orthoGrid
         session.view.gridDynamic = gridRoundParts
+        session.view.gridStrength = gridStrength
         session.view.bloom = bloom
         session.view.blackLevel = blackLevel
         session.view.selectionThrough = selectionThrough
@@ -242,6 +257,7 @@ class Viewing(private val preferences: Preferences) {
         const val GRID = "view.grid"
         const val DYNAMIC_GRID = "view.dynamic-grid"
         const val ORTHO_GRID = "view.grid-only-in-ortho"
+        const val GRID_OPACITY = "view.grid-opacity"
         const val BLOOM = "view.bloom"
         const val FPS = "view.fps"
         const val BLACK_LEVEL_KEY = "view.black-level"

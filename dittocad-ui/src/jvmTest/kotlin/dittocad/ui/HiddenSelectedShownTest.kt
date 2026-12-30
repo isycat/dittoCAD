@@ -16,7 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * What is selected is seen (owner, 2026-11-18). Whatever is hidden,
+ * What is selected is seen. Whatever is hidden,
  * a volume, an element, a part, an assembly, a construction plane, line, ray or point, is drawn while it is selected or
  * the pointer is on its row, its volumes see-through and its construction geometry as when shown, by one rule for every
  * kind ([PartView.revealed]); and goes again once neither, still hidden.

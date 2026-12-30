@@ -8,13 +8,14 @@ import dittocad.model.evaluation.evaluateExpression
 import kotlin.math.PI
 
 /**
- * The pattern whose count and step typing sets in the open sketch: the one just made, or the one picked alone; null for
- * none.
+ * The pattern whose count and step typing sets in the open sketch: the one just made, or the one picked alone until its
+ * size is closed; null for none.
  */
 fun Session.patternTyped(): Int? {
     val mode = view.sketch
     val sketch = mode.feature?.let { (part.featureOrNull(it)?.definition as? SketchFeature)?.sketch } ?: return null
-    val index = mode.patterning ?: (mode.picked.singleOrNull() as? SketchItem.Constraint)?.index ?: return null
+    val index =
+        mode.patterning ?: (mode.picked.singleOrNull() as? SketchItem.Constraint)?.takeIf { it != mode.closed }?.index ?: return null
     return index.takeIf { sketch.constraints.getOrNull(it)?.let(::patternCount) != null }
 }
 

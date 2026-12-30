@@ -21,7 +21,7 @@ import kotlin.math.sign
 /**
  * Profiles picked together, however each was picked: sketches whole and regions of them, from the elements panel or on
  * the model, and flat faces of the model; with the straight or curved [edges] picked beside them, which a revolve turns
- * about or a sweep runs along (owner, 2026-11-20: a face and a profile picked offer Extrude, Revolve and Sweep).
+ * about or a sweep runs along (a face and a profile picked offer Extrude, Revolve and Sweep).
  */
 internal class PickedProfiles(
     val sketches: List<Pair<FeatureId, List<String>?>>,

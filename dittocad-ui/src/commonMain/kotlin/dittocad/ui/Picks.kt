@@ -869,8 +869,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * bodies opened nearest first by the tree of their boxes, and in each the pieces of its edges nearest first by
      * theirs, each search ending once no box left may be drawn nearer than the nearest piece found. What it looks at is a
      * few nodes and pieces round that point, whatever the model's size; the bodies far from it are never opened. Null
-     * with no edge drawn in front of the eye that near. Where the view turns about with the pointer over no volume (owner, 2026-11-24): every edge of the model put
-     * on the screen first took the RC buggy half a second a press (owner, 2026-11-26).
+     * with no edge drawn in front of the eye that near. Where the view turns about with the pointer over no volume:
+     * every edge of the model put
+     * on the screen first took the RC buggy half a second a press.
      */
     fun nearestDrawnTo(pixel: Offset, aim: Aim, nearerThan: Double = Double.POSITIVE_INFINITY): Vec3? {
         val ray = aim.rayAt(pixel)
@@ -969,7 +970,7 @@ private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
 fun PartView.select(pick: Pick?, adding: Boolean = false) {
     // Beside a volume picked, what is clicked with Ctrl is kept with it: the edge or the line to repeat it along, say.
     // Beside a sketch or its regions picked, so too: a face to sweep with them, the edge to turn them about or run them
-    // along (owner, 2026-11-20).
+    // along.
     if (adding && pick != null) (besideVolume(pick) ?: besideProfiles(pick))?.let { return select(it) }
     val now = selection.picks
     val datums = session.pickedDatums()

@@ -2090,7 +2090,7 @@ data class BSplineSurface(
     private fun nearestSeed(p: Vec3): Seed {
         val across = basisV.pieces.size
         if (basisU.pieces.size == 1 && across == 1) {
-            return seedIn(0, 0, p).let { Seed(it.first, maxOf(it.second - coverOf(0, 0), 0.0), 0, 0) }
+            return seedIn(0, 0, p).let { Seed(it.first, maxOf(it.second - spread.covers.of(0, 0), 0.0), 0, 0) }
         }
         var nearest = Double.POSITIVE_INFINITY
         var bestAt = -1
@@ -2108,7 +2108,7 @@ data class BSplineSurface(
                         }
                     }.second
                 }
-                weighed.add(at, gap, coverOf(at / across, at % across), dist, nearest)
+                weighed.add(at, gap, spread.covers.of(at / across, at % across), dist, nearest)
                 nearest = minOf(nearest, dist)
                 dist
             },
@@ -2150,13 +2150,6 @@ data class BSplineSurface(
             .map { Vec2(basisU.samples[rows.first + it / wide], basisV.samples[columns.first + it % wide]) }
             .filter { it != seed.uv }
     }
-
-    /**
-     * How far a point of the [a]-th piece along u and the [b]-th along v may lie from the nearest of the spread of
-     * points, or of the lines, its search starts from ([seedIn]): a gap of that spread along u and one along v, where
-     * half of each would reach the nearest. It is measured between neighbours of the spread, as [spread] is.
-     */
-    private fun coverOf(a: Int, b: Int): Double = spread.covers.of(a, b)
 
     /**
      * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is;
@@ -2378,10 +2371,10 @@ data class BSplineSurface(
             val b = at % basisV.pieces.size
             if (basisV.degree == 1) {
                 val columns = basisV.endsAsRange(b)
-                basisU.endsAsRange(a).mapTo(found) { i -> lineDip(i, columns, p, true, coverOf(a, b)) }
+                basisU.endsAsRange(a).mapTo(found) { i -> lineDip(i, columns, p, true, spread.covers.of(a, b)) }
             } else {
                 val rows = basisU.endsAsRange(a)
-                basisV.endsAsRange(b).mapTo(found) { j -> lineDip(j, rows, p, false, coverOf(a, b)) }
+                basisV.endsAsRange(b).mapTo(found) { j -> lineDip(j, rows, p, false, spread.covers.of(a, b)) }
             }
         }
         found.removeAll { !(it.least < gap) }

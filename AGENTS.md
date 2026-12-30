@@ -35,11 +35,11 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   put in git.
 
 These rules apply to every change, by people and agents alike. The principles
-(in [README.md](README.md)) are the short rules every change follows; read them first. still an assumption. Review each change against both before committing.
+(in [README.md](README.md)) are the short rules every change follows; read them first, and review each change against
+both before committing.
 
-words, stays there until it is fixed and checked in the running app, and nothing on it is dropped. The interface never
-waits on the engine: [docs/threads.md](docs/threads.md) says which thread runs what, on the desktop and in the
-browser. Every word a user reads follows [docs/terminology.md](docs/terminology.md): one word per idea, everywhere.
+The interface never waits on the engine: evaluations run off the window's thread, on the desktop and in the browser.
+Every word a user reads follows [docs/terminology.md](docs/terminology.md): one word per idea, everywhere.
 
 ## Code
 
@@ -112,8 +112,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   comes from, an order that matters). No history, no narration, no figurative wording.
 - Kernel, model, constraints and viewport are common code (`commonMain`) and build for the JVM and Wasm. Platform code
   is the exception and says why.
-- No incumbent geometry kernel underneath. A library joins only after its licence is recorded in
-  [docs/assets-review.md](docs/assets-review.md).
+- No incumbent geometry kernel underneath. A library joins only once its licence is in the list
+  the About dialog shows.
 
 ## Change isolation
 
@@ -252,4 +252,6 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 ## AI features are opt-in
 
-The MCP server is off by default (owner, 2026-11-25: we do not force AI-related features on users). Any test, deploy check or probe that needs it turns it on itself with `workspace.mcp.serve(true)`; never rely on the default. A choice saved in Settings is kept.
+The MCP server is off by default (we do not force AI-related features on users). Any test, deploy check or probe that
+needs it turns it on itself with `workspace.mcp.serve(true)`; never rely on the default. A choice saved in Settings is
+kept.

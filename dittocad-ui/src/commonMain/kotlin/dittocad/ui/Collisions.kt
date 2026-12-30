@@ -45,7 +45,7 @@ internal fun Session.collisions(): List<Collision> = if (gesturing ||
 
 /**
  * The parts of [document] the collision search leaves out, by their own switch, their source's or an assembly's they are
- * in ([searchIgnores]), never boxed, meshed or intersected (owner, 2026-12-01). Found from [before] for the parts an edit
+ * in ([searchIgnores]), never boxed, meshed or intersected. Found from [before] for the parts an edit
  * changed alone: what the rest of the document holds costs an edit nothing (change isolation), where taking the parts
  * left out out of the document's list went over every part at each edit. [moved] where a part no edit changed is left
  * out or put back, as an assembly's switch or a source's does: every part's box is looked at again then.
@@ -611,7 +611,7 @@ internal class Colliding private constructor(
         /**
          * The parts whose reads may be let go since this was last asked: those no pair left reads, in the order they came
          * to it, and those of the pairs answered that no pair being asked or asked next reads ([resting]). What was read of
-         * their shapes is let go by the caller, never kept to the end of the search (owner, 2026-12-01).
+         * their shapes is let go by the caller, never kept to the end of the search.
          */
         fun partsResting(): List<PartId> {
             if (!begun) return emptyList()

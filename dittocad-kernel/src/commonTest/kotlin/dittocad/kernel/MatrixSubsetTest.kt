@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 /**
  * A small part of the size sweep ([MatrixSweep]) in the normal run: a block and a triangle's prism, uprights of 1.2 and
  * 3.8 mm, the rim blended by a quarter of that and by all of it, and every shell of each. The sizes are ones that were
- * refused or came out wrong before owner reports 375 and 376: 1.2 mm with a chamfer of 0.3 would not move in (a
+ * refused or came out wrong before 1.2 mm with a chamfer of 0.3 would not move in (a
  * plane's touching line on a cone placed by an arc cosine), and the equal sizes are the rim blends that failed at a
  * third of all sizes. Its size is its count of cases, which is held here; nothing is timed.
  */

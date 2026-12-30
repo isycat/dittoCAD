@@ -16,8 +16,7 @@ private const val EXACT = 1e-12
 
 /**
  * A round plateau whose wall the file writes as two half cylinders, each under its own name, its rims as two arcs each,
- * as Wabeco writes its drill stand's table: shown so, the wall and each rim came in halves, which no others
- * shows (owner, 2026-11-18). The wall is read as one face answering to both names, each rim as one closed circle.
+ * as Wabeco writes its drill stand's table: shown so, the wall and each rim came in halves. The wall is read as one face answering to both names, each rim as one closed circle.
  */
 class SplitWallTest {
     private val file = """ISO-10303-21;

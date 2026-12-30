@@ -191,7 +191,7 @@ internal fun PartView.bodiesMadeBy(feature: FeatureId): Set<BodyId> =
 internal fun namesIn(faces: List<Face>): Set<String> = faces.flatMapTo(HashSet()) { face -> face.origins.map { baseOf(it).value } }
 
 /**
- * Which of the blends' faces named [blends] stand in for faces [theirs] says are some feature's (owner, 2026-11-24), by
+ * Which of the blends' faces named [blends] stand in for faces [theirs] says are some feature's, by
  * their places among them: a blend's face between faces all theirs or standing in for theirs, as a fillet on an edge
  * between two of a shell's inside faces; or between faces one of which is theirs and is gone from the volume, whose
  * faces answer to [present], taken up whole by blends, as a fillet as wide as the face it rounds. Every edge treatment

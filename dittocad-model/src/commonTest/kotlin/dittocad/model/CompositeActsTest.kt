@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A composite element acts with its volume as a single volume does (owner, 2026-11-25; backlog COMP-01): as a cut, an
+ * A composite element acts with its volume as a single volume does (backlog COMP-01): as a cut, an
  * add or an intersection of the volumes it meets, targets inferred and overridable. Its children build the one volume
  * it acts with: a cross of two bars here, 4 by 20 and 20 by 4 crossing in a 4 by 4 square.
  */

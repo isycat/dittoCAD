@@ -69,7 +69,6 @@ class KeyHandlersTest {
         // The same field while a sketch tool draws: Tab goes to the next size, Enter draws, Escape gives it back.
         "ui/SketchDrawingInput.kt" to 1,
         // A question over the model: Escape gives the answer that changes nothing.
-        "ui/HeadsUpQuestions.kt" to 1,
         // The host's window, drawn for a check: the keys nothing in it took go on to the host, as its window hands them on.
         // dittoCAD's window on the host: every key pressed in it goes to the host's router, which hands it to the keymap; the
         // bug report's key is heard before, as the host's own pages have nothing focused to hear it.

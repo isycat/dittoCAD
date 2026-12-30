@@ -13,7 +13,7 @@ class Found(val cut: Cut, val regions: Outcome<List<Region>>)
  * near another part's, which cannot cross another, so each is cut and its loops found alone; which loop lies inside
  * which is then found for the whole drawing.
  * With [memory], a part found the last time, every corner and curve of it where it was, is kept and not found again: a
- * drag step that moves one shape of a large sketch finds that shape's part alone (owner, performance). The corners where
+ * drag step that moves one shape of a large sketch finds that shape's part alone (performance). The corners where
  * curves cross are added after [corners], part by part; the regions come part by part.
  */
 fun Regions.found(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory? = null): Found {

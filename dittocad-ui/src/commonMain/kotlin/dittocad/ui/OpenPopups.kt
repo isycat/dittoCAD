@@ -15,7 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
  *
  * A dialog or the file picker is modal ([modal]): while one is open, every key and the mouse's back and forward buttons
  * go to it, or to a menu opened over it, and nowhere else. The keymap, a tool's keys and holds, a question's letters and
- * the window's own back and forward run nothing until it closes (owner, 2026-12-02: no keybinding leaks past a dialog).
+ * the window's own back and forward run nothing until it closes (no keybinding leaks past a dialog).
  */
 class OpenPopups {
     private class Open(val close: () -> Unit, val keys: ((String) -> Boolean)?, val modal: Boolean, val steps: ((Boolean) -> Unit)?)

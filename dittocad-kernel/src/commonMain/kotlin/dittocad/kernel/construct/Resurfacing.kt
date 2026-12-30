@@ -620,7 +620,7 @@ internal class Resurfacing(
         }
         if (move.closing || move.onItsWay) return build()
         // Joins and changed sides can fail in their own right before a crossing is considered.
-        val ready = if (rejoinedBefore.joining.isNotEmpty() || move is ShiftMove && move.resizing) build() else null
+        val ready = if (rejoinedBefore.joining.isNotEmpty() || (move is ShiftMove && move.resizing)) build() else null
         return MovedCrossings(placement.second, edges, facesOf, surfaces, tolerance, remade).joined { ready ?: build() }
     }
 
@@ -851,16 +851,9 @@ internal class Resurfacing(
     }
 
     private fun pastEnd(kept: Edge, vertex: Vertex, third: Face, moving: Surface): Vec3? {
-        val atStart = kept.startVertex === vertex
-        val end = if (atStart) kept.start else kept.end
-        val out = kept.curve.derivative(end).normalized() * (if (atStart) -1.0 else 1.0)
-        val from = kept.curve.point(end)
-        val side = moving.signedDistance(from)
-        if (side * (moving.gradient(from) dot out) >= 0.0) return null
         val pair = facesOf.getValue(kept)
-        val walk = WallWalk(from, out, kept.bounds.size.length, pair.map(surfaces::getValue), moving, tolerance, side)
-        if (walks == null) return walk.crossing()
-        return walks.past(pair.map { it.name } + third.name, walk)
+        val walk = WallWalk.off(kept, vertex, pair.map(surfaces::getValue), moving, tolerance) ?: return null
+        return if (walks == null) walk.crossing() else walks.past(pair.map { it.name } + third.name, walk)
     }
 
     /**
@@ -1060,37 +1053,18 @@ internal class Resurfacing(
         val reach = edge.box.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
             tolerance.linear
         val region = about(listOf(start, end, middle), reach)
-        // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
-        val miss = { curve: Curve, byEnds: Set<Curve> ->
-            val placed = if (curve in byEnds) listOf(start, end) else listOf(start, end, middle)
-            placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
-        }
-        // Two round faces of one radius whose axes cross meet in two curves that cross each other, as two fillets at a
-        // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
-        // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
-        // chooses between several of those, and places a closed edge, which has no two corners.
-        // Where the two touch along the edge, as a round under a plane it meets smoothly, the steps cannot tell which way to
-        // go and stop off both offsets, between the two curves an offset round's crossing of the plane gives: such a middle
-        // places nothing, and the closed edge's curve is the one through its corner.
-        val placed = listOf(first, second).all { abs(it.signedDistance(middle)) <= tolerance.linear }
-        val reaches = { curve: Curve, byEnds: Set<Curve> ->
-            when {
-                !edge.isClosed -> passes(curve, edge, start, end)
-                placed -> placedBy(miss(curve, byEnds), curve, first to second, middle, tolerance)
-                else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
-            }
-        }
+        val judge = EdgeReach(edge, Triple(start, end, middle), first to second, tolerance) { passes(it, edge, start, end) }
         val parts = { (move as? ShiftMove)?.parts(edge, a, b, edge in anew) == true }
         val branches = followed.on(first, second, listOf(a, b).all(::stays))
         val searching = Searching(region, tolerance, going, ::reachOf, branches, parts, move.followOnly)
         val ends = MeetingEnds(first to second, start to end, searching)
-        val (curves, byEnds) = meetingIn(edge, ends, middle) { reaches(it, emptySet()) }
-        val reached = curves.filter { reaches(it, byEnds) }.ifEmpty {
+        val (curves, byEnds) = meetingIn(edge, ends, middle) { judge.reaches(it, emptySet()) }
+        val reached = curves.filter { judge.reaches(it, byEnds) }.ifEmpty {
             // No search reaches a corner the two touch at: their branch is followed out of it.
-            listOfNotNull(leavingTouch(edge, ends) { true }?.takeIf { reaches(it, setOf(it)) })
+            listOfNotNull(leavingTouch(edge, ends) { true }?.takeIf { judge.reaches(it, setOf(it)) })
         }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
-        val found = pickReached(reached, edge.isClosed, middle) { miss(it, byEnds) } ?: unfound(edge)
+        val found = pickReached(reached, edge.isClosed, middle) { judge.miss(it, byEnds) } ?: unfound(edge)
         val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
         val held = if (placeholder) null else heldAs(move, a, b, between)
         val (crossing, passed) = held?.let { runOf(edge, it, found, start to end, tolerance) } ?: (null to false)
@@ -1142,6 +1116,37 @@ private fun SurfaceMeetings.cornerAt(
             ?.takeIf { (off || it.distanceTo(stepped) <= NUDGE) && settled(it) }
         ?: stepped
     return found.takeIf(settled) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
+}
+
+/** How a curve two moved surfaces meet on is judged against an edge's moved corners and the middle point found between them. */
+private class EdgeReach(
+    private val edge: Edge,
+    private val corners: Triple<Vec3, Vec3, Vec3>,
+    private val offsets: Pair<Surface, Surface>,
+    private val tolerance: Tolerance,
+    private val passes: (Curve) -> Boolean,
+) {
+    // Two round faces of one radius whose axes cross meet in two curves that cross each other, as two fillets at a
+    // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
+    // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
+    // chooses between several of those, and places a closed edge, which has no two corners.
+    // Where the two touch along the edge, as a round under a plane it meets smoothly, the steps cannot tell which way to
+    // go and stop off both offsets, between the two curves an offset round's crossing of the plane gives: such a middle
+    // places nothing, and the closed edge's curve is the one through its corner.
+    private val placed = listOf(offsets.first, offsets.second).all { abs(it.signedDistance(corners.third)) <= tolerance.linear }
+
+    // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
+    fun miss(curve: Curve, byEnds: Set<Curve>): Double {
+        val (start, end, middle) = corners
+        val placed = if (curve in byEnds) listOf(start, end) else listOf(start, end, middle)
+        return placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
+    }
+
+    fun reaches(curve: Curve, byEnds: Set<Curve>): Boolean = when {
+        !edge.isClosed -> passes(curve)
+        placed -> placedBy(miss(curve, byEnds), curve, offsets, corners.third, tolerance)
+        else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
+    }
 }
 
 /**
@@ -1561,8 +1566,8 @@ internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec
     val gradients = Array(count) { Vec3.ZERO }
     val distances = DoubleArray(count)
     var q = start
-    repeat(steps) {
-        if (!q.isFinite) return q
+    // Each step lands on a finite point, so only a start off every point takes none.
+    repeat(if (start.isFinite) steps else 0) {
         // Each step lands beside the last: where a B-spline's nearest searched for from the last one's lies on [q] at
         // the model's resolution, it is the same place, and the whole surface is not searched again.
         for (i in 0 until count) near[i]?.let { splines[i]?.parametersNear(q, it, Tolerance.DEFAULT.linear) }
@@ -2053,12 +2058,7 @@ private fun branchBetween(surfaces: Pair<Surface, Surface>, from: Vec3, to: Vec3
 }
 
 /** Follow a branch from a touching corner or the middle before searching the region. */
-private fun meetingIn(
-    edge: Edge,
-    ends: MeetingEnds,
-    middle: Vec3,
-    alone: (Curve) -> Boolean,
-): Pair<List<Curve>, Set<Curve>> {
+private fun meetingIn(edge: Edge, ends: MeetingEnds, middle: Vec3, alone: (Curve) -> Boolean): Pair<List<Curve>, Set<Curve>> {
     val within = ends.within
     val surfaces = ends.surfaces
     val (first, second) = surfaces
@@ -2159,8 +2159,7 @@ private class MeetingEnds(val surfaces: Pair<Surface, Surface>, val points: Pair
     fun traced(at: Vec3): Curve? = tracedThrough(first, second, within.tolerance, within.region, at, touching, past)
 
     // Only an open edge has a crossing corner that fixes its branch when the middle misses.
-    fun fromCorner(edge: Edge): Curve? =
-        if (edge.isClosed || edge.curve is TouchingBranch) null else onBoth.firstNotNullOfOrNull(::traced)
+    fun fromCorner(edge: Edge): Curve? = if (edge.isClosed || edge.curve is TouchingBranch) null else onBoth.firstNotNullOfOrNull(::traced)
 }
 
 /**
@@ -2311,7 +2310,52 @@ internal data class WallWalk(
     val moving: Surface,
     val tolerance: Tolerance,
     val side: Double,
-)
+) {
+    fun crossing(): Vec3? = if (moving is Cone && missesRing(moving)) null else followed()
+
+    fun followed(): Vec3? {
+        MoveWork.wallWalks++
+        val onBoth = onBoth(surfaces, tolerance)
+        val step = extent / PAST_STEPS
+        val most = extent * PAST_MOST
+        // A distance off a surface changes by no more than the way gone, so a point that far off the moved surface has
+        // that far to go before the curve can cross it: the step is as long as half that, and never shorter than a share
+        // of the edge. Far off, the curve is followed in a few steps where a share of the edge at a time took thousands.
+        var (at, way) = from to out
+        var off = moving.signedDistance(at)
+        var gone = 0.0
+        var crossed: Pair<Vec3, Vec3>? = null
+        val round = ComingRound(from)
+        while (crossed == null && gone < most) {
+            val length = maxOf(step, abs(off) * PAST_SHARE)
+            // A point that falls off either surface ends the curve there, as one does where they run on into each other
+            // and say no way on.
+            val next = onBoth(at + way * length)
+            val nextOff = if (next != null) moving.signedDistance(next) else off
+            if (next != null && nextOff * side <= 0.0) crossed = at to next
+            // A curve that comes round to the corner again is closed, and crosses the moved surface nowhere it has not been.
+            val onward = next?.takeUnless { round.closes(it, length) }?.let { wayOn(surfaces, it, way) } ?: break
+            way = onward
+            gone += length
+            at = checkNotNull(next)
+            off = nextOff
+        }
+        return crossed?.let { (from, to) -> crossingBetween(from, to, onBoth) { moving.signedDistance(it) * side > 0.0 } }
+    }
+
+    companion object {
+        /** The walk out of [kept]'s end at [vertex], along its curve, where [moving] lies ahead of it; null where it lies back along the edge. */
+        fun off(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving: Surface, tolerance: Tolerance): WallWalk? {
+            val atStart = kept.startVertex === vertex
+            val end = if (atStart) kept.start else kept.end
+            val out = kept.curve.derivative(end).normalized() * (if (atStart) -1.0 else 1.0)
+            val from = kept.curve.point(end)
+            val side = moving.signedDistance(from)
+            if (side * (moving.gradient(from) dot out) >= 0.0) return null
+            return WallWalk(from, out, kept.bounds.size.length, surfaces, moving, tolerance, side)
+        }
+    }
+}
 
 internal class WallWalks {
     private data class Answer(val walk: WallWalk, val point: Vec3?)
@@ -2344,11 +2388,6 @@ internal class WallWalks {
     }
 }
 
-internal fun WallWalk.crossing(): Vec3? {
-    if (moving is Cone && missesRing(moving)) return null
-    return followed()
-}
-
 private fun WallWalk.missesRing(cone: Cone): Boolean {
     if (surfaces.size != 2) return false
     val tube = (surfaces[0] as? Cylinder ?: surfaces[1] as? Cylinder) ?: return false
@@ -2368,36 +2407,6 @@ private fun WallWalk.missesRing(cone: Cone): Boolean {
     val radius = cone.radius + cone.slope * ((centre - cone.frame.origin) dot direction)
     val gap = (tube.radius - radius) / hypot(1.0, cone.slope)
     return side * gap > 0.0 && abs(gap) > travel + fit
-}
-
-internal fun WallWalk.followed(): Vec3? {
-    MoveWork.wallWalks++
-    val onBoth = onBoth(surfaces, tolerance)
-    val step = extent / PAST_STEPS
-    val most = extent * PAST_MOST
-    // A distance off a surface changes by no more than the way gone, so a point that far off the moved surface has
-    // that far to go before the curve can cross it: the step is as long as half that, and never shorter than a share
-    // of the edge. Far off, the curve is followed in a few steps where a share of the edge at a time took thousands.
-    var (at, way) = from to out
-    var off = moving.signedDistance(at)
-    var gone = 0.0
-    var crossed: Pair<Vec3, Vec3>? = null
-    val round = ComingRound(from)
-    while (crossed == null && gone < most) {
-        val length = maxOf(step, abs(off) * PAST_SHARE)
-        // A point that falls off either surface ends the curve there, as one does where they run on into each other
-        // and say no way on.
-        val next = onBoth(at + way * length)
-        val nextOff = if (next != null) moving.signedDistance(next) else off
-        if (next != null && nextOff * side <= 0.0) crossed = at to next
-        // A curve that comes round to the corner again is closed, and crosses the moved surface nowhere it has not been.
-        val onward = next?.takeUnless { round.closes(it, length) }?.let { wayOn(surfaces, it, way) } ?: break
-        way = onward
-        gone += length
-        at = checkNotNull(next)
-        off = nextOff
-    }
-    return crossed?.let { (from, to) -> crossingBetween(from, to, onBoth) { moving.signedDistance(it) * side > 0.0 } }
 }
 
 /** The way on from [at] along the line two [surfaces] meet on, nearest [way]; null where they touch there and it has none. */

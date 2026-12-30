@@ -1,11 +1,10 @@
 # dittoCAD
 
 Multi-platform CAD with its own geometry kernel, code and visual authoring over one model, and feature order derived
-from dependencies rather than history. The mandate is [`docs/dittoCAD-MANIFESTO.md`](docs/dittoCAD-MANIFESTO.md);
-where things stand and what comes next is [`docs/implementation-plan.md`](docs/implementation-plan.md); what was
-reused from where, and under which licence, is [`docs/assets-review.md`](docs/assets-review.md); how the kernel works,
-and what it shares with other kernels and what it does not, is [`docs/kernel.md`](docs/kernel.md); how code is written
-here is [`AGENTS.md`](AGENTS.md).
+from dependencies rather than history. How the kernel works, and what it shares with other kernels and what it
+does not, is [`docs/kernel.md`](docs/kernel.md); how code is written here is [`AGENTS.md`](AGENTS.md); what the app is
+made with, and under which licences, is in its About dialog. dittoCAD itself is under the
+[AGPL-3.0](LICENSE).
 
 ## dittoCAD principles (*RFC 2119*)
 
@@ -99,6 +98,14 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 tools/kernel-gate.sh <cut files> <door stop>   in a kernel push's check (tools/check.sh runs it): four public files cut sound, the door stop's move ranges counted
 ```
 
+### Releases
+
+A tag `release-<x.y.z>` on a commit of `main` releases it ([release.yml](.github/workflows/release.yml)): the app is built
+for Windows (x64), macOS (Apple silicon) and Linux (x64) and attached to the GitHub Release; then the web app
+of the same commit goes live. Push the tag, or run the workflow "Tag a release" with the version, which writes it on a
+commit of `main` whose CI has passed. `python tools/deploy/release-web-setup.py`, run once by the owner of the Google
+Cloud project, lets release tags deploy the web app with no key stored.
+
 ### The installed exe
 
 The portable Windows executable can be cross-built on Linux. `tools/deploy/cloud-exe.sh --publish`, run from a
@@ -134,7 +141,7 @@ Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first
 ./gradlew :dittocad-ui:ktlintCheck :dittocad-ui:detekt    one module's lint: about 2 to 5 s
 ./gradlew :dittocad-ui:jvmCheck                  one module's lint and JVM tests
 tools/kernel-loop.sh run <sample> <out>          a kernel change compiled, put in a warm JVM, and a sample of corpus
-                                                 cases made with it: seconds (tools/face-move-corpus/README.md)
+                                                 cases made with it: seconds (tools/face-move-corpus.md)
 tools/check.sh                                   before a push, in the cloud: the modules this branch changed, those that
                                                  use them, and the kernel gate and face recount for kernel code
 tools/check.sh --full                            everything; the daily check of dev

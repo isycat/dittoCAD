@@ -59,7 +59,7 @@ internal val FEEDBACK_WORDS =
 /**
  * F12, rebindable as every key, files a bug report from inside the app: a screenshot of the window's own pixels, taken
  * before the dialog opens, cropped by a drag, with what went wrong typed at once, saved in a numbered folder with the
- * document, the build and this run's errors (owner, 2026-11-16).
+ * document, the build and this run's errors.
  */
 @OptIn(ExperimentalTestApi::class)
 class BugReportTest {
@@ -176,7 +176,7 @@ class BugReportTest {
     }
 
     /**
-     * Report 1 (2026-11-17). The window as F12
+     * Report 1: the window went dark before F12 and after Cancel. The window as F12
      * and Cancel leave it is the window as it was, pixel for pixel, and nothing darkens it as the screenshot is taken.
      */
     @Test

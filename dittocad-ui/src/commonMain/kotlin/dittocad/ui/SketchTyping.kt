@@ -37,7 +37,10 @@ fun typedSize(session: Session, event: KeyEvent): Boolean {
         event.key == Key.Tab -> session.nextDrawingSize(event.isShiftPressed)
         typing && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { session.placeTyped() }
         typing && event.key == Key.Backspace -> session.untypeSize()
-        typing && event.key == Key.Escape -> true.also { session.dropTyped() }
+        typing && event.key == Key.Escape -> true.also {
+            session.dropTyped()
+            session.view.sketch.closeSize()
+        }
         else -> event.utf16CodePoint.takeIf { it > 0 }?.toChar()?.let(session::typeSize) == true
     }
 }

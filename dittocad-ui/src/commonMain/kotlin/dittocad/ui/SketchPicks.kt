@@ -196,7 +196,8 @@ private fun CurveSection(
         val sizing = sizingIndex(sketch, curve)
         val commit = { expression: String ->
             session.editSketch(feature) { definition ->
-                sizing?.let { definition.resizedAt(it, expression) } ?: definition.dimensioned(curve, expression)
+                sizing?.let { definition.resizedAt(it, expression, solved, session.evaluation.parameters.inScope) }
+                    ?: definition.dimensioned(curve, expression)
             }
         }
         when (curve) {
@@ -267,7 +268,9 @@ internal fun constraintItem(
                 val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
                 val check = expressionCheck(session.evaluation.parameters.inScope, dimension)
                 ValueField(holdsOf(constraint), it, check, { typed ->
-                    session.editSketch(feature) { sketch -> sketch.resizedAt(index, typed) }
+                    session.editSketch(feature) { sketch ->
+                        sketch.resizedAt(index, typed, session.evaluation.sketches[feature], session.evaluation.parameters.inScope)
+                    }
                 }, Modifier.weight(1f))
             }
         },

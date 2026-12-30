@@ -47,7 +47,7 @@ fun Document.linkedAssemblyHolding(part: PartId): AssemblyId? = assembliesHoldin
 
 /**
  * The document with a linked instance of [part], named [name], beside it in its assembly, standing [offset] from where
- * it stands (owner, 2026-11-16).
+ * it stands.
  */
 fun Document.instancingPart(part: PartId, name: String, offset: Transform): Pair<Document, PartId> {
     val original = part(part)
@@ -66,7 +66,7 @@ fun Document.whyNotUnlinkable(part: PartId): String? {
 }
 
 /**
- * The document with instance [part] unlinked (owner): it keeps its id, name, place and
+ * The document with instance [part] unlinked: it keeps its id, name, place and
  * joints, and holds a copy of what its source is made of, its parameters, features and elements. It no longer follows the
  * source. Null where [whyNotUnlinkable] says why not.
  */

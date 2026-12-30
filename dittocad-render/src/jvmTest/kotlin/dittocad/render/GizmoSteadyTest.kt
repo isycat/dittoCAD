@@ -22,7 +22,7 @@ private const val HEIGHT = 360
 
 /**
  * The move handle drawn as the view turns: each of its parts shows its own colour wherever it is, from frame to frame,
- * never another part of it, or its own fill, showing through by turns (owner, 2026-11-25: it flickers when the camera
+ * never another part of it, or its own fill, showing through by turns (it flickers when the camera
  * moves). A square's edge strip is all edge, at every angle.
  */
 class GizmoSteadyTest {

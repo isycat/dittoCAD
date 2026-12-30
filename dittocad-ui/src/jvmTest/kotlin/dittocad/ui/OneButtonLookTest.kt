@@ -21,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Owner, 2026-12-01, of a failure's fix. The main
+ * A failure's fix looks like every other button of the app. The main
  * action is filled in the one accent every main button has, a dialog's too, and what a floating card says is in the
  * theme's text colour, never dark on its dark surface.
  */

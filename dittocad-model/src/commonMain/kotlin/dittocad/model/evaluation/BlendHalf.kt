@@ -11,7 +11,7 @@ import dittocad.model.document.FeatureId
 
 /**
  * One half of blend [blend] that a cut divided its volume into: the piece of volume [body] the cut's wall [at] bounds,
- * with the blend's [faces] on it, and the [fork] the blend keeps for it, where it keeps one (owner, 2026-11-19).
+ * with the blend's [faces] on it, and the [fork] the blend keeps for it, where it keeps one.
  */
 data class BlendHalf(val blend: FeatureId, val body: BodyId, val at: FaceReference, val faces: List<Face>, val fork: BlendFork?) {
     /** Whether it takes the blend's own size: until it is unlinked. */

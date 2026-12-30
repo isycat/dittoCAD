@@ -86,8 +86,12 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
     override suspend fun isThere(place: String): Boolean = withContext(offWindowFiles) { File(place).isFile }
 
     override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
-        val types = forms.map(::savedAs)
+        val files = forms.map(::savedAs)
+        // One file or a project, after the document's own type (the first where it is saved as one).
+        val own = if (forms.firstOrNull() == FileForm.PART) 1 else files.size
+        val types = files.take(own) + PROJECT_DIRECTORY + files.drop(own)
         val answer = dialog.ask(FileQuestion(Language.spoken.pickerSaveAs(), FileWork.Save, types, fileNameOf(name))) ?: return null
+        if (answer.type?.project == true) return SaveChoice(answer.path.toString(), project = projectAt(answer))
         val chosen = answer.path.toString()
         // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
         val carried = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
@@ -98,9 +102,13 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
-    override suspend fun chooseProject(title: String): ProjectChoice? {
-        val answer = dialog.ask(FileQuestion(title, FileWork.Save, listOf(PROJECT), ProjectFiles.ROOT, offerGit = true)) ?: return null
-        return ProjectChoice(answer.path.toString(), answer.git)
+    override suspend fun chooseProject(title: String, name: String): ProjectChoice? =
+        dialog.ask(FileQuestion(title, FileWork.Save, listOf(PROJECT_DIRECTORY, PROJECT), fileNameOf(name)))?.let { projectAt(it) }
+
+    /** The project [chosen]: its directory, its own file in it as every project's is named, or a file there, its own. */
+    private suspend fun projectAt(chosen: ChosenFile): ProjectChoice {
+        val named = chosen.type?.extensions?.isNotEmpty() == true || withContext(offWindowFiles) { Files.isRegularFile(chosen.path) }
+        return ProjectChoice((if (named) chosen.path else chosen.path.resolve(ProjectFiles.ROOT)).toString(), chosen.git)
     }
 
     override suspend fun readProject(place: String): Map<String, String> = withContext(offWindowFiles) {
@@ -229,16 +237,32 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
         }.groupedSettling()
     }
 
-    private companion object {
-        val PROJECT: FileType get() = FileType(Language.spoken.pickerDittocadProjects(), listOf(ProjectFiles.EXTENSION))
+    internal companion object {
+        /** A project by its own file, in the directory shown whatever else that holds. */
+        val PROJECT: FileType
+            get() = FileType(
+                Language.spoken.pickerDittocadProjects(),
+                listOf(ProjectFiles.EXTENSION),
+                Language.spoken.pickerDittocadProjectsAbout(),
+                project = true,
+            )
+
+        /** A project by its directory, called as what is typed. */
+        val PROJECT_DIRECTORY: FileType
+            get() = FileType(
+                Language.spoken.pickerProjectDirectory(),
+                emptyList(),
+                Language.spoken.pickerProjectDirectoryAbout(),
+                project = true,
+            )
 
         /** The first lines of [file], where a project's own file says so, read without reading it whole. */
-        fun headOf(file: File): String = file.bufferedReader().use { reader ->
+        private fun headOf(file: File): String = file.bufferedReader().use { reader ->
             generateSequence { reader.readLine() }.takeWhile(ProjectFiles::isHeadLine).joinToString("\n")
         }
 
         /** The project's files under [folder] as a piece reads them, one by one; hidden folders such as `.git` passed over. */
-        class FolderSource(private val folder: File) : ProjectPieces.Source {
+        private class FolderSource(private val folder: File) : ProjectPieces.Source {
             override fun read(place: String): String = fileText(File(folder, place).readBytes())
 
             override fun list(folder: String): List<String> = File(this.folder, folder).listFiles().orEmpty()
@@ -246,14 +270,14 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
         }
 
         /** The places of the files in [folder] and the folders in it, parted by `/`, hidden folders such as `.git` passed over. */
-        fun filesIn(folder: File): List<String> =
+        private fun filesIn(folder: File): List<String> =
             folder.walkTopDown().onEnter { it == folder || !it.name.startsWith(".") }.filter { it.isFile }
                 .map { it.relativeTo(folder).invariantSeparatorsPath }.toList()
 
-        val SETTLED = 300.milliseconds
+        private val SETTLED = 300.milliseconds
 
         /** Each place said once its burst of writes has paused for [SETTLED], however many places are written together. */
-        fun Flow<String>.groupedSettling(): Flow<String> = channelFlow {
+        private fun Flow<String>.groupedSettling(): Flow<String> = channelFlow {
             val pending = HashMap<String, Job>()
             collect { place ->
                 pending.remove(place)?.cancel()
@@ -264,6 +288,6 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
             }
         }
 
-        val OPENED: FileType get() = FileType(Language.spoken.pickerDittocadDocuments(), FileForm.OPENED)
+        private val OPENED: FileType get() = FileType(Language.spoken.pickerDittocadDocuments(), FileForm.OPENED)
     }
 }

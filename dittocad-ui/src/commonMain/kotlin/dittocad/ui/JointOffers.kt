@@ -23,7 +23,7 @@ import kotlin.math.abs
  * The joint [part]'s faces suggest with another part's, as drawn, offered only where asked ([join] with the part picked,
  * or [snapped], the joint a drag visibly took it onto): a flat face lying against another, facing it, where they overlap, or a round face on
  * another's axis. The nearest is offered, not made. The search runs aside, off the window's thread ([JointSearch]),
- * and its offer is shown unless another part was let go or something was picked since (owner, 2026-11-26: it froze the
+ * and its offer is shown unless another part was let go or something was picked since (it froze the
  * window up to 11.8 s on the RC buggy).
  */
 internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {

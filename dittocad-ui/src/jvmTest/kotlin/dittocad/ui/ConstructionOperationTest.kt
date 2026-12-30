@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 /**
  * docs/ux-standards.md §3 and §11: every way of a construction tool can be chosen whatever is picked, nothing included,
  * and opens as an operation that takes its picks in any order, shows what it places once they place something, and is
- * applied as one edit or cancelled leaving nothing (owner reports 606, 607); any point counts as a point however it was
+ * applied as one edit or cancelled leaving nothing; any point counts as a point however it was
  * picked (613); a line or an edge picked and P makes a plane at an angle about it, the angle open to type and a ring to
  * drag (614).
  */

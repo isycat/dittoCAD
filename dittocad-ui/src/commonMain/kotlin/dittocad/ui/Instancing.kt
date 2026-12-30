@@ -10,8 +10,8 @@ import kotlin.math.ceil
 
 /**
  * Places a linked instance of [element] beside it, along X, a whole number of millimetres on, half as far again as the
- * element is wide, so the two stand apart, and selects it with its name open to type, as a new thing opens (owner,
- * 2026-11-16). It is an element as its source is, linked
+ * element is wide, so the two stand apart, and selects it with its name open to type, as a new thing opens. It is an
+ * element as its source is, linked
  * to it, and follows every edit of it.
  */
 fun Session.instance(element: ElementId) {

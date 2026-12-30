@@ -66,7 +66,7 @@ import com.isycat.compose.ditto.Text as SharedText
  * One thing that went wrong, however it came about (a feature that failed, an edit refused, a sketch over-constrained):
  * [what] failed, [why] where that is known, [faces] and points [at] where it is on the model, a [hint] of what may
  * help where only words can say it, and [fixes] to click; [fault] where a fault of dittoCAD's own stopped it, which its
- * card offers to report. Every failure is shown this one way (owner brief: failures explained in the viewport).
+ * card offers to report. Every failure is shown this one way.
  */
 data class Failure(
     val what: String,

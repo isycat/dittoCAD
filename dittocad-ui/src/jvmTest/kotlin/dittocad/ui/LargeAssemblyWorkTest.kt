@@ -68,9 +68,9 @@ class LargeAssemblyWorkTest {
     }
 
     /**
-     * [document] saved as a .dittocad and that file opened, as the owner opens what she saved: how long saving and reading
-     * took, and the opening phase's report. In the same run as the STEP file's, so what the run made ready, its code
-     * compiled included, is ready for it too.
+     * [document] saved as a .dittocad and that file opened, as a saved document is opened again: how long saving and
+     * reading took, and the opening phase's report. In the same run as the STEP file's, so what the run made ready, its
+     * code compiled included, is ready for it too.
      */
     private fun reopened(document: Document, title: String): String = buildString {
         val saved = Files.createTempFile(title, ".dittocad")
@@ -141,7 +141,7 @@ class LargeAssemblyWorkTest {
             if (shown == null && session().scene.faces.isNotEmpty()) shown = System.nanoTime() - start
             session().scene.faces.isNotEmpty()
         }
-        // Timed, as a report of where opening goes, never as a test: what the owner waits for.
+        // Timed, as a report of where opening goes, never as a test: what a user waits for.
         note = "The model first drawn ${(shown ?: 0) / NANOS_PER_MILLI} ms after the window took the document; $after.\n"
         everyThread = true
     }

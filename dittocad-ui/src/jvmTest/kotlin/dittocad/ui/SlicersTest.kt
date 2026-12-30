@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 
 /**
  * Send to slicer: the parts or assemblies picked, or the whole document, meshed as the mesh export settings say and
- * opened in the slicer chosen in Settings, started by a program and its arguments or by an address (owner, 2026-11-19).
+ * opened in the slicer chosen in Settings, started by a program and its arguments or by an address.
  */
 @OptIn(ExperimentalTestApi::class)
 class SlicersTest {
@@ -159,7 +159,7 @@ class SlicersTest {
 
     /**
      * The volumes are meshed to print behind everything else as the model comes to rest: Print then meshes none and
-     * evaluates nothing, and only writes the file (owner, 2026-12-02: Print took 3 s on the Wabeco).
+     * evaluates nothing, and only writes the file (Print took 3 s on the Wabeco).
      */
     @Test
     fun printFindsTheVolumesMeshedAhead() = uiTest {
@@ -183,7 +183,7 @@ class SlicersTest {
 
     /**
      * Meshed ahead with a shelf, the volumes wait on it, none held in the app's memory, and Print still meshes none: it
-     * reads them back from the shelf (owner, 2026-12-03: Print instant, its meshes out of memory at rest).
+     * reads them back from the shelf (Print instant, its meshes out of memory at rest).
      */
     @Test
     fun printFindsTheVolumesMeshedAheadOnTheShelf() = uiTest {

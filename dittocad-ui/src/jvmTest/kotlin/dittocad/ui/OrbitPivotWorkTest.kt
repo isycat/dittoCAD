@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
  * What finding the point to turn about costs with the pointer over no volume, between volumes and nearer them than the
  * origin, counted, never timed: the point of the model drawn nearest the pointer, found in a few nodes and edge pieces
  * round it, the same for a model of 16 volumes as for one of 400. Every edge of the model put on the screen first, as
- * it was, took the RC buggy half a second a press, with the model right in the middle of the view (owner, 2026-11-26).
+ * it was, took the RC buggy half a second a press, with the model right in the middle of the view.
  */
 class OrbitPivotWorkTest {
     private val size = 1024 to 768

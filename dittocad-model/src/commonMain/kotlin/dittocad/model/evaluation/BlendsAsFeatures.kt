@@ -336,13 +336,12 @@ private data class Stretch(
 
 private fun Chamfer.stretch() = Stretch(faces, first, second, distances)
 
-private fun Chamfer.evenSize(near: Double): Double? =
-    sizeOf(distances.first, near).takeIf { it == sizeOf(distances.second, near) }
+private fun Chamfer.evenSize(near: Double): Double? = sizeOf(distances.first, near).takeIf { it == sizeOf(distances.second, near) }
 
 // Only a surviving strip with the same stated size can take the place of an isolated stretch.
 private fun List<List<Chamfer>>.repeatedStretches(body: Body): Set<Stretch> {
     if (none { it.size == 1 } || none { it.size > 1 }) return emptySet()
-    val singles = mapNotNullTo(HashSet()) { it.singleOrNull()?.stretch() }
+    val singles = mapNotNullTo(LinkedHashSet()) { it.singleOrNull()?.stretch() }
     val near = maxOf(TOUCHING, body.fit)
     return buildSet {
         for (cut in this@repeatedStretches) {

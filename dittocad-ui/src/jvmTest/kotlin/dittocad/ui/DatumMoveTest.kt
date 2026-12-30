@@ -23,7 +23,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Moving construction geometry and the move handle's origin point (owner reports 241, 242, 243): a plane moves only
+ * Moving construction geometry and the move handle's origin point: a plane moves only
  * along its own normal, whichever way it faces; a line only square to itself; a ray and a point every way; the origin
  * point lies in the model as the arrows do; and a plane is picked wherever it shows, near its edge too.
  */

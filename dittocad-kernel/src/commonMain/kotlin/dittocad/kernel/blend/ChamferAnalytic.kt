@@ -36,14 +36,6 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private val tightConcaveShare = 0.05
     private val circleCarryShare = 0.45
     private val circleWallShare = 0.2
-    private val standing = StandingEnds(ctx)
-
-    /**
-     * Whether [applyLine] already tried the uncarried planar prism along `[from, to]`, which
-     * [ChamferCurveSweep.applyPlanarBevel] would duplicate.
-     */
-    var triedStoppedPlanarLine = false
-        private set
 
     private class Attempt(val made: Body, val pastLow: Boolean, val pastHigh: Boolean)
 
@@ -126,48 +118,22 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
 
     private fun runLineMode(on: Body, s: LineSetup, stopLow: Boolean, stopHigh: Boolean): Attempt? {
         val (low, high) = lineRange(s, stopLow, stopHigh)
-        recordStoppedPlanar(s, low, high)
         val toolFrame = Frame(s.line.point(low), s.frame.x, s.frame.y)
         val wedge = Solids.extrude(Profile.polygon(s.poly), toolFrame, high - low, "${ctx.name}.chamfer", fit).orFail()
         val clipped = ctx.ended(wedge)
-        if (endStands(on, clipped, WedgeNames.EXTRUDED, hasFixedEnd(s.freeLow to s.freeHigh, stopLow to stopHigh))) return null
         val (made, lumps) = ctx.cut(on, clipped)
         val mine = ctx.atEdge(lumps)
         if (mine.isEmpty() && lumps.isNotEmpty()) return null
         val ps = mine.flatMap { it.vertices }.map { (it.position - s.line.origin) dot s.dir }
         val slack = maxOf(size, ctx.curvedEnds.reach, ctx.noses.reach) + max(fit.linear, ctx.body.fit)
-        val pastLow = pastReach(s.freeLow, stopLow, ps) { it < s.from - slack }
-        val pastHigh = pastReach(s.freeHigh, stopHigh, ps) { it > s.to + slack }
+        val pastLow = s.freeLow && !stopLow && ps.any { it < s.from - slack }
+        val pastHigh = s.freeHigh && !stopHigh && ps.any { it > s.to + slack }
         val done = if (mine.size == lumps.size || pastLow || pastHigh) {
             made
         } else {
             trimLineLump(on, CutLumps(clipped, mine, lumps), s, max(low, ps.min() - size) to min(high, ps.max() + size))
         }
         return done?.let { Attempt(it, pastLow, pastHigh) }
-    }
-
-    private fun recordStoppedPlanar(s: LineSetup, low: Double, high: Double) {
-        if (isPlainPlanarLine() && low == s.from && high == s.to) triedStoppedPlanarLine = true
-    }
-
-    private fun hasFixedEnd(free: Pair<Boolean, Boolean>, stops: Pair<Boolean, Boolean>): Boolean =
-        listOf(free.first to stops.first, free.second to stops.second).any { (isFree, stopped) -> !isFree || stopped }
-
-    private fun pastReach(free: Boolean, stopped: Boolean, values: List<Double>, beyond: (Double) -> Boolean): Boolean =
-        free && !stopped && values.any(beyond)
-
-    private fun isPlainPlanarLine(): Boolean = ctx.convex &&
-        listOf(ctx.first, ctx.second).all { it.surface is Plane } &&
-        hasNoBoundingWalls()
-
-    private fun hasNoBoundingWalls(): Boolean =
-        ctx.curvedEnds.isEmpty && listOf(ctx.farWalls, ctx.noses.walls, ctx.roundWalls).all { it.isEmpty() }
-
-    private fun endStands(on: Body, tool: Body, names: WedgeNames, fixed: Boolean): Boolean {
-        val stands = standing.of(on, tool, names)
-        val doomed = stands.isNotEmpty() && (fixed || stands.size == 2)
-        if (doomed) StandingEndsWork.analyticSkips++
-        return doomed
     }
 
     private val lowVertex = if (ctx.edge.start <= ctx.edge.end) ctx.edge.startVertex else ctx.edge.endVertex
@@ -276,15 +242,13 @@ internal class ChamferAnalytic(private val ctx: CarriedChamferContext) {
     private fun runCircleMode(on: Body, s: CircleSetup, stops: Pair<Boolean, Boolean>, carryConcave: Boolean): Attempt? {
         val (low, high) = circleArcRange(s, stops, carryConcave)
         val tool = revolveArc(s, low, (high - low).coerceAtMost(TWO_PI))
-        val fixed = carryConcave || hasFixedEnd(s.freeLow to s.freeHigh, stops)
-        if (endStands(on, tool, WedgeNames.REVOLVED, fixed)) return null
         val (made, lumps) = ctx.cut(on, tool)
         val mine = ctx.atEdge(lumps)
         if (mine.isEmpty() && lumps.isNotEmpty()) return null
         val angles = circleReachAngles(s, mine)
         val slack = (maxOf(size, ctx.curvedEnds.reach, ctx.noses.reach) + max(fit.linear, ctx.body.fit)) / s.circle.radius
-        val pastLow = pastReach(s.freeLow, stops.first, angles) { it < s.from - slack }
-        val pastHigh = pastReach(s.freeHigh, stops.second, angles) { it > s.to + slack }
+        val pastLow = s.freeLow && !stops.first && angles.any { it < s.from - slack }
+        val pastHigh = s.freeHigh && !stops.second && angles.any { it > s.to + slack }
         val done = if (mine.size == lumps.size || pastLow || pastHigh) {
             made
         } else {

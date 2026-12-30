@@ -20,7 +20,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * The handle that drags a ball's radius, as it is made and whenever it is picked after (owner, 2026-11-16): on its
+ * The handle that drags a ball's radius, as it is made and whenever it is picked after: on its
  * surface out from its centre along [way], or, where null, the way clear of the axes for each view ([clearOfAxes]),
  * where its radius and centre evaluate with [parameters]; none for any other feature. [scope] is where its element
  * stands, which carries its centre.

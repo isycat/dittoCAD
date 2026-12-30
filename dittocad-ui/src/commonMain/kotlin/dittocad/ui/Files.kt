@@ -42,11 +42,15 @@ import kotlin.time.TimeSource
 
 /**
  * Where a save goes, [place], in the [form] its extension says; a .step or .stp the document is carried in where the
- * user chose STEP with the dittoCAD document for it ([withDocument]), as a .stepx always carries it.
+ * user chose STEP with the dittoCAD document for it ([withDocument]), as a .stepx always carries it. Where a [project] was
+ * chosen instead of one file, it goes there.
  */
-class SaveChoice(val place: String, val withDocument: Boolean = false) {
+class SaveChoice(val place: String, val withDocument: Boolean = false, val project: ProjectChoice? = null) {
     val form: FileForm get() = FileForm.of(place)
 }
+
+/** Where a save goes, null for wherever the platform asks, in the form it is [writing]; or the [project] it goes to instead. */
+private data class SaveTo(val place: String?, val writing: FileForm, val carried: Boolean, val project: ProjectChoice? = null)
 
 /** The extension a part's file has. */
 const val PART_EXTENSION = "dittocad"
@@ -182,11 +186,11 @@ interface PlacedFiles :
     suspend fun chooseFolder(title: String): String?
 
     /**
-     * Asks, under [title], where a project's own file goes (decision 16): [ProjectFiles.ROOT] suggested, or any name
-     * ending in `.dittocad`; its place and optional git setup, the project's files written beside it, or null when the
-     * user cancels.
+     * Asks, under [title], where a project goes (decision 16): a directory called [name] suggested, its own file
+     * [ProjectFiles.ROOT] in it, or its own file under any name ending in `.dittocad`; that file's place and optional git
+     * setup, the project's files written beside it, or null when the user cancels.
      */
-    suspend fun chooseProject(title: String): ProjectChoice? = null
+    suspend fun chooseProject(title: String, name: String): ProjectChoice? = null
 
     /** The place of a file named [name], in [form], in the folder at [folder]. */
     fun placeIn(folder: String, name: String, form: FileForm): String
@@ -481,15 +485,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun saved(request: FileRequest.Save): Boolean {
         val place = request.session.place
         return when {
-            request.asProject -> saveProject(request.session, null)
-            !request.ask && request.form == null && place != null && place in projects -> saveProject(request.session, place)
+            request.asProject -> projectChosen(request.session)?.let { saveProject(request.session, it) } == true
+            !request.ask && request.form == null && place != null && place in projects ->
+                saveProject(request.session, ProjectChoice(place))
             !request.ask && request.form == null && place != null && place in pieces -> savePiece(request.session, place)
             else -> save(request.session, request.ask, request.form, request.withDocument)
         }
     }
 
     private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
-        val (place, writing, carried) = where(session, ask, form) ?: return false
+        val to = where(session, ask, form) ?: return false
+        return to.project?.let { saveProject(session, it) } ?: saveFile(session, to, withDocument)
+    }
+
+    private suspend fun saveFile(session: Session, to: SaveTo, withDocument: Boolean): Boolean {
+        val (place, writing, carried) = to
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
         val keeps = writing in DOCUMENTS || carried || (writing == FileForm.STEP && place != null && place == session.place)
         val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
@@ -500,13 +510,16 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         return true
     }
 
-    /**
-     * [session] written as a project (report 515, decision 16), its own file at [place], or where none where the user
-     * chooses; false where they cancel.
-     */
-    private suspend fun saveProject(session: Session, place: String?): Boolean {
-        val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
-        val chosen = place?.let(::ProjectChoice) ?: placed.chooseProject(Language.spoken.saveAsAProject(session.title)) ?: return false
+    private val projectFiles: PlacedFiles
+        get() = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
+
+    /** Where the user chooses to save [session] as a project; null where they cancel. */
+    private suspend fun projectChosen(session: Session): ProjectChoice? =
+        projectFiles.chooseProject(Language.spoken.saveAsAProject(session.title), session.title)
+
+    /** [session] written as the project [chosen] (report 515, decision 16). */
+    private suspend fun saveProject(session: Session, chosen: ProjectChoice): Boolean {
+        val placed = projectFiles
         val root = chosen.place
         placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)), git = chosen.git)
         projects += root
@@ -535,15 +548,17 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * Where [session] is saved, and in what form: where it came from, in that form, unless [ask]ed or saved in another
      * [form]; a place null for the platform to ask; and whether a STEP file there carries the document. A document is
      * saved as a .dittocad, a .stepx, or a .step plain or carrying the document, whichever the user chooses in the save
-     * dialog, the extension typed saying which (reports 297; owner, 2026-11-26); null where they cancel.
+     * dialog, the extension typed saying which (reports 297); null where they cancel.
      */
-    private suspend fun where(session: Session, ask: Boolean, form: FileForm?): Triple<String?, FileForm, Boolean>? {
+    private suspend fun where(session: Session, ask: Boolean, form: FileForm?): SaveTo? {
         val from = session.place?.let(FileForm::of) ?: FileForm.PART
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
         val choosing = place == null && form == null && writing in SAVED_AS
-        if (!choosing || files !is PlacedFiles) return Triple(place, writing, false)
-        return files.choose(session.title, listOf(writing) + (SAVED_AS - writing))?.let { Triple(it.place, it.form, it.withDocument) }
+        if (!choosing || files !is PlacedFiles) return SaveTo(place, writing, false)
+        return files.choose(session.title, listOf(writing) + (SAVED_AS - writing))?.let {
+            SaveTo(it.place, it.project?.let { writing } ?: it.form, it.withDocument, it.project)
+        }
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */

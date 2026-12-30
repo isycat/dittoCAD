@@ -6,8 +6,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * While a dialog or the file picker is open, every key and the mouse's back and forward buttons are its own (owner,
- * 2026-12-02): the keymap behind it runs nothing, whatever path a key takes, and a menu opened over it takes its keys.
+ * While a dialog or the file picker is open, every key and the mouse's back and forward buttons are its own: the keymap
+ * behind it runs nothing, whatever path a key takes, and a menu opened over it takes its keys.
  */
 class ModalKeysTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)

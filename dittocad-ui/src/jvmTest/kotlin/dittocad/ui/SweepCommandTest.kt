@@ -59,7 +59,7 @@ class SweepCommandTest {
         return Session(part, "sweep") to profile
     }
 
-    /** A profile with no other sketch to run along offers Sweep as a face does, and waits for its path (owner, 2026-11-20). */
+    /** A profile with no other sketch to run along offers Sweep as a face does, and waits for its path. */
     @Test
     fun aSketchWithNoPathYetSweepsAndWaitsForItsPath() {
         val (session, profile) = session()

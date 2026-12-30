@@ -36,7 +36,7 @@ private const val LIT = 40
 private const val BESIDE = 3
 
 /**
- * Lines as the owner saw them wrong (2026-11-13): a line down a cylinder's wall, where the wall is held as two faces; and
+ * Lines as they were once seen wrong: a line down a cylinder's wall, where the wall is held as two faces; and
  * a grid's lines gone near the eye, where a line passes behind it.
  */
 class LinePictureTest {

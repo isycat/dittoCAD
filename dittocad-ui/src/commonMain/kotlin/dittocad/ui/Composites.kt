@@ -12,8 +12,8 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /*
- * A composite element whose Combine children is on is one normal solid everywhere but in its own edit context (owner,
- * 2026-11-19 and 2026-11-20): outside it, a click, a handle, a size, the inspector, the elements panel and every tool
+ * A composite element whose Combine children is on is one normal solid everywhere but in its own edit context: outside
+ * it, a click, a handle, a size, the inspector, the elements panel and every tool
  * see the solid, never the children it is made of. These are the one place that asks.
  */
 

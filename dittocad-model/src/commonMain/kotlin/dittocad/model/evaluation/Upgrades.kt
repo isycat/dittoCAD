@@ -74,8 +74,8 @@ private fun frozenInElements(part: Part, evaluation: Evaluation): Part = part.co
 )
 
 /**
- * Blends saved with the switch that took every edge their own run on into smoothly (format 134 ended it, owner
- * 2026-11-20): each written with those edges named ([TangentEdges]), so it blends the edges it blended.
+ * Blends saved with the switch that took every edge their own run on into smoothly (format 134 ended it): each written
+ * with those edges named ([TangentEdges]), so it blends the edges it blended.
  */
 private class TangentsNamed(private val part: Part, private val evaluation: Evaluation) {
     fun upgraded(): Part = part.copy(

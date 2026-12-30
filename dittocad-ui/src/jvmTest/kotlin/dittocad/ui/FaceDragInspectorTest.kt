@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A face's sizes stay the numbers that drive them in every frame of a drag of it (owner, 2026-11-18): with two of the
+ * A face's sizes stay the numbers that drive them in every frame of a drag of it: with two of the
  * engine's results coming between frames, as they do on the desktop, the inspector reads the picked face found in the
  * result it shows, never the last one's, and the plate's width stands under the plate, above its extent, in every
  * frame.

@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Lengths to the micrometre and the thou, end to end (owner reports 317 and 353): typed values are kept exactly through saving and opening,
+ * Lengths to the micrometre and the thou, end to end: typed values are kept exactly through saving and opening,
  * shown values are the micrometre nearest the exact one, values a drag or a new dimension writes are written to the
  * micrometre and never past a limit, and angles to the thousandth of a degree.
  */

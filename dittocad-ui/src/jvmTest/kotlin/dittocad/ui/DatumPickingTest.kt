@@ -37,7 +37,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Construction geometry in the view (owner reports 231 and 232): planes, lines, rays and points picked with a click and
+ * Construction geometry in the view: planes, lines, rays and points picked with a click and
  * lit under the pointer, a plane only where it is in front of the model; and lines, rays and points made from the
  * action bar and the right button's menu, from what is picked or at the origin.
  */
@@ -166,7 +166,7 @@ class DatumPickingTest {
         onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).assertDoesNotExist()
         onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS))).performClick()
         waitForIdle()
-        // Linked to the faces meeting at the corner, so it follows the corner as edits move it (owner, 2026-11-20).
+        // Linked to the faces meeting at the corner, so it follows the corner as edits move it.
         val point = sample.part.features.last()
         assertIs<Datum.Point>((point.definition as ConstructionFeature).datum, "a plain point")
         val anchor = assertIs<Anchor.Corner>(sample.document.snapLinks.single { it.handle.of == HandleOwner.Feature(point.id) }.to)

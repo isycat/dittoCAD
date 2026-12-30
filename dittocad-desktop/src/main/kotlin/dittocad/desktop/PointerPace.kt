@@ -11,7 +11,7 @@ import java.awt.event.MouseWheelEvent
 import java.util.concurrent.TimeUnit
 
 /**
- * The mouse's polling rate costs nothing (owner, 2026-11-12 and 2026-11-19): the window's pointer moves and wheel turns
+ * The mouse's polling rate costs nothing: the window's pointer moves and wheel turns
  * reach the interface at most once a frame of the fastest screen, whatever rate the mouse reports at. A move only keeps
  * where the pointer is, the latest winning; a wheel's turns add up; what is kept is handed on a frame after the last
  * handed on, and at once before any other pointer event, a press or a release, so nothing is reordered or lost. A
@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * What is kept is handed on as each frame is drawn ([handOnFrames]), so each frame turns the view by all the pointer
  * went since the frame before, and by nothing it has not: a timer of its own, at the screen's rate but not in step with
  * the frames drawn, beat against them, so one frame took two moves and the next none, and a steady drag turned the view
- * in uneven steps (owner, 2026-11-26). How many go is [HandOn]'s one gate: once for each frame drawn.
+ * in uneven steps. How many go is [HandOn]'s one gate: once for each frame drawn.
  */
 internal class PointerPace(
     private val frameNanos: Long,

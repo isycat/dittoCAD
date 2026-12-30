@@ -22,9 +22,11 @@ internal const val SKETCH_FREEDOM_CHECK = "sketch-freedom"
  * `sketch-freedom` (M3, constraints with their freedom shown, over-constrained sets explained): a new document's sketch
  * of one sloping line, opened. Its inspector says 4 free; clicked, it lists what can move; Escape closes the list. Fully
  * define clicked: Fully defined. The line picked and Level: Over-constrained, said in its inspector; clicked, it lists
- * the constraints that cannot all hold, and Delete on the last of them leaves it Fully defined again, the line level.
+ * the constraints that cannot all hold, and Delete on the last of them leaves it Fully defined again, the line level. The run's model
+ * is in front again.
  */
 internal fun UiRun.sketchFreedom(): String {
+    val model = workspace.shown
     val (session, sketch) = step("a new document with a sketch of one sloping line, opened") {
         workspace.newDocument()
         val session = workspace.front ?: fail("$name: a new document opened no part")
@@ -68,6 +70,10 @@ internal fun UiRun.sketchFreedom(): String {
     } ?: fail("$name: the constraints listed offer no $DELETE")
     clickAt(delete.center, "$DELETE on the last listed")
     if (!settles("fully defined again") { said() == FULLY_DEFINED }) fail("$name: one deleted left it saying ${said()}")
+    step("closing the sketch, the run's model in front") {
+        session.view.sketch.open(null)
+        workspace.show(model)
+    }
     return "a sloping line's sketch said $FOUR_FREE and listed its points; $FULLY_DEFINE made it $FULLY_DEFINED; " +
         "Level said $OVER and listed $conflicting constraints; one deleted left it $FULLY_DEFINED"
 }

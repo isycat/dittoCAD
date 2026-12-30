@@ -3,20 +3,20 @@
 An assessment, not a build. A complex element is a higher-level extension of a composite element: a Hole, a Gear.
 It is listed as that type in the elements panel, has that type's inspector, and holds ordinary elements that its sizes
 keep in step. It can be turned into a plain composite element, after which its children are edited by hand. Its kind,
-Hole or Gear, is a complex element type (the reference terms, 2026-11-25).
+Hole or Gear, is a complex element type.
 
-Decided by the owner (2026-11-25): a complex element may store its type and its sizes. The plain composite element
+Decided by the maintainer (2026-11-25): a complex element may store its type and its sizes. The plain composite element
 stays as simple as it is and gains nothing. The complex element is a layer above it.
 
-What the owner has decided and what is still open is listed under
-[What needs the reference approval](#what-needs-the-owners-approval).
+What the maintainer has decided and what is still open is listed under
+[What needs the maintainer's approval](#what-needs-the-maintainers-approval).
 
 ## Summary
 
 - A complex element is a plain composite element, unchanged, with its complex element type stored beside it: its type and
   that type's sizes. Its children are ordinary rows of the existing 16 kinds. No feature kind is added.
 - The composite element's own stored fields, pinned by `ObjectModelTest`, do not change. Storing a type and sizes on
-  a complex element is approved; each complex element type (Hole, Gear, and any later one) still needs the reference approval.
+  a complex element is approved; each complex element type (Hole, Gear, and any later one) still needs the maintainer's approval.
 - A full chamfer on a cylinder works in the kernel today, on a solid post and on the floor of a blind hole, to exact
   volume. It gives a 90° point only: a chamfer stores one distance today. Drill points are 118° or 135°, which need a
   chamfer of two distances.
@@ -86,15 +86,15 @@ A right-click command on a complex element. It removes the type and its sizes; t
 are and become editable. Where a composite size read a parameter, the children's sizes that came from it keep reading
 that parameter. One undo step.
 
-It is instant (owner, 2026-11-25): the children are already stored as ordinary rows, so nothing is rebuilt, no
+It is instant: the children are already stored as ordinary rows, so nothing is rebuilt, no
 geometry is made again and no face changes its name. A test counts the work: none. There is no command that goes back the other way other than undo.
 
-The command is **Convert to composite element** (owner, 2026-11-25). Dissolve keeps its one meaning: putting a
+The command is **Convert to composite element**. Dissolve keeps its one meaning: putting a
 composite element's children in its place, the composite gone.
 
 ## A composite that cuts
 
-Decided by the owner (2026-11-25): any composite element, plain or complex, applies to the volumes it meets as a
+Decided by the maintainer (2026-11-25): any composite element, plain or complex, applies to the volumes it meets as a
 cut, an intersection or an add, as a single volume does. That it cannot today is a defect (backlog COMP-01), not part
 of this design.
 
@@ -122,7 +122,7 @@ So a full chamfer works, cut or solid, in the kernel. Not checked: the same thro
 The limit: a chamfer stores one distance, set back equally on both faces, so its point is always 90° across. A drill
 leaves 118° (general purpose) or 135° (hard materials); a 90° point is a spot drill's.
 
-Decided by the owner (2026-11-25): a chamfer stores two distances. An angle is never stored: it is a way of typing
+Decided by the maintainer (2026-11-25): a chamfer stores two distances. An angle is never stored: it is a way of typing
 and reading the same two distances, and the inspector and handles take either, switched freely (backlog COMP-02,
 COMP-03). A 118° point on a hole of radius r is a chamfer r across the floor and r / tan 59° up the wall.
 
@@ -313,7 +313,7 @@ Converted to a plain composite, a gear is a code element for its teeth and ordin
 
 Why the teeth are a code element and not a stored gear shape: an extrusion has no twist and a sweep has no helix
 path, so no visual kind can make a helical gear. The scripts already can. A stored gear shape would be a further
-stored type for the same result. If the owner prefers the teeth as a solid with a gear shape, that is a separate
+stored type for the same result. If the maintainer prefers the teeth as a solid with a gear shape, that is a separate
 approval; the composite design does not change.
 
 ### Speed
@@ -333,7 +333,7 @@ change does (rows rebuilt, cuts made), never the time.
 None has a hole or a gear that is edited by its own sizes, can be opened to see the ordinary features it is made of,
 and can be released into them without loss.
 
-## What needs the reference approval
+## What needs the maintainer's approval
 
 Decided, 2026-11-25:
 

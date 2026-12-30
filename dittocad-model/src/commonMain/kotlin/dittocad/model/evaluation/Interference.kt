@@ -463,7 +463,7 @@ object Interference {
                     }
                 }
             }
-            // What is in both is an overlap however thin (owner), but for what lies within the accuracy the file holds the
+            // What is in both is an overlap however thin, but for what lies within the accuracy the file holds the
             // two to, which is where they touch (decisions, 2026-11-26).
             // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
             // thread's minor size, is no collision (regression case 572).

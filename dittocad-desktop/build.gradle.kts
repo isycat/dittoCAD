@@ -1,3 +1,5 @@
+import dittocad.packing.CrateLicences
+import dittocad.packing.licences
 import edu.sc.seis.launch4j.tasks.DefaultLaunch4jTask
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
@@ -103,6 +105,31 @@ val appIcons by tasks.registering(JavaExec::class) {
     doFirst { out.get().asFile.deleteRecursively() }
 }
 
+// The modules of the Java runtime the exe ships (bundledRuntime, below, says why each is there), and those they bring.
+val runtimeModules = listOf(
+    "java.base",
+    "java.desktop",
+    "java.logging",
+    "java.management",
+    "jdk.management",
+    "jdk.httpserver",
+    "jdk.unsupported",
+)
+val runtimeModulesBrought = listOf("java.datatransfer", "java.prefs", "java.xml")
+
+// The JDK the build compiles with: the exe's runtime is made from it, unless -PruntimeJdk names another.
+val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
+val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map { layout.projectDirectory.dir(it) }
+    .orElse(jdk.map { it.metadata.installationPath })
+
+val packedModules = runtimeModules + runtimeModulesBrought
+val packedLicences = licences(configurations.runtimeClasspath.get()) {
+    also.add("file:jetbrains-mono")
+    runtimeLegal.from(runtimeJdk.map { it.dir("legal") })
+    modules.set(packedModules)
+    written.from(rootProject.tasks.named<CrateLicences>("wgpuLicences").flatMap { it.output })
+}
+
 // The app's borderless mark (opening card, title bar), rounded-tile window icon (taskbar, Alt-Tab),
 // and light folded-page document icons (Windows DefaultIcon and Linux hicolor MIME icons).
 tasks.processResources {
@@ -110,6 +137,8 @@ tasks.processResources {
         include("app-icon.png", "window-icon.png", "dittoCAD-doc.ico", "dittoCAD-doc.png")
         into("dittocad")
     }
+    // What the app is packed with that others made, for its About dialog.
+    from(packedLicences) { into("dittocad") }
 }
 
 tasks.test {
@@ -191,6 +220,9 @@ abstract class MergeJars : DefaultTask() {
     }
 }
 
+/** The version the packed app carries: `-PreleaseVersion=<x.y.z>`, as the release workflow gives it. */
+val appVersion: String = providers.gradleProperty("releaseVersion").getOrElse("1.0")
+
 /** A name for this build alone: the time it ran, written short. */
 abstract class BuildStamp : ValueSource<String, ValueSourceParameters.None> {
     override fun obtain(): String = System.currentTimeMillis().toString(Character.MAX_RADIX)
@@ -198,9 +230,6 @@ abstract class BuildStamp : ValueSource<String, ValueSourceParameters.None> {
 
 // One stamp for the whole build, so the jar and the folder it goes in agree.
 val buildStamp = providers.of(BuildStamp::class) {}
-
-// The JDK the build compiles with: the exe's runtime is made from it, unless -PruntimeJdk names another.
-val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt())) }
 
 // wgpu4k's native memory, aligned for the pointers written into it: from JDK 28 the JVM refuses an unaligned pointer and
 // the GPU never starts (ffi-align/FfiAlign.java). Its classes go first in the exe's jar, ahead of wgpu4k's own.
@@ -216,14 +245,32 @@ val ffiAligned by tasks.registering(Exec::class) {
     argumentProviders += CommandLineArgumentProvider { listOf(patcher.asFile.path, native.get().path, out.get().asFile.path) }
 }
 
-// The jar Launch4j wraps into the standalone .exe: the app and every runtime library, Skia in its Windows build only.
+fun platformOf(osName: String) = osName.lowercase().let { os ->
+    when {
+        "windows" in os -> "windows"
+        "mac" in os || "darwin" in os -> "mac"
+        else -> "linux"
+    }
+}
+
+// The platform the app is packed for, as Skia names its libraries: this machine's, or -PtargetOs's on x86-64 (the root
+// build's targetOs).
+val skiaPlatform = run {
+    val here = platformOf(System.getProperty("os.name"))
+    val os = providers.gradleProperty("targetOs").getOrElse(here)
+    val arch = if (os == here && System.getProperty("os.arch") == "aarch64") "arm64" else "x64"
+    "${if (os == "mac") "macos" else os}-$arch"
+}
+
+// The jar the packed app runs: the app and every runtime library, Skia in the target platform's build only.
 val fatJar by tasks.registering(MergeJars::class) {
-    description = "Merges the app and its runtime libraries into the jar the exe wraps"
-    val windowsOnly = configurations.runtimeClasspath.map { jars ->
-        jars.filter { "skiko-awt-runtime-" !in it.name || "windows" in it.name }
+    description = "Merges the app and its runtime libraries into the jar the packed app runs"
+    val skia = "skiko-awt-runtime-$skiaPlatform"
+    val oneSkia = configurations.runtimeClasspath.map { jars ->
+        jars.filter { "skiko-awt-runtime-" !in it.name || skia in it.name }
     }
     // wgpu's native library as the root build makes it goes ahead of the copy in wgpu4k's jar.
-    jars.from(rootProject.tasks.named("wgpuLibraryJar"), ffiAligned, tasks.jar, windowsOnly)
+    jars.from(rootProject.tasks.named("wgpuLibraryJar"), ffiAligned, tasks.jar, oneSkia)
     mainClass.set(appMain)
     commit.set(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
     // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the
@@ -244,8 +291,6 @@ val fatJar by tasks.registering(MergeJars::class) {
 // is named for the JDK's version and how it is made: it is made again only when either changes, never under a running
 // app. It holds the archive of the JDK's own classes that the app's archive (below) is made on. `-PruntimeJdk=<folder>`
 // makes it from that JDK instead, as one newer than the build's whose AOT cache keeps compiled code (JDK 28 on).
-val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map { layout.projectDirectory.dir(it) }
-    .orElse(jdk.map { it.metadata.installationPath })
 val runtimeVersion = runtimeJdk.map { home ->
     home.file("release").asFile.readLines().first { it.startsWith("JAVA_RUNTIME_VERSION=") }.substringAfter('=').trim('"')
 }
@@ -253,13 +298,6 @@ val runtimeVersion = runtimeJdk.map { home ->
 // A runtime JDK for another platform (-PruntimeJdk=<a Windows JDK> on Linux, as tools/deploy/cloud-exe.sh builds the
 // Windows exe) is linked by the build's own jlink from its jmods; the two must be the same release, which jlink checks.
 // Its class archive is written by the exe as it unpacks (Portable.cs), since only a JVM of its platform can write it.
-fun platformOf(osName: String) = osName.lowercase().let { os ->
-    when {
-        "windows" in os -> "windows"
-        "mac" in os || "darwin" in os -> "mac"
-        else -> "linux"
-    }
-}
 val runtimeOs = runtimeJdk.map { home ->
     platformOf(home.file("release").asFile.readLines().first { it.startsWith("OS_NAME=") }.substringAfter('='))
 }
@@ -269,7 +307,7 @@ val runtimeForHere = runtimeOs.map { it == platformOf(System.getProperty("os.nam
 val runtimeFolder = runtimeVersion.zip(runtimeOs) { version, os -> "runtime/$version-$os-cds-management-hotspot" }
 val bundledRuntime by tasks.registering(Exec::class) {
     description = "Makes the Java runtime the exe ships with, from the build's JDK or -PruntimeJdk"
-    val modules = "java.base,java.desktop,java.logging,java.management,jdk.management,jdk.httpserver,jdk.unsupported"
+    val modules = runtimeModules.joinToString(",")
     val target = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
     inputs.property("modules", modules)
     inputs.property("jdk", runtimeVersion)
@@ -289,6 +327,12 @@ val bundledRuntime by tasks.registering(Exec::class) {
     val wgpu = rootProject.layout.buildDirectory.dir("native/wgpu")
     dependsOn(rootProject.tasks.named("wgpuLibrary"))
     inputs.dir(wgpu)
+    // The licences in About are of the modules linked, no more and no fewer.
+    val listed = packedModules.toSet()
+    doLast {
+        val linked = target.get().asFile.resolve("legal").list().orEmpty().toSet()
+        check(linked == listed) { "The runtime holds the modules $linked, and About's licences are of $listed" }
+    }
     doLast { wgpu.get().asFile.listFiles()?.forEach { it.copyTo(target.get().asFile.resolve("bin/${it.name}"), overwrite = true) } }
 }
 
@@ -318,7 +362,7 @@ tasks.named("check") { dependsOn(runtimeCheck) }
 // `gradlew :dittocad-desktop:appImage [-PruntimeJdk=<jdk>]`: the app as jpackage lays it out, in build/app-image/dittoCAD:
 // dittoCAD.exe, the runtime and, in app, the merged jar. Its launcher starts any runtime, an early-access one too, which
 // Launch4j's crashes on. No AOT cache is named: training one meant running the app only to record what it loaded, a
-// synthetic load the build never makes (owner, 2026-12-15).
+// synthetic load the build never makes.
 val appImage by tasks.registering(Exec::class) {
     description = "Lays the app out with jpackage's launcher, its runtime and its jar"
     dependsOn(bundledRuntime, appIcons)
@@ -327,14 +371,27 @@ val appImage by tasks.registering(Exec::class) {
     val staging = layout.buildDirectory.dir("app-input")
     val target = layout.buildDirectory.dir("app-image")
     val icon = iconFolder.map {
-        val os = System.getProperty("os.name").lowercase()
-        it.file(if ("mac" in os) "dittoCAD.icns" else "dittoCAD.ico")
+        when (platformOf(System.getProperty("os.name"))) {
+            "mac" -> it.file("dittoCAD.icns")
+            "windows" -> it.file("dittoCAD.ico")
+            else -> it.file("window-icon.png")
+        }
     }
     val docIcns = iconFolder.map { it.file("dittoCAD-doc.icns") }
     // Plain values, so the configuration cache keeps no reference to this script.
     val name = rootProject.name
     val main = appMain
-    val options = appJvmOptions.flatMap { listOf("--java-options", it) }
+    // Off Windows the runtime's bin is not searched for libraries: wgpu's goes beside the jar, and is looked for there.
+    val windows = platformOf(System.getProperty("os.name")) == "windows"
+    val besideJar = if (windows) emptyList() else listOf("-Djava.library.path=\$APPDIR")
+    val options = (appJvmOptions + besideJar).flatMap { listOf("--java-options", it) }
+    val version = appVersion
+    // jpackage refuses a Mac version that starts with 0: there the bundle's Info.plist is given it instead.
+    val named = if (platformOf(System.getProperty("os.name")) == "mac") emptyList() else listOf("--app-version", version)
+    val wgpu = rootProject.layout.buildDirectory.dir("native/wgpu")
+    dependsOn(rootProject.tasks.named("wgpuLibrary"))
+    inputs.dir(wgpu)
+    inputs.property("version", version)
     inputs.file(app)
     inputs.dir(runtime)
     outputs.dir(target)
@@ -345,6 +402,7 @@ val appImage by tasks.registering(Exec::class) {
             deleteRecursively()
             mkdirs()
             app.get().asFile.copyTo(resolve(app.get().asFile.name))
+            if (!windows) wgpu.get().asFile.listFiles()?.forEach { it.copyTo(resolve(it.name)) }
         }
         target.get().asFile.deleteRecursively()
     }
@@ -353,7 +411,7 @@ val appImage by tasks.registering(Exec::class) {
             "--type", "app-image", "--name", name, "--dest", target.get().asFile.path,
             "--input", staging.get().asFile.path, "--main-jar", app.get().asFile.name, "--main-class", main,
             "--runtime-image", runtime.get().asFile.path, "--icon", icon.get().asFile.path,
-        ) + options
+        ) + named + options
     }
     doLast {
         val mac = System.getProperty("os.name").startsWith("Mac")
@@ -424,6 +482,8 @@ val appImage by tasks.registering(Exec::class) {
             if ("CFBundleDocumentTypes" !in text) {
                 plist.writeText(text.replace("</dict>\n</plist>", "$docTypesXml\n</dict>\n</plist>"))
             }
+            val versions = Regex("(<key>CFBundle(?:ShortVersionString|Version)</key>\\s*<string>)[^<]*")
+            plist.writeText(plist.readText().replace(versions) { it.groupValues[1] + version })
         }
         val macThumbSource = ZipFile.builder().setFile(app.get().asFile).get().use { z ->
             val e = z.getEntry("toolkit/single/native/macos/thumbnailer_mac.m") ?: return@use null
@@ -509,6 +569,10 @@ abstract class PackPortable : DefaultTask() {
     @get:Input
     abstract val mainClass: Property<String>
 
+    /** The app's version, two or three numbers. */
+    @get:Input
+    abstract val version: Property<String>
+
     @get:Input
     abstract val commit: Property<String>
 
@@ -523,14 +587,16 @@ abstract class PackPortable : DefaultTask() {
         val out = exe.get().asFile
         val work = temporaryDir.apply { listFiles()?.forEach { it.deleteRecursively() } }
         val stub = work.resolve("stub.exe")
+        // Windows' own version is four numbers.
+        val fourNumbers = (version.get().split('.') + List(VERSION_PARTS) { "0" }).take(VERSION_PARTS).joinToString(".")
         val attributes = work.resolve("Version.cs").apply {
             writeText(
                 listOf(
                     "AssemblyProduct(\"dittoCAD\")",
                     "AssemblyTitle(\"dittoCAD\")",
-                    "AssemblyVersion(\"$APP_VERSION.0.0\")",
-                    "AssemblyFileVersion(\"$APP_VERSION.0.0\")",
-                    "AssemblyInformationalVersion(\"$APP_VERSION+${commit.get().take(COMMIT_SHOWN)}\")",
+                    "AssemblyVersion(\"$fourNumbers\")",
+                    "AssemblyFileVersion(\"$fourNumbers\")",
+                    "AssemblyInformationalVersion(\"${version.get()}+${commit.get().take(COMMIT_SHOWN)}\")",
                 ).joinToString("\n") { "[assembly: System.Reflection.$it]" },
             )
         }
@@ -595,8 +661,7 @@ abstract class PackPortable : DefaultTask() {
         const val ID_BYTES = 64
         const val MAGIC = "DCADPK01"
 
-        // jpackage's default app version, which the exes have always carried.
-        const val APP_VERSION = "1.0"
+        const val VERSION_PARTS = 4
 
         // The commit as Windows shows it in the exe's version, as pack-portable.ps1 writes it.
         const val COMMIT_SHOWN = 12
@@ -614,6 +679,7 @@ val portableExe by tasks.registering(PackPortable::class) {
     runtime.set(layout.dir(bundledRuntime.map { it.outputs.files.singleFile }))
     jvmOptions.set(appJvmOptions)
     mainClass.set(appMain)
+    version.set(appVersion)
     commit.set(fatJar.flatMap { it.commit })
     exe.set(layout.buildDirectory.file("portable/dittoCAD.exe"))
 }

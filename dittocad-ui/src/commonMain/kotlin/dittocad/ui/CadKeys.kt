@@ -199,7 +199,7 @@ class CadKeys(
             Commands.EDIT_ELEMENT to "Enter",
             Commands.GROUP to "Ctrl+G",
             LOCK to "Ctrl+L",
-            // Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20); Unlink, which breaks links, takes Ctrl+Alt+G.
+            // Ungroup is Ctrl+Shift+G, as Ctrl+G groups; Unlink, which breaks links, takes Ctrl+Alt+G.
             Commands.UNGROUP to "Ctrl+Shift+G",
             Commands.UNLINK to "Ctrl+Alt+G",
             RowCommands.MOVE_UP to "Alt+Up",
@@ -236,6 +236,8 @@ private fun declarationOf(command: Command): KeyDeclaration {
         CadKeys.CONTEXT,
         CadKeys.DEFAULTS[command.id]?.let(::keysIn).orEmpty().mapNotNull(::chordOf),
         scopes = (starts + KeyScope.entries).map { it.host }.distinct(),
+        // The keyboard page lists each command under its menu, as the menus do.
+        heading = command.category,
     )
 }
 

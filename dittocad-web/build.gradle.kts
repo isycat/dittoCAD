@@ -1,3 +1,4 @@
+import dittocad.packing.licences
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -34,7 +35,7 @@ val pageLibraries: Configuration by configurations.creating {
     isTransitive = false
 }
 
-// The interface's fonts with their licences, which the page fetches from beside it: the editor module host's page jar.
+// The interface's fonts, which the page fetches from beside it: the editor module host's page jar.
 val pageFonts: Configuration by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
@@ -71,6 +72,9 @@ dependencies {
     pageSkiko(libs.skiko.web)
 }
 
+// What the site is packed with that others made, for the app's About dialog, which fetches it from beside the page.
+val packedLicences = licences(configurations["wasmJsRuntimeClasspath"], pageLibraries) { also.add("file:jetbrains-mono") }
+
 val site = layout.buildDirectory.dir("site")
 
 // `gradlew :dittocad-web:site`: the page, the app's optimised module, the STEP worker's, Skia, js-joda, and compose-lib's fonts at the
@@ -94,13 +98,14 @@ val siteTask = tasks.register<Sync>("site") {
     from(pageSkiko.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { include("skiko.mjs", "skiko.wasm") }
     from(pageLibraries.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
         include("META-INF/resources/webjars/js-joda__core/*/dist/js-joda.esm.js")
-        // Its BSD licence goes where it goes.
-        include("META-INF/resources/webjars/js-joda__core/*/LICENSE")
         eachFile { if (relativePath.segments.contains("webjars")) path = "js-joda/$name" }
         includeEmptyDirs = false
     }
-    from(pageResources.elements.map { zips -> zips.map { archives.zipTree(it.asFile) } })
-    from(pageFonts.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { exclude("META-INF/**") }
+    // Their licences are in the list About shows (packedLicences), not files of the site.
+    val listed = listOf("**/*LICENSE*", "**/NOTICE*")
+    from(pageResources.elements.map { zips -> zips.map { archives.zipTree(it.asFile) } }) { exclude(listed) }
+    from(pageFonts.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { exclude(listed + "META-INF/**") }
+    from(packedLicences)
     from(layout.projectDirectory.dir("page"))
     from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
     into(site)

@@ -86,6 +86,8 @@ data class Camera(
     val faceOnWithin: Double = 0.0,
     /** The turn taking the world's directions into the frame the model is drawn in: none where it is drawn in the world's. */
     val turn: Transform = Transform.IDENTITY,
+    /** How far off the grid's spacing is sized for: set on zoom and fit, kept on turn, pan, look and lock. */
+    val gridDistance: Double = distance,
 ) {
     // The directions below are worked out once, as the camera is made, not at each asking: a frame asks them hundreds of
     // times, each a new vector (motor encoder, a face picked: about 15 KB a frame, BenchFrameProbe 2026-11-17).
@@ -171,7 +173,11 @@ data class Camera(
      */
     fun zoomed(factor: Double, x: Double, y: Double, width: Int, height: Int, under: Vec3? = null): Camera {
         val point = under ?: ray(x, y, width, height).let { ray -> ray.origin + ray.direction * (distance / (ray.direction dot forward)) }
-        return copy(target = point + (target - point) * factor, distance = distance * factor)
+        return copy(
+            target = point + (target - point) * factor,
+            distance = distance * factor,
+            gridDistance = gridDistance * factor,
+        )
     }
 
     /**

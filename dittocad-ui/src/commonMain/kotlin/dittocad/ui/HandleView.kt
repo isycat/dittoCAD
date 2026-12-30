@@ -893,7 +893,7 @@ internal fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
 
 /**
  * A face's handle: an arrow from [screen]'s foot, [length] pixels long seen square on and shorter as it turns towards
- * or away from the eye, as a thing that long in the model would be (owner, 2026-11-19), with a square at its foot lying
+ * or away from the eye, as a thing that long in the model would be, with a square at its foot lying
  * on the face. Its head is never longer than a share of it.
  */
 private fun Density.faceHandle(handle: Handle, screen: ScreenHandle, seen: Seen, length: Float): DrawnHandle {
@@ -1095,7 +1095,7 @@ val GIZMO_LENGTH = 85.dp
 /** How far out, as a share of an arrow's length, a coordinate being typed stands: past its head. */
 const val GIZMO_LABEL_AT = 1.25f
 
-/** The colour a handle under the pointer, or held, lights whole in: white, every handle alike (owner, 2026-11-20). */
+/** The colour a handle under the pointer, or held, lights whole in: white, every handle alike. */
 internal val HANDLE_LIT = Color.White
 internal const val LIT_WIDER = 1.3f
 

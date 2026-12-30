@@ -38,7 +38,7 @@ import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.cuts
 
 /**
- * How a feature looks wherever it is listed, one look for each kind (owner reports 215, 226 and 228; the colours are in
+ * How a feature looks wherever it is listed, one look for each kind (the colours are in
  * interface-design.md): what makes or changes a volume by an operation shows the operation, a new volume, an add, a cut
  * or an intersection, whatever made it, so an extrusion that cuts is an extrusion with a cut's icon; construction
  * geometry its shape; what reshapes a volume in place its own icon.
@@ -135,7 +135,7 @@ fun tintKindOf(feature: Feature, way: FaceWay? = null): RowTint = when (val defi
     }
 }
 
-/** A plane: a flat sheet seen at a slant, a rectangle as the owner asked (226), drawn in outline as the icons are. */
+/** A plane: a flat sheet seen at a slant, a rectangle, drawn in outline as the icons are. */
 val PlaneIcon: ImageVector by lazy {
     ImageVector.Builder(Language.spoken.plane(), ICON.dp, ICON.dp, ICON, ICON).path(
         stroke = SolidColor(Color.Black),

@@ -21,8 +21,8 @@ internal class SeenThrough(val ids: Set<String>) : (String) -> Boolean {
 }
 
 /**
- * What is hidden and yet drawn: what the selection, or the row the pointer is on, holds of what is hidden, whatever it is
- * (owner, 2026-11-18). One rule for every
+ * What is hidden and yet drawn: what the selection, or the row the pointer is on, holds of what is hidden, whatever it
+ * is. One rule for every
  * kind of thing: its volumes are drawn see-through and its construction geometry as when shown, for as long as it stays
  * selected or pointed at; hiding is left as it was.
  */

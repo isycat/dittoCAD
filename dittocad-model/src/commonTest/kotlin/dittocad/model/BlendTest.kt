@@ -91,7 +91,7 @@ class BlendTest {
 
     @Test
     fun aBlendActingOnNothingChangesNothingAndIsNoProblem() {
-        // Every pick taken out in its tool is a state passed through, as 0 is for a size: no failure (owner, 2026-11-20).
+        // Every pick taken out in its tool is a state passed through, as 0 is for a size: no failure.
         val (empty, blend) = block.adding("round", BlendFeature(emptyList(), "2 mm"))
         val evaluation = Evaluator().evaluate(empty)
         assertIs<FeatureOutcome.Done>(evaluation.outcomes[blend])
@@ -113,7 +113,7 @@ class BlendTest {
 
     @Test
     fun anExtrusion0LongMakesNothingAndIsNoProblem() {
-        // Where its tool starts, before it is dragged or typed (owner, 2026-11-20).
+        // Where its tool starts, before it is dragged or typed.
         val (flat, made) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "0 mm"))
         val evaluation = Evaluator().evaluate(flat)
         assertIs<FeatureOutcome.Done>(evaluation.outcomes[made])

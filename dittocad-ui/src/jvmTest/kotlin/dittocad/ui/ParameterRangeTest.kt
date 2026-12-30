@@ -18,7 +18,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * A parameter's optional min and max (owner, 2026-11-30): opened from its name, each typed as any value is; with both,
+ * A parameter's optional min and max: opened from its name, each typed as any value is; with both,
  * its value is a slider inside its box, its detents spaced by the range's size.
  */
 @OptIn(ExperimentalTestApi::class)

@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /**
  * Every pair of sketch items a two-item constraint takes, made from the picks and held by the solver: touching, concentric,
- * coincident and the distance between any two (report: "I can't make 2 circles touching").
+ * coincident and the distance between any two.
  */
 class SketchPairsTest {
     private val part = Session(Part(), "bracket")

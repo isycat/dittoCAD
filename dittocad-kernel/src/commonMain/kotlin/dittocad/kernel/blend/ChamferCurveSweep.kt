@@ -93,14 +93,14 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
         if (ctx.convex && ctx.joints.isNotEmpty() && ctx.runsOnAtAnEnd) openSpan(curve)?.let { runOut(on, curve, it) } else null
 
     /** General swept 3-rail ruled BSplineSurface chamfer wedge for any open or closed curve between two smooth surfaces. */
-    fun applyGeneralCurve(on: Body, curve: Curve, runOutTried: Boolean = false): Body? {
+    fun applyGeneralCurve(on: Body, curve: Curve): Body? {
         if (ctx.edge.isClosed) return applyClosedCurve(on, curve)
         val sp = openSpan(curve) ?: return null
         // The last edge of a run hides no end left standing, as one alone does: where it runs on, it is run out first.
         return if (ctx.joints.isNotEmpty() && ctx.runsOnAtAnEnd) {
-            (if (runOutTried) null else runOut(on, curve, sp)) ?: applyOpenCurve(on, curve, sp)
+            runOut(on, curve, sp) ?: applyOpenCurve(on, curve, sp)
         } else {
-            applyOpenCurve(on, curve, sp) ?: (if (runOutTried) null else runOut(on, curve, sp))
+            applyOpenCurve(on, curve, sp) ?: runOut(on, curve, sp)
         }
     }
 
@@ -139,9 +139,14 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
      * narrows to nothing beside that edge.
      */
     private fun runOut(on: Body, curve: Curve, sp: CurveSpan): Body? {
-        ChamferSweepWork.runOutCalls++
-        val ends = if (ctx.isPartOfAnEdge) null else runOutEnds(curve, sp)
-        if (ends == null) return null
+        if (ctx.isPartOfAnEdge) return null
+        val ends = listOf(sp.from to sp.startV, sp.to to sp.endV).map { (at, end) ->
+            (ctx.nextFrom(end) ?: ctx.nextPastTurn(end))?.let { next ->
+                turns.leaving(turns.at(curve, at, sp.from, sp.to), next, end)
+                    ?: return null
+            }
+        }
+        if (ends.all { it == null }) return null
         val steps = { bend: Bend?, end: Vertex, speed: Double ->
             bend?.let { it.reaches.map { by -> by / speed } }
                 ?: listOf(generalCarryStep(CarryEnd(end !in ctx.joints, end, speed, sp.span), false))
@@ -161,15 +166,6 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
                 }
                 firstWhole(on, lows to highs, deep, ctx.walls + fallen.walls)
             }
-    }
-
-    private fun runOutEnds(curve: Curve, sp: CurveSpan): List<Bend?>? {
-        val ends = listOf(sp.from to sp.startV, sp.to to sp.endV).map { (at, end) ->
-            (ctx.nextFrom(end) ?: ctx.nextPastTurn(end))?.let { next ->
-                turns.leaving(turns.at(curve, at, sp.from, sp.to), next, end) ?: return null
-            }
-        }
-        return ends.takeUnless { it.all { bend -> bend == null } }
     }
 
     /**
@@ -635,7 +631,7 @@ internal class ChamferCurveSweep(internal val ctx: CarriedChamferContext, privat
      * Planar midpoint bevel prism for tight-curvature edges (such as knurl grooves or narrow teeth where the curve's
      * radius is smaller than the chamfer size so sweeping a normal section folds over itself).
      */
-    fun applyPlanarBevel(on: Body, curve: Curve, skipStoppedFull: Boolean = false): Body? = planarBevel(on, curve, ::cutBy, skipStoppedFull)
+    fun applyPlanarBevel(on: Body, curve: Curve): Body? = planarBevel(on, curve, ::cutBy)
 
     /**
      * How the sections of [sp] are eased onto the sections its ends share with the picked edges they meet there
@@ -730,7 +726,7 @@ private class CurveSpan(val from: Double, val to: Double, val verts: Pair<Vertex
     val speedMid: Double get() = speeds.third
 }
 
-private fun ChamferCurveSweep.planarBevel(on: Body, curve: Curve, cutBy: (Body, Body) -> Body?, skipStoppedFull: Boolean = false): Body? {
+private fun ChamferCurveSweep.planarBevel(on: Body, curve: Curve, cutBy: (Body, Body) -> Body?): Body? {
     if (ctx.isPartOfAnEdge) return null
     if (ctx.edge.isClosed) return null
     val from = min(ctx.edge.start, ctx.edge.end)
@@ -750,7 +746,7 @@ private fun ChamferCurveSweep.planarBevel(on: Body, curve: Curve, cutBy: (Body, 
         val pB = mid + intoB * ctx.d2
         if (pA.distanceTo(pB) <= fit.linear) return null
         val zs = (0..bevelSamples).map { i -> (curve.point(from + span * i / bevelSamples.toDouble()) - mid) dot travel }
-        tryBevelOptions(on, Frame.fromZ(mid, travel), pA to pB, zs.min() to zs.max(), cutBy, skipStoppedFull)
+        tryBevelOptions(on, Frame.fromZ(mid, travel), pA to pB, zs.min() to zs.max(), cutBy)
     }
 }
 
@@ -760,53 +756,41 @@ private fun ChamferCurveSweep.tryBevelOptions(
     contacts: Pair<Vec3, Vec3>,
     zRange: Pair<Double, Double>,
     cutBy: (Body, Body) -> Body?,
-    skipStoppedFull: Boolean = false,
 ): Body? {
+    val mid = frame.origin
+    val travel = frame.z
     val (zMin, zMax) = zRange
-    val carry = max(size * two, max(zMax - zMin, fit.linear * ten) * half)
-    val endModes = bevelEndModes()
-    return bevelExtOptions().firstNotNullOfOrNull { ext ->
-        val poly = sectionTriangle(frame, frame.origin, contacts, fit) { ext } ?: return@firstNotNullOfOrNull null
+    val zSpan = max(zMax - zMin, fit.linear * ten)
+    val carry = max(size * two, zSpan * half)
+    val extOptions = if (ctx.convex) {
+        listOf(size, max(size * bevelConvexShare, fit.linear * four))
+    } else {
+        listOf(min(size * tightConcaveShare, fit.linear * twenty).coerceAtLeast(fit.linear * four))
+    }
+    val endModes = if (ctx.convex) {
+        listOf(false to false, true to true, false to true, true to false)
+    } else {
+        listOf(true to true)
+    }
+    return extOptions.firstNotNullOfOrNull { ext ->
+        val poly = sectionTriangle(frame, mid, contacts, fit) { ext } ?: return@firstNotNullOfOrNull null
         // The ends that were left standing as a wall: they are however far the bevel goes the other way.
         val short = LinkedHashSet<Double>()
-        val stoppedFull = skipStoppedFull && ext == size
-        endModes.firstNotNullOfOrNull { mode ->
-            val (stopLow, stopHigh) = mode
-            if (isDuplicateBevel(stoppedFull, mode)) return@firstNotNullOfOrNull null
+        endModes.firstNotNullOfOrNull { (stopLow, stopHigh) ->
             val lo = zMin - bevelPad(stopLow, carry)
             val hi = zMax + bevelPad(stopHigh, carry)
             if (hi - lo <= fit.linear || lo in short || hi in short) return@firstNotNullOfOrNull null
-            val (made, stands) = bevelExtrusion(frame, poly, lo, hi)?.let { bevelledBy(on, it, cutBy) }
-                ?: return@firstNotNullOfOrNull null
+            val tool = outcomeOf {
+                val toolFrame = Frame(mid + travel * lo, frame.x, frame.y)
+                ctx.ended(Solids.extrude(Profile.polygon(poly), toolFrame, hi - lo, "${ctx.name}.chamfer", fit).orFail(), ctx.farWalls)
+            }.orNull()
+            val (made, stands) = tool?.let { bevelledBy(on, it, cutBy) } ?: return@firstNotNullOfOrNull null
             if (WedgeNames.EXTRUDED.low in stands) short += lo
             if (WedgeNames.EXTRUDED.high in stands) short += hi
             made?.takeIf(ctx::leavesNoWall)
         }
     }
 }
-
-private fun ChamferCurveSweep.bevelExtOptions(): List<Double> = if (ctx.convex) {
-    listOf(size, max(size * bevelConvexShare, fit.linear * four))
-} else {
-    listOf(min(size * tightConcaveShare, fit.linear * twenty).coerceAtLeast(fit.linear * four))
-}
-
-private fun ChamferCurveSweep.bevelEndModes(): List<Pair<Boolean, Boolean>> = if (ctx.convex) {
-    listOf(false to false, true to true, false to true, true to false)
-} else {
-    listOf(true to true)
-}
-
-private fun isDuplicateBevel(stoppedFull: Boolean, mode: Pair<Boolean, Boolean>): Boolean {
-    val duplicate = stoppedFull && mode.first && mode.second
-    if (duplicate) ChamferSweepWork.duplicateBevelSkips++
-    return duplicate
-}
-
-private fun ChamferCurveSweep.bevelExtrusion(frame: Frame, poly: List<Vec2>, lo: Double, hi: Double): Body? = outcomeOf {
-    val toolFrame = Frame(frame.origin + frame.z * lo, frame.x, frame.y)
-    ctx.ended(Solids.extrude(Profile.polygon(poly), toolFrame, hi - lo, "${ctx.name}.chamfer", fit).orFail(), ctx.farWalls)
-}.orNull()
 
 /** [on] cut by the straight wedge [tool], and the names of its ends that stand as a wall: null and uncut where one is seen to before. */
 private fun ChamferCurveSweep.bevelledBy(on: Body, tool: Body, cutBy: (Body, Body) -> Body?): Pair<Body?, List<String>> {
@@ -920,10 +904,4 @@ internal fun <T : Any> railSections(at: (Double) -> T): (Double) -> T {
 internal object ChamferSweepWork {
     @Volatile
     var contactSolves: Long = 0L
-
-    @Volatile
-    var runOutCalls: Long = 0L
-
-    @Volatile
-    var duplicateBevelSkips: Long = 0L
 }

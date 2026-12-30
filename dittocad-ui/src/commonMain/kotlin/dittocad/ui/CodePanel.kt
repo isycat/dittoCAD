@@ -50,7 +50,9 @@ import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.Keycaps
 import com.isycat.compose.ditto.PanelHeading
+import com.isycat.compose.ditto.Resizes
 import com.isycat.compose.ditto.floating
+import com.isycat.compose.ditto.resizeArrows
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -226,7 +228,11 @@ internal fun BoxScope.LargerCode(session: Session, across: Dp, down: Dp) {
         at =
             with(density) { held[0] + DpOffset(gone.x.toDp(), gone.y.toDp()) }
     }, {})
-    val resize = Modifier.dragEachFrame(Unit, { sized[0] = size }, { gone ->
+    var sizing by remember { mutableStateOf(false) }
+    val resize = Modifier.dragEachFrame(Unit, {
+        sized[0] = size
+        sizing = true
+    }, { gone ->
         size =
             with(density) {
                 DpSize(
@@ -234,7 +240,7 @@ internal fun BoxScope.LargerCode(session: Session, across: Dp, down: Dp) {
                     (sized[0].height + gone.y.toDp()).coerceAtLeast(LEAST_HEIGHT),
                 )
             }
-    }, {})
+    }, { sizing = false })
     // Its heading stays within reach wherever it is carried and however small the view gets.
     val left = at.x.coerceIn(REACH - size.width, (across - REACH).coerceAtLeast(0.dp))
     val top = at.y.coerceIn(0.dp, (down - REACH).coerceAtLeast(0.dp))
@@ -250,7 +256,7 @@ internal fun BoxScope.LargerCode(session: Session, across: Dp, down: Dp) {
                 Editor(session, typed, problem, Modifier.fillMaxWidth().weight(1f).padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).size(CORNER).resizeCursor().then(resize))
+        Box(Modifier.align(Alignment.BottomEnd).size(CORNER).then(resize).resizeArrows(Resizes.Falling, sizing))
     }
 }
 

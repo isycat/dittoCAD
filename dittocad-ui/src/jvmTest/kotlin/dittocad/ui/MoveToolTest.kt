@@ -25,7 +25,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The move tool (owner, 2026-11-16, 2026-11-18): M, R or S opens it on what is picked; its handle's drags, a value
+ * The move tool: M, R or S opens it on what is picked; its handle's drags, a value
  * typed and point to point all set one location and one rotation, shown as they go, never the origin, which Set origin
  * alone sets; Enter or Apply makes it one edit, Escape takes it all back; Space switches between the arrows, the rings
  * and the scale.
@@ -390,7 +390,8 @@ class MoveToolTest {
         assertNear(before.max - before.min, boundsOf(plate).max - boundsOf(plate).min, "only carried")
     }
 
-    /** (2026-11-18): while the tool waits for a
+    /**
+     * While the tool waits for a
      * click on the model, point to point, its origin or the line it turns about, its handle is neither shown nor
      * picked, and it is back once the wait ends.
      */

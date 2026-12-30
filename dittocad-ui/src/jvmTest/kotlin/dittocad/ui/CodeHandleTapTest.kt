@@ -54,7 +54,7 @@ class CodeHandleTapTest {
         val text = node.config[SemanticsProperties.EditableText].text
         val selected = node.config[SemanticsProperties.TextSelectionRange]
         assertEquals("20", text.substring(selected.start, selected.end), "its number selected, to be typed over: $text")
-        // Each digit taken live as typing pauses: the box stays open and focused till Enter (owner, 2026-11-19).
+        // Each digit taken live as typing pauses: the box stays open and focused till Enter.
         field.performTextInput("3")
         pause()
         assertEquals(3.0, height(), 1e-6, "the first digit taken live")

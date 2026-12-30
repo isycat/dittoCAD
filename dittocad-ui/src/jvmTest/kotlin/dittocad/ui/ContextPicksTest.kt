@@ -100,7 +100,7 @@ class ContextPicksTest {
 
     @Test
     fun aFilletJustMadeTakesTheEdgesClickedNextAsItWaits() = uiTest {
-        // Owner, 2026-11-16: a face picked, Fillet, and then no other face or edge could be clicked into it.
+        // A face picked, Fillet, and then no other face or edge could be clicked into it.
         val session = Session(Part().adding("block", block).first, "blend")
         val shown = session.view.shown.bodies.first()
         val (bottom, side) = listOf("F1.bottom", "F1.side0").map { name -> shown.body.faces.single { it.name.value == name } }

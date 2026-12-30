@@ -313,7 +313,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         return blendFaces(held)
             .mapNotNull { (found, sides) ->
                 val (body, made) = found.body.id to found.mesh
-                // On a half a cut divided and the user unlinked, the half's own size (owner, 2026-11-19).
+                // On a half a cut divided and the user unlinked, the half's own size.
                 val forked = halfOf(definition, found.body.body, made.face)
                 val written = definition.sizeAt(forked)
                 val size = quantityOf(written, parameters, Dimension.LENGTH)?.value ?: return@mapNotNull null

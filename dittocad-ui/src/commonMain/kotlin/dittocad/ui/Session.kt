@@ -178,7 +178,7 @@ class Session(
     /** Of [bodiesMeshedAhead], the solids let go of what meshing read of them as each was meshed: all but the open part's. */
     internal var solidsLetGoAhead = 0
 
-    /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
+    /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (performance). */
     internal var partsEvaluated = 0
 
     /** How many parts evaluations went over to find which an edit reaches, every part where it was not found so: work, counted. */
@@ -227,7 +227,7 @@ class Session(
 
     /**
      * The part opened, which the view is seen from: an instance where one is opened, edited in place where it stands,
-     * every edit made on its source (owner, 2026-11-18).
+     * every edit made on its source.
      */
     var seenAs: PartId by mutableStateOf(opened.parts.first().id)
         private set
@@ -845,7 +845,7 @@ class Session(
 
     /**
      * Whether the operation open in its own context is one being made now, opened as it was made: it has nothing yet to
-     * suppress or delete, Cancel taking its making back (owner, 2026-11-30, UX-30).
+     * suppress or delete, Cancel taking its making back (UX-30).
      */
     internal var operationMaking: Boolean by mutableStateOf(false)
 
@@ -1237,7 +1237,7 @@ class Session(
 
     /**
      * Whether links made by snapping move what they hold in [result], which is then not shown: what they hold moves
-     * first, and the part shows when it is evaluated as one (owner, 2026-11-18: a cut linked to a plate's top took
+     * first, and the part shows when it is evaluated as one (a cut linked to a plate's top took
      * frames to catch up as the top was dragged). Bounded, so links that chase each other stop.
      */
     private fun followsLinks(result: Evaluated): Boolean {
@@ -1546,7 +1546,7 @@ class Session(
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20
 
-        // The first part's colour is the default material's, #7673c6 (owner, 2026-11-19).
+        // The first part's colour is the default material's, #7673c6.
         internal val PALETTE = listOf(Rgb(118, 115, 198), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
 
         /** The first of "Part 1", "Part 2" and on that no part of [document] is called. */
@@ -1772,7 +1772,7 @@ private fun partsSolvedIn(next: Document, result: Evaluated, changed: Set<PartId
 /**
  * The name of what is locked that [proposed], changing the parts [changed] of this document, would change: a locked
  * element keeps all it holds and where it stands (regression case 487), a locked volume itself and its sketches, and a
- * locked part all it holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
+ * locked part all it holds and where it stands. Null where it changes nothing locked.
  */
 private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
     changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: lockedPartChanged(proposed)

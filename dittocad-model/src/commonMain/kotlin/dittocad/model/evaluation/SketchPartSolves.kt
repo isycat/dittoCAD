@@ -13,7 +13,7 @@ import dittocad.model.document.SketchPointId
 /**
  * A sketch solved shape by shape: its points split into the parts no curve or constraint ties together, each part
  * solved as a sketch of its own and kept while its points and the parameters are as they were. A drag step that moves
- * one shape of a sketch of hundreds sets up and solves that one alone (owner, performance). The parts are worked out
+ * one shape of a sketch of hundreds sets up and solves that one alone (performance). The parts are worked out
  * again only when the sketch's curves or constraints change, which a drag step never does.
  *
  * Only a sketch drawn of lines, circles and arcs, with no text, no edge of the model and no offset, is solved so; and

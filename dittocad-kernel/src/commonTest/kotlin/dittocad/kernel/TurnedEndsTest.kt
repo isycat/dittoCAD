@@ -48,7 +48,7 @@ class TurnedEndsTest {
 
     private fun stockFace(stock: Body) = stock.faces.single { (it.surface as? Cylinder)?.radius == r }
 
-    /** The end's bevel rides along at its width, as the end's round does (owner, 2026-12-03). */
+    /** The end's bevel rides along at its width, as the end's round does. */
     @Test
     fun aShaftShrinksPastTheShoulderAndTheBevel() {
         val made = Shells.moveFace(bevelled, stockFace(bevelled).name, target - r).orThrow()

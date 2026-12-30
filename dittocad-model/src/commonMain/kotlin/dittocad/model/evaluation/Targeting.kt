@@ -16,7 +16,7 @@ import dittocad.model.document.TargetScope
 
 /**
  * Acting with a volume, as [maker] does, on the targets a scope picks among [bodies]: a cut, an add or an
- * intersection. A feature's volume and a composite element's act the one way (owner, 2026-11-25). The tool, made in the
+ * intersection. A feature's volume and a composite element's act the one way. The tool, made in the
  * part, is carried to where each target's solid stands and acts on it there, the target keeping its motion: the small
  * operand goes to the large one, and no placed solid is laid out for it.
  */

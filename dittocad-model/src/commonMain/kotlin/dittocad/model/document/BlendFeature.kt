@@ -16,8 +16,8 @@ import kotlinx.serialization.encoding.Encoder
  * [bodies]: a fillet of radius [size], or a chamfer [size] back along each face. Each edge is named by the two faces
  * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
  * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). Edges that run
- * on smoothly are named each, as "Select tangent edges" picks them: no blend holds a setting for them (owner,
- * 2026-11-20). [tangentFromOldFile] is read only from files before format 134, which kept such a switch, and is
+ * on smoothly are named each, as "Select tangent edges" picks them: no blend holds a setting for them.
+ * [tangentFromOldFile] is read only from files before format 134, which kept such a switch, and is
  * written out as the edges it took as the file opens ([dittocad.model.evaluation.Upgrades]). Held [on] some volumes, as each copy Clone for each interaction makes is,
  * only their edges are blended (format 114). Each of [chains] is a chain of linked edges picked whole, as a double click
  * picks a loop: blended as the chain is on the volume the features before the blend leave, so a feature put before it,
@@ -136,7 +136,7 @@ internal object BlendCornerName : KSerializer<BlendCorner> {
 data class EdgeChain(val edges: List<EdgeReference>, val along: FaceReference)
 
 /**
- * One half of a blend that a cut divided the volume it rounds into (owner, 2026-11-19): the piece of that volume the
+ * One half of a blend that a cut divided the volume it rounds into: the piece of that volume the
  * cut's wall [at] bounds, and no other half does. The blend is never split or rewritten for it: [linked], the half takes
  * the blend's own size, as before the cut; unlinked, its own [size], which is kept while it is linked again, so nothing
  * is lost. Where no such piece is there, as when the cut is gone, it does nothing and stays, holding its size.

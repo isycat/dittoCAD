@@ -362,7 +362,7 @@ class CollisionTest {
 
     /**
      * The check for overlaps switched off in the settings, or on the document, looks for none and warns of none; on
-     * again, it looks again. The document's switch is one step to undo and is kept in the file (owner, 2026-12-01).
+     * again, it looks again. The document's switch is one step to undo and is kept in the file.
      */
     @Test
     fun theOverlapCheckSwitchedOffLooksForNone() {

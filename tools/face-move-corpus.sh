@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes again the drags of a face-move corpus (tools/face-move-corpus/<file>.yaml) as the app drags a face, and reports
+# Makes again the drags of a face-move corpus (tools/face-move-corpus.md) as the app drags a face, and reports
 # per refusal class what is made now, what is still refused where a reference kernel made it, and what a made drag
 # changed unlike the reference (FaceMoveCorpusRun.kt, FaceMoveCorpusReport.kt). Fails naming each drag the corpus holds
 # as made that is refused now. Shared out among one JVM a core, each JVM opening the STEP file once.
@@ -7,9 +7,10 @@
 #   tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] [--resume run folder] <corpus> [STEP file]
 #
 # Without --all only the representatives run, one a group of drags alike (refusal class, surface, direction, the
-# reference's outcome); --all runs every drag. --write writes each drag made now into the corpus as made: commit it with
-# the change that made it, so it is held from then on. The STEP file is the reference and stays out of the repository:
-# name it, or from any matching zip under ${DITTOCAD_CORPUS_DIR:-build/corpus}. Each drag that runs
+# reference's outcome); --all runs every drag. --write writes each drag made now into the corpus as made, so it is held
+# from then on. The corpora and their STEP files stay out of the repository: name a corpus by its path, or by its name
+# where it is ${DITTOCAD_CORPUS_DIR:-build/corpus}/face-move-corpus/<name>.yaml, and the STEP file by its path, or leave
+# it to be found in any matching zip under ${DITTOCAD_CORPUS_DIR:-build/corpus}. Each drag that runs
 # past the limit (10 s unless given) is written as over, as is one that runs on long past it without stopping. --resume
 # takes the folder of a run that stopped (a long --all run): the cases it wrote are not made again, and its lines are
 # joined with this run's.
@@ -32,6 +33,8 @@ while [ "$#" -gt 1 ]; do
   esac
 done
 corpus="${1:?usage: tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] [--resume run folder] <corpus> [STEP file]}"
+[ -f "$corpus" ] || corpus="${DITTOCAD_CORPUS_DIR:-build/corpus}/face-move-corpus/$(basename "$corpus" .yaml).yaml"
+[ -f "$corpus" ] || { echo "no corpus $corpus: name its file, or set DITTOCAD_CORPUS_DIR" >&2; exit 2; }
 name=$(sed -n 's/^step: "\(.*\)"$/\1/p' "$corpus")
 out=dittocad-bench/build/face-move-corpus/$(basename "$corpus" .yaml)-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$out"

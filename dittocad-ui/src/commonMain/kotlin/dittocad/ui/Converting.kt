@@ -212,7 +212,7 @@ internal fun convertCommand(category: String) = Command(
     category,
     Icons.Outlined.Code,
     forSelection = true,
-    // A conversion, on the menu, not the bar (owner, 2026-11-18).
+    // A conversion, on the menu, not the bar.
     inBar = false,
     available = { workspace ->
         workspace.front?.let { it.view.sketch.feature == null && it.selectedConverts() } == true

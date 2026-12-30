@@ -1461,7 +1461,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
     }
 
-    /** Composite elements acting with their volumes on the volumes around them, as volumes do (owner, 2026-11-25). */
+    /** Composite elements acting with their volumes on the volumes around them, as volumes do. */
     private inner class CompositeActs {
         /**
          * What element [step] [made] taken into this scope: its volumes, or where it acts with its volume, what that
@@ -1479,7 +1479,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /**
          * Composite element [step] acting with the one volume all it [made] adds up to, by [operation], on the volumes of this
-         * scope its targets pick, as a feature acts with its own (owner, 2026-11-25): its result taken from the cache when
+         * scope its targets pick, as a feature acts with its own: its result taken from the cache when
          * what it made is as it was and what it saw of the volumes holds: what it saw and the volumes it touched. Null where
          * it adds to none, so its volumes stay volumes of their own, as a feature's volume that adds to none is.
          */
@@ -1664,7 +1664,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val targeting by lazy { Targeting(bodies, feature.id, run.part, tolerance) }
 
         // What it names its faces and edges after: a linked copy, as one Clone for each interaction makes, by the
-        // feature it copies, so what follows finds them as it found them before the copy was made (owner, 2026-11-18).
+        // feature it copies, so what follows finds them as it found them before the copy was made.
         private val named = (feature.link?.source ?: feature.id).value
 
         /**
@@ -4589,7 +4589,7 @@ private fun Body.placedAt(by: Transform): Body = if (by == Transform.IDENTITY) t
 /**
  * Volume [id], [body], with the edges [definition] blends blended, as wide as [sizeAt] says, by [blend], but on each half a cut divided it
  * into that the blend has unlinked: those are blended after the rest, each its own size, its edges
- * found again on what the rest left, which they never touched (owner, 2026-11-19: the blend forks at the cut, never
+ * found again on what the rest left, which they never touched (the blend forks at the cut, never
  * split or rewritten).
  */
 private fun forkedBlend(
@@ -4899,7 +4899,7 @@ internal fun onOneSide(profiles: List<Profile>, axis: Axis2): Boolean {
  * put together with no Boolean where they are [apart], sharing no volume as regions of one sketch swept alike, and share
  * whole walls ([Booleans.abutted]), and else by [union]; groups apart are one body together, as a union of them would be, with no Boolean: a sketch
  * of many shapes side by side costs a union of each one's neighbours at most, never one of every shape with all those
- * before it (owner, performance).
+ * before it (performance).
  */
 internal fun unitedApart(solids: List<Body>, tolerance: Tolerance, apart: Boolean, union: (Body, Body) -> Body): Body {
     val group = IntArray(solids.size) { it }

@@ -9,7 +9,7 @@ import dittocad.model.document.renumbered
 
 /**
  * The part with a linked instance of element [element], named [name], beside it in what holds it, moved [offset] from
- * it; and the instance, an element as the source is, linked to it (owner, 2026-11-16). It stands for all the source
+ * it; and the instance, an element as the source is, linked to it. It stands for all the source
  * holds and follows every edit of it, and is unlinked into a copy of its own.
  */
 fun Part.instancing(element: ElementId, name: String, offset: List<String>): Pair<Part, ElementId> {
@@ -53,7 +53,7 @@ fun Part.whyNotUnlinkable(instance: ElementId): String? {
 }
 
 /**
- * The part with instance [instance] unlinked (owner, 2026-11-16): it keeps its id,
+ * The part with instance [instance] unlinked: it keeps its id,
  * name and place, and holds a copy of all its source holds, features and elements, each with an id of its own; what
  * named the instance's faces and volumes names the copies'. It no longer follows the source. Null where
  * [whyNotUnlinkable] says why not.

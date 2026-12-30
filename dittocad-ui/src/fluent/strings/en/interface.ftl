@@ -443,6 +443,7 @@ dynamic-grid = Dynamic grid
 library = Library
 the-grid-shows-only-round = The grid shows only round the parts.
 grid-only-in-ortho = Grid only in ortho
+grid-opacity = Grid opacity
 group-into = Group into { $name }
 halfway-along = { $point } halfway along { $line }
 halfway-along-the-line = Halfway along the line

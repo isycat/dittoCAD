@@ -243,7 +243,7 @@ class RegionsTest {
 
     /**
      * A drawing of 50 squares apart, 200 lines, is cut looking at each line with those its box meets: the four of its own
-     * square at most, never all 19,900 pairs, and finds the 50 regions (owner, performance; counted, never timed).
+     * square at most, never all 19,900 pairs, and finds the 50 regions (performance; counted, never timed).
      */
     @Test
     fun aDrawingOfManyShapesApartLooksAtEachCurveWithItsNeighboursAlone() {

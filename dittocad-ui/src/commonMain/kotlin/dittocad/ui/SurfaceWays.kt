@@ -30,7 +30,7 @@ import kotlin.math.PI
  * to a plane at a point; a point part way along an edge, its portion typed at once.
  */
 internal object SurfaceWays {
-    /** What a plane on a face starts offset by, and one offset from a construction plane: 0, as every size starts (owner, 2026-11-20). */
+    /** What a plane on a face starts offset by, and one offset from a construction plane: 0, as every size starts. */
     const val ON_FACE = "0 mm"
     const val FROM_PLANE = "0 mm"
 

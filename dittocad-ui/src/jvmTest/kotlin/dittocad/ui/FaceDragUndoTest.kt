@@ -25,8 +25,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Regression case 576: a face of a solid read from a file dragged up, then "i also can't ctrl+z any of it", "or rather its
- * just not showing the effects of ctrl+z". A face dragged in the view is one edit: Ctrl+Z takes it back and the view
+ * Regression case 576: a face of a solid read from a file dragged up, then Ctrl+Z showed
+ * nothing. A face dragged in the view is one edit: Ctrl+Z takes it back and the view
  * shows the solid as it was, and Ctrl+Y brings it back and shows it so.
  */
 @OptIn(ExperimentalTestApi::class)

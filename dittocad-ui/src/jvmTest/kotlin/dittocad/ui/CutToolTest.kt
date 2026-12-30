@@ -29,7 +29,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The cut tool (owner, 2026-11-16; report 433): with volumes picked it waits for a plane, a flat face or a profile to cut
+ * The cut tool (report 433): with volumes picked it waits for a plane, a flat face or a profile to cut
  * with; picked with one of those it opens set up with it; either way the cut shows as it will be and is made by Enter or
  * Apply, one undo step, or taken back whole by Escape. An existing plane cuts as it is: no plane is made.
  */

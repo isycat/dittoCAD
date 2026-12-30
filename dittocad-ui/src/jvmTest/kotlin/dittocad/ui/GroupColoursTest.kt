@@ -19,8 +19,7 @@ import kotlin.test.assertEquals
 
 /**
  * Volumes with no material of their own inherit the part's colour, however deep they stand in a group, and so do the
- * part's own volumes; only a volume or face the user repainted, or a file painted, keeps its own (owner reports 350
- * and 482).
+ * part's own volumes; only a volume or face the user repainted, or a file painted, keeps its own.
  */
 class GroupColoursTest {
     private fun box(at: String) = ExtrudeFeature(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm", origin = listOf(at, "0 mm", "0 mm"))

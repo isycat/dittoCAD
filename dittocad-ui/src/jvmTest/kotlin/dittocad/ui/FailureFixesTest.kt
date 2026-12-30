@@ -40,7 +40,7 @@ import kotlin.test.assertTrue
 
 /**
  * The brief: a failure says what failed, where, why when that is known, and what may fix it, one click where that is
- * safe. Each case here is a gap the brief's failure section was checked for (implementation-plan §7).
+ * safe. Each case here was once a gap.
  */
 @OptIn(ExperimentalTestApi::class)
 class FailureFixesTest {
@@ -125,7 +125,7 @@ class FailureFixesTest {
 
     /**
      * A fix searching aside says so on its own button for as long as the search runs, and cannot be pressed again
-     * meanwhile; the button is itself again once the size is found (owner, 2026-12-02: no response for a minute).
+     * meanwhile; the button is itself again once the size is found (no response for a minute).
      */
     @Test
     fun aFixsButtonSaysItIsWorkingUntilItsSearchEnds() {

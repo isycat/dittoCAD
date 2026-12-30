@@ -18,11 +18,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Construction geometry is picked where it is drawn and seen (owner, 2026-11-16): a point on a face, on an edge's
+ * Construction geometry is picked where it is drawn and seen: a point on a face, on an edge's
  * middle or at a vertex, and a line along an edge where it runs past it, are each picked by a click on them, and listed
  * by a press held on them. A point hidden behind the model is not clicked, the face in front is, but a held press lists
- * it ("if the point is behind, that's fine ... I should be able to get it from the hold click menu"; "we don't want all
- * points to suddenly sit on top of everything").
+ * it, and points never sit on top of everything.
  */
 @OptIn(ExperimentalTestApi::class)
 class ConstructionPickingTest {

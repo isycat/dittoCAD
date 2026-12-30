@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 /**
  * What a feature made, selected whole (a double click on its face), is what stands of it in the edit context: its own
  * faces there, and the faces of every edge treatment after it that took one of them over whole or lies between two of
- * them; never a face the edit context no longer has (owner, 2026-11-24). Fillets and chamfers alike.
+ * them; never a face the edit context no longer has. Fillets and chamfers alike.
  */
 class BlendsStandInTest {
     // A tray: a box hollowed open at the top, a round from its floor up its end wall taller than the wall leaves (so

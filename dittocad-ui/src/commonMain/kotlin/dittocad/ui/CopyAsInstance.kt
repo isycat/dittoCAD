@@ -45,8 +45,8 @@ private fun besides(bounds: Aabb?): Transform {
 }
 
 /**
- * The command placing a linked instance of what is picked beside it, an element, a part or an assembly (owner,
- * 2026-11-16), listed under [category].
+ * The command placing a linked instance of what is picked beside it, an element, a part or an assembly, listed under
+ * [category].
  */
 internal fun copyAsInstanceCommand(category: String) = Command(
     INSTANCE,
@@ -54,7 +54,7 @@ internal fun copyAsInstanceCommand(category: String) = Command(
     category,
     Icons.Outlined.FilterNone,
     forSelection = true,
-    // In the menu, not on the bar (owner, 2026-11-18).
+    // In the menu, not on the bar.
     inBar = false,
     available = { workspace -> workspace.front?.let { it.canInstance(it.view.selection) } == true },
 ) { workspace -> workspace.front?.let { it.instanceOf(it.view.selection) } }

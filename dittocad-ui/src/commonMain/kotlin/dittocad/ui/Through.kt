@@ -1,8 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -12,20 +9,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
-import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.DittoColors
+import com.isycat.compose.ditto.HeldPress
+import com.isycat.compose.ditto.UnderPress
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.viewport.HiddenLayer
-import kotlin.math.roundToInt
 
 /**
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
@@ -48,8 +43,8 @@ class Through(
     var sketch: FeatureId? by mutableStateOf(null)
 
     /**
-     * Whether it lists what to choose the press as, a place to snap to, a sketch's round or its centre (owner report
-     * 630), a place for a sketch, or a profile for the tool open, so letting go of the press picks nothing of itself.
+     * Whether it lists what to choose the press as, a place to snap to, a sketch's round or its centre, a place for a
+     * sketch, or a profile for the tool open, so letting go of the press picks nothing of itself.
      */
     val chooses: Boolean = chooses || places.isNotEmpty() || items.isNotEmpty()
 }
@@ -72,65 +67,36 @@ private fun Session.wholeRows(body: String): List<Selection> {
 }
 
 /**
- * Everything under a press held still (owner reports 286, 512 and 514), listed where it was held: vertices and edges
+ * The rows of what [through] found under a press held still: vertices and edges
  * seen within reach, construction geometry, every face, nearest first, then the vertices and edges hidden behind the
- * model, each named so no two rows read the same; then what each is in ([wholesOf]): its volume and element, or
- * its part. Pointing at one lights
- * it on the model, over whatever is in front of it; a click picks it, Shift adding it; Escape or a click elsewhere
- * closes the list.
+ * model; then what each is in ([wholesOf]): its volume and element, or its part. Pointing at one lights it on the model,
+ * over whatever is in front of it; a click picks it, Shift adding it.
  */
-@Composable
-fun ThroughList(session: Session, through: Through) {
-    fun close() {
-        session.lightNothing(through)
-        session.view.through = null
+internal fun Session.rowsUnder(through: Through, colors: DittoColors): List<UnderPress> {
+    val listed = through.listed.map { UnderPress(it.name, light = it.light, choose = it.take) }
+    val picks = through.picks.map { pick ->
+        val row = selectionOf(pick)
+        UnderPress(describe(this, row).orEmpty(), light = { on ->
+            through.pointed = pick.takeIf { on }
+            view.pointing = row.takeIf { on }
+        }) { adding -> pickThrough(pick, adding) }
     }
-    val picked = through.picks.map { describe(session, selectionOf(it)).orEmpty() }
-    val all = distinct(if (through.chooses) through.listed.map { it.name } + picked else picked + through.listed.map { it.name })
-    val names = if (through.chooses) all.drop(through.listed.size) else all.take(picked.size)
-    val others = if (through.chooses) all.take(through.listed.size) else all.drop(picked.size)
-    val adding = LocalWindowInfo.current.keyboardModifiers.addsToSelection
-    val colors = Ditto.colors
-    Box(Modifier.offset { IntOffset(through.at.x.roundToInt(), through.at.y.roundToInt()) }) {
-        OpenMenu(::close, THROUGH) {
-            val held = through.listed.mapIndexed { index, listed -> session.menuItemOf(through, listed, others[index], adding) }
-            val picks = through.picks.mapIndexed { index, pick ->
-                MenuItem(names[index], onLit = {
-                    session.lightNothing(through)
-                    through.pointed = pick
-                    session.view.pointing = selectionOf(pick)
-                }) { session.pickThrough(pick, adding) }
-            }
-            val places = through.places.map { place ->
-                MenuItem(place.name, onLit = { session.view.pointing = place.shows }) { session.snapTo(place) }
-            }
-            val wholes = through.wholes.map { whole ->
-                // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (regression case 699).
-                val look = session.wholeLook(whole)
-                val tint = (whole as? Selection.Feature)?.let {
-                    session.part.featureOrNull(it.id)
-                }?.let { colors.tintOf(it, session.wayOf(it)) }
-                MenuItem(look.name, look.icon, iconColor = tint ?: colors.primary, detail = look.kind.orEmpty(), onLit = {
-                    session.lightNothing(through)
-                    session.view.pointing = whole
-                }) { session.view.select(whole) }
-            }
-            val own = picks + places + session.sketchItemRows(through, adding)
-            (if (through.chooses) held + own else own + held) + wholes
-        }
+    val places = through.places.map { place ->
+        UnderPress(place.name, light = { on -> view.pointing = place.shows.takeIf { on } }) { snapTo(place, through.at) }
     }
-}
-
-/** What the list lit on the model put out again, as another row is lit or the list goes. */
-internal fun Session.lightNothing(through: Through) {
-    through.pointed = null
-    through.listed.forEach { it.light(false) }
-    view.pointing = null
-    view.sketch.hovered = null
+    val wholes = through.wholes.map { whole ->
+        // Drawn as its row in the elements panel is: its icon, its name, its type in grey (regression case 699).
+        val look = wholeLook(whole)
+        val tint = (whole as? Selection.Feature)?.let { part.featureOrNull(it.id) }?.let { colors.tintOf(it, wayOf(it)) }
+        val light = { on: Boolean -> view.pointing = whole.takeIf { on } }
+        UnderPress(look.name, look.icon, tint ?: colors.primary, look.kind.orEmpty(), light) { view.select(whole) }
+    }
+    val own = picks + places + sketchItemRows(through)
+    return (if (through.chooses) listed + own else own + listed) + wholes
 }
 
 /** The rows of the round of an open sketch and its centre, under a held press: one chosen is picked, Shift adding it. */
-private fun Session.sketchItemRows(through: Through, adding: Boolean): List<MenuItem> {
+private fun Session.sketchItemRows(through: Through): List<UnderPress> {
     val feature = view.sketch.feature ?: return emptyList()
     val sketch = sketchOf(this, feature) ?: return emptyList()
     val names = SketchNames(sketch, evaluation.sketches[feature])
@@ -141,7 +107,7 @@ private fun Session.sketchItemRows(through: Through, adding: Boolean): List<Menu
                 ?.let { Language.spoken.centreOf2(names.curve(it.id).replaceFirstChar(Char::lowercase)) } ?: names.point(item.id)
             else -> return@mapNotNull null
         }
-        MenuItem(name, onLit = { view.sketch.hovered = item }) { chooseInSketch(feature, item, adding) }
+        UnderPress(name, light = { on -> view.sketch.hovered = item.takeIf { on } }) { adding -> chooseInSketch(feature, item, adding) }
     }
 }
 
@@ -218,9 +184,6 @@ internal fun hiddenLayers(session: Session): List<HiddenLayer> {
     )
 }
 
-/** Marks each entry of the list of faces under a held press, by its place in the list, nearest first. */
-const val THROUGH = "through"
-
 // The face pointed at in the list under a held press: plain to see.
 private const val POINTED_BEHIND = 0.15f
 private const val POINTED_STRIPE = 0.6f
@@ -230,6 +193,22 @@ private const val SELECTED_BEHIND = 0.08f
 private const val SELECTED_STRIPE = 0.3f
 private val STRIPE_GAP = 7.dp
 private val STRIPE_WIDTH = 2.dp
+
+/** What lies under a press held still and the list it is shown in. */
+internal class UnderHeld {
+    val list = HeldPress()
+    private var found: Through? by mutableStateOf(null)
+
+    /** What the open list holds; null while none is open. */
+    val through: Through? get() = found?.takeIf { list.at != null }
+
+    /** Lists what [through] found under a press still down as [rows], the one a press picks first; null lists nothing. */
+    fun show(through: Through?, rows: (Through) -> List<UnderPress>) {
+        list.close()
+        found = through
+        through?.let { list.open(it.at, rows(it), it.chooses, pressed = true) }
+    }
+}
 
 /** How a whole under a held press is drawn, as its row in the elements panel: its [name], [icon] and [kind]. */
 internal data class WholeLook(val name: String, val icon: ImageVector?, val kind: String? = null)

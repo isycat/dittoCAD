@@ -41,7 +41,7 @@ END-ISO-10303-21;
 
 /**
  * A round plateau whose wall the file writes as two half cylinders, each a rational B-spline surface of its own under
- * its own name: the seam between the halves separates nothing, and no others shows it (owner, 2026-11-18). The
+ * its own name: the seam between the halves separates nothing. The
  * halves are read as one face on the one closed surface they make together, its rims whole circles.
  */
 class SplineSplitWallTest {

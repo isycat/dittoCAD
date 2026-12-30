@@ -35,7 +35,7 @@ private const val BOXES = 3
 
 /**
  * `default-material`: a box with no material of its own is drawn in the default material, #7673c6, 60% metallic and 30%
- * rough; given a glow three times its colour, it is drawn so, and a saved file keeps the intensity (owner, 2026-11-19).
+ * rough; given a glow three times its colour, it is drawn so, and a saved file keeps the intensity.
  */
 internal fun UiRun.defaultMaterial(): String {
     val (session, _) = boxDocument()

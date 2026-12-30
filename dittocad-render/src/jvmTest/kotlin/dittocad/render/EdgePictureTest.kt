@@ -25,7 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Edges at 1920 x 1080, as the owner saw them broken (owner's screenshots of 2026-11-12): a straight edge between two flat
+ * Edges at 1920 x 1080, as they were once seen broken: a straight edge between two flat
  * faces seen at a shallow angle, the upright edge of a cut cylinder, and an edge along the screen's own axis. Along each,
  * at every pixel step, there is one line's worth of the edges' colour across it, one pixel wide with soft edges: never a
  * gap, never a second strand beside it, never a wider line.

@@ -50,7 +50,7 @@ else
   base=${since:-$(git merge-base HEAD origin/dev)}
   mapfile -t changed < <({ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)
   declare -A affected
-  if printf '%s\n' "${changed[@]}" | grep -qE '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|config/)'; then
+  if printf '%s\n' "${changed[@]}" | grep -qE '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|buildSrc/|config/)'; then
     say "the build itself changed: checking every module"
     for m in "${!uses[@]}"; do affected[$m]=1; done
   else

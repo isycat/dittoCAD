@@ -8,7 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A face's arrow is drawn as a thing of one length in the model would be (owner, 2026-11-19): its full length seen
+ * A face's arrow is drawn as a thing of one length in the model would be: its full length seen
  * square on, shorter as it turns towards or away from the eye, never the same length whatever way it points.
  */
 class HandleForeshorteningTest {

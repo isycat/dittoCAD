@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
  * A steady drag turns the view by even steps: each frame drawn takes all the pointer went since the frame before, so
  * what a frame moves the view by follows how long the frame took, to within one of the mouse's own reports. A timer of
  * its own at the screen's rate, not in step with the frames, beat against them: one frame took two of its hand-ons and
- * the next none (owner, 2026-11-26).
+ * the next none.
  */
 class HandOnTest {
     @Test

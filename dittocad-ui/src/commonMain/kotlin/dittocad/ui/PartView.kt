@@ -13,6 +13,8 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
+import com.isycat.compose.ditto.GridLook
+import com.isycat.compose.ditto.HeldPress
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -65,6 +67,9 @@ import kotlin.math.min
  * to. None of it is part of the document; what is hidden is undone with it, so no hide, show or isolate loses anything.
  */
 class PartView(internal val session: Session) {
+    /** The questions of the view that shows this, which say the one that stands ([AskedQuestions]); null where none shows it. */
+    internal var sharedQuestions: com.isycat.compose.ditto.Questions? = null
+
     /** The rows the elements panel shows, where they stand, for the arrow keys to step through. */
     val shownRows = ShownRows()
 
@@ -522,7 +527,7 @@ class PartView(internal val session: Session) {
     val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(shown) }
 
     /**
-     * What is hidden and yet selected or pointed at ([revealed]), drawn see-through while it is (owner, 2026-11-18): over
+     * What is hidden and yet selected or pointed at ([revealed]), drawn see-through while it is: over
      * the drawing, never in it, since what a selection holds is found from the drawing.
      */
     internal val ghosts: Set<BodyId> by derivedStateOf(structuralEqualityPolicy()) { revealed().bodies }
@@ -802,7 +807,10 @@ class PartView(internal val session: Session) {
     var editingSize: String?
         get() = editingSizeNow
         set(value) {
-            if (value == null) opening = null
+            if (value == null) {
+                opening = null
+                if (editingSizeNow != null) sketch.closeSize()
+            }
             editingSizeNow = value
         }
     private var editingSizeNow: String? by mutableStateOf(null)
@@ -880,8 +888,13 @@ class PartView(internal val session: Session) {
             dismissedIn = if (dismissed) dismissedIn + session.active else dismissedIn - session.active
         }
 
-    /** The faces under a press held still, listed for picking one through the others; null while none is. */
-    var through: Through? by mutableStateOf(null)
+    internal val underHeld = UnderHeld()
+
+    /** The list of what lies under a press held still. */
+    val held: HeldPress get() = underHeld.list
+
+    /** What lies under a press held still, listed for picking one through the others; null while no list is open. */
+    val through: Through? get() = underHeld.through
 
     /** Where the pointer is over the viewport, in its pixels; null while it is elsewhere. */
     var pointer: Offset? by mutableStateOf(null)
@@ -910,10 +923,15 @@ class PartView(internal val session: Session) {
     // Views share the preference and check their own projection only when drawing.
     internal var gridOnlyInOrtho: State<Boolean>? by mutableStateOf(null)
     internal var gridDynamic: State<Boolean>? by mutableStateOf(null)
+    internal var gridStrength: State<Float>? by mutableStateOf(null)
+
+    /** How strongly the grid shows, 0 (none) to 1 (solid); [GridLook.OPACITY] at first. */
+    val gridOpacity: Float get() = gridStrength?.value ?: GridLook.OPACITY
 
     /** Whether the grid shows only round the parts, rather than falling off from under the camera. */
     internal val gridRoundParts: Boolean get() = gridDynamic?.value != false
-    internal val gridVisible: Boolean get() = grid && (gridOnlyInOrtho?.value != true || camera.orthographic)
+    private val gridInProjection: Boolean get() = gridOnlyInOrtho?.value != true || camera.orthographic
+    internal val gridVisible: Boolean get() = grid && gridInProjection && GridLook.strong(gridOpacity) > 0f
 
     /** Whether what glows spreads its light round it (bloom). */
     var bloom: Boolean by mutableStateOf(true)

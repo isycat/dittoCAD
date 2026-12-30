@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Owner, 2026-11-25 (Model: links): a part moved onto another part's top and linked there follows the top as the top
+ * A part moved onto another part's top and linked there follows the top as the top
  * itself is pushed and pulled, not only as the other part moves.
  */
 class PartLinkedToFaceTest {

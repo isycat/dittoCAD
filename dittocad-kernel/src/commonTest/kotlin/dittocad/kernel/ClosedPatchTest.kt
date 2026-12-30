@@ -112,7 +112,7 @@ class ClosedPatchTest {
 
     /**
      * A file writes the corner where the quarter circles meet a little off the point they come down to, 0.06 µm on the
-     * owner's door stop. The face is summed across that gap too, along which the patch's parameters have no rate, and
+     * door stop. The face is summed across that gap too, along which the patch's parameters have no rate, and
      * its area came to no number: the solid's volume was none either, and the delete audit took a delete beside the
      * corner for a body made wrong (regression case 425). Its area is the face's with the corner on the point.
      */

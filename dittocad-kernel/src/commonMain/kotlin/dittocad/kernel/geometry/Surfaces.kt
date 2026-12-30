@@ -186,12 +186,12 @@ class Scan(
         val along = (heightOf as? LinearHeight)?.along ?: return null
         val direction = if (up) along else -along
         val limit = if (up) height else -height
-        if (box.reachAlong(planePoint, direction) < limit - margin) return false
-        if (side != null) {
-            if (box.reachAlong(planePoint, side) < -margin) return false
-            if (box.reachAlong(planePoint, -side) >= -margin) return null
+        return when {
+            box.reachAlong(planePoint, direction) < limit - margin -> false
+            side != null && box.reachAlong(planePoint, side) < -margin -> false
+            side != null && box.reachAlong(planePoint, -side) >= -margin -> null
+            else -> true.takeIf { box.reachAlong(planePoint, -direction) < -limit - margin }
         }
-        return true.takeIf { box.reachAlong(planePoint, -direction) < -limit - margin }
     }
 
     /** The signed distance of [p] from the plane. Curves crossing the path change its sign. */

@@ -68,7 +68,7 @@ fun StartPage(workspace: Workspace, icon: Painter?, modifier: Modifier = Modifie
 
 /** A part's icon in the app's colour, for a window that brings no icon of its own, as a browser's. */
 @Composable
-private fun partIcon(): Painter {
+internal fun partIcon(): Painter {
     val part = Icons.Outlined.ViewInAr
     return rememberVectorPainter(
         defaultWidth = part.defaultWidth,

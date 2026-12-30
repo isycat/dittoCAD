@@ -1,0 +1,17 @@
+name: gh
+description: Has GitHub's command line, on a machine that may not come with it
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 2.62.0
+        SHA256: 41c8b0698ad3003cb5c44bde672a1ffd5f818595abd80162fbf8cc999418446a
+      run: |
+        if ! command -v gh > /dev/null; then
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/gh.tar.gz" "https://github.com/cli/cli/releases/download/v$VERSION/gh_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gh_${VERSION}_linux_amd64/bin" >> "$GITHUB_PATH"
+        fi

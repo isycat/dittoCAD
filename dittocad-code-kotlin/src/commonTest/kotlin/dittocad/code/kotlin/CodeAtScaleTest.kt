@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 
 /**
  * A code feature costs an edit elsewhere no more than an extrusion does (regression rule: adjusting a cylinder
- * that cuts through 5000 code elements "should not cost any more than if they were 5000 extrudes"): its script is
+ * that cuts through 5000 code elements costs what it would were they 5000 extrusions): its script is
  * neither run nor read again, and the evaluator computes as many features as it would for extrusions.
  */
 class CodeAtScaleTest {

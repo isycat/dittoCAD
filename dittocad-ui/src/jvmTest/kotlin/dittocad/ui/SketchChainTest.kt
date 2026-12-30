@@ -41,7 +41,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Volume, sketch, extrusion, linked (owner reports 251, 256, 266): a sketch is placed on every flat face of every kind
+ * Volume, sketch, extrusion, linked: a sketch is placed on every flat face of every kind
  * of volume and on every kind of construction plane, from every way in, linked to it; an extrusion of a sketch has a
  * handle on each wall, which changes the sketch; every link can be cut and made again from the menu.
  */

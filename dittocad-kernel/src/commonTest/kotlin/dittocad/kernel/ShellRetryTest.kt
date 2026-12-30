@@ -8,8 +8,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertSame
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ShellRetryTest {
     private val stock = box(2.0, 2.0, 2.0)
@@ -22,13 +22,11 @@ class ShellRetryTest {
         for (missing in listOf(false, true)) {
             val tools = ShellTools()
             tools.forFace(first) { if (missing) null else listOf(first) to wall }
-            val names = ShellNames("h")
-            assertNull(tools.retry(stock, stock, emptySet(), names, 0) { wall })
-            assertSame(wall, tools.retry(stock, stock, emptySet(), names, null) { wall })
-            assertSame(wall, tools.retry(stock, wall, emptySet(), names, 0) { wall })
-            assertSame(wall, tools.retry(stock, stock, setOf(first), names, 0) { wall })
+            assertTrue(tools.unchanged(stock, stock, emptySet()))
+            assertFalse(tools.unchanged(stock, wall, emptySet()))
+            assertFalse(tools.unchanged(stock, stock, setOf(first)))
             tools.forFace(last) { listOf(first, last) to wall }
-            assertSame(wall, tools.retry(stock, stock, emptySet(), names, 0) { wall })
+            assertFalse(tools.unchanged(stock, stock, emptySet()))
         }
     }
 
@@ -43,13 +41,8 @@ class ShellRetryTest {
             val extras = (1..count).map { box(1.0, 1.0, 1.0, Vec3.X * (-2.0 * it), "part$it").faces.first() }
             extras.forEach { face -> tools.forFace(face) { listOf(face) to wall } }
             val names = ShellNames("h")
-            var trims = 0
-            val result = tools.retry(stock, stock, emptySet(), names, deep.faces.size) {
-                trims++
-                names.compact(deep)
-            }
-            assertNull(result)
-            assertEquals(0, trims)
+            assertTrue(tools.unchanged(stock, stock, emptySet()))
+            names.reserve(deep.faces.size)
             assertEquals(expected, names.compact(deep).faces.map { it.name })
         }
     }

@@ -84,7 +84,7 @@ class ElementKindsTest {
     private val ends = listOf(0.0, 1.0).map { Anchor.OnPlane(Part().id, SketchPlane.XY, listOf(it, 0.0, 0.0)) }
 
     private companion object {
-        // The kinds of 2026-11-15, which the owner confirmed were all fine.
+        // The kinds of 2026-11-15, all confirmed.
         val BASELINE = setOf(
             "blend", "code", "construction", "delete-faces", "draft", "extrude", "face-constraint", "imported", "mirror",
             "pattern", "plane-cut", "press-pull", "revolve", "shell", "sketch", "sweep", "turn-face",

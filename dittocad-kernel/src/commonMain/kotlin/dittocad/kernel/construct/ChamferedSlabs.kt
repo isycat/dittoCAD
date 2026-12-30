@@ -17,7 +17,7 @@ import kotlin.math.abs
  * A flat face moved by the volume it sweeps ([SweptVolumes]) where the chamfers round its rim are all that keep its walls from
  * running on along the move: a block's foot chamfered all round, pushed up past a hole through the block. The chamfers
  * come off, the face goes by its slab, and they are cut again along the same walls at the width they had, under their
- * own names: a chamfer carried with its face keeps its width (owner, 2026-11-18). The hole the face reaches opens into
+ * own names: a chamfer carried with its face keeps its width. The hole the face reaches opens into
  * it, as it does where no chamfer is.
  */
 internal object ChamferedSlabs {

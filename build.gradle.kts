@@ -1,3 +1,4 @@
+import dittocad.packing.CrateLicences
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
@@ -254,6 +255,26 @@ val wgpuNativeBuild by tasks.registering(Exec::class) {
                 "-Pcargo=<path> or CARGO_HOME",
         )
     }
+}
+// The licences of the Rust libraries linked into it, for the app's About dialog.
+val wgpuLicences by tasks.registering(CrateLicences::class) {
+    description = "Writes the licences of the Rust libraries in wgpu's native library"
+    // After the build, which brings the lock file in line with the patches.
+    dependsOn(wgpuNativeBuild)
+    title = "wgpu, with the Rust libraries in it"
+    source = wgpuNativeDir.map { it.dir("source") }
+    lock = wgpuNativeDir.map { it.file("source/Cargo.lock") }
+    rust = layout.projectDirectory.file("config/licences/rust.txt")
+    target = wgpuCrossTarget ?: run {
+        val arch = if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86_64"
+        when (targetOs) {
+            "windows" -> "$arch-pc-windows-msvc"
+            "mac" -> "$arch-apple-darwin"
+            else -> "$arch-unknown-linux-gnu"
+        }
+    }
+    cargo = cargoFound
+    output = layout.buildDirectory.file("wgpu-licences/licences.txt")
 }
 // The target platform's library as cargo names it, and as wgpu4k looks for it: in its own jar's folder for the platform
 // (where it extracts it from on Linux, every start) and on java.library.path (where it loads it from on Windows and

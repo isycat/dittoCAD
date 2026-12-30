@@ -21,10 +21,12 @@ class FilledShellTest {
         val parameters = List(rows) { it.toDouble() / (rows - 1) }
         val net = parameters.map { u -> listOf(0.75, 1.25).map { v -> Vec3(0.75 + u / 2, v, 1.25) } }
         val top = BSplineSurface(1, 1, listOf(0.0) + parameters + 1.0, listOf(0.0, 0.0, 1.0, 1.0), net)
-        return Body(stock.faces + pocket.faces.map { face ->
-            val sheet = if (face.name == pick) top else face.surface
-            Face(sheet, !face.forward, face.loops.map(Loop::reversed), face.name)
-        })
+        return Body(
+            stock.faces + pocket.faces.map { face ->
+                val sheet = if (face.name == pick) top else face.surface
+                Face(sheet, !face.forward, face.loops.map(Loop::reversed), face.name)
+            },
+        )
     }
 
     @Test

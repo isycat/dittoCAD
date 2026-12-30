@@ -19,7 +19,7 @@ import kotlin.math.abs
 internal const val CUT_REASONS_CHECK = "cut-reasons"
 
 /**
- * `cut-reasons` (the brief's feature list, owner priority 2, gaps 1 and 2): two blocks 10 mm apart, a cut standing
+ * `cut-reasons` (the feature list's priority 2, gaps 1 and 2): two blocks 10 mm apart, a cut standing
  * across the gap 5 mm into each, and a third block resting on the cut's top. The cut picked, the inspector lists the two
  * blocks it meets, each "Overlaps", and the block on top, which it only touches, switched off. A click on
  * the right block's switch keeps it out, whole again, and a second lets it in; a click on the touching block's switch

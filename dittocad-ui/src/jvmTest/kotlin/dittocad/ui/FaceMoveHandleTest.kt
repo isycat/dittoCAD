@@ -12,7 +12,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 /**
- * Any flat face drags along its normal (owner reports 4b, 263 and 281): a face its maker's size moves keeps that size's
+ * Any flat face drags along its normal (reports 4b, 263 and 281): a face its maker's size moves keeps that size's
  * handle; any other moves its own place, held by its maker, adding nothing (report 166), as one edit a drag.
  */
 class FaceMoveHandleTest {

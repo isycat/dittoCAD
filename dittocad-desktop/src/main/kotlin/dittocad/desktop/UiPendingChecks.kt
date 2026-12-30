@@ -43,7 +43,7 @@ import dittocad.viewport.EdgeKey
 import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 
-// Checks for owner reports built on dev whose exe check was pending, each named for what it shows. They land together,
+// Checks for reports built on dev whose exe check was pending, each named for what it shows. They land together,
 // on probation: a failure is sent to the thread that owns the row and holds up no install.
 internal const val INSPECTOR_ORDER_CHECK = "inspector-order"
 internal const val TWO_CODE_BLOCKS_CHECK = "two-code-blocks"

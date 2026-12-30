@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 /**
  * Elements and volumes in the elements panel as any list's items: dragged to reorder, which sets their priority, in and
- * out of elements; renamed in place; an element with a priority of its own (owner reports 208 to 213).
+ * out of elements; renamed in place; an element with a priority of its own.
  */
 @OptIn(ExperimentalTestApi::class)
 class ElementOrderTest {

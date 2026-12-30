@@ -16,7 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A composite element is one volume outside its own edit context (owner, 2026-11-20): a face of it picked lights the
+ * A composite element is one volume outside its own edit context: a face of it picked lights the
  * composite's row, never a child's; its handle moves that face alone, as a face of one volume no size moves, after the
  * composite, never a child's number; the inspector, a double click and Move see the composite. Inside its edit context
  * its children are pieces of their own again.

@@ -9,16 +9,19 @@
 #                                         sorts last; the exe in parts under GitHub's 50 MB file warning
 #                                         (dittoCAD-<commit>.exe.part00, part01...), joined in order; only the newest
 #                                         three exe/ branches are kept
+#   --version <x.y.z>                     the version the exe carries (a release's)
 # Prints UNCHANGED and builds nothing when the branch for HEAD, or one whose commit differs from HEAD only in what the
 # exe does not ship, is already published; PUBLISHED or BUILT on success. GitHub releases are not used: sessions here
 # may not create them.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 publish=0
+version=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --publish) publish=1; shift ;;
-    *) echo "usage: tools/deploy/cloud-exe.sh [--publish]" >&2; exit 2 ;;
+    --version) version=("-PreleaseVersion=$2"); shift 2 ;;
+    *) echo "usage: tools/deploy/cloud-exe.sh [--publish] [--version <x.y.z>]" >&2; exit 2 ;;
   esac
 done
 say() { echo "cloud-exe: $*"; }
@@ -92,7 +95,7 @@ say "building $commit"
 log=build/cloud-exe.log
 ./gradlew -I tools/deploy/cloud-maven.init.gradle.kts --console=plain \
   -Porg.gradle.java.installations.paths="$linuxJdk" -Porg.gradle.java.installations.auto-download=false \
-  -PtargetOs=windows -PruntimeJdk="$windowsJdk" :dittocad-desktop:portableExe > "$log" 2>&1 ||
+  -PtargetOs=windows -PruntimeJdk="$windowsJdk" "${version[@]}" :dittocad-desktop:portableExe > "$log" 2>&1 ||
   { say "BUILD FAILED $commit, log $log"; grep -E '^e: |What went wrong' -A3 "$log" | head -20; exit 1; }
 ./gradlew --stop > /dev/null 2>&1
 

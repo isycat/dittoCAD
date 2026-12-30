@@ -22,7 +22,7 @@ import kotlinx.serialization.encoding.Encoder
  * holds a whole file, each solid named as it names it.
  *
  * Made as a [shape]: no file, its sizes the shape's own, about [origin], made, cut, added or intersected as [operation]
- * says. A shape is a way of making a solid, never a kind of element (owner, 2026-11-16); the interface still names it
+ * says. A shape is a way of making a solid, never a kind of element; the interface still names it
  * by its shape. [step] is held packed in memory ([PackedText]) and written as its text.
  */
 @Serializable

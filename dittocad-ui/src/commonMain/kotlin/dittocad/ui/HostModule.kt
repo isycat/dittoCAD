@@ -26,8 +26,10 @@ import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.FileDocumentType
 import com.isycat.editormodule.extension.SaveOutcome
 import com.isycat.editormodule.host.EditorProgram
+import com.isycat.editormodule.host.ProgramAbout
 import dittocad.model.document.Document
 import dittocad.model.document.Part
+import dittocad.revision.BUILD_REVISION
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import toolkit.appshell.keys.MarkupKeyBindings
@@ -400,11 +402,24 @@ val DittoTitleBarText: AnnotatedString = buildAnnotatedString {
  * dittoCAD as a program of the editor module host, kept as [id], showing [workspace] once it is made: its menu's rows take
  * letters (docs/ux-standards.md §4), undo and redo list their steps, quick search is dittoCAD's palette, finding what the
  * host's would besides, and the mouse's side buttons step back and forward over the host's bar as over the model. Its
- * start page shows the app's [icon], where the platform has one.
+ * start page and its About show the app's [icon], where the platform has one, and About leads to [licences], what the app
+ * is packed with that others made, as the build lists it ([licencesIn]).
  */
-fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, workspace: () -> Workspace): EditorProgram = EditorProgram(
+fun dittoProgram(
+    id: String,
+    icon: @Composable () -> Painter? = { null },
+    licences: (suspend () -> String)? = null,
+    workspace: () -> Workspace,
+): EditorProgram = EditorProgram(
     id = id,
     name = APP_NAME,
+    about = ProgramAbout(
+        // Its name says what it is; the start page says it in the language chosen.
+        line = "",
+        version = BUILD_REVISION,
+        mark = { icon() ?: partIcon() },
+        licences = licences?.let { read -> { licencesIn(read()) } },
+    ),
     menuLetters = true,
     // New, Ctrl+N and the tab bar's + make a new part at once.
     newMakesDocument = true,

@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 /**
  * Ctrl held looks under a tool that acts on volumes already there (report 648), and only there: in the edit context of
- * a code block, which makes its own volume, it hides nothing (owner, 2026-11-20: the block vanished while Ctrl was held).
+ * a code block, which makes its own volume, it hides nothing (the block vanished while Ctrl was held).
  */
 class PeekMakesNothingVanishTest {
     private val source = "volume(\"b\", box(40.mm, 30.mm, 20.mm))\n"

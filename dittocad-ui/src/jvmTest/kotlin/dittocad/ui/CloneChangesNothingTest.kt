@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner, 2026-11-18, the smoke model: block grouped into an element, Clone for each interaction on the through hole,
+ * The smoke model: a block grouped into an element, Clone for each interaction on the through hole,
  * and the fillets on the hole's edges failed, which this action must never cause. Cloning changes no geometry and
  * breaks nothing that came after.
  */

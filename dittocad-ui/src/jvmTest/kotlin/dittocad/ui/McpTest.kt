@@ -33,7 +33,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** dittoCAD as an MCP server: off by default, every command a tool, the document read and written (owner, 2026-11-16). */
+/** dittoCAD as an MCP server: off by default, every command a tool, the document read and written. */
 class McpTest {
     /** A host that listens nowhere, answering what it is given as a client's requests. */
     private class Host : McpHost {

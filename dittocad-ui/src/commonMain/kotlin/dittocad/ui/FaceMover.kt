@@ -95,7 +95,7 @@ private fun Session.carryOf(part: Part, mover: Mover.Face, holder: Feature?): Ow
  * Where [mover] stands in [document] from where it stands as the part is made now: carried by its location's change
  * from the part that evaluation was made of. A drag's steps run ahead of their evaluations, the document moved on while
  * the face is drawn where an earlier step left it: read against the document instead, each step moved the face again by
- * all the evaluation lagged, faster the further behind it fell (owner reports 145 and 146: the Wabeco table's top flung
+ * all the evaluation lagged, faster the further behind it fell (the Wabeco table's top flung
  * 818 mm by one drag).
  */
 internal fun Session.facePlaceOf(mover: Mover.Face, document: Document): Transform {

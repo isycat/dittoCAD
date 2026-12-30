@@ -151,7 +151,7 @@ fun Session.groupOf(number: Int): SelectionGroup? = view.groups.of(active)[numbe
 /**
  * Selects group [number], replacing the selection, or with [adding] adding it where the two can be picked together;
  * selecting the group selected already frames the view on it, first entering the lowest edit context that holds all it
- * holds where another is open ([enterContextOf]; owner, 2026-12-02). A group set in an edit context other than the one
+ * holds where another is open ([enterContextOf]). A group set in an edit context other than the one
  * open is selected by entering that context first, its picks found in what it draws ([enterSetContextOf]), and alone:
  * picks of two contexts are never picked together.
  */

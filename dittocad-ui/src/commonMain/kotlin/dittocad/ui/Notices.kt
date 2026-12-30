@@ -32,7 +32,7 @@ class Notices {
 
 /**
  * [tab]'s notice in [workspace], floating over the tab's content where it is put, so nothing moves as it comes and goes,
- * shown only while its tab is (owner report: notices and problems never shift the layout and belong to their tab). Red
+ * shown only while its tab is (notices and problems never shift the layout and belong to their tab). Red
  * marks a failure alone. It stays until its close button is pressed or a newer one takes its place.
  */
 @Composable

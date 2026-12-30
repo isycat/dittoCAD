@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = 回転体の角度、軸、またはプロ�
 problem-a-revolution-s-profile-reaches = 回転体のプロファイルが、回転軸を越えています
 problem-a-rim-of-radius-does = 半径{ $a1 }の歯先円が歯底を越えていません（{ $a2 }）
 problem-a-ruled-surface-folds = 線織面が自分自身の上に折り返しています
+problem-a-ruled-surface-has = 線織面は、その点で法線を持ちません
 problem-a-rolling-ball-touching-four = 大きなキャップの一つの角で4面以上に触れる転がるボールは、まだ実装されていません
 problem-a-round-face-drafted-must = 抜き勾配をつける円形の面は、抜き方向に沿い、その軸がニュートラル平面に直交していなければなりません
 problem-a-round-face-that-crosses = ニュートラル平面と円で交わらない円形の面には、回転の基準となる円がありません

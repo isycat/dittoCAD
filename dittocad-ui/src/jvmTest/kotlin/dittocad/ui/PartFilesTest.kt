@@ -138,7 +138,7 @@ class PartFilesTest {
     }
 
     /**
-     * Owner, 2026-11-26 (UX-28): Save as offers STEP too. A .step saved plain holds the geometry alone, and the part
+     * Save as offers STEP too. A .step saved plain holds the geometry alone, and the part
      * keeps the file it had; saved with STEP with the dittoCAD document chosen, the .step carries it and is the part's file.
      */
     @Test

@@ -36,8 +36,8 @@ val CLEAR_PICKS_TITLE: String get() = Language.spoken.clearPicks()
 internal class ToolPick(val named: String, val lets: () -> Unit)
 
 /**
- * What was picked for the open tool to work on, for every tool that works on picked geometry, the same way (owner,
- * 2026-11-20): a construction tool's or a waiting tool's picks, a fillet's or chamfer's edges, faces and volumes. Null
+ * What was picked for the open tool to work on, for every tool that works on picked geometry, the same way: a
+ * construction tool's or a waiting tool's picks, a fillet's or chamfer's edges, faces and volumes. Null
  * where the tool open picks nothing it can let go of.
  */
 internal fun Session.toolPicks(): List<ToolPick>? = when (val tool = openTool()) {
@@ -97,7 +97,7 @@ private fun regionsOf(singles: List<Selection>): List<Selection> = singles.filte
 
 /**
  * Lets go of everything the open tool has picked, and leaves it open to pick again: nothing picked is a state a tool
- * passes through, as 0 is for a size (owner, 2026-11-20). One change, undone as one.
+ * passes through, as 0 is for a size. One change, undone as one.
  */
 fun Session.clearToolPicks() {
     when (val tool = openTool()) {

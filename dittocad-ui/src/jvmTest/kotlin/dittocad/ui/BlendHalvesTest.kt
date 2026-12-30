@@ -25,7 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A cut that divides a filleted volume forks the fillet in the elements panel (owner, 2026-11-19): a row for each half
+ * A cut that divides a filleted volume forks the fillet in the elements panel: a row for each half
  * under the fillet's, linked to its radius, unlinked to a radius of its own that the half's handle and size then set;
  * the fillet's own radius never changed by it, and a half linked again keeps the radius it had.
  */

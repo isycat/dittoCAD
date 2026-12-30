@@ -18,7 +18,7 @@ internal fun Part.listedAt(scope: ElementId?, evaluation: Evaluation, inside: Ro
 
 /**
  * The rows [applied] in the order [order], that of their level, applies them, listed as coherently as that order
- * allows (owner, 2026-11-20): each row right after the last of what it builds on, never with rows it has nothing to do
+ * allows: each row right after the last of what it builds on, never with rows it has nothing to do
  * with between them, and never before anything it applies after for a reason other than how effects rank, nor before a
  * row of a lower priority, so a row the user placed stays where it was put. Where two rows have nothing to do with each
  * other, the order effects rank them in is no dependency, and the list keeps each with what it builds on.

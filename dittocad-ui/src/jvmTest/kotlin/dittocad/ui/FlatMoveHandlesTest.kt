@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner's PC, 2026-11-25 18:49: the move tool's handles threw and the window went down.
+ * The move tool's handles threw "a zero vector has no direction" and the window went down.
  * A volume squashed flat by its scale still gets its move handle, each arrow along its own axis.
  */
 class FlatMoveHandlesTest {

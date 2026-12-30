@@ -365,9 +365,13 @@ object Shells {
         val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
         if (valid is Outcome.Failed) return valid
         val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
-        if (picked != null && CoveredRound(thickness, tolerance, body::facesOn).covers(picked)) {
-            return coveredShell(body, thickness, picked, name, tolerance)
-        }
+        val covered = picked?.takeIf { CoveredRound(thickness, tolerance, body::facesOn).covers(it) }
+        return covered?.let { coveredShell(body, thickness, it, name, tolerance) } ?: walledShell(body, thickness, open, name, tolerance)
+    }
+
+    // Walls that fill the whole body leave it as it is, whether proved before the cuts or after they fail.
+    private fun walledShell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {
+        val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
         val filled by lazy(LazyThreadSafetyMode.NONE) { filledByWalls(body, thickness, open, tolerance) }
         if (picked != null && checkCoverFirst(body, picked, thickness) && filled) return Outcome.Done(body)
         val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness)

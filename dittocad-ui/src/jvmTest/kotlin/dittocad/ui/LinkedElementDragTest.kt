@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 
 /**
  * An instance of an element follows a face of its source dragged by its handle, at every step and as the drag ends
- * (owner, 2026-11-26: a dragged face once left what is linked to it behind): its volume stands as tall as the source's.
+ * (a dragged face once left what is linked to it behind): its volume stands as tall as the source's.
  */
 class LinkedElementDragTest {
     private val part: Part = run {

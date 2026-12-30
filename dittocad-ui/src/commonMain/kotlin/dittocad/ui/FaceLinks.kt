@@ -77,7 +77,7 @@ internal fun Session.revolveAxisOf(face: FaceKey, picked: List<EdgeReference>): 
 
 /**
  * Revolves [face] a full turn about [axis], a straight edge, as a new volume in the innermost element holding the face,
- * linked to the face by how it was made so it follows the face through edits; selects it (owner, 2026-11-20: a face
+ * linked to the face by how it was made so it follows the face through edits; selects it (a face
  * offers Revolve as a sketch's profile does).
  */
 fun Session.revolveFrom(face: FaceKey, axis: EdgeReference) {

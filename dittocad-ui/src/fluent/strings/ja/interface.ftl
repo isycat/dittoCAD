@@ -443,6 +443,7 @@ dynamic-grid = 動的グリッド
 library = ライブラリ
 the-grid-shows-only-round = グリッドを部品の周囲だけに表示します。
 grid-only-in-ortho = 平行投影時のみグリッドを表示
+grid-opacity = グリッドの不透明度
 group-into = { $name } にグループ化
 halfway-along = { $point } は { $line } の中間
 halfway-along-the-line = 線の中間

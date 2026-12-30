@@ -106,7 +106,7 @@ class FaceMoveTest {
         val plate = notched()
         val piece = lowPiece(plate)
         val range = Shells.moveRange(plate, piece.name)
-        // To tangency itself (owner): at 8 mm exactly the
+        // To tangency itself: at 8 mm exactly the
         // piece meets the hole's wall along the line they touch on, and the range says 8, not a float just short of it.
         assertEquals(-8.0, range.start, "in as far as tangency with the hole")
         val touching = Shells.moveFace(plate, piece.name, -8.0).orThrow()

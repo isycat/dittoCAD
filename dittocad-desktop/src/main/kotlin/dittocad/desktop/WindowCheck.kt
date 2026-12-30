@@ -161,7 +161,8 @@ private class WindowCheckRun(private val files: List<String>, private val edits:
         // The size the check's clicks and drags are laid out for.
         WindowWaits.onWindow { frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT) }
         WindowWaits.watch(frame, pace)
-        if (edits.isNotEmpty()) windowEdits(workspace, surface, desktopFiles, edits - INTERFACE_FAILS, frame)
+        val edited = EditedWindow(frame) { program.documents }
+        if (edits.isNotEmpty()) windowEdits(workspace, surface, desktopFiles, edits - INTERFACE_FAILS, edited)
         files.forEach { file ->
             WindowRun(workspace, scene, File(file), surface, { window.frame }, pace).check()
             println("Window check: ${surface.describe()}")
@@ -217,8 +218,9 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFile
     interfaceSettings = program.settings.interfaceSettings,
 )
 
-/** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
-private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: DesktopFiles, edits: List<String>, window: java.awt.Window) {
+/** Makes each of [edits] in [edited]'s window, as [WINDOW_EDITS] names them, in place of the check's own steps. */
+private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: DesktopFiles, edits: List<String>, edited: EditedWindow) {
+    val window = edited.frame
     edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
     val target = waitFor("the component the window hears keys on") { WindowWaits.onWindow { inputCanvas(window) } }
     val onWindow = { action: () -> Unit -> WindowWaits.onWindow(action) }
@@ -245,6 +247,10 @@ private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: Des
                 val picture = { windowPicture(window).getOrElse { stop("$edit: the window's pixels could not be taken: ${it.message}") } }
                 twoDocuments(workspace, surface, { middleColoured(picture()) }, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             }
+            ABOUT_LICENCES -> {
+                val host = waitFor("the host's documents") { edited.documents() }
+                aboutLicences(host, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
+            }
             FILE_PICKERS -> {
                 val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
                 filePickers(PickerWindow(workspace, files.dialog, target, window, { windowPicture(window) }, steps))
@@ -252,6 +258,9 @@ private fun windowEdits(workspace: Workspace, surface: ViewedSurface, files: Des
         }
     }
 }
+
+/** The window the edits are made in, and the host's documents it shows, once they stand. */
+private class EditedWindow(val frame: java.awt.Window, val documents: () -> com.isycat.editormodule.host.HostDocuments?)
 
 private class WindowCheckFailed(message: String) : Exception(message)
 
@@ -419,8 +428,8 @@ private class WindowRun(
 
     /**
      * Clicks out from the window's middle until one picks a face: each click answered, a face picked within the rings. A
-     * document of more than one part opens looked at whole, where a click on a face picks its part whole (owner report
-     * 148), so a part picked so counts as the face picked.
+     * document of more than one part opens looked at whole, where a click on a face picks its part whole, so a part
+     * picked so counts as the face picked.
      */
     private fun clickFace(session: Session): Pair<Int, Int> {
         val (cx, cy) = WINDOW_WIDTH / 2 to WINDOW_HEIGHT / 2
@@ -508,7 +517,7 @@ private class WindowRun(
     /**
      * Changes the window's size [RESIZES] times from this thread, in bursts with no pause, while the GPU's own thread
      * presents a frame for each size it hears of: the window's surface is out of date again and again between being
-     * configured and being drawn on, which ended the process (owner, 2026-11-16). The process is still here after it,
+     * configured and being drawn on, which ended the process. The process is still here after it,
      * the window answers, the model is presented at the size the window had first, and the GPU has refused nothing.
      */
     private fun resize(session: Session, at: Pair<Int, Int>) {

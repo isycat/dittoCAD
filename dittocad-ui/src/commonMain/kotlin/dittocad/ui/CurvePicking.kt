@@ -29,7 +29,7 @@ data class SketchCurveKey(val sketch: FeatureId, val curve: SketchCurveId)
 /**
  * A field of [feature]'s waiting for curves picked in the view, any sketch's, open or not: a sweep's path, a pattern's.
  * What it holds now is the [feature]'s own path; a pick sets it, and the same path on every feature [also] waiting with
- * it, as profiles picked together are swept along one path (owner, 2026-11-20). [madeAt] is how long the history was
+ * it, as profiles picked together are swept along one path. [madeAt] is how long the history was
  * once the features waiting were made, where they were made to wait so.
  */
 class CurvePicking(val feature: FeatureId, val also: List<FeatureId> = emptyList(), val madeAt: Int? = null) {

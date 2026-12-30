@@ -41,7 +41,7 @@ private fun UiRun.buttonsUnder(tag: String): List<Pair<String, Boolean>> = nodes
 /**
  * A new sketch opened in the part being edited, or in the document's first part where it is looked at whole: its bar
  * shows Extrude, Cut, Revolve and Sweep (report 502), all four lit: the part holding no other sketch to give it a path,
- * Sweep is offered all the same and waits for its path to be picked (owner, 2026-11-20). The sketch is closed after.
+ * Sweep is offered all the same and waits for its path to be picked. The sketch is closed after.
  */
 internal fun UiRun.sketchBar(session: Session): String {
     step("entering a part") {

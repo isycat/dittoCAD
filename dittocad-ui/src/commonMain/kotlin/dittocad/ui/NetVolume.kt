@@ -78,7 +78,7 @@ private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Bod
 }
 
 /**
- * Volumes measured [aside], off the window's thread (docs/threads.md: measuring grows with the part), and kept for the
+ * Volumes measured [aside], off the window's thread (measuring grows with the part), and kept for the
  * bodies they were measured on: a body an evaluation gives back unchanged is the same object, so selecting it again,
  * or another selection with it, measures nothing anew; a changed body is a new object, measured once. While what is
  * selected is measured again, as on each step of a drag, it shows what it measured last; only the latest bodies asked

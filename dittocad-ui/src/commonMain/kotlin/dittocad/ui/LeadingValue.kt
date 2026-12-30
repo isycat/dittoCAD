@@ -64,7 +64,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
 internal fun Session.made(id: FeatureId, from: Selection = view.selection) {
     view.select(Selection.Feature(id))
     // A tool that acts on what is picked on the model goes on taking picks as it is made: each edge, face or volume
-    // clicked is added to it or taken from it, in its own edit context, until it is left (owner, 2026-11-16).
+    // clicked is added to it or taken from it, in its own edit context, until it is left.
     // Cancelled there, the making is taken back with all done after it. Anything else a command makes opens so as the
     // command ends ([openMadeAsTool]).
     view.madeFrom = (historyLength - 1).coerceAtLeast(0)

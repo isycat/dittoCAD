@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * The mouse's polling rate costs nothing (owner, 2026-11-12): a
+ * The mouse's polling rate costs nothing: a
  * burst of 5000 pointer events a millisecond apart, five seconds of a 1000 Hz mouse, makes at most one edit and one look
  * under the pointer a frame, never one an event. Counted, not timed.
  */

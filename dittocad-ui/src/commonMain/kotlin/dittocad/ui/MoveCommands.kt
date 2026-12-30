@@ -96,7 +96,7 @@ object MoveCommands {
         ) {
             it.front?.openMove(ToolHandle.SCALE)
         },
-        // Its own origin, which it rotates and scales about, set on the model, nothing moved (owner, 2026-11-18).
+        // Its own origin, which it rotates and scales about, set on the model, nothing moved.
         Command(
             SET_ORIGIN,
             SET_ORIGIN_TITLE,

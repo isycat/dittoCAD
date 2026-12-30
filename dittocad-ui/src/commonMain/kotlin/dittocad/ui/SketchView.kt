@@ -10,13 +10,21 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
+import com.isycat.compose.ditto.SketchSnap
+import com.isycat.compose.ditto.SketchState
+import com.isycat.compose.ditto.sketchAxis
+import com.isycat.compose.ditto.sketchBox
+import com.isycat.compose.ditto.sketchCurve
+import com.isycat.compose.ditto.sketchFaded
+import com.isycat.compose.ditto.sketchPoint
+import com.isycat.compose.ditto.sketchPreview
+import com.isycat.compose.ditto.sketchRegion
+import com.isycat.compose.ditto.sketchSnap
+import com.isycat.compose.ditto.sketchTrimmed
+import com.isycat.compose.ditto.sketchWay
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
@@ -57,8 +65,6 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     val sketch = sketchOf(session, feature)?.flat() ?: return
     val solved = session.evaluation.sketches[feature] ?: return
     val colors = Ditto.colors
-    val palette =
-        SketchColours(defined = colors.onSurface, free = colors.primary, picked = Picked, conflict = colors.error, axis = colors.outline)
     val related = relatedSketches(session, feature).mapNotNull { id ->
         sketchOf(session, id)?.let { other -> session.evaluation.sketches[id]?.let { other to it } }
     }
@@ -72,43 +78,22 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
                 camera().project(lifted(otherSolved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
             }
             other.flat().curves.forEach { curve ->
-                polyline(
-                    curvePoints(curve, otherSolved).mapNotNull(there),
-                    palette.defined.copy(alpha = FADED),
-                    STROKE.toPx(),
-                    dashed = curve.construction,
-                )
+                sketchFaded(curvePoints(curve, otherSolved).mapNotNull(there), colors, curve.construction)
             }
         }
         // The box being drawn to pick in: solid taking what it holds, dashed taking what it crosses too.
-        mode.box?.let { box ->
-            val topLeft = Offset(minOf(box.from.x, box.to.x), minOf(box.from.y, box.to.y))
-            val size = androidx.compose.ui.geometry.Size(kotlin.math.abs(box.to.x - box.from.x), kotlin.math.abs(box.to.y - box.from.y))
-            drawRect(palette.picked.copy(alpha = BOX_FILL), topLeft, size)
-            val dash = if (box.crossing) PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())) else null
-            drawRect(palette.picked, topLeft, size, style = Stroke(STROKE.toPx(), pathEffect = dash))
-        }
+        mode.box?.let { box -> sketchBox(box.from, box.to, colors, box.crossing) }
         val reach = AXIS_REACH
-        drawLineOrNothing(screen(Vec2(-reach, 0.0)), screen(Vec2(reach, 0.0)), palette.axis, AXIS.toPx(), dashed = true)
-        drawLineOrNothing(screen(Vec2(0.0, -reach)), screen(Vec2(0.0, reach)), palette.axis, AXIS.toPx(), dashed = true)
+        listOf(Vec2(reach, 0.0), Vec2(0.0, reach)).forEach { far ->
+            val (from, to) = screen(far * -1.0) to screen(far)
+            if (from != null && to != null) sketchAxis(from, to, colors)
+        }
         // Regions picked are filled, the one under the pointer faintly.
         regionsOf(solved).forEach { region ->
             val item = SketchItem.Region(region.name)
-            val alpha = when (item) {
-                in mode.picked -> REGION_PICKED
-                mode.hovered -> REGION_HOVERED
-                else -> return@forEach
-            }
-            val fill = Path()
-            (listOf(region.profile.outer) + region.profile.holes).map {
-                loopPoints(it).mapNotNull(screen)
-            }.filter { it.size > 2 }.forEach { loop ->
-                fill.moveTo(loop.first().x, loop.first().y)
-                loop.drop(1).forEach { fill.lineTo(it.x, it.y) }
-                fill.close()
-            }
-            fill.fillType = PathFillType.EvenOdd
-            drawPath(fill, palette.picked.copy(alpha = alpha))
+            if (item != mode.hovered && item !in mode.picked) return@forEach
+            val loops = (listOf(region.profile.outer) + region.profile.holes).map { loopPoints(it).mapNotNull(screen) }
+            sketchRegion(loops, colors, picked = item in mode.picked)
         }
         val conflicting = conflictingItems(sketch, solved)
         // What a picked or hovered constraint holds is lit with it.
@@ -119,63 +104,62 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
         val hoveredHeld = held(listOfNotNull(mode.hovered))
         sketch.curves.forEach { curve ->
             val item = SketchItem.Curve(curve.id)
-            val lit = item in mode.picked || item in pickedHeld
-            val colour = when {
-                lit -> palette.picked
-                item in conflicting -> palette.conflict
-                curveIsFree(curve, solved) -> palette.free
-                else -> palette.defined
+            val state = when {
+                item in conflicting -> SketchState.CONFLICT
+                curveIsFree(curve, solved) -> SketchState.FREE
+                else -> SketchState.DEFINED
             }
-            val stroke = if (lit || item == mode.hovered || item in hoveredHeld) BOLD else STROKE
-            polyline(curvePoints(curve, solved).mapNotNull(screen), colour, stroke.toPx(), dashed = curve.construction)
+            sketchCurve(
+                curvePoints(curve, solved).mapNotNull(screen),
+                colors,
+                state,
+                picked = item in mode.picked || item in pickedHeld,
+                hovered = item == mode.hovered || item in hoveredHeld,
+                construction = curve.construction,
+            )
         }
         sketch.texts.forEach { text ->
             val item = SketchItem.Text(text.id)
-            val colour = when {
-                item in mode.picked -> palette.picked
-                text.anchor in solved.freedom.points -> palette.free
-                else -> palette.defined
-            }
-            val stroke = if (item == mode.hovered || item in mode.picked) BOLD else STROKE
+            val state = if (text.anchor in solved.freedom.points) SketchState.FREE else SketchState.DEFINED
             // A note is only written on the sketch, so it is drawn dashed, as construction curves are.
-            textOutlines(text, solved).forEach { polyline((it + it.first()).mapNotNull(screen), colour, stroke.toPx(), dashed = text.note) }
+            textOutlines(text, solved).forEach { outline ->
+                sketchCurve(
+                    (outline + outline.first()).mapNotNull(screen),
+                    colors,
+                    state,
+                    item in mode.picked,
+                    item == mode.hovered,
+                    text.note,
+                )
+            }
         }
         (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).forEach { id ->
             val at = solved.geometry.points[id]?.let(screen) ?: return@forEach
             val item = SketchItem.Point(id)
-            val colour = when {
-                item in mode.picked -> palette.picked
-                id in solved.freedom.points -> palette.free
-                else -> palette.defined
-            }
-            drawCircle(colour, (if (item == mode.hovered) DOT_HOVERED else DOT).toPx(), at)
+            val state = if (id in solved.freedom.points) SketchState.FREE else SketchState.DEFINED
+            sketchPoint(at, colors, state, picked = item in mode.picked, hovered = item == mode.hovered)
         }
-        freeWays(sketch, solved, mode).forEach { (point, ways) ->
+        freeWays(solved, mode).forEach { (point, ways) ->
             val at = solved.geometry.points[point] ?: return@forEach
-            ways.forEach { way -> wayArrow(at, way, screen, palette.free) }
+            val centre = screen(at) ?: return@forEach
+            ways.forEach { way -> screen(at + way)?.let { toward -> sketchWay(centre, toward - centre, colors) } }
         }
-        preview(mode, screen, palette.free)
-        tangentArcPreview(mode, sketch, solved)?.let { polyline(it.mapNotNull(screen), palette.free, STROKE.toPx(), dashed = true) }
+        preview(mode, screen, colors)
+        tangentArcPreview(mode, sketch, solved)?.let { sketchPreview(it.mapNotNull(screen), colors) }
         // With the trim tool, the piece a click would take is shown in the error colour, bold.
-        mode.trimming?.let { piece -> polyline(trimmedPoints(sketch, solved, piece).mapNotNull(screen), palette.conflict, BOLD.toPx()) }
+        mode.trimming?.let { piece -> sketchTrimmed(trimmedPoints(sketch, solved, piece).mapNotNull(screen), colors) }
     }
 }
 
 /**
  * The free points whose ways to go are shown, with those ways: every free point while the list of what can move is
- * open, else those of what the pointer is on or what is picked.
+ * open, else the point the pointer is on or a point picked; an edge's ends show none.
  */
-private fun freeWays(sketch: SketchDefinition, solved: SolvedSketch, mode: SketchMode): Map<SketchPointId, List<Vec2>> {
+private fun freeWays(solved: SolvedSketch, mode: SketchMode): Map<SketchPointId, List<Vec2>> {
     val motions = solved.freedom.motions
     if (mode.showingFreedom) return motions
-    val pointsOf = { item: SketchItem? ->
-        when (item) {
-            is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> sketch.curvesById[item.id]?.points.orEmpty()
-            else -> emptyList()
-        }
-    }
-    return (pointsOf(mode.hovered) + mode.picked.flatMap(pointsOf)).mapNotNull { id -> motions[id]?.let { id to it } }.toMap()
+    return (listOfNotNull(mode.hovered) + mode.picked).filterIsInstance<SketchItem.Point>()
+        .mapNotNull { point -> motions[point.id]?.let { point.id to it } }.toMap()
 }
 
 /** The tangent arc the next click would draw, from where it starts to the pointer; null with any other tool or no start. */
@@ -186,92 +170,52 @@ private fun tangentArcPreview(mode: SketchMode, sketch: SketchDefinition, solved
     return mode.previewPoint()?.let { tangentArcPoints(start, it, CIRCLE_STEPS) }
 }
 
-/** A double-headed arrow through the free point [at] along [way], one of the ways it can go, in [colour]. */
-private fun DrawScope.wayArrow(at: Vec2, way: Vec2, screen: (Vec2) -> Offset?, colour: Color) {
-    val centre = screen(at) ?: return
-    val toward = screen(at + way * WAY_PROBE)?.minus(centre) ?: return
-    val length = toward.getDistance().takeIf { it > 0f } ?: return
-    val along = toward / length
-    val across = Offset(-along.y, along.x)
-    val reach = WAY_ARROW.toPx()
-    val head = WAY_HEAD.toPx()
-    val width = STROKE.toPx()
-    listOf(1f, -1f).forEach { side ->
-        val tip = centre + along * (reach * side)
-        drawLine(colour, centre + along * (DOT_HOVERED.toPx() * side), tip, width)
-        drawLine(colour, tip, tip - along * (head * side) + across * head, width)
-        drawLine(colour, tip, tip - along * (head * side) - across * head, width)
-    }
+/** Where the drawing tool's next curve would go, from the points clicked so far to the pointer, with where it snaps. */
+private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colors: DittoColors) {
+    val pointer = mode.previewPoint() ?: return
+    if (pointer == mode.pointer) snapMark(mode.snap, screen, colors)
+    previewRuns(mode, pointer).forEach { (run, ghost) -> sketchPreview(run.mapNotNull(screen), colors, ghost) }
 }
 
-/** Where the drawing tool's next curve would go, from the points clicked so far to the pointer. */
-private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colour: Color) {
-    val pointer = mode.previewPoint() ?: return
-    if (pointer == mode.pointer) snapMark(mode.snap, screen, colour)
+/** The runs the drawing tool's next curve would draw to [pointer], each with whether it only leads the eye. */
+private fun previewRuns(mode: SketchMode, pointer: Vec2): List<Pair<List<Vec2>, Boolean>> {
     val placed = mode.placed.map { it.at }
-    val width = STROKE.toPx()
-    when (mode.tool) {
+    val drawn = { run: List<Vec2> -> listOf(run to false) }
+    return when (mode.tool) {
         SketchTool.SELECT, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND, SketchTool.FILLET, SketchTool.CHAMFER,
         SketchTool.OFFSET, SketchTool.USE_EDGE,
         SketchTool.TEXT, SketchTool.TANGENT_ARC,
-        -> Unit
-        SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
+        -> emptyList()
+        SketchTool.LINE -> placed.lastOrNull()?.let { drawn(listOf(it, pointer)) }.orEmpty()
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
-            polyline(
-                listOf(corner, Vec2(pointer.x, corner.y), pointer, Vec2(corner.x, pointer.y), corner).mapNotNull(screen),
-                colour,
-                width,
-                dashed = true,
-            )
-        }
-        SketchTool.CIRCLE -> placed.firstOrNull()?.let { centre ->
-            val radius = centre.distanceTo(pointer)
-            polyline((0..CIRCLE_STEPS).map { centre + around(it) * radius }.mapNotNull(screen), colour, width, dashed = true)
-        }
+            drawn(listOf(corner, Vec2(pointer.x, corner.y), pointer, Vec2(corner.x, pointer.y), corner))
+        }.orEmpty()
+        SketchTool.CIRCLE -> placed.firstOrNull()?.let { centre -> drawn(circleRun(centre, centre.distanceTo(pointer))) }.orEmpty()
         SketchTool.CENTRE_RECTANGLE, SketchTool.POLYGON, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS,
         SketchTool.ARC_3_POINTS,
-        -> otherWayPreview(mode, pointer, screen, colour, width)
+        -> otherWayRuns(mode, pointer).let(drawn)
         SketchTool.SLOT -> when (placed.size) {
-            1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
-            2 -> polyline(slotOutline(placed[0], placed[1], pointer).mapNotNull(screen), colour, width, dashed = true)
-            else -> Unit
+            1 -> drawn(listOf(placed[0], pointer))
+            2 -> drawn(slotOutline(placed[0], placed[1], pointer))
+            else -> emptyList()
         }
         SketchTool.ARC -> when (placed.size) {
-            1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
-            2 -> {
-                val (centre, start) = placed
-                val radius = centre.distanceTo(start)
-                polyline(
-                    (0..CIRCLE_STEPS).map {
-                        centre + around(it) * radius
-                    }.mapNotNull(screen),
-                    colour.copy(alpha = GHOST),
-                    width,
-                    dashed = true,
-                )
-                drawLineOrNothing(screen(centre), screen(pointer), colour, width, dashed = true)
-            }
-            else -> Unit
+            1 -> drawn(listOf(placed[0], pointer))
+            2 -> listOf(circleRun(placed[0], placed[0].distanceTo(placed[1])) to true, listOf(placed[0], pointer) to false)
+            else -> emptyList()
         }
     }
 }
 
 /** What a tool's other way (report 503) would draw next, from what [mode] placed so far to its pointer. */
-private fun DrawScope.otherWayPreview(mode: SketchMode, pointer: Vec2, screen: (Vec2) -> Offset?, colour: Color, width: Float) {
+private fun otherWayRuns(mode: SketchMode, pointer: Vec2): List<Vec2> {
     val placed = mode.placed.map { it.at }
-    when (mode.tool) {
+    return when (mode.tool) {
         SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { centre ->
             val far = centre * 2.0 - pointer
-            polyline(
-                listOf(far, Vec2(pointer.x, far.y), pointer, Vec2(far.x, pointer.y), far).mapNotNull(screen),
-                colour,
-                width,
-                dashed = true,
-            )
-        }
-        SketchTool.POLYGON -> placed.firstOrNull()?.let { centre ->
-            polyline(polygonCorners(centre, pointer, mode.previewSides).mapNotNull(screen), colour, width, dashed = true)
-        }
+            listOf(far, Vec2(pointer.x, far.y), pointer, Vec2(far.x, pointer.y), far)
+        }.orEmpty()
+        SketchTool.POLYGON -> placed.firstOrNull()?.let { centre -> polygonCorners(centre, pointer, mode.previewSides) }.orEmpty()
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS -> {
             val through = placed + pointer
             val centre = when (through.size) {
@@ -279,67 +223,30 @@ private fun DrawScope.otherWayPreview(mode: SketchMode, pointer: Vec2, screen: (
                 3 -> circleCentre(through[0], through[1], through[2])
                 else -> null
             }
-            if (centre == null) {
-                placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
-            } else {
-                val radius = centre.distanceTo(pointer)
-                polyline((0..CIRCLE_STEPS).map { centre + around(it) * radius }.mapNotNull(screen), colour, width, dashed = true)
+            when {
+                centre != null -> circleRun(centre, centre.distanceTo(pointer))
+                else -> placed.lastOrNull()?.let { listOf(it, pointer) }.orEmpty()
             }
         }
-        else -> Unit
+        else -> emptyList()
     }
 }
 
+/** A circle round [centre] of [radius], in short steps. */
+private fun circleRun(centre: Vec2, radius: Double): List<Vec2> = (0..CIRCLE_STEPS).map { centre + around(it) * radius }
+
 /** Where the next point snaps, [snap]: a ring round a point it lands on, a triangle on a line's middle, a diamond on a curve. */
-private fun DrawScope.snapMark(snap: Placed?, screen: (Vec2) -> Offset?, colour: Color) {
-    when (snap) {
-        is Placed.OnPoint -> screen(snap.at)?.let { drawCircle(colour, SNAP.toPx(), it, style = Stroke(STROKE.toPx())) }
-        is Placed.OnCurve -> screen(snap.at)?.let { at ->
-            val r = SNAP.toPx()
-            val diamond = Path().apply {
-                moveTo(at.x, at.y - r)
-                lineTo(at.x + r, at.y)
-                lineTo(at.x, at.y + r)
-                lineTo(at.x - r, at.y)
-                close()
-            }
-            drawPath(diamond, colour, style = Stroke(STROKE.toPx()))
-        }
-        is Placed.OnMiddle -> screen(snap.at)?.let { at ->
-            val r = SNAP.toPx()
-            val triangle = Path().apply {
-                moveTo(at.x, at.y - r)
-                lineTo(at.x + r, at.y + r)
-                lineTo(at.x - r, at.y + r)
-                close()
-            }
-            drawPath(triangle, colour, style = Stroke(STROKE.toPx()))
-        }
-        is Placed.Free, null -> Unit
+private fun DrawScope.snapMark(snap: Placed?, screen: (Vec2) -> Offset?, colors: DittoColors) {
+    val on = when (snap) {
+        is Placed.OnPoint -> SketchSnap.POINT
+        is Placed.OnMiddle -> SketchSnap.MIDDLE
+        is Placed.OnCurve -> SketchSnap.CURVE
+        is Placed.Free, null -> return
     }
+    screen(snap.at)?.let { sketchSnap(it, on, colors) }
 }
 
 private fun around(step: Int): Vec2 = (2 * PI * step / CIRCLE_STEPS).let { Vec2(cos(it), sin(it)) }
-
-private class SketchColours(val defined: Color, val free: Color, val picked: Color, val conflict: Color, val axis: Color)
-
-private fun DrawScope.drawLineOrNothing(from: Offset?, to: Offset?, colour: Color, width: Float, dashed: Boolean = false) {
-    if (from == null || to == null) return
-    drawLine(colour, from, to, width, pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())) else null)
-}
-
-private fun DrawScope.polyline(points: List<Offset>, colour: Color, width: Float, dashed: Boolean = false) {
-    if (points.size < 2) return
-    val path = Path().apply {
-        moveTo(points.first().x, points.first().y)
-        points.drop(1).forEach { lineTo(it.x, it.y) }
-    }
-    drawPath(
-        path,
-        colour,
-        style = Stroke(width, pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx())) else null),
-    )
-}
 
 /** Whether [curve] can still move: any point it is drawn through, or its radius, is free. */
 internal fun curveIsFree(curve: SketchCurve, solved: SolvedSketch): Boolean =
@@ -496,6 +403,9 @@ private fun labelOf(expression: String, parameters: Map<String, Quantity>): Stri
         ?.takeIf { it.dimension == Dimension.LENGTH || it.dimension == Dimension.ANGLE }
         ?.let { sizeLabel(expression, it) }
         ?: expression
+
+/** What a press that starts a drag in a sketch takes: what lies under it, or all that is picked. */
+enum class Grabbed { UNDER, PICKED }
 
 /** How the viewport's pointer draws and picks in the sketch [feature] of [session], seen through [camera]. */
 class SketchPointer(
@@ -969,12 +879,23 @@ class SketchPointer(
 
     /**
      * A press at [at] that starts a drag: the sketch takes it with the selection tool when it lands on a point, or on a
-     * curve, that can still move; a curve moves all its points together.
+     * curve, that can still move; a curve moves all its points together. On the handle of what is picked, [grabbed] is
+     * [Grabbed.PICKED]: every point the picked things hold is dragged together, as far as their constraints let them go.
      */
-    fun grab(at: Offset): Boolean = when {
+    fun grab(at: Offset, grabbed: Grabbed = Grabbed.UNDER): Boolean = when {
         drawsInSpace -> false
+        grabbed == Grabbed.PICKED -> pickedGrab(at)
         mode.tool == SketchTool.SELECT && space.itemAt(at) != null -> space.grab(at)
         else -> planeGrab(at)
+    }
+
+    private fun pickedGrab(at: Offset): Boolean {
+        val solved = solved ?: return false
+        val sketch = sketch ?: return false
+        val from = onPlane(at) ?: return false
+        mode.dragged = pointsOf(mode.picked, from, sketch, solved) ?: return false
+        session.beginGesture()
+        return true
     }
 
     private fun planeGrab(at: Offset): Boolean {
@@ -1050,15 +971,15 @@ class SketchPointer(
         }
     }
 
-    /** A drag of the point [item], or of all a curve's points, from [from], where one of them can still move. */
-    private fun pointsAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
-        val moved = when (item) {
-            is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> sketch.curvesById[item.id]?.points.orEmpty()
-            is SketchItem.Text -> listOfNotNull(sketch.textOf(item.id)?.anchor)
-            else -> emptyList()
-        }.filter { it != SketchPointId.ORIGIN }
-        if (moved.none { it in solved.freedom.points }) return null
+    /** A drag of the point [item], or of the free ones of a curve's points, from [from]; null where none can still move. */
+    private fun pointsAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? =
+        pointsOf(listOfNotNull(item), from, sketch, solved)
+
+    /** A drag of the free points [items] hold, from [from]; null where none of them can still move. */
+    private fun pointsOf(items: List<SketchItem>, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
+        // Only free points move: a held one stays where it is, its constraint storing it there.
+        val moved = pointsMoved(items, sketch).filter { it in solved.freedom.points }
+        if (moved.isEmpty()) return null
         return SketchDrag(from, moved.mapNotNull { id -> solved.geometry.points[id]?.let { id to it } }.toMap())
     }
 
@@ -1196,33 +1117,9 @@ fun pickedPlaces(session: Session): List<dittocad.kernel.math.Vec3> {
 // What a size's place is measured from: halfway between the two ends it measures.
 private const val HALF = 0.5
 
-// How strongly a picked region, and the one under the pointer, is filled.
-private const val REGION_PICKED = 0.35f
-
-// How strongly the sketches related to the one open are drawn.
-private const val FADED = 0.3f
-
-// How strongly a box drawn to pick in is filled.
-private const val BOX_FILL = 0.08f
-private const val REGION_HOVERED = 0.15f
-
 /** The colour of what is picked in a sketch, apart from the accent its free curves are drawn in. */
 val Picked = Color(0xFFFFB86B)
 
-private val STROKE = 1.5.dp
-private val BOLD = 2.5.dp
-private val AXIS = 1.dp
-private val DOT = 3.dp
-private val DOT_HOVERED = 5.dp
-
-// A free point's ways to go: how far each arrow reaches from it and how big its head is, and how far along the way,
-// in the sketch's own units, the screen is asked which way it runs.
-private val WAY_ARROW = 16.dp
-private val WAY_HEAD = 4.dp
-private const val WAY_PROBE = 1.0
-private val SNAP = 7.dp
-private val DASH = 5.dp
-private const val GHOST = 0.35f
 private const val CIRCLE_STEPS = 72
 
 // How far the sketch's axes run either way from its origin, in millimetres.

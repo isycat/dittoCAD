@@ -25,8 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A tray whose floor slopes under upright walls with rounded corners, and curves up into the back wall (owner,
- * 2026-11-16: an ordinary fillet and chamfer that failed). The edge round the floor runs on
+ * A tray whose floor slopes under upright walls with rounded corners, and curves up into the back wall (an ordinary
+ * fillet and chamfer that failed). The edge round the floor runs on
  * smoothly from each straight edge into the slanted arc of a corner, an ellipse, where the blends of the two met on no
  * section across the vertex: the fillet said two surfaces that touch at a point meet nowhere else near it, the chamfer
  * that chamfers across chamfers on curved edges are not built.
@@ -66,7 +66,7 @@ class SlantedTrayBlendTest {
         return Booleans.subtract(box(60.0, 40.0, 20.0, name = "b"), Booleans.intersect(well, scoop).orThrow()).orThrow()
     }
 
-    /** The straight edge where the floor meets the side wall, which the owner picked: the chain runs on from it. */
+    /** The straight edge where the floor meets the side wall, the one picked: the chain runs on from it. */
     private fun picked(tray: Body): List<Edge> = tray.edges.filter { edge ->
         val beside = tray.faces.filter { face -> face.edges.any { it === edge } }.map { it.name.value }
         edge.curve is Line && edge.midpoint.x < 6.0 && beside.any { it.startsWith("s.") } && beside.any { it.startsWith("w.") }

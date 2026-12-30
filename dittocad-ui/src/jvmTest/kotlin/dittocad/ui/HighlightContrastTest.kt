@@ -45,8 +45,7 @@ private const val NEAR = 6.0
 private const val EDGE_REACH = 4
 
 /**
- * A hovered and a picked face stand out from a plain one, and their edges more than their faces (owner's visual pass,
- * 2026-11-16: hover and selection read faint over the default body colour, their edges almost as dark as any other).
+ * A hovered and a picked face stand out from a plain one, and their edges more than their faces.
  * Three boxes seen from above, plain, hovered and picked, drawn by the GPU with the viewport's own marks.
  */
 class HighlightContrastTest {

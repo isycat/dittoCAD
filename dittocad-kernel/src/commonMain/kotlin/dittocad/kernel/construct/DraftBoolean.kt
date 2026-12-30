@@ -1712,8 +1712,9 @@ private class RuledDraft(
         val slabDir = if (out) -outDir else outDir
         val slab = buildRuledSlab(ruled, patch, slabDir, depth) ?: return null
         val piece = Booleans.intersect(faceSlab, slab.solid, fit).orNull()?.takeIf { it.faces.isNotEmpty() } ?: return on
-        if (on === body && slab.back != ruled && slab.leavesBack(on, piece, out, fit)) return null
-        val made = (if (out) Booleans.union(on, piece, fit) else Booleans.subtract(on, piece, fit)).orNull()
+        // A cut that leaves the back of the draft tool on the part is no draft: refused before it is made.
+        val leavesBack = on === body && slab.back != ruled && slab.leavesBack(on, piece, out, fit)
+        val made = if (leavesBack) null else (if (out) Booleans.union(on, piece, fit) else Booleans.subtract(on, piece, fit)).orNull()
         return made?.takeIf { clearOf(slab.solid, ruled, it) && clearOf(faceSlab, face.surface, it) }
     }
 

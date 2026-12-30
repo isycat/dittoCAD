@@ -57,6 +57,9 @@ internal class SettingRows(private val workspace: Workspace, private val group: 
         }
     }
 
+    /** A shared [setting], with this section's search words and dittoCAD's locals. */
+    fun add(setting: Setting) = row(setting.name, setting.others, setting.default, setting.onDefault, setting.about, setting.value)
+
     /** A setting that is on or off, [first] at the start, as a switch tagged [tag]. */
     fun switch(title: String, checked: Boolean, first: Boolean, tag: String, about: String = "", onChange: (Boolean) -> Unit) = row(
         title,

@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * The pointer while sketching (owner reports 194, 252): a crosshair while a sketch is placed and while a tool draws,
+ * The pointer while sketching: a crosshair while a sketch is placed and while a tool draws,
  * where the next point snaps shown, the hand over what trim would take, the platform's own with the selection tool.
  */
 class SketchPointerTest {

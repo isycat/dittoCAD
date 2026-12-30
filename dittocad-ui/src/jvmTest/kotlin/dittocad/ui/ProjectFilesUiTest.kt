@@ -35,7 +35,7 @@ class ProjectFilesUiTest {
 
         override suspend fun chooseFolder(title: String): String? = null
 
-        override suspend fun chooseProject(title: String): ProjectChoice? = root?.let { ProjectChoice(it, gitChoice) }
+        override suspend fun chooseProject(title: String, name: String): ProjectChoice? = root?.let { ProjectChoice(it, gitChoice) }
 
         override fun placeIn(folder: String, name: String, form: FileForm): String = "$folder/$name.${form.extension}"
 

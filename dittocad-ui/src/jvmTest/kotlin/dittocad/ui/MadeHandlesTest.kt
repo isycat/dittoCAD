@@ -24,9 +24,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * What a revolve, a pattern, a sphere, a shell or a sweep made drags the number that made it, one way for every kind (owner
- * report 275): each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
- * Every size of a pattern, along, round or on a path, and a sphere's radius drag (owner, 2026-11-16).
+ * What a revolve, a pattern, a sphere, a shell or a sweep made drags the number that made it, one way for every kind:
+ * each kind listed here with the handle it shows when selected, how far it is dragged, and what that writes.
+ * Every size of a pattern, along, round or on a path, and a sphere's radius drag.
  */
 class MadeHandlesTest {
     // A block, F1, and a sketch of a 10 by 20 mm rectangle from the origin, F2, for a revolve to turn about its y axis;

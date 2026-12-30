@@ -12,9 +12,6 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BALL_DOES_NOT_FIT
-import dittocad.kernel.geometry.ContactCurve
-import dittocad.kernel.geometry.Pipe
-import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -65,7 +62,7 @@ internal class MadeUpEnds(
         val whole = (if (tooLarge) cutWhole() else null)?.takeUnless(checks::folded)
             ?: refused?.let { body.hollowFilled(it, Section.Round(radius), name, tolerance) }
                 ?.takeUnless(checks::folded)
-        return checks.checked(whole ?: offOrGoneOn(made.orFail()))
+        return whole ?: checks.checked(offOrGoneOn(made.orFail()))
     }
 
     /**
@@ -290,12 +287,8 @@ internal fun Body.keepsCutter(body: Body, name: String): Boolean = facesSince(bo
  * The edges new to this fillet called [name] of [body] where a face of its cutter meets another face folded back at
  * 180 degrees, leaving a thin fin along it. A flat end that meets its neighbours at an angle is not folded.
  */
-internal fun Body.cutterFolds(body: Body, name: String): List<Edge> = cutterFolds(body, cutterSides(body, name))
-
-private fun Body.cutterSides(body: Body, name: String): List<Face> = facesSince(body).filter { it.isCutterSide(body, name) }
-
-private fun Body.cutterFolds(body: Body, sides: List<Face>): List<Edge> {
-    if (sides.isEmpty()) return emptyList()
+internal fun Body.cutterFolds(body: Body, name: String): List<Edge> {
+    val sides = facesSince(body).filter { it.isCutterSide(body, name) }.ifEmpty { return emptyList() }
     return sides.asSequence().flatMap { it.edges.asSequence() }.distinct().filter { edge ->
         !body.holds(edge) && facesOn(edge).let { pair ->
             pair.size == 2 && (pair[0].normalAtMiddleOf(edge) + pair[1].normalAtMiddleOf(edge)).length <= SMOOTH_NORMALS
@@ -349,38 +342,15 @@ private fun Face.answersTo(body: Body): Boolean = body.faceCalled(name) != null 
 /** One fillet's candidates, each immutable body checked against the same source and cutter name. */
 internal class CutterChecks(val body: Body, val name: String) {
     private val showing = mutableMapOf<Body, Boolean>()
-    private val sides = mutableMapOf<Body, List<Face>>()
     private val folds = mutableMapOf<Body, List<Edge>>()
 
     fun shows(made: Body): Boolean = showing.getOrPut(made) { made.showsCutter(body, name) }
 
     fun folded(made: Body): Boolean = edges(made).isNotEmpty()
 
-    fun checked(made: Body): Body {
-        made.withoutFolds(edges(made))
-        val rail = exposedContact(made) ?: return made
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "the fillet loses contact with its supporting face and leaves a side of the cutter",
-            at = listOf(rail.midpoint),
-            faces = made.facesOn(rail).map { it.name },
-        )
-    }
+    fun checked(made: Body): Body = made.withoutFolds(edges(made))
 
-    // At a rolling contact the pipe must meet the part, never the side built from that same contact.
-    fun exposedContact(made: Body): Edge? = sidesOf(made).firstNotNullOfOrNull { face ->
-        val side = face.surface as? Ruled ?: return@firstNotNullOfOrNull null
-        face.edges.firstOrNull { edge ->
-            MadeUpEndsWork.rails++
-            val contact = edge.curve as? ContactCurve ?: return@firstOrNull false
-            (side.first === contact || side.second === contact) &&
-                made.facesOn(edge).any { (it.surface as? Pipe)?.spine === contact.spine }
-        }
-    }
-
-    private fun sidesOf(made: Body): List<Face> = sides.getOrPut(made) { made.cutterSides(body, name) }
-
-    private fun edges(made: Body): List<Edge> = folds.getOrPut(made) { made.cutterFolds(body, sidesOf(made)) }
+    private fun edges(made: Body): List<Edge> = folds.getOrPut(made) { made.cutterFolds(body, name) }
 
     fun insteadOf(cut: Body, made: Outcome<Body>): Body? = cut.takeIf {
         made is Outcome.Failed || !shows(cut) || (folded((made as Outcome.Done).value) && !folded(cut))
@@ -403,10 +373,6 @@ internal fun Body.hasRoundOf(body: Body, edges: List<Edge>, name: String): Boole
 
 /** Work of closing cutter ends ([MadeUpEnds]), counted and never timed. */
 internal object MadeUpEndsWork {
-    @Volatile
-    var rails = 0L
-        internal set
-
     @Volatile
     var runs = 0L
         internal set

@@ -92,7 +92,7 @@ internal fun partMaterialCommand(category: String) = Command(
     category,
     Icons.Outlined.Palette,
     forSelection = true,
-    // The inspector holds it, so the bar does not (owner, 2026-11-18).
+    // The inspector holds it, so the bar does not.
     inBar = false,
     available = { workspace ->
         workspace.front?.let { session ->

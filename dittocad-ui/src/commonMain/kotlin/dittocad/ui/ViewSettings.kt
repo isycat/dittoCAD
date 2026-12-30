@@ -3,6 +3,8 @@ package dittocad.ui
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.ditto.DittoWords
+import com.isycat.compose.ditto.gridOpacitySetting
 import com.isycat.compose.ditto.settingWidth
 import dittocad.viewport.BLACK_LEVEL_MOST
 import dittocad.viewport.Smoothing
@@ -52,6 +54,7 @@ internal fun SettingRows.viewSettings(workspace: Workspace) {
     ) {
         viewing.dynamicGrid = it
     }
+    add(gridOpacitySetting(viewing.gridOpacity, { viewing.gridOpacity = it }, GRID_WORDS))
     switch(Language.spoken.gridOnlyInOrtho(), viewing.gridOnlyInOrtho, first.gridOnlyInOrtho, "$VIEW_SETTING:$ORTHO_GRID_CHOICE") {
         viewing.gridOnlyInOrtho = it
     }
@@ -110,3 +113,7 @@ const val TANGENT_EDGES_TAG = "settings:tangent-edges"
 /** The settings' smoothing (anti-aliasing) row's title, and the tag its choices are found by. */
 internal val SMOOTHING_TITLE: String get() = Language.spoken.smoothEdges2()
 const val SMOOTHING_TAG = "settings:smoothing"
+
+private val GRID_WORDS = object : DittoWords() {
+    override val gridOpacity: String get() = Language.spoken.gridOpacity()
+}

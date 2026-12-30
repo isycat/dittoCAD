@@ -1,0 +1,139 @@
+name: Release
+
+# A tag release-<x.y.z> on a commit of main releases dittoCAD <x.y.z>:
+#   - the app for Windows, macOS and Linux is built and attached to the GitHub Release
+#   - then the web app of the same commit goes live
+# Push such a tag, or run the workflow "Tag a release", which writes it. Nothing else starts a release.
+#
+# The web deploy signs in to Google for the length of its job, with no key stored: tools/deploy/release-web-setup.py
+# makes that sign-in once and sets the three secrets it names.
+on:
+  push:
+    tags:
+      - 'release-[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch: # tag.yml starts it on the tag it wrote
+
+permissions: {}
+
+# A release is never cut short.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# A private repository's Linux jobs run on our own machines, a public one's on GitHub's.
+jobs:
+  version:
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: The tag is a release of a commit on main
+        id: version
+        run: |
+          [[ "$GITHUB_REF" =~ ^refs/tags/release-[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$GITHUB_REF is no tag release-<x.y.z>"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          echo "version=${GITHUB_REF_NAME#release-}" >> "$GITHUB_OUTPUT"
+
+  app:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  release:
+    needs: [version, app]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: write # publishes the GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/gh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: release
+      - name: Publish the GitHub Release with the three apps
+        run: |
+          cd release
+          for file in dittoCAD-windows-x64.exe dittoCAD-macos-arm64.zip dittoCAD-linux-x64.tar.gz; do
+            [ -s "$file" ] || { echo "::error::No $file was built"; exit 1; }
+          done
+          sha256sum dittoCAD-* > SHA256SUMS
+          {
+            echo "| System | Download | Start it |"
+            echo "|---|---|---|"
+            echo "| Windows, x64 | dittoCAD-windows-x64.exe | Run the file: there is nothing to install |"
+            echo "| macOS, Apple silicon | dittoCAD-macos-arm64.zip | Unzip it and open dittoCAD |"
+            echo "| Linux, x64 | dittoCAD-linux-x64.tar.gz | Unpack it and run dittoCAD/bin/dittoCAD |"
+            echo
+            echo "Windows and macOS may warn you, because the files have no code signing certificate."
+          } > ../notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" * --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --title "dittoCAD $VERSION" --notes-file ../notes.md
+          fi
+
+  # After the apps are out, so the web app never shows a version whose apps failed to build.
+  web:
+    needs: release
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    concurrency:
+      group: web-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for this job, without a stored key
+    env:
+      PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      SITE: ${{ secrets.HOSTING_SITE }}
+    steps:
+      - name: Where the web app goes is set
+        run: |
+          for name in PROVIDER ACCOUNT SITE; do
+            [ -n "${!name}" ] || { echo "::error::The web deploy is not set up: run tools/deploy/release-web-setup.py once"; exit 1; }
+          done
+          project="${ACCOUNT#*@}"
+          echo "::add-mask::${project%%.*}"
+          echo "PROJECT=${project%%.*}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - uses: ./.github/actions/chrome
+      - name: Build the web app and open it in a headless browser
+        run: ./gradlew hostedStartCheck -Dorg.gradle.priority=normal
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy it
+        run: ./gradlew deployApp "-PgoogleProject=$PROJECT" "-PhostingSite=$SITE" -Dorg.gradle.priority=normal

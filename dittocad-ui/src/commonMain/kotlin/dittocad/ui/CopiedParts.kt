@@ -111,9 +111,9 @@ internal fun Session.ownedBy(volume: Feature): List<Feature> {
 }
 
 /**
- * A part, an assembly or an element copied (owner, 2026-11-18): Paste, in the document it was copied from, places a
+ * A part, an assembly or an element copied: Paste, in the document it was copied from, places a
  * linked instance of it beside it, as Copy as instance places one; pasted anywhere else, where it cannot be linked, and
- * by Paste as copy everywhere (owner, 2026-11-20), it is [copy], a copy of its own. Duplicate stays a copy of its own.
+ * by Paste as copy everywhere, it is [copy], a copy of its own. Duplicate stays a copy of its own.
  */
 class CopiedForInstance(private val from: Session, private val picked: Selection, private val copy: Copied?) : Copied {
     private fun instances(workspace: Workspace) = workspace.front === from && from.canInstance(picked)
@@ -178,7 +178,7 @@ const val PASTE_AS_COPY = "edit.paste-as-copy"
 
 /**
  * Paste as copy, listed under [category]: what was copied pasted as copies of their own, linked to nothing, where Paste
- * places linked instances wherever they can stand (owner, 2026-11-20).
+ * places linked instances wherever they can stand.
  */
 internal fun pasteAsCopyCommand(category: String) = Command(
     PASTE_AS_COPY,

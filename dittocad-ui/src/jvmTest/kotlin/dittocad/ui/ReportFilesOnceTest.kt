@@ -12,7 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A report holds a document's bytes once on the disk, however many reports keep them (owner, 2026-12-02: no large
+ * A report holds a document's bytes once on the disk, however many reports keep them (no large
  * files, nothing written that is not needed): the same bytes again are a link to the file kept before.
  */
 @OptIn(kotlin.io.path.ExperimentalPathApi::class)

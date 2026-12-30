@@ -160,7 +160,7 @@ private fun saveAsProject(window: PickerWindow, root: Path, parts: Path) = with(
     if (!dialog.showing) stop("Escape in the name cancelled the project at once")
     keys(window, KeyEvent.VK_ESCAPE)
     awaitUntil("Escape cancelling the project") { !dialog.showing }
-    println("Window check: $FILE_PICKERS: Save as project asked where its own file goes; Alt+Up, Alt+Left and Escape answered")
+    println("Window check: $FILE_PICKERS: Save as project asked for its directory; Alt+Up, Alt+Left and Escape answered")
 }
 
 private fun open(window: PickerWindow, parts: Path) = with(window) {

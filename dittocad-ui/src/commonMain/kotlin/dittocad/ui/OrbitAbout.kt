@@ -17,14 +17,14 @@ enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
 
 /**
  * The point the view turns about. Never a point the user did not point at or look at (reports 390 to 392); each choice
- * falls back to the next where it has nothing to turn about (owner, 2026-11-19). It is looked for once, as a turn starts,
+ * falls back to the next where it has nothing to turn about. It is looked for once, as a turn starts,
  * and kept for the whole turn ([PartView.pivotsFound] counts the looks):
  *
  * - the selection ([OrbitAbout.SELECTION]) is the middle of what is selected; with nothing selected, as the pointer;
  * - the pointer ([OrbitAbout.CURSOR]) at [at] is where its ray first meets a volume the view shows, any of them, as
  *   [aim] has them; over none, whichever is drawn nearer the pointer of the model's nearest point ([Pickables.nearestDrawnTo]
- *   in [pickables], owner 2026-11-24) and the origin of what is opened, the world's, an assembly's or a part's, where
- *   it is in view (owner, 2026-11-26): the view turns about the world's vertical through it, as a turntable, never
+ *   in [pickables]) and the origin of what is opened, the world's, an assembly's or a part's, where
+ *   it is in view: the view turns about the world's vertical through it, as a turntable, never
  *   rolled; with neither, as the view's centre;
  * - the view's centre ([OrbitAbout.CENTRE]) is the camera's own target, the point it looks at and turns about already,
  *   whatever the model or the pointer.
@@ -87,8 +87,8 @@ internal fun Session.lookingAtMiddle(aim: Aim) {
 
 /**
  * What the middle of the view looks at, which it turns about: a volume there; else the point along its line of sight
- * nearest the middle of the volumes shown; else, with none shown, the ground. Geometry always comes before the grid
- * (owner, 2026-11-25): with the model drawn, the far ground behind the middle never sets the view's centre.
+ * nearest the middle of the volumes shown; else, with none shown, the ground. Geometry always comes before the grid:
+ * with the model drawn, the far ground behind the middle never sets the view's centre.
  */
 internal fun Session.viewCentre(aim: Aim): Vec3? {
     val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)

@@ -28,7 +28,7 @@ internal const val LOCK_ROWS_CHECK = "lock-rows"
 internal const val PASTE_INSTANCE_COPY_CHECK = "paste-instance-copy"
 
 /**
- * `composite-one-volume` (owner, 2026-11-20): two overlapping blocks in a composite "pair", the side of the first
+ * `composite-one-volume`: two overlapping blocks in a composite "pair", the side of the first
  * picked. The composite's row holds the pick, neither block's does; the inspector says the face is of "pair"; dragging
  * the face's arrow adds a face move after the composite and changes neither block.
  */
@@ -63,7 +63,7 @@ internal fun UiRun.compositeOneVolume(): String {
 }
 
 /**
- * `lock-rows` (owner, 2026-11-20): a block picked keeps its row's size, with no lock button on it; Ctrl+L locks it and
+ * `lock-rows`: a block picked keeps its row's size, with no lock button on it; Ctrl+L locks it and
  * its row is marked locked; Ctrl+L again unlocks it. The part picked locks the same way.
  */
 internal fun UiRun.lockRows(): String {
@@ -86,7 +86,7 @@ internal fun UiRun.lockRows(): String {
 }
 
 /**
- * `paste-instance-copy` (owner, 2026-11-20): the composite "pair" picked, Ctrl+C then Ctrl+V pastes a linked instance
+ * `paste-instance-copy`: the composite "pair" picked, Ctrl+C then Ctrl+V pastes a linked instance
  * of it, its name open to type; Enter takes the name, and Ctrl+Shift+V pastes a copy of its own, linked to nothing.
  */
 internal fun UiRun.pasteInstanceCopy(): String {

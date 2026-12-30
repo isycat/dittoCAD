@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A flat face picked offers Revolve, as a sketch's profile does (owner, 2026-11-20): about one of its own straight edges. */
+/** A flat face picked offers Revolve, as a sketch's profile does: about one of its own straight edges. */
 class RevolveFaceTest {
     private val session = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(session)

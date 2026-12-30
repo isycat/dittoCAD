@@ -9,7 +9,7 @@ import kotlin.io.path.name
 /**
  * Where a check's run keeps everything it writes: a folder of its own in the user's dittoCAD folder,
  * `~/.dittocad/checks/<process>`, never among the user's own files and never in a hidden system folder such as the
- * temporary one (owner, 2026-12-02: everything dittoCAD keeps lives in `.dittocad`). Its errors, reports, preferences
+ * temporary one (everything dittoCAD keeps lives in `.dittocad`). Its errors, reports, preferences
  * and timings go there, and so does every temporary file its steps make: the JVM's temporary folder points into it.
  */
 internal fun checkHome(userHome: String, process: Long): Path = Path.of(userHome, ".dittocad", CHECKS, process.toString())

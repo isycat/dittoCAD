@@ -11,8 +11,8 @@ import dittocad.model.document.actingAs
 import dittocad.model.document.sourceOf
 
 /**
- * What a feature that acts on more than one volume clones into, one for each volume it acts on (owner reports 451,
- * 2026-11-18: an add, cut or intersection, a fillet or a chamfer alike): each volume with the level, as [levelFor]
+ * What a feature that acts on more than one volume clones into, one for each volume it acts on (an add, cut or
+ * intersection, a fillet or a chamfer alike): each volume with the level, as [levelFor]
  * scopes it, its copy acting on it alone is made at; those at the feature's own level first. Null where it is a linked
  * copy, cannot be held to some volumes, or acts on one alone.
  */

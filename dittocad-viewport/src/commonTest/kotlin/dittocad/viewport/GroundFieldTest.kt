@@ -9,19 +9,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** The grid shows round the parts alone: eight times each one's circle, those near each other melted into one shape. */
+/** The grid shows round the parts alone: four times each one's circle, those near each other melted into one shape. */
 class GroundFieldTest {
     private val part = GroundCircle(30.0, -20.0, 10.0)
 
     @Test
-    fun aPartAloneHasAFieldEightTimesItsCircleFullOverItsInnerHalf() {
+    fun aPartAloneHasAFieldFourTimesItsCircleFullOverItsInnerHalf() {
         val field = GroundField.of(part)
         for (turn in 0 until 16) {
             fun at(away: Double) = field.at(part.x + away * cos(turn * 0.4), part.y + away * sin(turn * 0.4))
             assertEquals(1f, at(0.0))
-            assertEquals(1f, at(39.0), 0.01f)
-            assertEquals(0.5f, at(60.0), 0.02f)
-            assertEquals(0f, at(80.5), 0.01f)
+            assertEquals(1f, at(19.0), 0.01f)
+            assertEquals(0.5f, at(30.0), 0.02f)
+            assertEquals(0f, at(40.5), 0.01f)
             assertEquals(0f, at(500.0))
         }
     }
@@ -44,12 +44,12 @@ class GroundFieldTest {
 
     @Test
     fun fieldsThatMeetFillTheWaistBetweenThemAndAreNoBrighter() {
-        val near = part.copy(x = part.x + 150.0)
+        val near = part.copy(x = part.x + 75.0)
         val both = GroundField.of(listOf(part, near))
-        val between = part.x + 75.0
+        val between = part.x + 37.5
         assertTrue(GroundField.of(part).at(between, part.y) < 0.05f, "either's own field is nearly out there")
         assertTrue(both.at(between, part.y) > 0.3f, "filled: ${both.at(between, part.y)}")
-        assertEquals(0f, both.at(part.x + 75.0, part.y + 81.0), 0.02f, "but no further out than they reach")
+        assertEquals(0f, both.at(part.x + 37.5, part.y + 41.0), 0.02f, "but no further out than they reach")
         assertTrue(both.strengths.all { (it.toInt() and 0xff) <= 255 })
     }
 
@@ -67,8 +67,8 @@ class GroundFieldTest {
         val field = GroundField.of(row)
         for (x in 0..460 step 20) {
             assertEquals(1f, field.at(x.toDouble(), 0.0), 0.02f)
-            assertTrue(field.at(x.toDouble(), 84.0) < 0.03f, "at $x: ${field.at(x.toDouble(), 84.0)}")
-            assertTrue(abs(field.at(x.toDouble(), 60.0) - field.at(x.toDouble(), -60.0)) < 0.03f)
+            assertTrue(field.at(x.toDouble(), 44.0) < 0.03f, "at $x: ${field.at(x.toDouble(), 44.0)}")
+            assertTrue(abs(field.at(x.toDouble(), 30.0) - field.at(x.toDouble(), -30.0)) < 0.03f)
         }
     }
 }

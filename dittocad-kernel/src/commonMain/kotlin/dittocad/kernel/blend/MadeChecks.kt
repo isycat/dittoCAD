@@ -97,15 +97,6 @@ internal const val CANNOT_CARRY_SECTION = "section cannot be carried along them"
 /** What a refusal says when a blend's section cannot turn round an arc between its two faces. */
 internal const val CANNOT_TURN_ARC = "cannot be carried round the arc between"
 
-/** Phrase inside a [pastItsFaces] refusal. */
-internal const val PAST_ITS_FACES = "past the whole face, which is "
-
-/** Phrase inside a refusal where a blend reaches past the part's bounding box. */
-internal const val OUTSIDE_PART = "outside the part"
-
-/** Suffix of a refusal where a blend removes the entire solid. */
-internal const val LEAVES_NOTHING = "leaves nothing of the volume"
-
 private val SHAPE_REFUSALS = setOf(RUNS_ON_UNBLENDED, UNEQUAL_CORNER, MORE_THAN_ONE_RIM, CUTTER_FOLD_MESSAGE)
 private val SHAPE_SUFFIXES = listOf(NOTCHES, CANNOT_CARRY_SECTION)
 
@@ -179,33 +170,17 @@ private fun pastEdge(body: Body, edge: Edge, section: Section, made: Body?, beyo
 
 /**
  * Whether joining split edges outside the picked ones ([Body.withSidesJoined]) can lift this refusal: not where a ball
- * cannot fit inside a curved face's radius, the requested size is non-positive or exceeds the face or part bounds, or
- * the picked edge's ends or section already rule out the blend.
+ * cannot fit inside a curved face's radius, the requested size is non-positive, or the picked edge's ends already rule
+ * out the blend.
  */
-internal fun Failure.isLiftableBySideJoin(): Boolean = message !in UNLIFTABLE_BY_SIDE_JOIN &&
-    UNLIFTABLE_SIDE_JOIN_SUFFIXES.none(message::endsWith) &&
-    UNLIFTABLE_SIDE_JOIN_PARTS.none(message::contains)
-
-/** Whether joining split pieces of a picked edge ([Body.withPiecesJoined]) leaves this refusal invariant. */
-internal fun Failure.isUnliftableByPieceSplit(): Boolean = message == BALL_DOES_NOT_FIT || PAST_ITS_FACES in message
-
-private val UNLIFTABLE_BY_SIDE_JOIN = setOf(
-    BALL_DOES_NOT_FIT,
-    RUNS_ON_UNBLENDED,
-    UNEQUAL_CORNER,
-    MORE_THAN_ONE_RIM,
-    ZERO_FILLET,
-    ZERO_CHAMFER,
-)
-
-private val UNLIFTABLE_SIDE_JOIN_SUFFIXES = listOf(
-    LEAVES_NOTHING_INSIDE,
-    TIGHT_CORNER,
-    CANNOT_CARRY_SECTION,
-    LEAVES_NOTHING,
-)
-
-private val UNLIFTABLE_SIDE_JOIN_PARTS = listOf(PAST_ITS_FACES, OUTSIDE_PART, CANNOT_TURN_ARC)
+internal fun Failure.isLiftableBySideJoin(): Boolean = message != BALL_DOES_NOT_FIT &&
+    !message.endsWith(LEAVES_NOTHING_INSIDE) &&
+    !message.endsWith(TIGHT_CORNER) &&
+    message != RUNS_ON_UNBLENDED &&
+    message != UNEQUAL_CORNER &&
+    message != MORE_THAN_ONE_RIM &&
+    message != ZERO_FILLET &&
+    message != ZERO_CHAMFER
 
 internal const val LEAVES_NOTHING_INSIDE = ": it leaves nothing of the face inside that edge"
 

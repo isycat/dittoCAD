@@ -21,7 +21,7 @@ private val DELETED_FACES: String get() = Language.spoken.deletedFaces()
 
 /**
  * Delete on picked [faces]: on a solid read from a file, the faces go and the gap is healed, and where it cannot be
- * healed nothing is changed and why is said, as of any making that fails (owner, 2026-11-16: a delete that failed stood
+ * healed nothing is changed and why is said, as of any making that fails (a delete that failed stood
  * in the elements as an error). Where what made a face reads what it stands for, the edge a blend's face rounds or a
  * face itself, the feature stops reading that alone, and goes where nothing is left to act on (regression case 364).
  * Otherwise (report 309) the maker stops acting on the volume the face is on, where it acts on other volumes too, as a

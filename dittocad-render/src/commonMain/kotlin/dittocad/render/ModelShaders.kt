@@ -838,7 +838,7 @@ private const val GRID_NEARER = 1.001f
 
 /**
  * The grid's lines, each a strip [GRID_WIDTH] pixels wide with soft edges, drawn after the opaque model and hidden only
- * where the model is nearer the eye, so the ground shows over what is behind it (owner, 2026-11-24),
+ * where the model is nearer the eye, so the ground shows over what is behind it,
  * in [GRID_FIELD], each ring of coarser lines as [GridCorner.spread] says; without a field, falling with the square of how
  * far they are from [GRID_CENTRE] to nothing at [GRID_REACH].
  */

@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /**
  * A text field's right-click menu (Cut, Copy, Paste, Select all) works as the platform's does, drawn in the app's menu
- * colours: dark, never the platform's bright white (owner, 2026-11-24).
+ * colours: dark, never the platform's bright white.
  */
 @OptIn(ExperimentalTestApi::class)
 class TextMenuThemeTest {

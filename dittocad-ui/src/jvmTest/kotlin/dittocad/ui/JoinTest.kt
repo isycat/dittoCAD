@@ -461,7 +461,7 @@ class JoinTest {
     }
 
     /**
-     * Owner, 2026-11-26 (PERF-57): the joint offered on letting go, worked out aside, is the one weighing every pair of
+     * The joint offered on letting go, worked out aside, is the one weighing every pair of
      * faces found, for a pin let go at many places and turns over the plate and beside it.
      */
     @Test

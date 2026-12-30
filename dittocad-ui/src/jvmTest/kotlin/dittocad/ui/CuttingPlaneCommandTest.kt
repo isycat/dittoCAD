@@ -44,7 +44,7 @@ import kotlin.test.assertTrue
 
 /**
  * A plane made a cutting plane from the window: one element, red, splitting what it crosses into derived pieces listed
- * after it, each named after what it came from (owner reports 245 to 250 and 262).
+ * after it, each named after what it came from.
  */
 @OptIn(ExperimentalTestApi::class)
 class CuttingPlaneCommandTest {
@@ -174,7 +174,7 @@ class CuttingPlaneCommandTest {
             operation = Operation.Cut(),
             extent = Extent.ThroughAll(Direction.ALONG),
         )
-        // A cut a tool makes has its pieces apart (owner, 2026-11-19).
+        // A cut a tool makes has its pieces apart.
         val session = Session(Part().adding("bar", bar).first.made("slot", slot, null).first, "bar")
         assertTrue(session.part.feature(FeatureId("F2")).apart, "a cut's pieces are volumes of their own from the start")
         val pieces = (1..2).map { pieceId(FeatureId("F2"), BodyId("F1"), null, it) }

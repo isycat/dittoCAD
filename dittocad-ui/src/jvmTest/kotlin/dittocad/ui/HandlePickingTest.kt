@@ -28,7 +28,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The handles in the view, as the owner reported them in the exe: every handle taken before whatever is in front of or
+ * The handles in the view, as they were reported in the exe: every handle taken before whatever is in front of or
  * behind it (report 181), lit whole under the pointer (182), the others staying as they were while one is dragged
  * (183), one dead under the pointer always showing (184), and the move handle's squares, each moving the origin in its
  * plane (190).

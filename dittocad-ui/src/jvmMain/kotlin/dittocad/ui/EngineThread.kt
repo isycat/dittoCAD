@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * The engine's thread on the desktop (docs/threads.md): evaluations run there one at a time, so the window never
+ * The engine's thread on the desktop: evaluations run there one at a time, so the window never
  * waits on the kernel. The UI thread waits for no result, however soon it might come: it keeps drawing the last
  * result, and [deliver] hands it the new one when it comes. Waiting even part of a frame for a quick result held each
  * frame of a chamfer edit back about 12 ms while the view turned (2026-11-13). A run started later supersedes the

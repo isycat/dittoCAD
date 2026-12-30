@@ -15,7 +15,7 @@ import java.awt.event.KeyEvent
 internal const val LINE_ALONG_EDGE_CHECK = "line-along-edge"
 
 /**
- * `line-along-edge` (the brief's feature list, owner priority 2, gap 4): a new document's box, one of its upright edges
+ * `line-along-edge` (the feature list's priority 2, gap 4): a new document's box, one of its upright edges
  * picked and Line along edge run: a construction line linked to the edge's corners, lying along it. The box moved 20 mm
  * along X, the edge moves and the line with it, along the edge where it now stands.
  */

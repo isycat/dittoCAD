@@ -160,7 +160,8 @@ class SketchSolverTest {
 
     /**
      * A sketch of many shapes is solved a piece at a time: one point of one square dragged steps that square's eight
-     * unknowns alone, and the 49 as they were are taken as the last solve left them (owner, performance; counted, never timed).
+     * unknowns alone, and the 49 as they were are taken as the last solve left them (performance; counted, never
+     * timed).
      */
     @Test
     fun aDragInOneOfManyShapesStepsThatShapeAlone() {

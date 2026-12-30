@@ -236,7 +236,7 @@ internal class RowLooks(
             note = state.retargeted.orEmpty(),
             inactive = state.outside,
             signs = listOfNotNull(
-                // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
+                // A linked copy, as Clone for each interaction makes, is marked as any instance is.
                 state.instanceOf?.let(RowSign::Instance) ?: RowSign.Linked.takeIf { state.linked },
                 RowSign.Locked.takeIf { feature.locked },
             ),

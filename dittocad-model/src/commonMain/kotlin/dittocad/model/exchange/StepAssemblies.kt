@@ -16,7 +16,7 @@ import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.linkOf
 
 /**
- * A STEP or another app assembly opened as another app open one (owner, 2026-11-16): each
+ * A STEP or F3D assembly opened: each
  * sub-assembly an assembly, nested as the file nests it; each product a part of its own in the assembly that uses it,
  * its solids standing where the file puts them; each further use of a product a linked instance of its first, placed
  * where the file places it, so an edit of any is an edit of all. Nothing becomes a composite element. Null for a file

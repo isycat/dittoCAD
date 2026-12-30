@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 /**
  * A face's finish as the GPU draws it: a glow shows whatever the light, a metal mirrors in its own colour, a smoother
- * surface draws its highlight in, and one less than opaque shows what is behind it (owner, 2026-11-16).
+ * surface draws its highlight in, and one less than opaque shows what is behind it.
  */
 class FinishPictureTest {
     private val wide = 320

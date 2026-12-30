@@ -6,7 +6,7 @@ import dittocad.model.document.TargetScope
 
 /**
  * What [element] does with the one volume all it makes adds up to, as [makes] says: volumes of its own, or added to, cut
- * from or intersected with the volumes it meets, as a volume's Type sets it (owner, 2026-11-25). The volumes let in or
+ * from or intersected with the volumes it meets, as a volume's Type sets it. The volumes let in or
  * kept out by hand are kept.
  */
 fun Session.setElementMakes(element: ElementId, makes: Makes) = change(

@@ -35,7 +35,7 @@ class GroundField private constructor(val strengths: ByteArray, val x: Double, v
         const val SIZE = 256
 
         /** How many times a part's own circle its field reaches. */
-        const val REACH = 8.0
+        const val REACH = 4.0
 
         // The field of one circle, of whatever size it is: the same strengths, laid over more or less ground.
         private val lone: ByteArray by lazy {
@@ -108,7 +108,8 @@ private fun strengthsOf(fields: List<GroundCircle>, x: Double, y: Double, side: 
     val widest = fields.maxOf { it.radius }
     val together = if (fill > 0.0) depths(BooleanArray(size * size) { outside[it] > fill }, size) else null
     return ByteArray(size * size) { at ->
-        val joined = together?.let { faded(it[at] * step - fill, widest) } ?: 0f
+        // The edge runs half a square nearer than the middle of the nearest square past it, which the depth is taken to.
+        val joined = together?.let { faded((it[at] - HALF) * step - fill, widest) } ?: 0f
         (maxOf(own[at], joined) * FULL).roundToInt().toByte()
     }
 }

@@ -171,8 +171,8 @@ class CarriedEvaluationTest {
     }
 
     /**
-     * A face dragged by its handle carries every part linked to it along at each step, as an edit typed does (owner,
-     * 2026-11-26: a dragged face once left what is linked to it behind): a linked instance, a mirror image, and a point
+     * A face dragged by its handle carries every part linked to it along at each step, as an edit typed does (a dragged
+     * face once left what is linked to it behind): a linked instance, a mirror image, and a point
      * held to a corner in another part all stand where the document evaluated afresh puts them, step by step and at the end.
      */
     @Test

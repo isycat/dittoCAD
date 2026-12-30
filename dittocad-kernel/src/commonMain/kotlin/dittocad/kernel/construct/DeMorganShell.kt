@@ -687,11 +687,13 @@ private class Session(
         val afterPrio = runCompactBatches(start, priority, BatchSpec(priority.size, Double.POSITIVE_INFINITY), state)
             ?.takeIf { !it.isEmpty }
             ?: return null
-        return cache.tools.retry(start, afterPrio, handled, names, previousNames) {
-            val rest = local.filter { it !in handled }
-            val regions = trimmer.findRegions(rest, handled) ?: return@retry null
-            trimSmoothFirst(afterPrio, rest, regions, trimmer, handled)
+        // A trim that failed fails again where the priority cuts changed nothing: its face names are kept for the next.
+        previousNames?.takeIf { cache.tools.unchanged(start, afterPrio, handled) }?.let {
+            names.reserve(it)
+            return null
         }
+        val rest = local.filter { it !in handled }
+        return trimmer.findRegions(rest, handled)?.let { trimSmoothFirst(afterPrio, rest, it, trimmer, handled) }
     }
 
     private fun trimSmoothFirst(
@@ -1116,11 +1118,8 @@ internal class ShellTools {
         return tool
     }
 
-    fun retry(start: Body, after: Body, handled: Set<Face>, names: ShellNames, previousNames: Int?, trim: () -> Body?): Body? {
-        if (previousNames == null || start !== after || handled.isNotEmpty() || changed) return trim()
-        names.reserve(previousNames)
-        return null
-    }
+    /** Whether cuts that left [after] as [start] handled no face and no wall tool changed since. */
+    fun unchanged(start: Body, after: Body, handled: Set<Face>): Boolean = start === after && handled.isEmpty() && !changed
 }
 
 private class SessionWallCache(private val analytics: AnalyticWalls, val thickness: Double, val name: String, val fit: Tolerance) {
@@ -4210,13 +4209,6 @@ private fun Face.boundsExcept(tree: BoxTree, fit: Tolerance, covered: Set<Face>,
     val limit = (plane.frame.origin dot out) + fit.linear
     val reaches = { box: Aabb -> reachesPlane(box, out, limit) }
     return !tree.anyWhere(reaches) { index -> reachesBeyondPlane(at(index), covered, out, limit, reaches) }
-}
-
-internal fun reachesPlane(box: Aabb, out: Vec3, limit: Double): Boolean {
-    val x = if (out.x < 0) box.minX else box.maxX
-    val y = if (out.y < 0) box.minY else box.maxY
-    val z = if (out.z < 0) box.minZ else box.maxZ
-    return x * out.x + y * out.y + z * out.z > limit
 }
 
 private fun Face.reachesBeyondPlane(other: Face, covered: Set<Face>, out: Vec3, limit: Double, reaches: (Aabb) -> Boolean): Boolean {

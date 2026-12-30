@@ -29,7 +29,7 @@ class SphereCommandTest {
         assertEquals(SolidShape.Sphere("10 mm"), assertIs<ImportedFeature>(made.definition).shape)
         assertEquals("sphere", kindOf(made))
         assertEquals(Opening(made.id, SizeField.RADIUS), session.view.opening, "its radius open to type")
-        // As it is made, its radius drags too (owner, 2026-11-16).
+        // As it is made, its radius drags too.
         val radius = assertNotNull(handlesShown(session)).second.single { it.name == HandleName.RADIUS }
         session.dragTo(made.id, checkNotNull(radius.drag(radius.length + 2.0)))
         assertEquals(SolidShape.Sphere("12 mm"), (session.part.feature(made.id).definition as ImportedFeature).shape, "dragged out 2 mm")

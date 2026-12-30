@@ -34,7 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * One sketch, one list of points, curves and constraints (owner, decisions 3 and 4, 2026-11-30): a point is flat, on
+ * One sketch, one list of points, curves and constraints (decisions 3 and 4, 2026-11-30): a point is flat, on
  * the sketch's plane, or free, off it at a height; the sketch's constraints hold both, and links hold either to the
  * model, as every link does.
  */

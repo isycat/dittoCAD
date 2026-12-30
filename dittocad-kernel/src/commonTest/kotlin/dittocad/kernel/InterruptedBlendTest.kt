@@ -271,7 +271,7 @@ class InterruptedBlendTest {
     }
 
     /**
-     * another app's box: two uprights filleted 1 mm, then the top edge between them filleted less, the same and 3 mm, more
+     * A box: two uprights filleted 1 mm, then the top edge between them filleted less, the same and 3 mm, more
      * than its neighbours. The top fillet runs the edge's whole line; each upright had already taken its corner of it.
      */
     @Test

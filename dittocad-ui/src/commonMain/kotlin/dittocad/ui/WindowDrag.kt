@@ -27,7 +27,7 @@ import kotlin.math.min
 /**
  * Where the pointer is while a drag of anything is under way in the window, a row carried, a handle, a slider; null
  * while none is. Every list that scrolls reads it ([scrollsWhileDragging]), so a drag held at a list's end scrolls it,
- * whatever is dragged and wherever the drag began (owner, 2026-11-19).
+ * whatever is dragged and wherever the drag began.
  */
 class WindowDrag {
     var at: Offset? by mutableStateOf(null)

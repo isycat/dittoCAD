@@ -156,6 +156,7 @@ problem-a-revolution-s-angle-axis = 회전체의 각도, 축 또는 프로파일
 problem-a-revolution-s-profile-reaches = 회전체의 프로파일이 회전축을 넘어갑니다
 problem-a-rim-of-radius-does = 반지름 { $a1 }의 이끝원이 이뿌리를 넘지 못합니다. { $a2 }
 problem-a-ruled-surface-folds = 선직면이 자기 자신 위로 접혀 되돌아갑니다
+problem-a-ruled-surface-has = 선직면은 해당 점에 법선이 없습니다
 problem-a-rolling-ball-touching-four = 더 큰 캡의 한 모서리에서 네 개 이상의 면에 닿는 구르는 공은 아직 구현되지 않았습니다
 problem-a-round-face-drafted-must = 구배를 줄 둥근 면은 당기는 방향을 따라 뻗고 그 축이 중립 평면에 수직이어야 합니다
 problem-a-round-face-that-crosses = 중립 평면과 원으로 만나지 않는 둥근 면에는 회전할 기준 원이 없습니다

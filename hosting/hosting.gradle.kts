@@ -12,11 +12,11 @@ import org.gradle.kotlin.dsl.support.serviceOf
 
 // Hosting the browser app on Firebase Hosting, in the reference Google Cloud project, through Hosting's own API: nothing
 // is downloaded or installed (no Firebase CLI, no Node). The one tool is the gcloud already on the machine, signed in
-// as the owner, which only hands these tasks an access token; its settings are never changed. The site is unlisted:
-// where it's deployed (the project and the Hosting site) is kept out of git, in hosting.local.properties
-// (googleProject=, hostingSite=).
-//   gradlew hostingSetup   adds Firebase and the Hosting site to the project (once; again is harmless)
-//   gradlew deployApp      builds the site for hosting, checks in a headless browser that it starts, and deploys it
+// as the site's owner, which only hands these tasks an access token; its settings are never changed. The site is
+// unlisted: where it's deployed (the project and the Hosting site) is kept out of git, in hosting.local.properties
+// (googleProject=, hostingSite=).   gradlew hostingSetup   adds Firebase and the Hosting site to the project (once;
+// again is harmless)   gradlew deployApp      builds the site for hosting, checks in a headless browser that it starts,
+// and deploys it
 
 /** Where this checkout deploys: hosting.local.properties, or -P properties of the same names. */
 val deployment = Properties().apply { rootDir.resolve("hosting.local.properties").takeIf { it.isFile }?.reader()?.use(::load) }
@@ -91,7 +91,7 @@ tasks.register("hostingSetup") {
             google.await(firebase, google.call("POST", "$firebase/projects/$project:addFirebase", emptyMap<String, Any>()))
         }
         google.call("POST", "$hostingApi/projects/$project/sites?siteId=$site", emptyMap<String, Any>(), allow = setOf(409))
-        logger.lifecycle("https://$example.org is ready to deploy to")
+        logger.lifecycle("https://$site.web.app is ready to deploy to")
     }
 }
 
@@ -178,6 +178,6 @@ tasks.register("deployApp") {
         wanted.forEach { hash -> google.call("POST", "${populated["uploadUrl"]}/$hash", body = byHash.getValue(hash as String)) }
         google.call("PATCH", "$hostingApi/$version?update_mask=status", mapOf("status" to "FINALIZED"))
         google.call("POST", "$hostingApi/sites/$site/releases?versionName=$version", emptyMap<String, Any>())
-        logger.lifecycle("Deployed ${files.size} files (${wanted.size} new): https://$example.org")
+        logger.lifecycle("Deployed ${files.size} files (${wanted.size} new): https://$site.web.app")
     }
 }

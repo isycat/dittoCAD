@@ -15,7 +15,7 @@ internal const val FACE_ARROW_CHECK = "face-arrow-foreshortened"
 /**
  * `face-arrow-foreshortened`: a new document's box, its top face picked. Seen from the front, the top's arrow, pointing
  * up, lies across the screen at its full length; seen from high above, it points nearly at the eye and is drawn much
- * shorter, as a thing that long in the model would be (owner, 2026-11-19).
+ * shorter, as a thing that long in the model would be.
  */
 internal fun UiRun.faceArrowForeshortened(): String {
     val (session, box) = boxDocument()

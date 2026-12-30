@@ -424,7 +424,9 @@ private val ISOLATED: String get() = Language.spoken.isolatedView()
 /** The way out of isolating, on the path. */
 val STOP_ISOLATING: String get() = Language.spoken.exitIsolatedView()
 
-/** The plus at the top of the hierarchy: a part, an assembly (owner, 2026-11-16), or a part or assembly of another file kept linked to it. */
+/**
+ * The plus at the top of the hierarchy: a part, an assembly, or a part or assembly of another file kept linked to it.
+ */
 @Composable
 private fun AddMenu(session: Session) {
     var open by remember { mutableStateOf(false) }

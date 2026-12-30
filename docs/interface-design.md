@@ -16,36 +16,36 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
 - **The same conventions everywhere.** One way to enter a number, an expression or a unit; one way to select, preview,
   confirm and undo; one way failures are shown.
 - **Calm.** No dialogs that block the model, no toasts for routine events, nothing moves unless the user moves it.
-- **One look, one meaning** (owner, 2026-11-09). Each way of drawing means one thing everywhere: stripes mean
+- **One look, one meaning**. Each way of drawing means one thing everywhere: stripes mean
   a face hidden behind something or seen from behind, and nothing else. What is selected is tinted in the accent where
   it is seen, lightly for a volume, element or part selected whole, so it still reads shaded, and striped only where it
   is hidden; a tool volume is shaded and see-through, as the model is.
-- **Good UX does not have to explain itself** (owner, 2026-11-09). No
+- **Good UX does not have to explain itself**. No
   tooltip, note or hint tells the user how to use a control or what keys do: what a thing does shows by what it is
   and how it answers. A tooltip names an icon-only button, and says nothing more.
-- **Heads-up while interacting** (owner, 2026-11-09). What an interaction has to say while it lasts
+- **Heads-up while interacting**. What an interaction has to say while it lasts
   shows large, at one fixed heads-up place at the top of the viewport, and goes when the interaction ends: the size a
   drag sets, the mode it is in, what a click will do. On the model, the interaction draws only what it changes, as
   dimensions are drawn everywhere else.
-- **Nothing turns about empty space** (owner, 2026-11-09). The view turns about the middle of what is selected, or about
+- **Nothing turns about empty space**. The view turns about the middle of what is selected, or about
   where the view's centre meets the model, else the XY plane, as the view menu chooses; that point stays where it is on
   the screen.
-- **Cut, never subtract** (owner, 2026-11-09). Taking material
+- **Cut, never subtract**. Taking material
   away is a cut, whatever does it; a slice is a cut with a plane, or a plane from a face, not a different thing.
 - **Nothing is in a layout fight.** A handle and its face's area each have one place, the area on the tail side of the
   handle; a size goes where its line is over empty space first, then another body, then another face of its own body,
   over the picked face last, and lies in the picked face's plane unless the face is seen nearly edge-on; then it is set
-  off square to its line, on the side the face looks out of the part, never on the part or its edge (owner report
-  112). A size's text slides along its line off a handle in its way. A size too short on the screen to read, or seen
+  off square to its line, on the side the face looks out of the part, never on the part or its edge. A size's text
+  slides along its line off a handle in its way. A size too short on the screen to read, or seen
   nearly end on, is not drawn.
-- **The action bar follows the edit context; a right-click menu follows its item** (owner, 2026-11-10). The bar offers
+- **The action bar follows the edit context; a right-click menu follows its item**. The bar offers
   what the part, the element, a cut's own context or the sketch open allows; a menu offers only what acts on what it
   was opened on, and on empty space the view's commands and what can be made there. Nothing appears where it does not
   apply.
-- **The layout never shifts with what the content holds** (owner, 2026-11-09). A row, a panel or
+- **The layout never shifts with what the content holds**. A row, a panel or
   a bar keeps its place whatever is beside it or in it: in the elements panel every row at a level stands in the same
   place, and an element's fold button sits in the room left of its icon, which every row has.
-- **Standard behaviour everywhere, for everything** (owner, 2026-11-09). Selecting what a field holds when it is
+- **Standard behaviour everywhere, for everything**. Selecting what a field holds when it is
   focused, renaming in place (a slow second click or F2), dragging to reorder, showing and hiding, and priority hold in
   every list and field and for every kind of element, a composed element included: nothing is special-cased, and no case
   waits to be asked for. The standards in full, with what is still to build, are in [ux-standards.md](ux-standards.md).
@@ -63,11 +63,11 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
   - Ctrl+D duplicates what is selected: DuplicateTest;
   - the arrow keys step through the elements panel's rows: RowStepsTest;
   - Tab and Shift+Tab move between the inspector's fields, taking what was typed: TabFieldsTest.
-- **Elements, not history** (owner, 2026-11-10). A drag or command edits the element that already defines what it
+- **Elements, not history**. A drag or command edits the element that already defines what it
   changes: an extrusion's face its depth, a cylinder's side its radius, a face a later cut bit into still its maker's. A
   new element is added only when no existing one can take the change, and then it is a thing (an extension, a cut),
   never an operation.
-- **Prevent errors rather than report them** (owner, 2026-11-10). What
+- **Prevent errors rather than report them**. What
   would fail is not offered: a handle stops where the model allows, a pick offers only what the command can use, a
   reference follows its target through edits, and a value outside what works cannot be entered. A failure shown is a
   last resort, and each one is a bug to design away.
@@ -131,8 +131,8 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
   and its foot included, whatever is in front of it; the one under the pointer, or held, lights whole in moonshine's
   highlight. A volume's face handles show near the pointer, as the view menu says, and its move handle whole while the
   pointer is on what it moves, however far its origin stands from it; one under the pointer always shows, and while one
-  is dragged the others stay as they were. A drag edits what already defines the thing before it adds anything (owner
-  reports 281, 283; the document stores elements, never operations): a picked face drags its maker's size where that
+  is dragged the others stay as they were. A drag edits what already defines the thing before it adds anything (the
+  document stores elements, never operations): a picked face drags its maker's size where that
   size moves it, its name on one body, though a later feature trimmed it (an extrusion's depth or sides, a circle's
   radius, a code volume's own handles, a sketched wall); a face moved before drags the face move that moved it. Only a
   face nothing defines that way, a piece one cut split or a piece a cutting plane left, a face of a script without a
@@ -255,7 +255,7 @@ Drafted 2026-11-08 for the reference review; nothing here is built until it is a
 
 ## Tools
 
-Every tool (move, rotate, scale, and those to come) behaves the same way (owner, 2026-11-16):
+Every tool (move, rotate, scale, and those to come) behaves the same way:
 
 - It opens on what is picked, by its key or its action, set up with whatever of what it takes is picked already; what
   is still missing it asks for, one pick at a time, in the inspector and the heads-up.
@@ -277,7 +277,7 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
   through the middle of what moves, and the angle; Scale the factor and the centre, picked with Pick centre. The
   centre picked stands the handle there, moving nothing and linking nothing. Dragging the
   move handle of something placed by its own origin opens the tool too, the drag setting that origin.
-- Moving, rotating or scaling is never an element (owner, 2026-11-16): the tool edits where the volumes stand, the
+- Moving, rotating or scaling is never an element: the tool edits where the volumes stand, the
   placement of the feature that made them, shown under Placement in its inspector and in the inspector of each volume it
   made. Nothing is added to the elements list; a volume moved again is placed anew. Files from before (format 82) read
   their move elements as those placements.
@@ -375,7 +375,7 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
   heavy borders; Roboto; Material outlined icons; dense spacing suited to CAD, with targets no smaller than 24 dp.
 - One look for each kind, wherever it is listed (rows, the palette, menus): a feature's icon says what it does to the
   volumes, its caption what it is. An extrusion is an "extrude" whatever its operation; its icon is the operation's: a
-  cube for a new volume, a plus for an add, a minus for a cut, the overlap for an intersection (owner reports 215, 228).
+  cube for a new volume, a plus for an add, a minus for a cut, the overlap for an intersection.
   Construction geometry shows its shape: a plane a slanted sheet, a line, a ray an arrow, a point a ring (226). What
   reshapes a volume in place (a shell, draft, fillet or chamfer) shows its command's icon; a face move shows the
   add's or the cut's, as an extension or a cut.

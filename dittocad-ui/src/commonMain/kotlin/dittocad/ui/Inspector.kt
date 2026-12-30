@@ -178,8 +178,8 @@ internal fun PanelStack.InspectorPanels(session: Session) {
     }
     // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
     // found again in an edit's result, as at each step of a drag, are said at once, beside that result: a frame later
-    // they were the last result's faces read against this one's numbers, and a face's sizes dropped out (owner,
-    // 2026-11-18: no size drops out for a frame).
+    // they were the last result's faces read against this one's numbers, and a face's sizes dropped out (no size drops
+    // out for a frame).
     val later = aFrameLaterState { session.view.selection }
     val selection by remember(session, later) {
         derivedStateOf {
@@ -672,7 +672,7 @@ private fun PanelStack.ElementInspector(session: Session, element: Element) {
             OnOffRow(COMBINE_CHILDREN, element.joined, {
                 session.setJoined(element.id, it)
             }, "$COMBINE_CHILDREN_TAG:${element.id.value}", COMBINE_CHILDREN_TIP)
-            // What its one volume does, as a volume's Type says, and the volumes it acts on (owner, 2026-11-25).
+            // What its one volume does, as a volume's Type says, and the volumes it acts on.
             Box(Modifier.testTag("$ELEMENT_MAKES_TAG:${element.id.value}")) {
                 Choice(ELEMENT_MAKES, Makes.entries, Makes.of(element.operation), Makes::label, Makes::icon, Makes::colour) {
                     session.setElementMakes(element.id, it)
@@ -1429,7 +1429,7 @@ private val SWEEP: String get() = Language.spoken.sweepBetweenStops()
 
 /**
  * How often the panels composed what they show: work counted, as a test asks that a drag elsewhere composes none of it
- * (owner rule: performance is counted in work, never in time).
+ * (performance is counted in work, never in time).
  */
 internal object PanelWork {
     var inspector = 0L

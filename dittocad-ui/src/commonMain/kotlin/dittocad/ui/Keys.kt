@@ -102,7 +102,7 @@ object UndeliveredKeys {
 
 /**
  * [keys], their key [name], taken by the first that takes them: the held tool's key repeating, which does nothing (a
- * hold is one input, owner 2026-11-20), an open hold menu, a question, the open tool's way, a tool's key, the keymap.
+ * hold is one input), an open hold menu, a question, the open tool's way, a tool's key, the keymap.
  */
 internal fun Workspace.keysTaken(keys: String, name: String?): Boolean = name?.let(heldKeys::repeats) == true ||
     holdMenus.keys(this, keys) || answerQuestion(keys) || front?.wayKey(keys) == true || pressTool(keys, name) || runKeys(keys)

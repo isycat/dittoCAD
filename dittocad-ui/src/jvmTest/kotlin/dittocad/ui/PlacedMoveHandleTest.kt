@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * One move handle for everything placed (owner reports 180, 185, 208): a code volume's origin, an element's location and
+ * One move handle for everything placed: a code volume's origin, an element's location and
  * a part's, each dragged the same way, as one edit that one undo takes back; what it holds goes with it.
  */
 @OptIn(ExperimentalTestApi::class)

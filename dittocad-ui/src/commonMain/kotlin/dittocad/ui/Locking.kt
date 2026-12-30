@@ -37,7 +37,7 @@ private fun Session.unlocks(): Boolean = lockable()?.all(::lockedItself) == true
 
 /**
  * Locks each element, volume and part selected, or unlocks them where every one is locked (report 487; volumes and
- * parts, owner 2026-11-20): locked, nothing it holds, however deep, nor where it stands, can be changed until it is
+ * parts): locked, nothing it holds, however deep, nor where it stands, can be changed until it is
  * unlocked. One undo step.
  */
 fun Session.toggleLock() {
@@ -78,7 +78,7 @@ val UNLOCK_TITLE: String get() = Language.spoken.unlock()
 
 /**
  * What is locked that an edit just tried to change, which the heads-up place offers to unlock, one question for every
- * kind (owner, 2026-11-20: one card, one look, one wording): a parameter a handle or a typed size would change, or an
+ * kind (one card, one look, one wording): a parameter a handle or a typed size would change, or an
  * element, a volume or a part.
  */
 sealed interface Unlocking {

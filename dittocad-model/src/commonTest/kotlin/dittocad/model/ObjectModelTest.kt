@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The object model is closed (owner, 2026-11-16): the kinds of
+ * The object model is closed: the kinds of
  * feature are these and no more, and an element is one kind, whatever it holds or links to. A new kind is the reference
  * call, made here on purpose, never a side effect of a tool.
  */

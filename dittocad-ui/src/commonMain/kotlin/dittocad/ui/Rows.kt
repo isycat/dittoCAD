@@ -37,7 +37,7 @@ fun rowsOf(rows: List<Selection>): Selection = when (rows.size) {
  * [current] with [row] added, or taken out where it is already picked: a click with Ctrl in the elements panel. A row of
  * construction geometry, which [isDatum] tells, joins faces, edges and vertices picked on the model, as a click on it in
  * the view does (regression case 520: a face and a plane, for where they meet). A profile, which [isProfile] tells, joins the
- * other profiles picked and the faces and edges picked on the model beside them, to sweep together (owner, 2026-11-20).
+ * other profiles picked and the faces and edges picked on the model beside them, to sweep together.
  */
 fun toggledRow(
     current: Selection,

@@ -18,7 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A composite is one solid in every respect (owner, 2026-11-20): whatever is made after it, a round hole, a square
+ * A composite is one solid in every respect: whatever is made after it, a round hole, a square
  * pocket, a boss, a slot, its faces drag exactly as they do on one plain block of the same shape, through the one path
  * every face takes: the feature that made a face sizes it, and only a face no feature sizes moves as an extension or a
  * cut. Every flat face the composite's pieces made moves either way, as far as a plain block's would.

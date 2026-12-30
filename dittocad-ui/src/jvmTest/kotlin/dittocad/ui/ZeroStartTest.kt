@@ -9,7 +9,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Every size a tool sets starts at 0, and 0 is no failure (owner, 2026-11-20): an extrusion of a sketch or of a face
+ * Every size a tool sets starts at 0, and 0 is no failure: an extrusion of a sketch or of a face
  * starts 0 deep, makes nothing and shows no problem, and its arrow is there at 0 to drag it out.
  */
 class ZeroStartTest {

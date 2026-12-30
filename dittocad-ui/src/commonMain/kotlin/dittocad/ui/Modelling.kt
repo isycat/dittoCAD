@@ -33,7 +33,7 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
 
     /**
      * Whether rows that build on nothing listed, as a sketch on a base plane, stand at the top of their level rather than
-     * where they were made; off at first (owner, 2026-11-20).
+     * where they were made; off at first.
      */
     var freeRowsFirst: Boolean by mutableStateOf(preferences[FREE_ROWS_FIRST] == "on")
         private set
@@ -58,7 +58,7 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
 
     /**
      * Whether the parts' overlaps are looked for, behind everything else, at all; on at first. Off, no part is boxed,
-     * meshed or intersected for it, and nothing is warned of (owner, 2026-12-01: a minor feature, run cheaply).
+     * meshed or intersected for it, and nothing is warned of (a minor feature, run cheaply).
      */
     var checksCollisions: Boolean by mutableStateOf(preferences[COLLISIONS] != "off")
         private set

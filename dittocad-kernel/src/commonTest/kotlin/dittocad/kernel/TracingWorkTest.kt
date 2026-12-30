@@ -43,8 +43,8 @@ private const val RIM = 0.5
 private const val CORNER_CELLS = 60_000L
 
 /**
- * Whether a branch traced already runs through a cell reads only the chords near it, however long the branch (owner
- * report 402: every cell read every piece of every branch, and the range of a face of Wabeco's base spent most of its
+ * Whether a branch traced already runs through a cell reads only the chords near it, however long the branch (every
+ * cell read every piece of every branch, and the range of a face of Wabeco's base spent most of its
  * time there). The work is counted, whatever else the machine does.
  */
 class TracingWorkTest {

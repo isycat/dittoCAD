@@ -48,14 +48,18 @@ fun Camera.flown(motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight =
     val zoom = sense * Flight.ZOOM_RATE * flight.panZoomSpeed * seconds
     val turned = if (pushed.rz == 0.0 && pushed.rx == 0.0) this else orbitedAbout(pivot, pushed.rz * turn, pushed.rx * turn)
     // Panned in view heights at the pivot's depth, as a drag in a view one pixel tall: across the screen, and up and down
-    // the model's Z, never the tilted screen's up (owner, 2026-11-19). The pivot is what it turns and zooms about, so a
+    // the model's Z, never the tilted screen's up. The pivot is what it turns and zooms about, so a
     // push moves what is there as fast however the view came where it is.
     val depth = turned.depthOf(pivot).takeIf { it > Camera.NEAR } ?: turned.distance
     val across = if (pushed.tx == 0.0) turned else turned.panned(pushed.tx * pan, 0.0, 1, depth)
     val panned = if (pushed.tz == 0.0) across else across.raised(pushed.tz * pan, 1, depth)
     if (pushed.ty == 0.0) return panned
     val factor = exp(-pushed.ty * zoom)
-    return panned.copy(target = pivot + (panned.target - pivot) * factor, distance = panned.distance * factor)
+    return panned.copy(
+        target = pivot + (panned.target - pivot) * factor,
+        distance = panned.distance * factor,
+        gridDistance = panned.gridDistance * factor,
+    )
 }
 
 // How far [axis] counts, pushed to [value]: nothing where it is off, the other way where it is reversed.
