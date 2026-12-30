@@ -17,6 +17,14 @@ import kotlin.math.sqrt
  * then runs against the base's, and its points' nearest are not the base's nearest.
  */
 data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surface {
+    // Translating the whole profile preserves its normals, so its offset has the same straight rulings.
+    internal val extruded by lazy {
+        base.degreeV == 1 && base.net.first().size == 2 && base.weights == null && base.net.run {
+            val step = first().last() - first().first()
+            step.length > 0.0 && all { it.last() - it.first() == step }
+        }
+    }
+
     override val periodU: Double? get() = base.periodU
 
     override val periodV: Double? get() = base.periodV

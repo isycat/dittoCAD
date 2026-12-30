@@ -1970,9 +1970,11 @@ private class CapTrimmer(private val body: Body, private val fit: Tolerance) {
 }
 
 private class WallAligner(private val body: Body, private val fit: Tolerance) {
+    private val walks = WallWalks()
+
     private fun applyOntoWalls(slab: Body, onto: Map<FaceName, Pair<Surface, Boolean>>): Body? {
         if (onto.isEmpty()) return null
-        val laid = safe { Resurfacing(slab, OntoWalls(onto, fit), fit, going = ::wantedStill).result() }
+        val laid = safe { Resurfacing(slab, OntoWalls(onto, fit, walks), fit, going = ::wantedStill).result() }
         val minVol = fit.linear * fit.linear * fit.linear
         return laid?.takeIf { BodyCheck.findings(it, fit).isEmpty() && MassProperties.of(it).volume > minVol }
     }

@@ -210,8 +210,9 @@ internal class TouchingCorners(
         val met = if (moved.first.followedOver || moved.second.followedOver) {
             null
         } else {
-            val near = meetingSteps(listOf(moved.first, moved.second), p, ALONG_SAMPLES)
-            if (crossesTransversely(moved.first, moved.second, near, tolerance)) {
+            val crossedBefore = (faces[0].normalAt(p) cross faces[1].normalAt(p)).length > CROSSING
+            val near = if (crossedBefore) meetingSteps(listOf(moved.first, moved.second), p, ALONG_SAMPLES) else Vec3.ZERO
+            if (crossedBefore && crossesTransversely(moved.first, moved.second, near, tolerance)) {
                 null
             } else {
                 intersect(moved.first, moved.second, tolerance) as? SurfaceIntersection.Curves
@@ -675,9 +676,11 @@ private fun crossesTransversely(a: Surface, b: Surface, at: Vec3, tolerance: Tol
     if (!at.isFinite || abs(a.signedDistance(at)) > tolerance.linear || abs(b.signedDistance(at)) > tolerance.linear) return false
     val ga = a.gradient(at)
     val gb = b.gradient(at)
-    if (ga.length == 0.0 || gb.length == 0.0) return false
+    val validA = ga.isFinite && ga.length > 0.0
+    val validB = gb.isFinite && gb.length > 0.0
+    if (!validA || !validB) return false
     val sine = (ga.normalized() cross gb.normalized()).length
     val bend = a.curvatureBound(at, tolerance.linear) + b.curvatureBound(at, tolerance.linear)
     val band = if (bend.isFinite()) 2.0 * sqrt(bend * tolerance.linear) else Double.POSITIVE_INFINITY
-    return sine > maxOf(tolerance.angular, band)
+    return sine > maxOf(CROSSING, band)
 }

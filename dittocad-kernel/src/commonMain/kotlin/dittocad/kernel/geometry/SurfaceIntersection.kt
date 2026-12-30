@@ -669,46 +669,22 @@ internal fun tracedThrough(
     near: Vec3,
     ends: List<Vec3> = emptyList(),
     past: Double = 0.0,
-): IntersectionCurve? = formulaBranchNear(a, b, near, tolerance) ?: when {
-    !tracedPair(a, b, tolerance) -> null
-    smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
-    (a.gradient(near).normalized() cross b.gradient(near).normalized()).length < CROSSING -> null
-    a.coincidesWith(b, tolerance, region.center) -> null
-    else -> branchNear(a, b, near, region, ends, past)
+): IntersectionCurve? {
+    val traced = a.followedOver || b.followedOver
+    return when {
+        !traced || smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
+        !hasTransverseCrossing(a, b, near) || a.coincidesWith(b, tolerance, region.center) -> null
+        else -> branchNear(a, b, near, region, ends, past)
+    }
 }
 
-private fun formulaBranchNear(a: Surface, b: Surface, near: Vec3, tolerance: Tolerance): IntersectionCurve? = when {
-    a is Plane && b is Torus -> tubeBranchNear(a, b, near, tolerance)
-    b is Plane && a is Torus -> tubeBranchNear(b, a, near, tolerance)
-    else -> rulingBranchNear(a, b, near, tolerance)
-}
+private fun hasDirection(v: Vec3): Boolean = v.isFinite && v.length > 0.0
 
-/** Whether [a] and [b] meet in a traced curve with no closed form, safe to follow from a single crossing point. */
-private fun tracedPair(a: Surface, b: Surface, tolerance: Tolerance): Boolean = when {
-    a.followedOver || b.followedOver -> true
-    a is Cone && b is Cone -> skewCones(a, b, tolerance)
-    nonCoaxialTorus(a, b, tolerance) || nonCoaxialTorus(b, a, tolerance) -> true
-    else -> offAxisSphereCone(a, b, tolerance) || offAxisSphereCone(b, a, tolerance)
-}
-
-private fun nonCoaxialTorus(a: Surface, b: Surface, tolerance: Tolerance): Boolean = a is Torus && when (b) {
-    is Cylinder -> !sharesAxis(b, a, tolerance)
-    is Cone -> !sharesAxis(b.frame, a, tolerance)
-    is Torus -> !sharesAxis(a, b, tolerance)
-    is Sphere -> !throughCentre(a.frame, b, tolerance)
-    else -> false
-}
-
-private fun offAxisSphereCone(a: Surface, b: Surface, tolerance: Tolerance): Boolean =
-    a is Sphere && b is Cone && !throughCentre(b.frame, a, tolerance)
-
-private fun skewCones(a: Cone, b: Cone, tolerance: Tolerance): Boolean {
-    if (abs(a.slope) <= tolerance.angular || abs(b.slope) <= tolerance.angular) return false
-    val parallel = (a.frame.z cross b.frame.z).length <= tolerance.angular
-    if (parallel && (sharesAxis(a.frame, b.frame, tolerance) || abs(abs(a.slope) - abs(b.slope)) <= tolerance.angular)) return false
-    val apexA = a.frame.origin - a.frame.z * (a.radius / a.slope)
-    val apexB = b.frame.origin - b.frame.z * (b.radius / b.slope)
-    return abs(b.signedDistance(apexA)) > tolerance.linear && abs(a.signedDistance(apexB)) > tolerance.linear
+private fun hasTransverseCrossing(a: Surface, b: Surface, at: Vec3): Boolean {
+    if (!at.isFinite) return false
+    val ga = a.gradient(at)
+    val gb = b.gradient(at)
+    return hasDirection(ga) && hasDirection(gb) && (ga.normalized() cross gb.normalized()).length >= CROSSING
 }
 
 /** The least sine of the angle between two surfaces' normals at a point for a branch to be followed from it alone. */

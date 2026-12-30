@@ -19,6 +19,11 @@ object MoveWork {
     internal var movingFacesAsked = 0L
     internal var cornersRead = 0L
     internal var edgesRead = 0L
+    internal var meetingEnds = 0L
+    internal var bodiesAssembled = 0L
+    internal var wallWalks = 0L
+    internal var wallWalksReused = 0L
+    internal var rimEdges = 0L
 
     var begun: Long = 0L
         internal set
@@ -81,6 +86,8 @@ object MoveWork {
     var railNeighbours: Long = 0L
         internal set
 
+    internal var crossingPairs = 0L
+
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set
@@ -117,12 +124,24 @@ internal class FaceWalk(
      */
     class Stand(val at: Body, val done: Double, val onward: Double, val arrives: Boolean, val stopped: Failure? = null)
 
+    private val first by lazy { Step(body) }
+
+    internal val kept: Kept get() = first.kept
+
+    internal fun direct(by: Double): Outcome<Resurfacing> {
+        val move = first.mover(by)
+        return outcomeOf { first.moving(move) }
+    }
+
     /** One body of the walk, and its face moved on from it. */
     private inner class Step(val at: Body) {
-        private val mover by lazy { FaceMoves.moverOf(at, face, sign, tolerance, chain) }
-        private val kept = at.walkAmong.of(Walked(face, sign, tolerance, chain)) { Kept() }
+        val mover by lazy { FaceMoves.moverOf(at, face, sign, tolerance, chain) }
+        private val walks = WallWalks()
+        val kept = at.walkAmong.of(Walked(face, sign, tolerance, chain)) { Kept() }
 
-        fun moving(by: Double): Resurfacing = Resurfacing(at, mover(by), tolerance, going = going)
+        fun moving(by: Double): Resurfacing = moving(mover(by))
+
+        fun moving(move: SurfaceMove): Resurfacing = Resurfacing(at, move, tolerance, going = going, walks = walks)
 
         /** What [ask] says of the face moved [by]: no where the move is refused, or the kernel stops on a fault of its own in it. */
         fun asked(by: Double, ask: Ask): Boolean {
@@ -191,10 +210,10 @@ internal class FaceWalk(
     }
 
     /** As far as the face goes towards [limit], a distance more than nothing. */
-    fun towards(limit: Double): Stand = onward(Step(body), 0.0, limit, STAGES)
+    fun towards(limit: Double): Stand = onward(first, 0.0, limit, STAGES)
 
     /** The body with the face moved as far as [stand] says it goes. */
-    fun moved(stand: Stand): Body = Step(stand.at).moving(stand.onward).result()
+    fun moved(stand: Stand): Body = (if (stand.at === body) first else Step(stand.at)).moving(stand.onward).result()
 
     private tailrec fun onward(step: Step, done: Double, limit: Double, stages: Int): Stand {
         val left = limit - done

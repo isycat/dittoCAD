@@ -72,8 +72,8 @@ internal fun Meeting.tangentAt(at: OnSheets, along: Vec3): Vec3 {
     val across = across(at)
     val len = across.length
     if (len == 0.0) touchingTangent(at.point)
-    val scale = if ((across dot along) < 0.0) -1.0 / len else 1.0 / len
-    return Vec3(across.x * scale, across.y * scale, across.z * scale)
+    val signed = if ((across dot along) < 0.0) -len else len
+    return Vec3(across.x / signed, across.y / signed, across.z / signed)
 }
 
 /** The failure where the curve's tangent is asked at [p], where the surfaces touch rather than cross. */

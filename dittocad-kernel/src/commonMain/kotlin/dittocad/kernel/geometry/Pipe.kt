@@ -1063,13 +1063,19 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * and the circumferential motion scales by 1 - d cos α / ρ while meridian motion is preserved.
      */
     private fun coneCurvature(cone: Cone, span: Span, spineBend: Double): Double {
-        val chord = span.from.centre.distanceTo(span.to.centre)
-        if (spineBend * chord * ARC_PER_CHORD > SPINE_TURN) return Double.POSITIVE_INFINITY
+        val spanChord = span.from.centre.distanceTo(span.middle) + span.middle.distanceTo(span.to.centre)
+        val tangentEven = listOf(span.from, span.to).all { end ->
+            val velocity = spine.derivative(end.t)
+            velocity.length > 0.0 && abs(velocity.normalized() dot cone.gradient(end.centre)) <= EVEN_OFFSET
+        }
+        if (!spineBend.isFinite() || spineBend * spanChord * ARC_PER_CHORD > SPINE_TURN || !tangentEven) {
+            return Double.POSITIVE_INFINITY
+        }
         val axis = cone.frame.z
         val fromAxis = listOf(span.from.centre, span.to.centre).map { centre ->
             (centre - cone.frame.origin).let { (it - axis * (it dot axis)).length }
         }
-        val nearest = minOf(fromAxis.first(), fromAxis.last()) - chord * ARC_PER_CHORD / 2
+        val nearest = minOf(fromAxis.first(), fromAxis.last()) - spanChord * ARC_PER_CHORD / 2
         if (nearest <= 0.0) return Double.POSITIVE_INFINITY
         val highOffset = maxOf(span.from.offset, span.offset, span.to.offset)
         val maxAbsOffset = maxOf(abs(span.from.offset), abs(span.offset), abs(span.to.offset))
@@ -1141,7 +1147,11 @@ internal fun straightOnCone(cone: Cone, spine: Curve, from: Double, to: Double):
     val (la, lb) = a.length to b.length
     if (la <= Tolerance.DEFAULT.linear || lb <= Tolerance.DEFAULT.linear) return false
     val (ua, ub) = a / la to b / lb
-    return (ua dot ub) > 0.0 && (ua cross ub).length <= Tolerance.DEFAULT.angular
+    val precision = Tolerance.DEFAULT.linear * Tolerance.DEFAULT.angular
+    val step = spine.direction - axis * (spine.direction dot axis)
+    val stepLength = step.length
+    val aligned = stepLength <= precision || (ua cross (step / stepLength)).length <= precision
+    return (ua dot ub) > 0.0 && aligned && (ua cross ub).length <= precision
 }
 
 /** The work contacts are asked for, counted the same on every machine. */

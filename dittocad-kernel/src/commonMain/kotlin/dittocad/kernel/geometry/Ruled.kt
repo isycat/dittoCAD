@@ -713,18 +713,24 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
 
     private fun curved(uv: Vec2): BSplineSurface.Curved = curved(railsAt(uv.x), uv.y)
 
-    /** How the normal turns at [uv] along each derivative (Weingarten), and the metric it is read in. */
-    private fun turnAt(at: BSplineSurface.Curved): Pair<Matrix2, Matrix2> {
-        val normal = (at.du cross at.dv).normalized()
+    /** How the normal turns at [uv] along each derivative (Weingarten), and the metric it is read in; null where singular. */
+    private fun turnAt(at: BSplineSurface.Curved): Pair<Matrix2, Matrix2>? {
+        val cross = at.du cross at.dv
+        if (!cross.isFinite || cross.length == 0.0) return null
+        val normal = cross.normalized()
         val metric = Matrix2(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
+        val det = metric.determinant
+        if (!det.isFinite() || det == 0.0) return null
         val second = Matrix2(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal)
         return metric to metric.inverse() * second * -1.0
     }
 
     /** The larger of the two principal curvatures at [at], whichever way each bends. */
-    private fun curvature(at: BSplineSurface.Curved): Double = turnAt(at).second.let { turn ->
+    private fun curvature(at: BSplineSurface.Curved): Double {
+        val turn = turnAt(at)?.second ?: return Double.POSITIVE_INFINITY
         val mean = (turn.a + turn.d) / 2.0
-        abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
+        val kappa = abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
+        return if (kappa.isFinite()) kappa else Double.POSITIVE_INFINITY
     }
 
     /**
@@ -738,7 +744,12 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     internal fun bendBound(p: Vec3, reach: Double): Double {
         val uv = parameters(p)
         val (du, dv) = derivatives(uv)
-        val (spanU, spanV) = reach / du.length to reach / dv.length
+        val lenU = du.length
+        val lenV = dv.length
+        val validU = lenU.isFinite() && lenU > 0.0
+        val validV = lenV.isFinite() && lenV > 0.0
+        if (!validU || !validV) return Double.POSITIVE_INFINITY
+        val (spanU, spanV) = reach / lenU to reach / lenV
         val tabled = table?.most(uv, spanU, spanV)?.takeIf { it.isFinite() }
         return (tabled ?: nearBound(uv, spanU, spanV)) * BEND_MARGIN
     }
@@ -799,8 +810,10 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     /** The second derivatives of the signed distance at [p]: the shape operator of the surface moved out to [p], read at its nearest point. */
     internal fun distanceHessian(p: Vec3): Matrix3 {
         val at = curved(parameters(p))
-        val normal = (at.du cross at.dv).normalized()
-        val (metric, turn) = turnAt(at)
+        val cross = at.du cross at.dv
+        val normal = if (cross.isFinite && cross.length > 0.0) cross.normalized() else null
+        val (metric, turn) = normal?.let { turnAt(at) }
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ruled surface has no normal at its point", listOf(p))
         val distance = (p - at.point) dot normal
         val seen = turn * (Matrix2.IDENTITY + turn * distance).inverse() * metric.inverse()
         return Matrix3.outer(at.du, at.du) * seen[0, 0] +

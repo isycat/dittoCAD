@@ -731,7 +731,8 @@ class IntersectionCurve internal constructor(
                 if (search.pieceWhole && isWhole && known != null) known[piece.index] = roots.map { it - shift }
             }
         }
-        val inside = found.filter { it > from && it < to }
+        val reached = if (search.whole) found else found + search.reached().filter { it !in found }
+        val inside = reached.filter { it > from && it < to }
         // Where no stretch was left unsearched, these are all the extremes there, as [extremes] would find them.
         if (search.whole) extremesKnown[slot] = asked to found else outermostKnown[slot] = asked to inside
         return inside
@@ -769,14 +770,25 @@ class IntersectionCurve internal constructor(
         private val levels = LinkedHashMap<Double, Double>()
         private var most = Double.NEGATIVE_INFINITY
         private var least = Double.POSITIVE_INFINITY
+        private var mostAt = Double.NaN
+        private var leastAt = Double.NaN
 
         /** Whether no stretch searched yet was left as reaching no further, and whether none of the last piece was. */
         var whole = true
         var pieceWhole = true
 
+        /** The parameters where the highest and lowest levels seen were read, so a pruned stretch never drops them. */
+        fun reached(): List<Double> = listOf(mostAt, leastAt).filter { !it.isNaN() }.distinct()
+
         private fun level(t: Double): Double = levels.getOrPut(t) { point(t) dot axis }.also {
-            most = max(most, it)
-            least = min(least, it)
+            if (it > most) {
+                most = it
+                mostAt = t
+            }
+            if (it < least) {
+                least = it
+                leastAt = t
+            }
         }
 
         private val rate = OfNumber { t -> derivative(t).normalized().dot(axis).also { level(t) } }
@@ -956,16 +968,26 @@ internal class Run(private val curve: IntersectionCurve, private val meeting: Me
     /**
      * The run's point at [mark], found from the chord between the knots either side of it, with its rate along the marks.
      * Beside a point where the surfaces touch, a projection from the chord may come to another branch through it, past
-     * the trace's [IntersectionCurve.errorBound]: the point is then the curve's own.
+     * the trace's [IntersectionCurve.errorBound], or to the touching point itself where the normals cross to nothing:
+     * the point is then the curve's own.
      */
     fun at(mark: Double): Passing {
         val index = marks.binarySearch(mark).let { if (it >= 0) it else -it - 2 }.coerceIn(0, marks.size - 2)
         val (from, to) = knots[index] to knots[index + 1]
         val share = (marks[index + 1] - marks[index]).let { if (it == 0.0) 0.0 else (mark - marks[index]) / it }
         val near = from.point + (to.point - from.point) * share
-        val p = meeting.projection(near, direction, from.point)?.takeIf { it.distanceTo(near) <= stray } ?: return onCurve(index, mark)
-        val tangent = meeting.tangentAt(p, direction)
-        return Passing(from.t + (to.t - from.t) * share, p, tangent / (tangent dot direction))
+        val p = meeting.projection(near, direction, from.point)?.takeIf { it.distanceTo(near) <= stray }
+        val rate = p?.let(::rateAt) ?: return onCurve(index, mark)
+        return Passing(from.t + (to.t - from.t) * share, p, rate)
+    }
+
+    private fun rateAt(p: Vec3): Vec3? {
+        val na = meeting.first.gradient(p)
+        val nb = meeting.second.gradient(p)
+        if ((na cross nb).length <= TOUCHING_SINE * na.length * nb.length) return null
+        val tangent = meeting.tangentAt(p, direction, na, nb)
+        val along = tangent dot direction
+        return if (along > 0.0) tangent / along else null
     }
 
     // The trace turns less than a right angle along a run, so its projected mark brackets exactly one parameter.

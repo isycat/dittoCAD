@@ -1782,6 +1782,8 @@ data class BSplineSurface(
     internal val basisU = Basis(degreeU, knotsU)
     internal val basisV = Basis(degreeV, knotsV)
 
+    internal val netBounds by lazy { NetBounds(net) }
+
     /** Its hash, of every knot and point, found once: a surface is a key a body's faces are looked up by, mesh after mesh. */
     private val hash by lazy { listOf(degreeU, degreeV, knotsU, knotsV, net, weights).hashCode() }
 

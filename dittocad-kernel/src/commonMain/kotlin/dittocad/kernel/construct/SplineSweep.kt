@@ -15,9 +15,9 @@ import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 
 /** What the whole of a B-spline [surface] sweeps, carried [by] to its side where [up] says its normal points. */
-internal class SplineSweep(surface: BSplineSurface, private val by: Vec3, private val up: Boolean, private val name: String) {
-    private val floor = surface.clamped()
-    private val roof = floor.copy(net = floor.net.map { row -> row.map { it + by } })
+internal class SplineSweep(surface: BSplineSurface, val by: Vec3, private val up: Boolean, private val name: String) {
+    val floor = surface.clamped()
+    val roof = floor.copy(net = floor.net.map { row -> row.map { it + by } })
     private val low = corners(floor)
     private val high = corners(roof)
     private val risers = low.zip(high) { from, to -> Edge(Line(from.position, by.normalized()), 0.0, by.length, from, to) }

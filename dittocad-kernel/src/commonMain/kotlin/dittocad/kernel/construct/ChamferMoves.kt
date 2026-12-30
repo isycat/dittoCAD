@@ -613,7 +613,7 @@ object ChamferMoves {
         chamfer: Chamfer,
         distance: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
-        work: WedgeWork = WedgeWork(),
+        work: WedgeWork? = null,
     ): Outcome<Body> = outcomeOf {
         val fine = tolerance.over(body)
         val shape = chamfer.shape
@@ -632,8 +632,9 @@ object ChamferMoves {
                         faces = listOf(rim.name, piece.name),
                     )
                 }
-                work.apart = wallPieces(body, fine)
-                Move(body, shape, distance, tolerance, fine, work).let { if (distance > 0.0) it.pulled() else it.pushed() }
+                val tracked = work ?: WedgeWork.unrecorded()
+                tracked.apart = wallPieces(body, fine)
+                Move(body, shape, distance, tolerance, fine, tracked).let { if (distance > 0.0) it.pulled() else it.pushed() }
             }
         }
     }
@@ -654,7 +655,7 @@ object ChamferMoves {
         val (first, second) = listOf(shape.firsts, shape.seconds).map { side -> side.filter { it in beside }.ifEmpty { side } }
         val by = minOf(distance, shape.closesAt)
         return outcomeOf {
-            Move(body, shape.on(listOf(piece), first to second), by, tolerance, fine, WedgeWork(), ends)
+            Move(body, shape.on(listOf(piece), first to second), by, tolerance, fine, WedgeWork.unrecorded(), ends)
                 .let { if (by > 0.0) it.pulled() else it.pushed() }
         }.orNull()
     }

@@ -6,7 +6,7 @@ import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-// A plane projects the axis. A cylinder preserves height and rescales radii. A cone keeps meridian lines and coaxial circles exact.
+// A plane projects the axis for analytic spines; a cylinder keeps height; a cone keeps meridian lines and coaxial circles.
 internal class ContactProjection(private val wall: Surface, private val spine: Curve, private val from: Double, private val to: Double) {
     private val traced = (spine as? TouchingBranch)?.let { TracedContact.of(it, wall, from, to) }
 
@@ -14,19 +14,20 @@ internal class ContactProjection(private val wall: Surface, private val spine: C
 
     fun turns(axis: Vec3): List<Double>? = traced?.turns(axis)
 
-    fun along(axis: Vec3): List<Double>? = if (spine is TouchingBranch) {
-        traced?.along(axis) ?: when (wall) {
-            is Plane -> onPlane(wall, axis)
-            is Cone -> onCone(wall, axis)
-            else -> null
-        }
-    } else {
-        when (wall) {
-            is Plane -> onPlane(wall, axis)
+    fun along(axis: Vec3): List<Double>? = when (spine) {
+        is TouchingBranch -> traced?.along(axis)
+        else -> when (wall) {
+            is Plane -> if (exactPlaneSpine(spine)) onPlane(wall, axis) else null
             is Cone -> onCone(wall, axis)
             is Cylinder -> if (spine is Circle || spine is Ellipse || spine is Line) onCylinder(wall, axis) else null
             else -> null
         }
+    }
+
+    private fun exactPlaneSpine(curve: Curve): Boolean = when (curve) {
+        is Line, is Circle, is Ellipse, is Parabola -> true
+        is BSplineCurve, is ConicalSpiral, is EasedSpine, is IntersectionCurve, is ContactCurve -> false
+        is TouchingBranch, is TorusSection, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide, is SectionAcross -> false
     }
 
     private fun onPlane(wall: Plane, axis: Vec3): List<Double> {
@@ -37,12 +38,16 @@ internal class ContactProjection(private val wall: Surface, private val spine: C
 
     private fun onCone(wall: Cone, axis: Vec3): List<Double>? {
         if (straightOnCone(wall, spine, from, to)) return emptyList()
-        val circle = spine as? Circle ?: return null
-        val coaxial = (circle.frame.z cross wall.frame.z).length <= Tolerance.DEFAULT.angular &&
-            ((circle.frame.origin - wall.frame.origin) cross wall.frame.z).length <= Tolerance.DEFAULT.linear
-        if (!coaxial) return null
+        val circle = (spine as? Circle)?.takeIf { isCoaxial(wall, it) } ?: return null
         val along = wall.frame.z cross (axis cross wall.frame.z)
         return if (along.length == 0.0) emptyList() else circle.outermost(listOf(along.normalized()), from, to)
+    }
+
+    private fun isCoaxial(wall: Cone, circle: Circle): Boolean {
+        val precision = Tolerance.DEFAULT.linear * Tolerance.DEFAULT.angular
+        val tilt = (circle.frame.z cross wall.frame.z).length
+        val offAxis = ((circle.frame.origin - wall.frame.origin) cross wall.frame.z).length
+        return tilt * (1.0 + circle.radius) <= precision && offAxis <= precision * minOf(1.0, circle.radius)
     }
 
     private fun onCylinder(wall: Cylinder, axis: Vec3): List<Double>? = when {

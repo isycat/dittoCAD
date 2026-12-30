@@ -109,7 +109,7 @@ internal class VaryingSection private constructor(
         fun rolled(edge: Edge, faces: Pair<Face, Face>, radius: Double, name: String, tolerance: Tolerance): VaryingSection? = outcomeOf {
             val (first, second) = faces
             val uses = listOf(first to Coedge(edge, true), second to Coedge(edge, false))
-            val ball = RollingBall(edge, uses, Section.Round(radius), name, tolerance)
+            val ball = rollingBall(edge, uses, Section.Round(radius), name, tolerance)
             val path = ball.path
             val (onFirst, onSecond) = footOf(path, first.surface, tolerance) to footOf(path, second.surface, tolerance)
             VaryingSection(edge, faces, radius, ball.surface, onFirst to onSecond, path, radius)

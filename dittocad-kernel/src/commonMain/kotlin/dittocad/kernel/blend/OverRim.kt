@@ -790,7 +790,7 @@ internal class OverRims private constructor(
             val contactOn: (Face) -> Curve = if (straight) {
                 Sweep(edge, first, second, section, tolerance)::contact
             } else {
-                outcomeOf { RollingBall(edge, uses, section, name, tolerance) }.orNull()?.let { it::contactOn } ?: return emptyList()
+                outcomeOf { rollingBall(edge, uses, section, name, tolerance) }.orNull()?.let { it::contactOn } ?: return emptyList()
             }
             return listOf(first to second, second to first).flatMap { (floor, wall) ->
                 rimsOf(body, wall, edge, tolerance).flatMap { (rim, beyond) ->

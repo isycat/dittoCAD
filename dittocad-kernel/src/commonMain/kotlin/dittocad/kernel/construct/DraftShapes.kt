@@ -155,7 +155,8 @@ internal class DraftShapes(
      * of [leaning] that [checked] would refuse as [AT_A_WALL], avoiding the whole-body Boolean when it is doomed.
      */
     internal fun toolLeavesWall(tool: Body, on: Body, leaning: Pair<Surface, Boolean>, out: Boolean): Boolean {
-        if (!sharp) return false
+        // A curved draft can trim away the tool wall when the cut continues past the picked face.
+        if (leaning.first !is Plane || !sharp) return false
         val want = if (out) Containment.OUTSIDE else Containment.INSIDE
         val found = tool.faces.any { candidate -> toolFaceLeavesWall(candidate, on, leaning, out, want) }
         if (found) {
@@ -293,6 +294,20 @@ internal fun Failure.isOfLooseDraftEdges(): Boolean = kind != FailureKind.INVALI
     message != DraftShapes.AT_A_WALL &&
     message != DraftShapes.PART_LEFT &&
     !message.startsWith(MEETS_ANEW)
+
+internal fun Failure.canRefitDraft(body: Body, neutral: Frame, tolerance: Tolerance): Boolean {
+    if (kind != FailureKind.UNSUPPORTED_GEOMETRY) return isOfLooseDraftEdges()
+    // A distant loose edge can obscure the intersection that continues a curved draft past a wall.
+    if (message == DraftShapes.AT_A_WALL) return faces.any { name -> body.facesCalled(name).any { it.surface !is Plane } }
+    if (message != DRAFT_FILLET_FACE) return isOfLooseDraftEdges()
+    // A round turned about its tangent rail goes flat. The fillet message can hide a missed corner there.
+    val name = faces.singleOrNull() ?: return false
+    return body.facesCalled(name).any { face ->
+        val cylinder = face.surface as? Cylinder ?: return@any false
+        val depth = (cylinder.frame.origin - neutral.origin) dot neutral.z
+        abs(cylinder.frame.z dot neutral.z) <= tolerance.angular && abs(abs(depth) - cylinder.radius) <= tolerance.linear
+    }
+}
 
 /** Counted work done by [DraftShapes] surface scans and pre-checks before whole-body Booleans. */
 internal object DraftShapesWork {

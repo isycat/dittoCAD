@@ -4,7 +4,13 @@ import dittocad.kernel.blend.sectionNear
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Meeting
+import dittocad.kernel.geometry.OnSheets
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.Trace
+import dittocad.kernel.geometry.tangentAt
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -12,6 +18,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class RunBesideTouchTest {
@@ -56,6 +63,49 @@ class RunBesideTouchTest {
             (1 until 200).map { run.at(from + (to - from) * it / 200) }.forEach { passing ->
                 assertTrue(passing.point.distanceTo(curve.point(passing.t)) <= 1e-3, "off its branch at ${passing.point}")
             }
+        }
+    }
+
+    /**
+     * Where a run's chord midpoint projects straight onto a point where a plane and a torus touch, the crossed normals
+     * vanish: the run falls back to the curve's own velocity rather than failing with a touching-tangent error.
+     */
+    @Test
+    fun aRunThroughAnExactTouchingPointFallsBackToTheCurve() {
+        val plane = Plane(Frame.fromZ(Vec3(0.0, 4.0, 0.0), Vec3.Y))
+        val torus = Torus(Frame(Vec3.ZERO, Vec3.Y, Vec3.Z), 6.0, 2.0)
+        val step = 0.1
+        val cosV = (4.0 / cos(step) - 6.0) / 2.0
+        val x = 2.0 * sqrt(1.0 - cosV * cosV)
+        val z = 4.0 * sin(step) / cos(step)
+        val start = Vec3(-x, 4.0, -z)
+        val end = Vec3(x, 4.0, z)
+        val meeting = Meeting(plane, torus)
+        val chord = end - start
+        val trace = Trace(listOf(start, end), listOf(meeting.tangentAt(start, chord), meeting.tangentAt(end, chord)), false, listOf(0.5))
+        val curve = IntersectionCurve(plane, torus, trace)
+        val run = curve.runs(0.0, curve.trace.lengths.last()).single()
+        val passing = run.at((run.marks.first() + run.marks.last()) / 2.0)
+        assertTrue(passing.point.distanceTo(Vec3(0.0, 4.0, 0.0)) <= 1e-6, "missed touch: ${passing.point}")
+        assertTrue(passing.rate.isFinite && (passing.rate dot chord) > 0.0, "bad rate at touch: ${passing.rate}")
+    }
+
+    /** Dividing by the cross product's signed length matches [Vec3.normalized] bit-for-bit in both directions. */
+    @Test
+    fun onSheetsTangentAtMatchesNormalizedBitForBit() {
+        val flat = Plane(Frame(Vec3.ZERO, Vec3.X, Vec3.Y))
+        val meeting = Meeting(flat, flat)
+        for (k in 1..12) {
+            val a = Vec3(1.0, 2.0, k.toDouble())
+            val b = Vec3(3.0, 5.0, (2 * k + 1).toDouble())
+            val across = a cross b
+            val unit = across.normalized()
+            val on = OnSheets(Vec3.ZERO).apply {
+                firstGradient = a
+                secondGradient = b
+            }
+            assertEquals(unit, meeting.tangentAt(on, across))
+            assertEquals(-unit, meeting.tangentAt(on, -across))
         }
     }
 

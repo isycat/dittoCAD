@@ -51,17 +51,14 @@ internal object SweptSlabs {
 
     /** The two flat ends of [wall], square to the way it is swept; null where it is not so swept or has no two such ends. */
     private fun endsOf(body: Body, wall: Face, tolerance: Tolerance): Pair<Face, Face>? {
-        val along = (wall.surface as? BSplineSurface)?.sweepWay(tolerance) ?: return null
-        val users = body.facesOf
-        val ends = wall.edges.flatMap {
-            users.getValue(it)
-        }.filter { it !== wall && squareTo(it, along, wall.bounds.size.length, tolerance) }.distinct()
-        return if (ends.size == 2) ends.first() to ends.last() else null
+        val surface = wall.surface as? BSplineSurface ?: return null
+        val planes = body.facesBeside(wall).mapNotNull { face -> (face.surface as? Plane)?.let { face to it.frame.z } }
+        if (planes.size < 2) return null
+        val along = surface.sweepWay(tolerance) ?: return null
+        val extent = wall.bounds.size.length
+        val ends = planes.filter { (_, normal) -> (normal cross along).length * extent <= tolerance.linear }
+        return if (ends.size == 2) ends.first().first to ends.last().first else null
     }
-
-    /** Whether [face] is flat and square to [along], leaning off it by less than the resolution across [extent]. */
-    private fun squareTo(face: Face, along: Vec3, extent: Double, tolerance: Tolerance): Boolean =
-        (face.surface as? Plane)?.let { (it.frame.z cross along).length * extent <= tolerance.linear } == true
 
     /** A stretch of [curve] from parameter [from] to [to], run that way. */
     private class Run(val curve: Curve, val from: Double, val to: Double) {

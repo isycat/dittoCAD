@@ -6,6 +6,7 @@ import dittocad.kernel.blend.CUTTER_FOLD_MESSAGE
 import dittocad.kernel.blend.NOT_REACHING
 import dittocad.kernel.blend.foldsCutter
 import dittocad.kernel.blend.isOfLooseEdges
+import dittocad.kernel.blend.withRestoredBalls
 import dittocad.kernel.blend.withoutCutterFolds
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.coincident
@@ -1335,7 +1336,7 @@ private object RoundPutting {
                 groups.fold(body, laying::onto)
             }
         }
-        return (if (key != null) tries.body(key, run) else run()).orFail()
+        return withRestoredBalls { (if (key != null) tries.body(key, run) else run()).orFail() }
     }
 
     /** Fillets of [was] put back one group at a time, at [radius] or their own. */

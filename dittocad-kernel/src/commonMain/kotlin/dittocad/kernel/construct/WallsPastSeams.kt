@@ -5,6 +5,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.PLACE_ROUNDING
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -22,9 +23,11 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.anyFaceHoldingWhere
 import dittocad.kernel.topology.edgesMeeting
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.meeting
+import dittocad.kernel.topology.spanAlong
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -104,9 +107,11 @@ internal class WallsPastSeams(
         val limits = block.faces.filter { it.onBoundary(box) }
         val sides = limits.map(Face::surface).toSet()
         val core = curved.fold(block) { left, side ->
-            behind(left, side, box) { sweep ->
-                val boundary = SeamBoundary(tool, fit.meeting(tool, sweep))
-                curved.size == 1 && limits.any { boundary.remains(it, sweep) }
+            behind(left, side, box) { sweep, solid ->
+                val tolerance = fit.meeting(tool, solid)
+                val boundary = SeamBoundary(tool, tolerance)
+                (curved.size == 1 && limits.any { boundary.remains(it, solid) }) ||
+                    SweepCover(tool, tolerance).holds(sweep)
             } ?: return null
         }
         return subtract(tool, core)?.takeIf { cut -> cut.facesMeeting(box, fit.linear).none { it.surface in sides } }
@@ -117,7 +122,24 @@ internal class WallsPastSeams(
         val margin = fit.meeting(tool, block).linear * FIT_MARGIN
         if (!block.bounds.overlaps(tool.bounds, margin)) return true
         val shared = block.bounds.intersection(tool.bounds.grown(margin))
-        return curved.any { beyond(shared, box, it, margin) }
+        return curved.any { beyond(shared, box, it, margin) || outsideCylinder(tool, shared, it) }
+    }
+
+    // The nearest corner suggests a tangent plane. The whole tool must stay on its outer side.
+    private fun outsideCylinder(tool: Body, shared: Aabb, side: Face): Boolean {
+        val cylinder = side.surface as? Cylinder ?: return false
+        val radius = cylinder.radius - wall
+        if (!side.forward || radius <= fit.linear) return false
+        val corner = tool.edgesMeeting(shared, fit.linear).asSequence()
+            .flatMap { sequenceOf(it.startVertex.position, it.endVertex.position) }
+            .minByOrNull(cylinder::signedDistance) ?: return false
+        val inward = -cylinder.normal(cylinder.parameters(corner))
+        val origin = cylinder.frame.origin
+        val round = minOf(fit.linear, PLACE_ROUNDING * (corner.length + origin.length + cylinder.radius))
+        val limit = (origin dot inward) - radius + round
+        return !tool.anyFaceHoldingWhere({ reachesPlane(it, inward, limit) }) { face ->
+            (face.spanAlong(inward)?.endInclusive ?: Double.POSITIVE_INFINITY) > limit
+        }
     }
 
     private fun beyond(shared: Aabb, box: Aabb, side: Face, margin: Double): Boolean {
@@ -139,12 +161,12 @@ internal class WallsPastSeams(
     }
 
     // The part left is already inside the corner box, so each side needs just its own cut.
-    private fun behind(left: Body, face: Face, box: Aabb, blocked: (Body) -> Boolean): Body? {
+    private fun behind(left: Body, face: Face, box: Aabb, blocked: (SplineSweep, Body) -> Boolean): Body? {
         val shape = face.surface
         val solid = when (shape) {
             is Cylinder -> tube(shape, inward(face), box)
             is Cone -> frustum(shape, inward(face), box)
-            is BSplineSurface -> past(face, box)?.takeUnless(blocked)
+            is BSplineSurface -> past(face, box)?.let { sweep -> sweep.body().takeUnless { blocked(sweep, it) } }
             else -> null
         } ?: return null
         return if (!face.forward || shape is BSplineSurface) {
@@ -274,7 +296,7 @@ internal class WallsPastSeams(
         is Plane -> block.abovePlane(face, wall, fit)
         is Cylinder -> beside(block, face, tube(surface, inward(face), box))
         is Cone -> beside(block, face, frustum(surface, inward(face), box))
-        is BSplineSurface -> past(face, box)?.let { Booleans.intersect(block, it, fit).orNull() }
+        is BSplineSurface -> past(face, box)?.let { Booleans.intersect(block, it.body(), fit).orNull() }
         else -> null
     }
 
@@ -303,9 +325,9 @@ internal class WallsPastSeams(
     }
 
     /** What lies past [face]'s surface moved in, that surface run on across [box]. */
-    private fun past(face: Face, box: Aabb): Body? = floor(face, box)?.let { floor ->
+    private fun past(face: Face, box: Aabb): SplineSweep? = floor(face, box)?.let { floor ->
         val normal = floor.normal(floor.parameters(box.center))
-        SplineSweep(floor, (if (face.forward) normal else -normal) * box.size.length, face.forward, "shell.run").body()
+        SplineSweep(floor, (if (face.forward) normal else -normal) * box.size.length, face.forward, "shell.run")
     }
 
     private fun floor(face: Face, box: Aabb): BSplineSurface? =

@@ -111,7 +111,7 @@ private fun Body.hopsAcross(
     val section = Section.Round(size)
     return chosen.filter { !it.isClosed }.flatMap { edge ->
         val users = uses[edge]?.takeIf { it.size == 2 && it.count { use -> use.second.forward } == 1 } ?: return@flatMap emptyList()
-        val plain by lazy { tried { RollingBall(edge, users, section, name, tolerance) } }
+        val plain by lazy { tried { rollingBall(edge, users, section, name, tolerance) } }
         users.flatMap { (left, _) ->
             val wall = users.single { it.first !== left }.first
             val valleys = valleysOf(edge, left, wall, among, tolerance).ifEmpty { return@flatMap emptyList() }
@@ -126,7 +126,7 @@ private fun Body.hopsAcross(
                 if (sought == Sought.FILLING && !hop.crossesFilling(plain, size)) return@mapNotNull null
                 if (onto.missesRollFrom(wall, size, tolerance)) return@mapNotNull null
                 val moved = users.map { if (it.first === left) onto to it.second else it }
-                val rolled = tried { RollingBall(edge, moved, section, name, tolerance) } ?: return@mapNotNull null
+                val rolled = tried { rollingBall(edge, moved, section, name, tolerance) } ?: return@mapNotNull null
                 hopOf(hop, plain, rolled, size, tolerance)
             }
         }

@@ -26,28 +26,43 @@ object Chamfers {
      * ([ChamferChains.stretchesOf]): the work is the faces', counted in [work], not the faces' times their strips'.
      */
     fun of(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): List<List<Chamfer>> {
-        val found = ArrayList<List<Chamfer>>()
-        val claimed = LinkedHashSet<FaceName>()
-        val stretches = LinkedHashMap<FaceName, Chamfer?>()
         val read = LinkedHashMap<Face, Chamfer?>()
-        body.faces.filter { it.surface is Plane || it.surface is Cone }.forEach { face ->
-            if (face.name in claimed) return@forEach
-            val (chamfer, stretch) = ChamferMoves.chamferAndStretchOf(body, face.name, tolerance, work)
-            stretches[face.name] = stretch
-            if (body.faceCalled(face.name) === face) read[face] = chamfer
-            // A face that is no stretch of a chamfer leaves its strip none: its strip is not walked, nor its faces read.
-            val cut = chamfer?.let(::listOf) ?: stretch?.let { ChamferChains.stretchesOf(body, face.name, tolerance, stretches, work) }
-            if (cut != null) {
-                found += cut
-                if (cut.size > 1) read.putAll(turningFaces(body, cut))
-                cut.forEach { claimed += it.faces }
-            }
-        }
+        val found = strips(body, body.faces, tolerance, work, read)
         body.chamfersRead.of(tolerance) { ChamfersRead() }.remember(read)
         val fine = tolerance.over(body)
         return found.filter { cut ->
             found.none { other -> other !== cut && besideEachOther(cut, other) && sizeOf(other) <= sizeOf(cut) + fine.linear }
         }
+    }
+
+    // A cached turn says which face moves the strip, not which face starts the file reading.
+    fun startingAt(body: Body, candidates: Set<Face>, tolerance: Tolerance): List<List<Chamfer>> =
+        strips(body, candidates.sortedWith(body.faceOrder()), tolerance, null, null)
+
+    private fun strips(
+        body: Body,
+        candidates: List<Face>,
+        tolerance: Tolerance,
+        work: WedgeWork?,
+        read: MutableMap<Face, Chamfer?>?,
+    ): List<List<Chamfer>> {
+        val found = ArrayList<List<Chamfer>>()
+        val claimed = LinkedHashSet<FaceName>()
+        val stretches = LinkedHashMap<FaceName, Chamfer?>()
+        candidates.filter { it.surface is Plane || it.surface is Cone }.forEach { face ->
+            if (face.name in claimed) return@forEach
+            val (chamfer, stretch) = ChamferMoves.chamferAndStretchOf(body, face.name, tolerance, work)
+            stretches[face.name] = stretch
+            if (read != null && body.faceCalled(face.name) === face) read[face] = chamfer
+            // A face that is no stretch of a chamfer leaves its strip none: its strip is not walked, nor its faces read.
+            val cut = chamfer?.let(::listOf) ?: stretch?.let { ChamferChains.stretchesOf(body, face.name, tolerance, stretches, work) }
+            if (cut != null) {
+                found += cut
+                if (cut.size > 1) read?.putAll(turningFaces(body, cut))
+                cut.forEach { claimed += it.faces }
+            }
+        }
+        return found
     }
 
     private fun sizeOf(cut: List<Chamfer>): Double = cut.maxOf { maxOf(it.distances.first, it.distances.second) }

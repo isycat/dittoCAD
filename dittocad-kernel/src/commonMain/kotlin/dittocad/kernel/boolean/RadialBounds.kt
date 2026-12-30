@@ -1,5 +1,6 @@
 package dittocad.kernel.boolean
 
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -18,9 +19,21 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal fun supportsApart(first: Face, second: Face, reach: Double): Boolean {
+    if (first.surface is BSplineSurface || second.surface is BSplineSurface) {
+        val shared = first.extent.intersection(second.extent).grown(reach)
+        if (first.netMisses(second, shared, reach) || second.netMisses(first, shared, reach)) return true
+    }
     if (!first.surface.hasProjectionBound && !second.surface.hasProjectionBound) return false
     return first.surface.clearOfShared(first.extent, second.extent, reach) ||
         second.surface.clearOfShared(first.extent, second.extent, reach)
+}
+
+private fun Face.netMisses(other: Face, shared: Aabb, margin: Double): Boolean {
+    val patch = surface as? BSplineSurface ?: return false
+    val plane = other.surface as? Plane
+    if (!patch.netBounds.misses(shared, plane, margin)) return false
+    val extra = reach + rim.past
+    return extra == 0.0 || patch.netBounds.misses(shared, plane, margin + extra)
 }
 
 internal fun supportsApart(edge: Edge, face: Face, reach: Double): Boolean {

@@ -668,14 +668,14 @@ internal object FaceMoves {
     }
 
     private fun movedSlot(move: Move, ready: Ready): Body = with(move) {
-        val sign = if (distance < 0.0) -1.0 else 1.0
-        when (val direct = tryDirect(move, chain = true)) {
+        val walk = move.walk(chain = true)
+        when (val direct = tryDirect(move, walk)) {
             is Outcome.Done -> direct.value
             is Outcome.Failed -> openedSlot(move) ?: unrounded(move, ready)?.orNull()
                 ?: if (ready.beside { besideRounds(body, face, tolerance) }) {
                     throw FailureException(direct.failure)
                 } else {
-                    walked(FaceWalk(body, face, sign, tolerance, going, chain = true), distance, direct.failure)
+                    walked(walk, distance, direct.failure)
                 }
         }
     }
@@ -683,7 +683,8 @@ internal object FaceMoves {
     /** The slot moved with the point parted where its border touches another ([OpenedTouches]): null where none does, or they stay in touch. */
     private fun openedSlot(move: Move): Body? = with(move) {
         val opened = body.faceCalled(face)?.let { OpenedTouches.of(body, Slots.slotOf(body, it, tolerance.over(body))) } ?: return null
-        tryDirect(Move(opened.body, face, distance, tolerance, going), chain = true).orNull()?.takeIf {
+        val on = Move(opened.body, face, distance, tolerance, going)
+        tryDirect(on, on.walk(chain = true)).orNull()?.takeIf {
             opened.clearIn(it, tolerance.over(body))
         }
     }
@@ -699,22 +700,22 @@ internal object FaceMoves {
         tolerance: Tolerance,
         going: () -> Boolean,
         chain: Boolean = false,
-    ): Body = when (val direct = tryDirect(Move(body, face, distance, tolerance, going), chain)) {
-        is Outcome.Done -> direct.value
-        is Outcome.Failed -> walked(
-            FaceWalk(body, face, if (distance < 0.0) -1.0 else 1.0, tolerance, going, chain),
-            distance,
-            direct.failure,
-        )
+    ): Body {
+        val move = Move(body, face, distance, tolerance, going)
+        val walk = move.walk(chain)
+        return when (val direct = tryDirect(move, walk)) {
+            is Outcome.Done -> direct.value
+            is Outcome.Failed -> walked(walk, distance, direct.failure)
+        }
     }
 
-    private fun tryDirect(move: Move, chain: Boolean): Outcome<Body> = with(move) {
+    private fun Move.walk(chain: Boolean) = FaceWalk(body, face, if (distance < 0.0) -1.0 else 1.0, tolerance, going, chain)
+
+    private fun tryDirect(move: Move, walk: FaceWalk): Outcome<Body> = with(move) {
         whileWanted(going)
-        val sign = if (distance < 0.0) -1.0 else 1.0
         val span = abs(distance)
-        val surfaceMove = moverOf(body, face, sign, tolerance, chain)(span)
-        val kept = body.walkAmong.of(FaceWalk.Walked(face, sign, tolerance, chain)) { FaceWalk.Kept() }
-        when (val opened = outcomeOf { Resurfacing(body, surfaceMove, tolerance, going = going) }) {
+        val kept = walk.kept
+        when (val opened = walk.direct(span)) {
             is Outcome.Failed -> {
                 kept.asked(span to FaceWalk.Ask.SETTLES) { false }
                 val foldedSpline = opened.failure.message == OffsetMove.FOLDS &&

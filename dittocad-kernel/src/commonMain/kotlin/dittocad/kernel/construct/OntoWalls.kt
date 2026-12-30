@@ -19,7 +19,11 @@ import kotlin.math.abs
  * lie, leaning or curved. The slab's ends keep their planes, and every side passes through the edge it rose from, so a
  * corner starts where it was.
  */
-internal class OntoWalls(private val onto: Map<FaceName, Pair<Surface, Boolean>>, private val tolerance: Tolerance) : SurfaceMove {
+internal class OntoWalls(
+    private val onto: Map<FaceName, Pair<Surface, Boolean>>,
+    private val tolerance: Tolerance,
+    val walks: WallWalks? = null,
+) : SurfaceMove {
     override fun surfaceOf(face: Face): Surface = onto[face.name]?.first ?: face.surface
 
     override fun forwardOf(face: Face): Boolean = onto[face.name]?.second ?: face.forward

@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.apartAlong
+import dittocad.kernel.topology.apartAtRuling
 import dittocad.kernel.topology.closelyBoxed
 import kotlin.math.abs
 
@@ -120,7 +121,9 @@ internal class Passages(
 internal fun reachApart(face: Face, other: Face, tolerance: Tolerance, fit: Double): Boolean {
     if (sameSurface(face, other, tolerance, fit)) return false
     if (oneSideOfPlane(face.surface, other.surface, tolerance)) return true
-    if (!face.closelyBoxed || !other.closelyBoxed) return false
+    if (!face.closelyBoxed || !other.closelyBoxed) {
+        return face.apartAtRuling(other, tolerance.linear) || other.apartAtRuling(face, tolerance.linear)
+    }
     val (a, b) = face.extent to other.extent
     val tol = tolerance.linear
     val square = apart(a.minX, a.maxX, b.minX, b.maxX, tol) ||

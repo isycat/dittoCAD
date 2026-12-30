@@ -167,13 +167,11 @@ internal fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<
     val found = readOf { body.uprightRims(measured, tolerance) }
     val rims = found.getOrNull().orEmpty()
     val claimed = rims.flatMapTo(LinkedHashSet()) { it.faces + it.cap }
-    val fillets = measured.groupBy { it.chain + it.face }.filterKeys { faces -> faces.none(claimed::contains) }.map { (faces, chain) ->
+    val fillets = measured.groupBy { it.chainFaces }.filterKeys { faces -> faces.none(claimed::contains) }.map { (faces, chain) ->
         Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius, pieces = chain.map { BlendPiece(it.face, it.sides) })
     }
-    val chamfers = cuts.getOrNull().orEmpty().filterNot { cut -> cut.any { it.faces.any(claimed::contains) } }.map { cut ->
-        val (first, second) = cut.first().distances
-        Blend(cut.flatMapTo(LinkedHashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
-    }
+    val chamfers = cuts.getOrNull().orEmpty().filterNot { cut -> cut.any { it.faces.any(claimed::contains) } }
+        .asChamferBlends(body)
     val unread = listOfNotNull(
         rounds.exceptionOrNull()?.let { "its fillets stay as the file has them: the engine failed (${it.message})" },
         found.exceptionOrNull()?.let { "its rim corners could not be read: " + it.message },
@@ -244,26 +242,36 @@ internal fun canBeRoundFace(face: Face): Boolean = face.surface !is Plane && fac
 
 private fun canBeChamferFace(face: Face): Boolean = face.surface is Plane || face.surface is Cone
 
+private val Round.chainFaces: Set<FaceName> get() = if (face in chain) chain else chain + face
+
 private fun localFillets(body: Body, seeds: Set<Face>, sides: LocalSides, claimed: Set<FaceName>, tolerance: Tolerance): List<Blend> {
     val seen = LinkedHashSet<FaceName>()
     val result = ArrayList<Blend>()
     for (face in seeds) {
         if (face.name in seen || face.name in claimed || !canBeRoundFace(face)) continue
         val round = readOf { Rounds.roundOf(body, face.name, tolerance) }.getOrNull() ?: continue
-        val chainFaces = round.chain + round.face
-        seen += chainFaces
+        val chainFaces = round.chainFaces
         val touchesBoth = chainFaces.any(sides.byFirst::contains) && chainFaces.any(sides.bySecond::contains)
         if (touchesBoth && chainFaces.none(claimed::contains)) {
-            localFilletBlend(body, round, chainFaces, sides, tolerance)?.let { result += it }
+            val pieces = piecesOfChain(body, round, chainFaces, tolerance)
+            pieces.mapTo(seen) { it.face }
+            localFilletBlend(body, pieces, chainFaces, sides, tolerance)?.let { result += it }
         }
     }
     return orderedInBody(body, result) { blend -> blend.pieces.map { it.face } }
 }
 
-private fun localFilletBlend(body: Body, seed: Round, chainFaces: Set<FaceName>, sides: LocalSides, tolerance: Tolerance): Blend? {
-    val chain = chainFaces.mapNotNull { name ->
-        if (name == seed.face) seed else readOf { Rounds.roundOf(body, name, tolerance) }.getOrNull()
+// A chain can reach pieces of another chain. Only equal face sets share a row in the file reading.
+private fun piecesOfChain(body: Body, seed: Round, faces: Set<FaceName>, tolerance: Tolerance): List<Round> =
+    faces.mapNotNull(body::faceCalled).sortedWith(body.faceOrder()).mapNotNull { face ->
+        if (face.name == seed.face) {
+            seed
+        } else {
+            readOf { Rounds.roundOf(body, face.name, tolerance) }.getOrNull()?.takeIf { it.chainFaces == faces }
+        }
     }
+
+private fun localFilletBlend(body: Body, chain: List<Round>, chainFaces: Set<FaceName>, sides: LocalSides, tolerance: Tolerance): Blend? {
     if (chain.isEmpty()) return null
     val adjusted = ribAdjustedSides(body, chain)
     if (adjusted.none(sides::spans) || claimedByUprightRim(body, chainFaces, tolerance)) return null
@@ -296,22 +304,65 @@ private fun ribAdjustedSides(body: Body, chain: List<Round>): List<Pair<Set<Face
     }
 }
 
-private fun localChamfers(body: Body, seeds: Set<Face>, sides: LocalSides, claimed: Set<FaceName>, tolerance: Tolerance): List<Blend> {
-    val seen = LinkedHashSet<FaceName>()
-    val result = ArrayList<Blend>()
-    for (face in seeds) {
-        if (face.name in seen || face.name in claimed || !canBeChamferFace(face)) continue
-        val cut = readOf { Chamfers.at(body, face.name, tolerance) }.getOrNull() ?: continue
-        val cutFaces = cut.flatMapTo(LinkedHashSet()) { it.faces }
-        seen += cutFaces
-        val matches = cutFaces.none(claimed::contains) && cut.any { sides.spans(it.first to it.second) }
-        val kept = matches && !outweighedBySideChamfer(body, cut, cutFaces, tolerance) && !claimedByUprightRim(body, cutFaces, tolerance)
-        if (kept) {
-            val (first, second) = cut.first().distances
-            result += Blend(cutFaces, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
+// A short stretch can have its rails across its longest edges. A neighbour on the other side can start the strip.
+private fun chamferStarts(body: Body, seeds: Set<Face>, sides: LocalSides): Set<Face> {
+    val starts = seeds.filterTo(LinkedHashSet(), ::canBeChamferFace)
+    val pending = ArrayDeque(starts)
+    while (pending.isNotEmpty()) {
+        body.facesBeside(pending.removeFirst()).forEach { face ->
+            val near = face.name in sides.byFirst || face.name in sides.bySecond
+            if (near && canBeChamferFace(face) && starts.add(face)) pending.addLast(face)
         }
     }
-    return orderedInBody(body, result) { blend -> blend.faces }
+    return starts
+}
+
+private fun localChamfers(body: Body, seeds: Set<Face>, sides: LocalSides, claimed: Set<FaceName>, tolerance: Tolerance): List<Blend> {
+    val starts = chamferStarts(body, seeds, sides)
+    val cuts = readOf { Chamfers.startingAt(body, starts, tolerance) }.getOrNull().orEmpty()
+    return cuts.filter { cut ->
+        val cutFaces = cut.flatMapTo(LinkedHashSet()) { it.faces }
+        val matches = cutFaces.none(claimed::contains) && cut.any { sides.spans(it.first to it.second) }
+        matches && !outweighedBySideChamfer(body, cut, cutFaces, tolerance) && !claimedByUprightRim(body, cutFaces, tolerance)
+    }.asChamferBlends(body)
+}
+
+private data class Stretch(
+    val faces: Set<FaceName>,
+    val first: Set<FaceName>,
+    val second: Set<FaceName>,
+    val distances: Pair<Double, Double>,
+)
+
+private fun Chamfer.stretch() = Stretch(faces, first, second, distances)
+
+private fun Chamfer.evenSize(near: Double): Double? =
+    sizeOf(distances.first, near).takeIf { it == sizeOf(distances.second, near) }
+
+// Only a surviving strip with the same stated size can take the place of an isolated stretch.
+private fun List<List<Chamfer>>.repeatedStretches(body: Body): Set<Stretch> {
+    if (none { it.size == 1 } || none { it.size > 1 }) return emptySet()
+    val singles = mapNotNullTo(HashSet()) { it.singleOrNull()?.stretch() }
+    val near = maxOf(TOUCHING, body.fit)
+    return buildSet {
+        for (cut in this@repeatedStretches) {
+            if (cut.size == 1) continue
+            val size = cut.first().evenSize(near) ?: continue
+            cut.forEach { piece ->
+                val key = piece.stretch()
+                if (key in singles && piece.evenSize(near) == size) add(key)
+            }
+        }
+    }
+}
+
+internal fun List<List<Chamfer>>.asChamferBlends(body: Body): List<Blend> {
+    val repeated = repeatedStretches(body)
+    return mapNotNull { cut ->
+        if (cut.size == 1 && repeated.isNotEmpty() && cut.first().stretch() in repeated) return@mapNotNull null
+        val (first, second) = cut.first().distances
+        Blend(cut.flatMapTo(LinkedHashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
+    }
 }
 
 private fun orderedInBody(body: Body, blends: List<Blend>, facesOf: (Blend) -> Collection<FaceName>): List<Blend> {

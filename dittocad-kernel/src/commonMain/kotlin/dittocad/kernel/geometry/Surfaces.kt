@@ -175,7 +175,24 @@ class Scan(
 ) {
     /** A path whose height is the distance along [along]. */
     constructor(planePoint: Vec3, planeNormal: Vec3, along: Vec3, side: Vec3?, surfacePoint: (Double) -> Vec3) :
-        this(planePoint, planeNormal, side, { p: Vec3 -> (p - planePoint) dot along }, surfacePoint = surfacePoint)
+        this(planePoint, planeNormal, side, LinearHeight(planePoint, along), surfacePoint = surfacePoint)
+
+    private class LinearHeight(val origin: Vec3, val along: Vec3) : (Vec3) -> Double {
+        override fun invoke(p: Vec3): Double = (p - origin) dot along
+    }
+
+    // True if every crossing counts, false if none counts, null if the crossing points decide.
+    internal fun beyond(box: Aabb, height: Double, up: Boolean, margin: Double): Boolean? {
+        val along = (heightOf as? LinearHeight)?.along ?: return null
+        val direction = if (up) along else -along
+        val limit = if (up) height else -height
+        if (box.reachAlong(planePoint, direction) < limit - margin) return false
+        if (side != null) {
+            if (box.reachAlong(planePoint, side) < -margin) return false
+            if (box.reachAlong(planePoint, -side) >= -margin) return null
+        }
+        return true.takeIf { box.reachAlong(planePoint, -direction) < -limit - margin }
+    }
 
     /** The signed distance of [p] from the plane. Curves crossing the path change its sign. */
     fun offset(p: Vec3): Double = offset(p.x, p.y, p.z)

@@ -39,7 +39,7 @@ internal fun Body.valleysTurnedOn(chosen: List<Edge>, size: Double, name: String
         val reach = reachAcross(edge, users, size)
         val far = users.associate { (face, _) -> face to farCorners(edge, face, tolerance).filter { nearestTo(edge, it) < reach } }
         if (far.values.all { it.isEmpty() }) return@flatMap emptyList()
-        val plain = outcomeOf { RollingBall(edge, users, section, name, tolerance) }.orNull() ?: return@flatMap emptyList()
+        val plain = outcomeOf { rollingBall(edge, users, section, name, tolerance) }.orNull() ?: return@flatMap emptyList()
         val turns = users.mapNotNull { (face, _) ->
             val passed = stationsAlong(edge).all { at -> face.locate(footOn(face, plain, at), tolerance) == Containment.OUTSIDE }
             val across = users.single { it.first !== face }.first

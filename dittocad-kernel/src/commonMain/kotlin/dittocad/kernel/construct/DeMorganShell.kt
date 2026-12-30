@@ -430,6 +430,11 @@ internal class FaceWalls(private val make: (Face) -> Body?) {
 
 internal class ShellNames(private val prefix: String) {
     private var nameId = 0
+    val used: Int get() = nameId
+
+    fun reserve(count: Int) {
+        nameId += count
+    }
 
     fun compact(current: Body): Body {
         val deep = current.faces.any { face ->
@@ -584,7 +589,7 @@ private class Session(
         val index = CoaxialIndex(nearKept)
         return nearKept.fold(start) { cur, nf ->
             whileWanted(::wantedStill)
-            val tool = (cache.cachedTool(nf)?.second ?: primaryWallFor(nf, index)?.second)?.takeIf(used::add)
+            val tool = (cache.tools[nf]?.second ?: primaryWallFor(nf, index)?.second)?.takeIf(used::add)
             tool?.let { subtractIfOverlaps(cur, it) } ?: cur
         }
     }
@@ -648,7 +653,9 @@ private class Session(
         } else {
             gapCarver.subtractRemaining(start, opening, smoothFaces) ?: return null
         }
-        val first = if (shouldTrimNonSmoothFirst(body, regions, smoothFaces)) {
+        val otherOrder = shouldTrimNonSmoothFirst(body, regions, smoothFaces)
+        val before = names.used
+        val first = if (otherOrder) {
             trimNonSmoothFirst(current, local, regions, trimmer, handled)
         } else {
             trimSmoothFirst(current, local, regions, trimmer, handled)
@@ -658,7 +665,7 @@ private class Session(
             first != null -> first
             else -> local.filter { it !in handled && !isFoldingInwardBspline(it, thickness) }
                 .takeIf { it.isNotEmpty() && it.size * 2 <= local.size }
-                ?.let { trimWithPriorityFirst(start, it, local, trimmer) }
+                ?.let { trimWithPriorityFirst(start, it, local, trimmer, if (otherOrder) null else names.used - before) }
         }
         val joined = hollow?.let { inner -> slabs.joins(local, open, inner, body)?.let { subtractJoins(inner, it, fit) } }
         return joined?.let { InsetJunctions(body, thickness, fit, open).trim(it, local) }
@@ -666,7 +673,13 @@ private class Session(
             ?.let { withLastJoins(it, corners.left(local, open, it, slabs), fit) }
     }
 
-    private fun trimWithPriorityFirst(start: Body, priority: List<Face>, local: List<Face>, trimmer: SmoothRegionTrimmer): Body? {
+    private fun trimWithPriorityFirst(
+        start: Body,
+        priority: List<Face>,
+        local: List<Face>,
+        trimmer: SmoothRegionTrimmer,
+        previousNames: Int?,
+    ): Body? {
         val handled = LinkedHashSet<Face>()
         val deferred = mutableListOf<Face>()
         val index = CoaxialIndex(local)
@@ -674,9 +687,11 @@ private class Session(
         val afterPrio = runCompactBatches(start, priority, BatchSpec(priority.size, Double.POSITIVE_INFINITY), state)
             ?.takeIf { !it.isEmpty }
             ?: return null
-        val rest = local.filter { it !in handled }
-        val regions = trimmer.findRegions(rest, handled) ?: return null
-        return trimSmoothFirst(afterPrio, rest, regions, trimmer, handled)
+        return cache.tools.retry(start, afterPrio, handled, names, previousNames) {
+            val rest = local.filter { it !in handled }
+            val regions = trimmer.findRegions(rest, handled) ?: return@retry null
+            trimSmoothFirst(afterPrio, rest, regions, trimmer, handled)
+        }
     }
 
     private fun trimSmoothFirst(
@@ -817,7 +832,7 @@ private class Session(
 
     private fun buildBatchItem(f: Face, hollowBounds: Aabb, usedBoxes: List<Aabb>, state: TrimState): Pair<Pair<List<Face>, Body>, Aabb>? {
         val padFactor = 4.0
-        val built = cache.toolFor(f) { primaryWallFor(f, state.index) }
+        val built = cache.tools.forFace(f) { primaryWallFor(f, state.index) }
         val tb = built?.let { safeBounds(it.second) }
         return when {
             built == null -> null.also { state.deferred += f }
@@ -860,7 +875,7 @@ private class Session(
     private fun processSingleFirstPass(hollow: Body, f: Face, hb: Aabb, state: TrimState): Body {
         if (f in state.handled) return hollow
         if (isClearFast(hollow, f, hb, thickness, fit)) return hollow.also { state.handled += f }
-        val built = cache.toolFor(f) { primaryWallFor(f, state.index) }
+        val built = cache.tools.forFace(f) { primaryWallFor(f, state.index) }
         return if (built != null) applySingleItem(hollow, built, state) else hollow.also { state.deferred += f }
     }
 
@@ -1080,20 +1095,42 @@ private class Session(
     }
 }
 
+internal class ShellTools {
+    private val byFace = LinkedHashMap<Face, Pair<List<Face>, Body>?>()
+    private var changed = false
+
+    operator fun get(face: Face): Pair<List<Face>, Body>? = byFace[face]
+
+    fun forFace(face: Face, build: () -> Pair<List<Face>, Body>?): Pair<List<Face>, Body>? {
+        byFace[face]?.let { return it }
+        val tool = build()
+        if (tool == null) {
+            byFace[face] = null
+        } else {
+            for (mate in tool.first) {
+                // A new group can replace an earlier tool, including one that could not be made.
+                if (mate in byFace) changed = true
+                byFace[mate] = tool
+            }
+        }
+        return tool
+    }
+
+    fun retry(start: Body, after: Body, handled: Set<Face>, names: ShellNames, previousNames: Int?, trim: () -> Body?): Body? {
+        if (previousNames == null || start !== after || handled.isNotEmpty() || changed) return trim()
+        names.reserve(previousNames)
+        return null
+    }
+}
+
 private class SessionWallCache(private val analytics: AnalyticWalls, val thickness: Double, val name: String, val fit: Tolerance) {
-    private val tools = LinkedHashMap<Face, Pair<List<Face>, Body>>()
+    val tools = ShellTools()
     private val smartPlanes = LinkedHashMap<Face, Body?>()
     private val prisms = LinkedHashMap<Face, Body?>()
     private val zExtCyls = LinkedHashMap<Pair<Face, Boolean>, Body?>()
     private val zExtCones = LinkedHashMap<Face, Body?>()
     private val torusRetries = LinkedHashMap<Pair<Face, TorusWallOpts>, Body?>()
     private val failedSubtracts = LinkedHashSet<Triple<Body, Body, Tolerance>>()
-
-    fun cachedTool(f: Face): Pair<List<Face>, Body>? = tools[f]
-
-    fun toolFor(f: Face, build: () -> Pair<List<Face>, Body>?): Pair<List<Face>, Body>? = tools[f] ?: build()?.also { item ->
-        for (mf in item.first) tools[mf] = item
-    }
 
     fun subtract(hollow: Body, tool: Body, tol: Tolerance): Body? {
         val key = Triple(hollow, tool, tol)
@@ -4175,7 +4212,7 @@ private fun Face.boundsExcept(tree: BoxTree, fit: Tolerance, covered: Set<Face>,
     return !tree.anyWhere(reaches) { index -> reachesBeyondPlane(at(index), covered, out, limit, reaches) }
 }
 
-private fun reachesPlane(box: Aabb, out: Vec3, limit: Double): Boolean {
+internal fun reachesPlane(box: Aabb, out: Vec3, limit: Double): Boolean {
     val x = if (out.x < 0) box.minX else box.maxX
     val y = if (out.y < 0) box.minY else box.maxY
     val z = if (out.z < 0) box.minZ else box.maxZ

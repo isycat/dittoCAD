@@ -395,8 +395,8 @@ internal object BooleanWork {
 internal class CompoundTool(private val parts: List<Body>) {
     val body = Body(parts.flatMap { it.faces })
 
-    fun subtractFrom(target: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        BooleanOperation(BooleanKind.SUBTRACTION, target, body, tolerance.meeting(target, body), tolerance).run(parts)
+    fun subtractFrom(target: Body, tolerance: Tolerance = Tolerance.DEFAULT, apart: Set<FaceName> = emptySet()): Outcome<Body> = outcomeOf {
+        BooleanOperation(BooleanKind.SUBTRACTION, target, body, tolerance.meeting(target, body), tolerance, apart = apart).run(parts)
     }
 }
 

@@ -97,7 +97,13 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
     return heights ?: emptyList()
 }
 
-private fun Edge.crossingsBeyond(scan: Scan, height: Double, up: Boolean, cut: Double?): Int {
+private fun Edge.crossingsBeyond(scan: Scan, height: Double, up: Boolean, cut: Double?, margin: Double): Int {
+    if (cut == null) {
+        scan.beyond(box, height, up, margin)?.let { all ->
+            // Only parity matters: every interior turn contributes its sign twice.
+            return if (all && (scan.offset(startVertex.position) <= 0.0) != (scan.offset(endVertex.position) <= 0.0)) 1 else 0
+        }
+    }
     ScanWork.count()
     val turns = scanTurns(scan)
     var prevParam = start
@@ -142,8 +148,13 @@ private fun Edge.rootOn(scan: Scan, from: Double, to: Double, before: Double, af
         curve.pointInto(t, point)
         scan.offset(point[0], point[1], point[2])
     }
-    val crosses = (offset(from) <= 0.0) != (offset(to) <= 0.0)
-    return if (crosses) monotoneRoot(offset, from, to) else from + (to - from) * (before / (before - after))
+    val first = offset(from)
+    val last = offset(to)
+    return if ((first <= 0.0) != (last <= 0.0)) {
+        monotoneRoot(offset, from, to, first, last)
+    } else {
+        from + (to - from) * (before / (before - after))
+    }
 }
 
 /**
@@ -325,7 +336,7 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     }
     val beyond = edgeTree.sumNearPlane(scan.origin, scan.normal, tolerance.linear) { at ->
         EdgesWeighed.count++
-        edges[at].crossingsBeyond(scan, height, up, cut)
+        edges[at].crossingsBeyond(scan, height, up, cut, tolerance.linear)
     }
     return beyond % 2 == 1
 }

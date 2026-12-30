@@ -3,12 +3,19 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.MEETS_ANEW
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Resurfacing
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.ShiftMove
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.FailureException
+import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -19,6 +26,7 @@ import kotlin.math.acos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -36,6 +44,28 @@ class SlabMoveTest {
     ).orThrow()
 
     private val wall = FaceName("block.side3")
+
+    @Test
+    fun anEdgeAcrossTheBoreRefusesBeforeTheBodyIsAssembled() {
+        val fit = Tolerance.DEFAULT
+        val failures = listOf(10, 1000).map { count ->
+            val away = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.Z * (22.0 + it * 2.0), "away$it").faces }
+            val body = Body(drilled.faces + away)
+            fun move(by: Double) = Resurfacing(body, ShiftMove(setOf(wall), Vec3.X * by, fit, body.bounds.size.length), fit).result()
+            val before = MoveWork.bodiesAssembled
+            val failed = assertFailsWith<FailureException> { move(5.0) }.failure
+            assertEquals(0L, MoveWork.bodiesAssembled - before)
+            assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, failed.kind)
+            assertTrue(failed.message.startsWith(MEETS_ANEW) && "would cross" in failed.message, failed.message)
+            assertTrue(wall in failed.faces)
+            assertEquals(5.0, failed.at.single().x, fit.linear)
+            val moved = move(2.0)
+            assertEquals(1L, MoveWork.bodiesAssembled - before)
+            assertEquals(2.0, checkNotNull(moved.faceCalled(wall)).bounds.center.x, fit.linear)
+            failed
+        }
+        assertEquals(failures.first(), failures.last())
+    }
 
     /**
      * The wall pushed in 5 stands 2 short of the hole's middle: the hole is a notch in it, the wall in two pieces either

@@ -3,11 +3,17 @@ package dittocad.model
 import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Chamfers
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
@@ -20,9 +26,13 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.evaluation.FileSolid
 import dittocad.model.evaluation.HeldBlends
+import dittocad.model.evaluation.asChamferBlends
 import dittocad.model.evaluation.blendsBetween
 import dittocad.model.evaluation.blendsOf
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -112,6 +122,115 @@ class StatedBlendsWorkTest {
         }
         assertEquals(0L, counts.first().first, "no whole-body fillet reading")
         assertEquals(counts.first(), counts.last(), "roundsIn stays identical among 10 and 1,000 unrelated filleted boxes")
+    }
+
+    @Test
+    fun overlappingRunsKeepOnlyThePiecesThatReadTheSameChain() {
+        val block = box(40.0, 30.0, 10.0, "block")
+        val radii = listOf(1.0, 1.0000075, 1.000015, 1.0000075)
+        val rim = radii.foldIndexed(block) { index, body, radius ->
+            val top = body.faces.single { it.name == FaceName("block.top") }
+            val edge = top.edges.first { edge -> body.facesOn(edge).none { it.name.value.startsWith("rim") } }
+            Blends.fillet(body, listOf(edge), radius, "rim$index").orThrow()
+        }
+        val whole = blendsOf(rim, Tolerance.DEFAULT.over(rim)).first
+        val shared = whole.single { it.faces.size == radii.size }
+        assertEquals(2, shared.pieces.size)
+        checkEveryBlend(rim)
+        val (left, right) = shared.sides.first()
+        val template = filletedUnitBox()
+        val counts = listOf(10, 1000).map { count ->
+            val filed = withUnrelatedFilletedBoxes(rim, template, count)
+            val fine = Tolerance.DEFAULT.over(filed)
+            val before = RoundWork.roundsIn
+            val found = blendsBetween(filed, BlendShape.FILLET, left.first(), right.first(), fine).first.single()
+            assertEquals(shared.faces, found.faces)
+            assertEquals(shared.pieces.map { it.face }, found.pieces.map { it.face })
+            RoundWork.roundsIn - before
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun everyBlendOfASplitRimMatchesTheFileInBothDirections() {
+        val start = Vec2(4.0, 0.0)
+        val centre = Vec2(8.0, 6.0)
+        val path = listOf(Segment.LineTo(Vec2(10.0, 0.0)), Segment.LineTo(Vec2(10.0, 6.0))) +
+            (1..2).map { i ->
+                val angle = i * PI / 6
+                Segment.ArcTo(centre + Vec2(cos(angle), sin(angle)) * 2.0, centre, true)
+            } + listOf(Segment.ArcTo(Vec2(8.0, 8.0), centre, true), Segment.LineTo(Vec2(4.0, 8.0)), Segment.LineTo(start))
+        val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val frame = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
+        listOf(PI, 2 * PI).forEach { turn ->
+            val ring = Solids.revolve(Profile(ProfileLoop.Path(start, path)), frame, axis, turn, "ring").orThrow()
+            checkEveryBlend(ring)
+        }
+    }
+
+    private fun checkEveryBlend(body: Body) {
+        val fine = Tolerance.DEFAULT.over(body)
+        val all = blendsOf(body, fine).first
+        assertTrue(all.isNotEmpty())
+        val local = Body(freshFaces(body))
+        all.forEach { blend ->
+            val pairs = blend.sides.flatMap { (left, right) -> left.flatMap { a -> right.flatMap { b -> listOf(a to b, b to a) } } }
+            pairs.forEach { (a, b) ->
+                val expected = all.filter { other ->
+                    other.shape == blend.shape && other.sides.any { (x, y) -> matchesPair(x, y, a, b) || matchesPair(y, x, a, b) }
+                }
+                val found = blendsBetween(local, blend.shape, a, b, fine).first
+                assertEquals(expected.map { it.faces }, found.map { it.faces })
+                assertEquals(expected.map { it.size }, found.map { it.size })
+                assertEquals(expected.map { it.sides }, found.map { it.sides })
+                assertEquals(
+                    expected.map { it.pieces.map { piece -> piece.face } },
+                    found.map { it.pieces.map { piece -> piece.face } },
+                )
+            }
+        }
+    }
+
+    private fun shortTurn(): Body {
+        val block = box(20.0, 16.0, 12.0, "b")
+        val side = FaceName("b.side0")
+        val corner = Blends.edgesBetween(block, side, FaceName("b.side1"))
+        val rounded = Blends.fillet(block, corner, 1.0, "round").orThrow()
+        val edges = Blends.edgesBetween(rounded, FaceName("b.top"), side)
+        return Blends.chamfer(rounded, edges, 0.9, "cut", chain = true).orThrow()
+    }
+
+    @Test
+    fun aShortTurnIsReadFromEitherSideWithoutVisitingOtherSolids() {
+        val source = shortTurn()
+        val fine = Tolerance.DEFAULT.over(source)
+        val strip = blendsOf(source, fine).first.single { it.shape == BlendShape.CHAMFER }
+        assertEquals(3, strip.faces.size)
+        val template = filletedUnitBox()
+        val counts = listOf(10, 1_000).map { count ->
+            val body = withUnrelatedFilletedBoxes(source, template, count)
+            strip.sides.map { (first, second) ->
+                val a = first.single()
+                val b = second.single()
+                val (cuts, read) = blendsBetween(body, BlendShape.CHAMFER, a, b, fine)
+                assertEquals(strip.faces, cuts.single().faces)
+                assertEquals(strip.sides, cuts.single().sides)
+                assertEquals(strip.sides, blendsBetween(body, BlendShape.CHAMFER, b, a, fine).first.single().sides)
+                read.size
+            }
+        }
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aStretchAlreadyInTheStripAddsNoSecondChamfer() {
+        val body = shortTurn()
+        val strip = Chamfers.of(body).single()
+        val alone = listOf(strip.last())
+        val kept = listOf(alone, strip).asChamferBlends(body).single()
+        assertEquals(strip.map { it.first to it.second }, kept.sides)
+        assertEquals(alone.single().faces, listOf(alone).asChamferBlends(body).single().faces)
     }
 
     @Test

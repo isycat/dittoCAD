@@ -21,6 +21,31 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TurningChamferReadTest {
+    @Test
+    fun localReadingStartsTheSameStripBeforeAndAfterReadingTheBody() {
+        val source = block(1.0)
+        val expected = Chamfers.of(source).single().map { it.first to it.second }
+        val counts = listOf(10, 1_000).map { count ->
+            val extras = (1..count).flatMap { index ->
+                Solids.box(Vec3(1.0, 1.0, 1.0), "box$index", Frame.WORLD.copy(origin = Vec3.X * (-2.0 * index))).orThrow().faces
+            }
+            val body = Body(source.faces + extras)
+            val local = body.facesBeside(checkNotNull(body.faceCalled(FaceName("box.bottom")))).reversed().toSet()
+            val before = ChamferReads.faces
+            val cold = Chamfers.startingAt(body, local, Tolerance.DEFAULT)
+            val reads = ChamferReads.faces - before
+            assertEquals(expected, cold.single().map { it.first to it.second })
+            if (count == 10) {
+                Chamfers.of(body)
+                val warm = Chamfers.startingAt(body, local, Tolerance.DEFAULT)
+                assertEquals(expected, warm.single().map { it.first to it.second })
+            }
+            reads
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
     private fun block(size: Double, down: Double = size): Body {
         val blank = box(30.0, 20.0, 10.0)
         val side = FaceName("box.side0")

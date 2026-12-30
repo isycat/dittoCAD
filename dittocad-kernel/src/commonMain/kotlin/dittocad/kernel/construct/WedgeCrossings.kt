@@ -2,8 +2,10 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.BooleanKind
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.CompoundTool
 import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.Cone
@@ -27,13 +29,16 @@ import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.reachable
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** The work a move made by adding or cutting a wedge did, counted and never timed. */
-class WedgeWork {
+class WedgeWork private constructor(internal val recording: Boolean) {
+    constructor() : this(recording = true)
+
     /** The faces looked at to find what the wedge replaces and what crosses it. */
     var faces: Int = 0
         internal set
@@ -54,16 +59,41 @@ class WedgeWork {
 
     /** [target] less [tool] with what the tool took of it ([Booleans.subtractSeeingTaken]): one Boolean, counted. */
     internal fun cutSeeingTaken(target: Body, tool: Body, tolerance: Tolerance): Pair<Body, List<Body>> {
-        booleans++
-        pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
+        if (recording) {
+            booleans++
+            overlapScans++
+            pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
+        }
         return Booleans.subtractSeeingTaken(target, tool, tolerance, apart).orFail()
     }
 
     /** A Boolean, counted. */
     internal fun boolean(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance): Body {
-        booleans++
-        pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
+        if (recording) {
+            booleans++
+            overlapScans++
+            pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
+        }
         return Booleans.apply(kind, target, tool, tolerance, apart).orFail()
+    }
+
+    /** [target] less pairwise-disjoint [parts] in one Boolean, counted when it succeeds. */
+    internal fun subtractCompound(target: Body, parts: List<Body>, tolerance: Tolerance): Outcome<Body> {
+        val compound = CompoundTool(parts)
+        val result = compound.subtractFrom(target, tolerance, apart)
+        if (result is Outcome.Done && recording) {
+            booleans++
+            overlapScans++
+            pairs += overlapping(target.faces, compound.body.faces, tolerance.linear, Face::extent, Face::extent).size
+        }
+        return result
+    }
+
+    internal companion object {
+        @Volatile
+        var overlapScans: Long = 0L
+
+        fun unrecorded(): WedgeWork = WedgeWork(recording = false)
     }
 }
 
@@ -117,7 +147,7 @@ internal fun crossingGroups(body: Body, replaced: Set<FaceName>, beside: Set<Fac
                 .map { it.second }
         }
         seen += pocket
-        work?.let { it.faces += pocket.size }
+        if (work?.recording == true) work.faces += pocket.size
         CrossingGroup(pocket.filter { it in opening }, pocket)
     }
 }
@@ -136,7 +166,7 @@ internal fun addedLessCrossings(
     replaced: Set<FaceName>,
     beside: Set<FaceName>,
     tolerance: Tolerance = Tolerance.DEFAULT,
-    work: WedgeWork = WedgeWork(),
+    work: WedgeWork = WedgeWork.unrecorded(),
 ): Body = keptLessCrossings(body, wedge, replaced, beside, tolerance, work).fold(body) { grown, lump ->
     work.boolean(BooleanKind.UNION, grown, lump, tolerance)
 }
@@ -151,7 +181,7 @@ internal fun keptLessCrossings(
     replaced: Set<FaceName>,
     beside: Set<FaceName>,
     tolerance: Tolerance = Tolerance.DEFAULT,
-    work: WedgeWork = WedgeWork(),
+    work: WedgeWork = WedgeWork.unrecorded(),
 ): List<Body> {
     val left = lessCrossings(wedge, crossingGroups(body, replaced, beside, work), tolerance, work)
     return lumpsOn(left, body.facesCalledAny(replaced), tolerance)
@@ -164,11 +194,16 @@ internal fun lumpsOn(solid: Body, covered: List<Face>, tolerance: Tolerance): Li
 }
 
 /** [wedge] less what each of [groups] holds open within it ([openRegion]). */
-internal fun lessCrossings(wedge: Body, groups: List<CrossingGroup>, tolerance: Tolerance, work: WedgeWork = WedgeWork()): Body =
-    groups.fold(wedge) { left, group ->
-        val open = if (left.isEmpty) null else openRegion(group, left.bounds, tolerance, work)
-        if (open == null) left else work.boolean(BooleanKind.SUBTRACTION, left, open, tolerance)
+internal fun lessCrossings(wedge: Body, groups: List<CrossingGroup>, tolerance: Tolerance, work: WedgeWork = WedgeWork.unrecorded()): Body {
+    if (wedge.isEmpty || groups.isEmpty()) return wedge
+    if (groups.size == 1) {
+        val open = openRegion(groups.single(), wedge.bounds, tolerance, work)
+        return if (open == null) wedge else work.boolean(BooleanKind.SUBTRACTION, wedge, open, tolerance)
     }
+    val around = wedge.bounds
+    val openings = groups.mapNotNull { group -> openRegion(group, around, tolerance, work)?.takeUnless { it.isEmpty } }
+    return subtractOpenings(wedge, openings, tolerance, work)
+}
 
 /** How far [p] lies on the open side of [face]'s surface, the side its outward normal points to; less than nothing behind it. */
 private fun openSide(face: Face, p: Vec3): Double = face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0)
@@ -182,7 +217,7 @@ private fun openSide(face: Face, p: Vec3): Double = face.surface.signedDistance(
  * cylinders and cones are carried on alone, and walls of flat faces and cylinders that run one way; others are
  * refused by name.
  */
-internal fun openRegion(group: CrossingGroup, around: Aabb, tolerance: Tolerance, work: WedgeWork = WedgeWork()): Body? {
+internal fun openRegion(group: CrossingGroup, around: Aabb, tolerance: Tolerance, work: WedgeWork = WedgeWork.unrecorded()): Body? {
     val walls = wallsOf(group, around, tolerance)
     val flat = walls.filter { it.alone && it.face.surface is Plane }
     // Where the whole box lies behind one flat wall, the pocket holds none of it open.
@@ -580,5 +615,5 @@ private const val COVERED_POINTS = 4
 private const val EDGE_SAMPLES = 16
 
 private const val NOT_ONE_WAY = "runs smoothly into its neighbours but not as a flat face or a cylinder along one way with them"
-private const val COVER_NAME = "crossing.cover"
+internal const val COVER_NAME = "crossing.cover"
 private const val SIDE_MARK = "~side"

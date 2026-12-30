@@ -100,6 +100,7 @@ class WallsPastSeamsTest {
         val stock = Booleans.union(left, right).orThrow()
         val onLeft = stock.faces.filter { (it.surface as? Cylinder)?.frame?.origin?.x == 0.0 }
         val outside = box(0.2, 0.2, 0.2, Vec3(2.9, 3.9, 0.1), "outside")
+        val touching = box(0.2, 0.2, 0.2, Vec3(3.1, 3.6, 0.1), "touching")
         val crossing = box(0.2, 0.2, 0.2, Vec3(2.9, 3.25, 0.1), "crossing")
         val inset = cylinder(5.0 - wall, 8.0, beside, "inset")
         val expected = Booleans.subtract(crossing, inset).orThrow()
@@ -110,6 +111,8 @@ class WallsPastSeamsTest {
             val before = Booleans.runs
             assertSame(outside, seams.clear(outside, onLeft))
             assertTrue(seams.cornersRead > 0)
+            // The nearest edge through (3.3, 3.6) lies exactly on the inset circle about (6, 0).
+            assertSame(touching, seams.clear(touching, onLeft))
             assertEquals(0L, Booleans.runs - before)
             val actual = seams.clear(crossing, onLeft)
             val cuts = Booleans.runs - before
@@ -118,6 +121,21 @@ class WallsPastSeamsTest {
             return seams.cornersRead to cuts
         }
         assertEquals(work(10), work(1000))
+    }
+
+    @Test
+    fun aRoundWallCanCrossBetweenItsVertices() {
+        val beside = Frame.WORLD.copy(origin = Vec3.X * 6.0)
+        val left = cylinder(5.0, 8.0, name = "left")
+        val right = cylinder(5.0, 8.0, beside, "right")
+        val stock = Booleans.union(left, right).orThrow()
+        val onLeft = stock.faces.filter { (it.surface as? Cylinder)?.frame?.origin?.x == 0.0 }
+        val tool = cylinder(0.55, 0.2, Frame.WORLD.copy(origin = Vec3(3.0, 4.0, 0.1)), "round")
+        val inset = cylinder(5.0 - wall, 8.0, beside, "inset")
+        val expected = Booleans.subtract(tool, inset).orThrow()
+        assertTrue(expected.properties.volume < tool.properties.volume)
+        val actual = WallsPastSeams(stock, wall, fit, emptySet()).clear(tool, onLeft)
+        assertNear(expected.properties.volume, checkedProperties(actual).volume)
     }
 
     @Test

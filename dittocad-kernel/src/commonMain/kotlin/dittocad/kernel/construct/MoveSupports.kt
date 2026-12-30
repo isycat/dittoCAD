@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -20,6 +21,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
@@ -92,6 +94,38 @@ internal class MoveSupports(
     private fun heightOf(p: Vec3): Double = when (val surface = face.surface) {
         is Cylinder -> (surface.frame.offAxis(p) - surface.radius) * (if (outward) 1.0 else -1.0)
         else -> (p - at) dot up
+    }
+
+    // Only a straight edge can link the old rim to the landing. Without a link the entire loop bounds each side.
+    fun leavesOpenRim(): Boolean = distance > tolerance.linear && wallOf.values.distinct().any { wall ->
+        val loop = wall.loops.singleOrNull() ?: return@any false
+        val rim = loop.coedges
+        if (rim.any { it.edge.curve is Line } || rim.map { it.startVertex }.toSet().size != rim.size) return@any false
+        if (rim.none { heightOf(it.startVertex.position) < -tolerance.linear }) return@any false
+        val direction = when {
+            axis == null -> up
+            outward -> null
+            else -> face.normalAt(rim.first { wallOf[it.edge] === wall }.edge.midpoint)
+        }
+        rim.all { behindLanding(wall, it.edge, direction) }
+    }
+
+    // A tangent plane separates the rim from a shrinking bore even when its control hull spans several radii.
+    private fun behindLanding(wall: Face, edge: Edge, direction: Vec3?): Boolean {
+        val gap = maxOf(tolerance.linear, FIT_MARGIN * maxOf(edge.endGap, wall.strays[edge] ?: 0.0))
+        fun behind(p: Vec3) = when {
+            landing is Plane -> ((p - landing.frame.origin) dot up) < -gap
+            landing is Cylinder && direction != null -> ((p - landing.frame.origin) dot direction) < -landing.radius - gap
+            else -> landing.signedDistance(p) < -gap
+        }
+        MoveWork.rimEdges++
+        if (!behind(edge.startVertex.position) || !behind(edge.endVertex.position)) return false
+        return when (val curve = edge.curve) {
+            is BSplineCurve -> edge.start >= curve.from && edge.end <= curve.to && curve.points.all(::behind)
+            is Circle, is Ellipse -> direction != null && behind(curve.point(edge.start)) && behind(curve.point(edge.end)) &&
+                curve.extremes(direction, edge.start, edge.end).all { behind(curve.point(it)) }
+            else -> false
+        }
     }
 
     /** [p], a point where the face lands, taken back to where the face was. */

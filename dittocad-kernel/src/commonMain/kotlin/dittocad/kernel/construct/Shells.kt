@@ -75,7 +75,8 @@ object Shells {
         val names = faces.flatMapTo(LinkedHashSet()) { name ->
             if (whole.facesCalled(name).isEmpty()) whole.facesAnswering(name).map(Face::name).ifEmpty { listOf(name) } else listOf(name)
         }
-        return whole.editedOn(whole.facesCalledAll(names), tolerance, Failure::isOfLooseDraftEdges) {
+        val retry = { failure: Failure -> failure.canRefitDraft(whole, neutral, tolerance) }
+        return whole.editedOn(whole.facesCalledAll(names), tolerance, retry) {
             drafted(it.body, names, angle, neutral, it.tolerance).closedUp(it.body)
         }
     }
@@ -367,11 +368,17 @@ object Shells {
         if (picked != null && CoveredRound(thickness, tolerance, body::facesOn).covers(picked)) {
             return coveredShell(body, thickness, picked, name, tolerance)
         }
+        val filled by lazy(LazyThreadSafetyMode.NONE) { filledByWalls(body, thickness, open, tolerance) }
+        if (picked != null && checkCoverFirst(body, picked, thickness) && filled) return Outcome.Done(body)
         val tryDeMorganFirst = shouldTryDeMorganFirst(body, thickness)
         val fast = if (tryDeMorganFirst) fastDeMorganShell(body, thickness, open, name, tolerance) else null
         val made = fast?.let { Outcome.Done(it) } ?: standardShell(body, thickness, open, name, tolerance, !tryDeMorganFirst)
-        return if (made is Outcome.Failed && filledByWalls(body, thickness, open, tolerance)) Outcome.Done(body) else made
+        return if (made is Outcome.Failed && filled) Outcome.Done(body) else made
     }
+
+    // On a spline the cover proof needs no slab cuts, even where it cannot decide.
+    private fun checkCoverFirst(body: Body, picked: Face, thickness: Double): Boolean =
+        picked.surface is BSplineSurface && picked.extent.size.length <= thickness && body.shelledHeld.value.count > 1
 
     private fun coveredShell(body: Body, thickness: Double, picked: Face, name: String, tolerance: Tolerance): Outcome<Body> = outcomeOf {
         val closed by lazy(LazyThreadSafetyMode.NONE) { shell(body, thickness, emptySet(), name, tolerance) }

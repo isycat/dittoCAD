@@ -7,6 +7,7 @@ import dittocad.kernel.construct.DraftShapesWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -16,6 +17,7 @@ import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -69,6 +71,9 @@ class DraftWallRefusalWorkTest {
         val measuredBefore = facesMeasured
         val rejectedBefore = DraftShapesWork.rejectedBeforeCut
         val tool = Solids.extrude(Profile.rectangle(0.1, width, Vec2(-0.1, 0.0)), Frame.WORLD, 3.0, "tool").orThrow()
+        val curved = Cone(neutral, 2 * width, -tan(angle))
+        assertFalse(shapes.toolLeavesWall(tool, body, curved to true, out = true))
+        assertFalse(shapes.wallRejected)
         assertTrue(shapes.toolLeavesWall(tool, body, target to true, out = true))
         val buried = Solids.extrude(Profile.rectangle(1.0, 1.0, Vec2(2.0, 2.0)), Frame.WORLD, 2.0, "buried").orThrow()
         assertFalse(shapes.toolLeavesWall(buried, body, target to true, out = true))

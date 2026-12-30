@@ -185,6 +185,21 @@ internal fun Face.apartAlong(other: Face, axis: Vec3, tolerance: Double): Boolea
     }
 }
 
+internal fun Face.apartAtRuling(other: Face, tolerance: Double): Boolean {
+    val tube = surface as? Cylinder ?: return false
+    val wall = other.surface as? OffsetSurface ?: return false
+    if (!wall.extruded || loops.size != 1 || other.loops.size != 1) return false
+    return edges.any { edge ->
+        val line = edge.curve as? Line ?: return@any false
+        val axis = tube.frame.z cross (line.origin - tube.frame.origin)
+        if (axis.length <= tolerance) return@any false
+        val along = axis.normalized()
+        val first = SpanSearch.of(this, along, emptyList()) ?: return@any false
+        val second = SpanSearch.of(other, along, emptyList()) ?: return@any false
+        spansApart(first, second, tolerance)
+    }
+}
+
 private fun Face.firstLoopsOverlap(other: Face, axis: Vec3, tolerance: Double): Boolean {
     if (axis in AXES || (loops.size <= 1 && other.loops.size <= 1)) return false
     val a = firstLoopSpan(axis)

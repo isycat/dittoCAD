@@ -1,6 +1,5 @@
 package dittocad.kernel.geometry
 
-import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -29,29 +28,6 @@ internal fun tubeBranches(plane: Plane, torus: Torus, tolerance: Tolerance): Sur
     val (discriminant, at, deepest) = lines
     val turns = Turns(discriminant, size, tolerance) { abs(plane.signedDistance(deepest(it))) <= tolerance.linear }
     return turningBranches(Meeting(plane, torus), Turned(discriminant, turns.touches, turns.crossings, size), at, deepest)
-}
-
-/**
- * The one branch where [plane] meets [torus] that passes nearest [near], traced alone without tracing the torus's
- * other branch. Null where the plane holds or lies square to the axis, the torus closes on itself, or the two touch.
- */
-internal fun tubeBranchNear(plane: Plane, torus: Torus, near: Vec3, tolerance: Tolerance): IntersectionCurve? {
-    val normal = plane.frame.z
-    val rise = normal dot torus.frame.z
-    val square = (normal cross torus.frame.z).length <= tolerance.angular
-    val holdsAxis = abs(rise) <= tolerance.angular && abs(plane.signedDistance(torus.frame.origin)) <= tolerance.linear
-    if (torus.major <= torus.minor || square || holdsAxis) return null
-    val lean = Harmonic(0.0, normal dot torus.frame.x, normal dot torus.frame.y)
-    val off = plane.signedDistance(torus.frame.origin)
-    val alongAxis = rise * rise > HALF
-    val (discriminant, at, deepest) = if (alongAxis) aboutTheAxis(torus, lean, rise, off) else roundTheTube(plane, torus, rise, off)
-    val size = if (alongAxis) torus.major else torus.minor
-    val uv = torus.parameters(near)
-    val angle = if (alongAxis) uv.x else wrapped(uv.y, 0.0, TWO_PI)
-    return outcomeOf {
-        val turns = Turns(discriminant, size, tolerance) { abs(plane.signedDistance(deepest(it))) <= tolerance.linear }
-        turningBranchNear(Meeting(plane, torus), Turned(discriminant, turns.touches, turns.crossings, size), at, angle, near)
-    }.orNull()
 }
 
 /**

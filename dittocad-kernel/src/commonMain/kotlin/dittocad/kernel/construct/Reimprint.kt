@@ -27,7 +27,9 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.distanceTo
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.BoxLevels
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
@@ -269,7 +271,9 @@ internal class Reimprint(
     /** One cluster's surfaces met and cut into cells, the cells chosen, the faces made of them. */
     private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean) {
         private val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
-        private val points = ArrayList<Vertex>()
+        private val points by lazy {
+            ReimprintPoints(rimEdges().flatMap { listOf(it.startVertex, it.endVertex) }.distinct(), tol)
+        }
         private val sheets = ArrayList<Sheet>()
         private val sheetTree: BoxTree by lazy { BoxTree(sheets.map { it.box }) }
         private val pieces = ArrayList<Piece>()
@@ -310,8 +314,6 @@ internal class Reimprint(
         /** The sheets cut into cells by the curves they meet on and their rim; false where that is not done. */
         private fun cutIntoCells(): Boolean {
             gatherSheets()
-            // The rim's own corners stand as they are: a curve through one ends there.
-            rimEdges().forEach { edge -> listOf(edge.startVertex, edge.endVertex).forEach { if (it !in points) points += it } }
             val curves = meetingCurves() ?: return false
             if (!curves.all { cut(it.curve, it.through, it.region) }) return false
             cutRim()
@@ -325,8 +327,6 @@ internal class Reimprint(
         private fun rimEdges(): List<Edge> = cluster.flatMap { it.edges }.distinct().filter { edge ->
             facesOf.getValue(edge).any { it !in cluster }
         }
-
-        private fun vertexAt(p: Vec3): Vertex = points.firstOrNull { it.position.distanceTo(p) <= tol } ?: Vertex(p).also { points += it }
 
         private fun gatherSheets() {
             for (face in cluster) {
@@ -430,9 +430,13 @@ internal class Reimprint(
          */
         private fun cut(curve: Curve, through: List<Sheet>, region: Aabb): Boolean {
             // A line or a closed curve clear of where its sheets may reach cuts nothing there.
-            if (clearOf(curve, region)) return true
+            val loop = curve.period?.let { period ->
+                Aabb.of((curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), 0.0, period) + 0.0).map(curve::point))
+            }
+            if (loop != null && !loop.overlaps(region, tol)) return true
             val (span, closed) = spanOf(curve, region) ?: return curve is Line
-            val stops = stopsOn(curve, span, through, region, closed)
+            val bounds = if (closed && curve is IntersectionCurve) curve.boxOver(span) ?: loop else loop
+            val stops = stopsOn(curve, span, through, region, bounds)
             if (closed && stops.size > 1 && stops.first().vertex === stops.last().vertex) stops.removeAt(stops.size - 1)
             val ways = through.associateWith { s -> through.filter { it !== s }.flatMap { o -> oldWays(s, o, curve) }.toSet() }
             // A closed curve is cut at every corner on it, near or far; a piece of it wholly outside where both its sheets
@@ -449,7 +453,7 @@ internal class Reimprint(
             stops.zipWithNext().forEach { (from, to) -> piece(from, to) }
             if (closed) {
                 val period = span.endInclusive - span.start
-                val first = stops.firstOrNull() ?: Stop(span.start, vertexAt(curve.point(span.start)))
+                val first = stops.firstOrNull() ?: Stop(span.start, points.at(curve.point(span.start)))
                 val last = stops.lastOrNull() ?: first
                 piece(last, Stop(first.at + period, first.vertex))
             }
@@ -482,7 +486,7 @@ internal class Reimprint(
             span: ClosedFloatingPointRange<Double>,
             through: List<Sheet>,
             region: Aabb,
-            closed: Boolean,
+            loop: Aabb?,
         ): MutableList<Stop> {
             val at = ArrayList<Double>()
             for (c in sheetTree.overlapping(region, 0.0).sorted().map(sheets::get).filter { it !in through }) {
@@ -494,24 +498,15 @@ internal class Reimprint(
                     s.rim.forEach { edge -> at += rimCrossings(edge, other.surface).mapNotNull { on(curve, span, it) } }
                 }
             }
-            points.filter { v ->
-                (closed || region.contains(v.position, tol)) &&
-                    through.all { abs(it.surface.signedDistance(v.position)) <= tol }
-            }
+            points.along(region, loop)
+                .filter { v -> through.all { abs(it.surface.signedDistance(v.position)) <= tol } }
                 .forEach { v -> on(curve, span, v.position)?.let(at::add) }
             val stops = ArrayList<Stop>()
             at.filter { it in span }.sorted().forEach { t ->
-                val vertex = vertexAt(curve.point(t))
+                val vertex = points.at(curve.point(t))
                 if (stops.lastOrNull()?.vertex !== vertex) stops += Stop(t, vertex)
             }
             return stops
-        }
-
-        /** Whether closed [curve] lies wholly clear of [region]: as where a wall's plane crosses a bore's cylinder far off. */
-        private fun clearOf(curve: Curve, region: Aabb): Boolean {
-            val period = curve.period ?: return false
-            val box = Aabb.of((curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), 0.0, period) + 0.0).map(curve::point))
-            return !box.overlaps(region, tol)
         }
 
         /** The span of [curve] within the cluster's box, and whether it closes on itself; null where that is not known. */
@@ -555,13 +550,12 @@ internal class Reimprint(
 
         /** The rim edges split where the cluster's curves cross them: each piece used one way, the sheet's face on its left. */
         private fun cutRim() {
-            val pointTree = BoxTree(points.map { Aabb(it.position, it.position) })
             for (sheet in sheets) {
                 for (edge in sheet.rim) {
                     val use = sheet.faces.firstNotNullOf { face -> face.loops.flatMap { it.coedges }.firstOrNull { it.edge === edge } }
                     val (lo, hi) = minOf(edge.start, edge.end) to maxOf(edge.start, edge.end)
                     val box = edge.bounds
-                    val nearPoints = pointTree.overlapping(box, tol).map(points::get)
+                    val nearPoints = points.atRim(box)
                     ReimprintWork.rimPointChecks += nearPoints.size
                     val inner = nearPoints.filter { v -> v !== edge.startVertex && v !== edge.endVertex }
                         .mapNotNull { v -> on(edge.curve, lo..hi, v.position)?.takeIf { it > lo + tol && it < hi - tol }?.let { v to it } }
@@ -1183,6 +1177,9 @@ private fun goesTheWay(body: Body, made: Body, face: Face, by: Vec3, tolerance: 
 
 /** How many times a face carried anew had how far it moved measured, over the process's life: counted, never timed. */
 internal object ReimprintWork {
+    var closePoints = 0L
+    var stopPoints = 0L
+
     /** The times faces were carried anew. */
     var runs: Long = 0L
 
@@ -1197,6 +1194,37 @@ internal object ReimprintWork {
 
     /** The candidate points checked against rim edges while splitting rims. */
     var rimPointChecks: Long = 0L
+}
+
+internal class ReimprintPoints(rim: List<Vertex>, private val tol: Double) {
+    private val vertices = ArrayList(rim)
+    private var levels = BoxLevels.of(vertices.indices.toList(), ::box)
+
+    private fun box(i: Int): Aabb = vertices[i].position.let { Aabb(it, it) }
+
+    fun at(p: Vec3): Vertex {
+        val point = Aabb(p, p)
+        val close = levels.where({ it.distanceTo(point) <= tol }) { true }
+        ReimprintWork.closePoints += close.size
+        // The rim can have distinct vertices within tolerance. The first one laid still wins.
+        close.minOrNull()?.let { return vertices[it] }
+        val vertex = Vertex(p)
+        vertices += vertex
+        levels = levels.carried(listOf(vertices.lastIndex), ::box) { true }
+        return vertex
+    }
+
+    fun along(region: Aabb, loop: Aabb?): List<Vertex> {
+        val hits = if (loop == null) {
+            levels.meeting(region.grown(tol), 0.0) { true }
+        } else {
+            levels.where({ it.distanceTo(loop) <= tol }) { true }
+        }
+        ReimprintWork.stopPoints += hits.size
+        return hits.sorted().map(vertices::get)
+    }
+
+    fun atRim(region: Aabb): List<Vertex> = levels.meeting(region, tol) { true }.sorted().map(vertices::get)
 }
 
 internal class JunctionScope(

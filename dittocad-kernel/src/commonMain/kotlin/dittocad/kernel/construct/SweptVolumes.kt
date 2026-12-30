@@ -546,7 +546,7 @@ internal object SweptVolumes {
                     side.name to (wall.surface to (wall.forward == held))
                 }
             if (onto.isEmpty()) return Swept(prism, end)
-            val volume = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance), tolerance).result() }.orFail()
+            val volume = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance, leg.walks), tolerance).result() }.orFail()
             twisted(volume, FaceName("$name.${if (distance > 0.0) "bottom" else "top"}"), end)?.let { side ->
                 fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
@@ -631,7 +631,9 @@ internal object SweptVolumes {
     private data class Swept(val body: Body, val end: FaceName, val swallowed: Boolean = false)
 
     /** A [face] swept between its [walls], its volume's faces named after [name]: one leg between changes of its outline. */
-    private data class Leg(val face: Face, val walls: Map<Edge, Face>, val name: String)
+    private data class Leg(val face: Face, val walls: Map<Edge, Face>, val name: String) {
+        val walks = WallWalks()
+    }
 
     /** What the sides of a prism are named after, following its own name ([Solids.side]). */
     private const val SIDE = "side"

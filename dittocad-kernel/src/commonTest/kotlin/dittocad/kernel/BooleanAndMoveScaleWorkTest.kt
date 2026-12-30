@@ -113,6 +113,8 @@ class BooleanAndMoveScaleWorkTest {
             val measured: Long,
             val sheetPairs: Long,
             val rimPointChecks: Long,
+            val closePoints: Long,
+            val stopPoints: Long,
         )
 
         fun runWith(count: Int): Run {
@@ -126,6 +128,8 @@ class BooleanAndMoveScaleWorkTest {
             val measuredBefore = facesMeasured
             val pairsBefore = ReimprintWork.sheetPairs
             val rimBefore = ReimprintWork.rimPointChecks
+            val closeBefore = ReimprintWork.closePoints
+            val stopBefore = ReimprintWork.stopPoints
             val made = assertNotNull(reimprinted(body, shelf, Vec3(0.0, 0.0, 2.0), Tolerance.DEFAULT))
             assertTrue(BodyCheck.soundSince(made, listOf(body), Tolerance.DEFAULT))
             val delta = MassProperties.taken(made, body, shelf.bounds)
@@ -136,6 +140,8 @@ class BooleanAndMoveScaleWorkTest {
                 measured = facesMeasured - measuredBefore,
                 sheetPairs = ReimprintWork.sheetPairs - pairsBefore,
                 rimPointChecks = ReimprintWork.rimPointChecks - rimBefore,
+                closePoints = ReimprintWork.closePoints - closeBefore,
+                stopPoints = ReimprintWork.stopPoints - stopBefore,
             )
         }
 
@@ -149,6 +155,8 @@ class BooleanAndMoveScaleWorkTest {
         assertEquals(small.measured, large.measured, "reimprint measures only local faces, not 1,000 unrelated solids")
         assertEquals(small.sheetPairs, large.sheetPairs)
         assertEquals(small.rimPointChecks, large.rimPointChecks)
+        assertEquals(small.closePoints, large.closePoints)
+        assertEquals(small.stopPoints, large.stopPoints)
     }
 
     @Test
