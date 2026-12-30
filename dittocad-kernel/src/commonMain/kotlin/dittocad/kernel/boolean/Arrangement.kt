@@ -303,7 +303,9 @@ internal class Arrangement(
             val asked = ask.on(a, b)
             val (face, other) = own.faceOf(ask.face) to own.faceOf(ask.other)
             val wanted = asked.within?.let {
-                val follow = ask.stops?.let { stops -> followOf(face, other, stops, own.sides, ask.face, ask.other) }
+                val follow = lazy(LazyThreadSafetyMode.NONE) {
+                    ask.stops?.let { stops -> followOf(face, other, stops, own.sides, ask.face, ask.other) }
+                }
                 Wanted(it, own.cells.holdsNone(face, other), follow)
             }
             val meeting = if (own.copies) intersectAside(asked, going, wanted) else intersect(asked, wanted, going)
@@ -656,10 +658,14 @@ internal class Arrangement(
         if (face.surface is Torus && other.surface is Torus) {
             return intersect(asked.copy(within = pairOf(face, other)), null, going)
         }
-        val follow = asked.within?.let { stopsOf(face, other) }?.let { followOf(face, other, it, sides) }
-        val wanted = asked.within?.let { Wanted(it, cells.holdsNone(face, other), follow) }
+        val wanted = asked.within?.let { key ->
+            val follow = lazy(LazyThreadSafetyMode.NONE) {
+                stopsOf(face, other)?.let { followOf(face, other, it, sides) }
+            }
+            Wanted(key, cells.holdsNone(face, other), follow)
+        }
         return if (asked.a.isEasedPipe() || asked.b.isEasedPipe()) {
-            EasedMeetings(tolerance, strays).meeting(asked, face, other, follow) { intersect(asked, wanted, going) }
+            EasedMeetings(tolerance, strays).meeting(asked, face, other, wanted?.follow) { intersect(asked, wanted, going) }
         } else {
             intersect(asked, wanted, going)
         }
