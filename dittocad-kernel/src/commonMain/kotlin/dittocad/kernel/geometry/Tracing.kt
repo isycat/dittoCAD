@@ -2065,23 +2065,7 @@ internal class Marcher(
     private fun pastBorder(at: OnSheets): Boolean =
         maxOf(a.beyondOn(at.point, at.first), b.beyondOn(at.point, at.second)) > reach * OFF_SURFACE
 
-    private fun Surface.beyondOn(p: Vec3, uv: Vec2?): Double = when {
-        this is Pipe && spine is BSplineCurve -> spine.pastRing(p)
-        uv != null && beyond(p, uv) == 0.0 -> 0.0
-        else -> beyond(p)
-    }
-
-    // Past an end ring the distance to the end ball can vanish off the pipe.
-    private fun BSplineCurve.pastRing(p: Vec3): Double {
-        val at = parameter(p)
-        val tangent = when (at) {
-            from -> -derivative(at)
-            to -> derivative(at)
-            else -> return 0.0
-        }
-        if (tangent.length == 0.0 || point(from).distanceTo(point(to)) == 0.0) return 0.0
-        return maxOf(0.0, (p - point(at)) dot tangent.normalized())
-    }
+    private fun Surface.beyondOn(p: Vec3, uv: Vec2?): Double = if (uv != null && beyond(p, uv) == 0.0) 0.0 else beyond(p)
 
     /** The curvature bound of the step that closes the walk on [seed], if the seed lies within one step ahead. */
     private fun closing(here: Vec3, heading: Vec3, seed: Vec3, taken: Int): Double? {
