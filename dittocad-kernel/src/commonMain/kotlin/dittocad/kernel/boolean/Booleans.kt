@@ -1077,7 +1077,8 @@ private class BooleanOperation(
             .map { it to it.locate(point, tol) }
             .filter { it.second != Containment.OUTSIDE }
         val touching = sharing.any { (otherFace, _) ->
-            !otherFace.surface.coincidesWith(face.surface, tol, point) && !flatOnPlane(otherFace.surface, face.surface, tol, reach)
+            !otherFace.surface.coincidesWith(face.surface, tol, point) && !flatOnPlane(otherFace.surface, face.surface, tol, reach) &&
+                !flushWhereBothReach(face, otherFace, tol)
         }
         if (touching || sharing.any { it.second == Containment.BOUNDARY }) return null
         val shared = sharing.firstOrNull()?.first ?: return outsideOrInside(point, other, tol)
@@ -1128,7 +1129,7 @@ private class BooleanOperation(
         val edgeTol = Tolerance(maxOf(tolerance.linear, localFit), tolerance.angular)
         val shared = other.faceTree.holding(probe, tolerance.linear).map(other.faces::get).firstOrNull { face ->
             val analyticMismatch = piece.surface.isAnalytic() && face.surface.isAnalytic() &&
-                !face.surface.coincidesWith(piece.surface, tolerance, probe)
+                !face.surface.coincidesWith(piece.surface, tolerance, probe) && !flushWhereBothReach(piece, face, tolerance)
             val interiorLimit = if (analyticMismatch) minOf(tolerance.linear, asked.linear) else tolerance.linear
             val edgeLimit = if (analyticMismatch) minOf(edgeTol.linear, asked.linear) else edgeTol.linear
             interior.all { p ->
@@ -1189,7 +1190,6 @@ private class BooleanOperation(
 
         /** Of how many of the other solid's faces a failure says what was found where an uncut face meets them. */
         const val MEETINGS_SAID = 2
-        const val PARALLEL = 1.0 - 1e-9
 
         /** How many times the furthest stray of either solid, or the tolerance, a face's box keeps from the tool's to be far. */
         const val FAR_MARGIN = 100.0

@@ -38,8 +38,9 @@ private const val MIN_THUMB_SIZE = 64
 private const val MAX_THUMB_SIZE = 512
 
 /**
- * Shared per-user SHA-256 thumbnail cache matching the native shell providers on Windows (`toolkit-thumbnailer.dll`),
- * Linux (`toolkit-thumbnailer`), and macOS (`DittoThumbnailProvider.appex`).
+ * Per-user SHA-256 thumbnail cache, at most [MOST_KEPT] pictures: the one the native shell providers read on Linux
+ * (`toolkit-thumbnailer`) and macOS (`DittoThumbnailProvider.appex`); on Windows dittoCAD's own, in `~/.dittocad`, for
+ * its file dialogs, while Explorer's provider asks for its pictures with `--thumbnail`.
  */
 object CadThumbnailCache {
     /** Per-user cache directory on [os]. */
@@ -48,11 +49,7 @@ object CadThumbnailCache {
         env: (String) -> String? = System::getenv,
         userHome: String = System.getProperty("user.home"),
     ): Path = when {
-        os.startsWith("Windows") -> {
-            val base = env("LOCALAPPDATA")?.takeIf { it.isNotBlank() }?.let(Path::of)
-                ?: Path.of(userHome, "AppData", "Local")
-            base.resolve("ditto").resolve("thumbnails")
-        }
+        os.startsWith("Windows") -> appHome(false, userHome).resolve("cache").resolve("thumbnails")
         os.startsWith("Mac") -> Path.of(userHome, "Library", "Caches", "ditto", "thumbnails")
         else -> {
             val base = env("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }?.let(Path::of)
@@ -102,8 +99,19 @@ object CadThumbnailCache {
         } finally {
             Files.deleteIfExists(tmp)
         }
+        if (os.startsWith("Windows")) prune(cacheDir)
         return target
     }
+
+    /** Removes the oldest of dittoCAD's own pictures past [most]; a folder other programs share is theirs to keep in bounds. */
+    internal fun prune(cacheDir: Path, most: Int = MOST_KEPT) {
+        val kept = Files.list(cacheDir).use { files -> files.filter { it.toString().endsWith(".png") }.toList() }
+        if (kept.size <= most) return
+        kept.map { it to runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) }
+            .sortedByDescending { it.second }.drop(most).forEach { (picture, _) -> runCatching { Files.deleteIfExists(picture) } }
+    }
+
+    private const val MOST_KEPT = 1000
 }
 
 /** Renders a clean square 3D model preview PNG for [inputFile] at [size]×[size] pixels, or null if it has no bodies. */

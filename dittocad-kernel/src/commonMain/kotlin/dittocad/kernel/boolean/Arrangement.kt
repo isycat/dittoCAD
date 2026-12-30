@@ -1034,7 +1034,8 @@ internal fun flatOnPlane(a: Surface, b: Surface, tolerance: Tolerance, fit: Doub
 
 /** Whether a face of either solid lies on the other's surface: its own trims may stray from it, as neighbours in one solid may not. */
 internal fun sameSurface(face: Face, other: Face, tolerance: Tolerance, fit: Double): Boolean =
-    sameWall(face, other, tolerance) || coincident(face, other, tolerance) || flatOnPlane(face.surface, other.surface, tolerance, fit)
+    sameWall(face, other, tolerance) || coincident(face, other, tolerance) || flatOnPlane(face.surface, other.surface, tolerance, fit) ||
+        flushWhereBothReach(face, other, tolerance)
 
 /**
  * Whether either of two faces, one of them on a surface that is searched, lies on the other's surface all over, within the

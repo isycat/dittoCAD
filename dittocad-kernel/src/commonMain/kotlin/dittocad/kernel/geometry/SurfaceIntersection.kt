@@ -1134,9 +1134,28 @@ private fun planeCylinder(plane: Plane, cylinder: Cylinder, tolerance: Tolerance
             val centre = cylinder.frame.origin + axis * (-plane.signedDistance(cylinder.frame.origin) / alignment)
             val majorDirection = (axis - normal * alignment).normalized()
             val frame = Frame(centre, majorDirection, normal cross majorDirection)
-            SurfaceIntersection.Curves(listOf(Ellipse(frame, cylinder.radius / abs(alignment), cylinder.radius)))
+            val major = cylinder.radius / abs(alignment)
+            val section = if (major - cylinder.radius <= minOf(tolerance.linear, Tolerance.DEFAULT.linear)) {
+                circleIn(plane, centre, across, cylinder.radius)
+            } else {
+                Ellipse(frame, major, cylinder.radius)
+            }
+            SurfaceIntersection.Curves(listOf(section))
         }
     }
+}
+
+/**
+ * The section of a cylinder by a plane so nearly square to it that its ellipse's axes differ by no more than the model's
+ * resolution, never a file's looser fit, which leaves the edges cut along the circle microns off their faces: the circle
+ * in the plane about where the axis passes it, as a circular edge in that plane is drawn. Its directions come
+ * from the plane's normal and the cross of axis and normal, which keep the plane's slant where the axis less its part
+ * along the normal rounds it away.
+ */
+private fun circleIn(plane: Plane, centre: Vec3, across: Vec3, radius: Double): Circle {
+    val normal = plane.frame.z
+    val major = (normal cross across).normalized()
+    return Circle(Frame(centre, major, normal cross major), radius)
 }
 
 private fun parallelPlaneCylinder(plane: Plane, cylinder: Cylinder, tolerance: Tolerance): SurfaceIntersection {

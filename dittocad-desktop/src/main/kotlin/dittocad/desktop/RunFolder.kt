@@ -34,12 +34,12 @@ internal class RunFolder(prefix: String, parent: Path = Path.of(System.getProper
         runCatching { path.deleteRecursively() }
     }
 
-    private companion object {
-        const val STALE_DAYS = 1L
-        const val SECONDS_PER_DAY = 86_400L
+    companion object {
+        private const val STALE_DAYS = 1L
+        private const val SECONDS_PER_DAY = 86_400L
 
         /** Removes [parent]'s folders named [prefix] and a number, last changed [STALE_DAYS] or more ago. */
-        fun sweep(parent: Path, prefix: String) {
+        private fun sweep(parent: Path, prefix: String) {
             val before = Instant.now().minusSeconds(STALE_DAYS * SECONDS_PER_DAY)
             runCatching { parent.listDirectoryEntries("$prefix*") }.getOrDefault(emptyList())
                 .filter { it.name.removePrefix(prefix).all(Char::isDigit) && Files.isDirectory(it) }

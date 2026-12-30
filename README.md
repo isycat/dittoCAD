@@ -101,8 +101,8 @@ tools/kernel-gate.sh <cut files> <door stop>   in a kernel push's check (tools/c
 ### Releases
 
 A tag `release-<x.y.z>` on a commit of `main` releases it ([release.yml](.github/workflows/release.yml)): the app is built
-for Windows (x64), macOS (Apple silicon) and Linux (x64) and attached to the GitHub Release; then the web app
-of the same commit goes live. Push the tag, or run the workflow "Tag a release" with the version, which writes it on a
+for Windows (x64) and Linux (x64), and for macOS (Apple silicon) once the repository is public, and attached to the
+GitHub Release; then the web app of the same commit goes live. Push the tag, or run the workflow "Tag a release" with the version, which writes it on a
 commit of `main` whose CI has passed. `python tools/deploy/release-web-setup.py`, run once by the owner of the Google
 Cloud project, lets release tags deploy the web app with no key stored.
 

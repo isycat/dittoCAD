@@ -2,6 +2,8 @@ package dittocad.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -34,6 +36,23 @@ internal fun startCheckHome(
     return home
 }
 
+/**
+ * Points the JVM's temporary folder, where libraries unpack their native parts, at `~/.dittocad/temporary`, before any of
+ * them asks for one, so no run of a person's writes in the system's. What is in it unused for [STALE_DAYS] goes first; a
+ * file in use, Windows keeps.
+ */
+@OptIn(kotlin.io.path.ExperimentalPathApi::class)
+internal fun startTemporary(userHome: String = System.getProperty("user.home"), now: Instant = Instant.now()): Path {
+    val temporary = Files.createDirectories(appHome(false, userHome).resolve(TEMPORARY))
+    val before = now.minus(Duration.ofDays(STALE_DAYS))
+    runCatching { temporary.listDirectoryEntries() }.getOrDefault(emptyList())
+        .filter { runCatching { RunFolder.lastChange(it) < before }.getOrDefault(false) }
+        .forEach { runCatching { it.deleteRecursively() } }
+    System.setProperty("java.io.tmpdir", temporary.toString())
+    return temporary
+}
+
+private const val STALE_DAYS = 7L
 private const val CHECKS = "checks"
 private const val TEMPORARY = "temporary"
 

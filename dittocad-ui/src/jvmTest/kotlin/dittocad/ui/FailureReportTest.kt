@@ -38,6 +38,22 @@ class FailureReportTest {
         },
     )
 
+    @Test
+    fun aLargeDocumentIsPackedAndReadsBackTheSame() = kotlinx.coroutines.test.runTest {
+        val large = session.document.copy(parts = session.document.parts.map { it.copy(name = "x".repeat(2 shl 20)) })
+        val context = ReportContext("Model", null, null, false, large, emptyList(), before = session.document)
+        ReportFolders(folder.toString(), "test", null, EmptyCoroutineContext) { Result.failure(IllegalStateException("none")) }
+            .write(FailureReport("failed", context), folder.toString())
+        val report = folder.resolve("report-001")
+        val packed = report.resolve(ReportFolders.DOCUMENT + ReportFolders.PACKED)
+        assertTrue(Files.size(packed) < (1 shl 20), "a large document is packed")
+        val text = java.util.zip.GZIPInputStream(Files.newInputStream(packed)).use { it.readBytes().decodeToString() }
+        assertEquals(large, DocumentFormat.decode(text))
+        assertTrue(report.resolve(ReportFolders.BEFORE).exists(), "a small one stays as it is")
+        val said = report.resolve(ReportFolders.REPORT).readText()
+        assertTrue("- ${ReportFolders.BY_ITSELF}" in said && "Packed with gzip: document.dittocad.gz" in said, said)
+    }
+
     private fun depth(depth: String) {
         val block = session.part.features.single()
         session.update(block.id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = depth)) }

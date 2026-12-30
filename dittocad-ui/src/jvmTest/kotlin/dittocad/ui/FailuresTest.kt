@@ -20,13 +20,13 @@ class FailuresTest {
     @Test
     fun aFailureIsMarkedWhereItHappenedAndAClickSelectsTheFeature() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        // Fillets far larger than the plate, meeting at a corner, leave nothing of it.
+        // Fillets far larger than the plate, meeting at a corner: refused before any cut, as wider than the plate's top.
         val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }
         // Written so, not made by a command, which would not keep it (report 308).
         sample.change(sample.part.adding("round over", BlendFeature(edges, "300 mm")).first)
         sample.view.select(Selection.Empty)
         val problem = sample.evaluation.problems.single()
-        assertTrue("leaves nothing of the volume" in problem.message, problem.message)
+        assertTrue("past the whole face" in problem.message, problem.message)
         assertTrue(problem.at.isNotEmpty(), "an edge of them, for the marker")
         assertEquals(2, sample.evaluation.bodies.size, "the plate and the block are evaluated as before")
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }

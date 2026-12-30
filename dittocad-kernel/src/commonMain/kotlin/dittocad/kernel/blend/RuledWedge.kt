@@ -27,7 +27,8 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
     private var lastUnfolded: Triple<BSplineCurve, BSplineCurve, BSplineCurve>? = null
 
     /** The closed ring between the rails [railsA] from [from] to [mid] and [railsB] on to [to], not yet asked whether it [isWhole]. */
-    fun ring(from: Double, mid: Double, to: Double, railsA: List<BSplineCurve>, railsB: List<BSplineCurve>): Body {
+    fun ring(from: Double, mid: Double, to: Double, railsA: List<BSplineCurve>, railsB: List<BSplineCurve>): Body? {
+        if (heldBack(railsA) || heldBack(railsB)) return null
         val v0 = railsA.map { Vertex(it.point(from)) }
         val v1 = railsA.map { Vertex(it.point(mid)) }
         val seam0 = triangleEdges(v0)
@@ -140,9 +141,46 @@ internal class RuledWedge(private val ctx: CarriedChamferContext) {
     /** Whether [wedge] is a whole solid: its rails' sides may pass through each other, or fold over. */
     fun isWhole(wedge: Body): Boolean = BodyCheck.findings(wedge, fit).isEmpty()
 
+    /** An outside wedge whose rails turn back while [CarriedChamferContext.turnBack] holds such wedges back to last. */
+    private fun heldBack(rails: List<BSplineCurve>): Boolean =
+        ctx.convex && ctx.turnBack == TurnBack.LAST && reversesNormal(rails).also { if (it) ctx.turnedBackHeld = true }
+
+    /** Whether a ruled side between [rails] flips its surface normal across a ruling: the rails turn back. */
+    fun reversesNormal(rails: List<BSplineCurve>): Boolean {
+        if (rails.lastIndex != 2) return false
+        val (r0, r1, r2) = rails
+        val stations = (r0.knots + r1.knots + r2.knots).distinct().sorted()
+        val reversed = stations.indices.any { i ->
+            reversesAt(r0, r1, r2, stations[i]) ||
+                (i + 1 < stations.size && reversesAt(r0, r1, r2, (stations[i] + stations[i + 1]) * half))
+        }
+        if (reversed) RuledWedgeWork.reversedNormals++
+        return reversed
+    }
+
+    private fun reversesAt(r0: BSplineCurve, r1: BSplineCurve, r2: BSplineCurve, t: Double): Boolean {
+        val (p0, p1, p2) = Triple(r0.point(t), r1.point(t), r2.point(t))
+        val (d0, d1, d2) = Triple(r0.derivative(t), r1.derivative(t), r2.derivative(t))
+        return sideReverses(p0, p1, d0, d1) || sideReverses(p1, p2, d1, d2) || sideReverses(p2, p0, d2, d0)
+    }
+
+    private fun sideReverses(pa: Vec3, pb: Vec3, da: Vec3, db: Vec3): Boolean {
+        val ruling = pb - pa
+        val width = ruling.length
+        if (width <= fit.linear) return false
+        val n0 = ruling cross da
+        val n1 = ruling cross db
+        val len0 = n0.length
+        val len1 = n1.length
+        val minLen = width * fit.angular
+        if (len0 <= minLen * da.length || len1 <= minLen * db.length) return false
+        return (n0 dot n1) < -len0 * len1 * fit.angular
+    }
+
     /** The wedge [between] rails, not yet asked whether it [isWhole], which takes longer than to see one of its ends would stand. */
     fun shape(low: Double, high: Double, rails: List<BSplineCurve>): Body? {
         if (!ctx.convex && foldsOver(rails)) return null
+        if (heldBack(rails)) return null
         val (r0, r1, r2) = rails
         val lowVerts = listOf(Vertex(r0.point(low)), Vertex(r1.point(low)), Vertex(r2.point(low)))
         val highVerts = listOf(Vertex(r0.point(high)), Vertex(r1.point(high)), Vertex(r2.point(high)))
@@ -193,4 +231,7 @@ internal object RuledWedgeWork {
 
     @Volatile
     var foldStations: Long = 0L
+
+    @Volatile
+    var reversedNormals: Long = 0L
 }

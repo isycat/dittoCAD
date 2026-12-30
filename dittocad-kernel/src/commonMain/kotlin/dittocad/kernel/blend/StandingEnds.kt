@@ -105,9 +105,13 @@ internal class StandingEnds(private val ctx: CarriedChamferContext) {
 internal enum class WedgeNames(val low: String, val high: String, val bevel: String) {
     RULED("low", "high", "face"),
     EXTRUDED("bottom", "top", "side0"),
+    REVOLVED("start", "end", "side0"),
 }
 
 internal object StandingEndsWork {
     @Volatile
     var faceChecks = 0L
+
+    @Volatile
+    var analyticSkips = 0L
 }

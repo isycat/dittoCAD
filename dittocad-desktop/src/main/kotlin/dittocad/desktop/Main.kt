@@ -114,6 +114,7 @@ fun main(args: Array<String>) {
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     // What the app writes to its error stream, and what its native libraries do, is kept from here on.
     val kept = appHome(launch.checking).also(::keepErrors)
+    if (!launch.checking) AppDataLeftovers.clearAside()
     // A window thread held a second or more writes where every thread stands, so a freeze arrives with its cause.
     FreezeWatch(kept)
     // The pointer's moves and wheel turns reach the interface once a frame, whatever the mouse's polling rate.
@@ -315,6 +316,8 @@ private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
  * Windows a desktop of its own, where it starts again with all it was asked.
  */
 private fun launched(args: Array<String>): Launch {
+    // Before the host, which writes the program that opens a check's own desktop in the temporary folder.
+    startTemporary()
     toolkit.files.Product.start(PROGRAM_ID, COMPANY)
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
     if (launch.orbitCheck != null || launch.windowCheck) {

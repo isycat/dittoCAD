@@ -1,7 +1,8 @@
 name: Release
 
 # A tag release-<x.y.z> on a commit of main releases dittoCAD <x.y.z>:
-#   - the app for Windows, macOS and Linux is built and attached to the GitHub Release
+#   - the app for Windows and Linux, and for macOS once the repository is public, is built and attached to the GitHub
+#     Release
 #   - then the web app of the same commit goes live
 # Push such a tag, or run the workflow "Tag a release", which writes it. Nothing else starts a release.
 #
@@ -60,6 +61,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
+      MAC: ${{ !github.event.repository.private }} # app.yml builds for macOS in a public repository only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,10 +72,12 @@ jobs:
           pattern: app-*
           merge-multiple: true
           path: release
-      - name: Publish the GitHub Release with the three apps
+      - name: Publish the GitHub Release with the apps
         run: |
           cd release
-          for file in dittoCAD-windows-x64.exe dittoCAD-macos-arm64.zip dittoCAD-linux-x64.tar.gz; do
+          files=(dittoCAD-windows-x64.exe dittoCAD-linux-x64.tar.gz)
+          if [ "$MAC" = true ]; then files+=(dittoCAD-macos-arm64.zip); fi
+          for file in "${files[@]}"; do
             [ -s "$file" ] || { echo "::error::No $file was built"; exit 1; }
           done
           sha256sum dittoCAD-* > SHA256SUMS
@@ -81,10 +85,10 @@ jobs:
             echo "| System | Download | Start it |"
             echo "|---|---|---|"
             echo "| Windows, x64 | dittoCAD-windows-x64.exe | Run the file: there is nothing to install |"
-            echo "| macOS, Apple silicon | dittoCAD-macos-arm64.zip | Unzip it and open dittoCAD |"
+            if [ "$MAC" = true ]; then echo "| macOS, Apple silicon | dittoCAD-macos-arm64.zip | Unzip it and open dittoCAD |"; fi
             echo "| Linux, x64 | dittoCAD-linux-x64.tar.gz | Unpack it and run dittoCAD/bin/dittoCAD |"
             echo
-            echo "Windows and macOS may warn you, because the files have no code signing certificate."
+            echo "Your system may warn you, because the files have no code signing certificate."
           } > ../notes.md
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" * --clobber

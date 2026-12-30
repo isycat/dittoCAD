@@ -158,7 +158,7 @@ Every word a user reads follows [docs/terminology.md](docs/terminology.md): one 
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
 - **Nothing is written where it is not needed, and nothing in a hidden system folder**. Everything
   the app keeps lives in the user's `~/.dittocad`: never AppData, never the system's temporary folder, and no large
-  files. The portable exe unpacks beside itself (`dittoCAD builds`) and keeps only the build it runs. A check's run
+  files (AppDataRuleTest fails a source that names either). Every cache and log has a limit. The portable exe unpacks beside itself (`dittoCAD builds`) and keeps only the build it runs. A check's run
   writes only in `~/.dittocad/checks/<process>`, its temporary files too (`startCheckHome`, `checkFolder`), and the
   next check takes away runs that ended. A test's temporary files go in its build folder (`build/tmp/<task>-files`,
   emptied as the task starts). A report links a document file already kept instead of writing it again; Send to
