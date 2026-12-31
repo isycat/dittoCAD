@@ -1,12 +1,16 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.BlendCorner
+import dittocad.kernel.blend.BlendWork
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.Twist
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -68,8 +72,15 @@ class NothingToChangeTest {
         assertSame(block, Blends.filletMade(block, edges, 0.0, "f").orThrow())
         assertSame(block, Blends.chamfer(block, edges, 0.0, "f").orThrow())
         assertSame(block, Blends.chamfer(block, edges, 0.0, "f", second = 3.0).orThrow())
+        assertSame(block, Blends.chamfer(block, edges, 3.0, "f", second = 0.0).orThrow())
         assertIs<Outcome.Failed>(Blends.filletMade(block, edges, -1.0, "f"))
+        assertIs<Outcome.Failed>(Blends.filletMade(block, edges, Double.NaN, "f"))
         assertIs<Outcome.Failed>(Blends.chamfer(block, edges, -1.0, "f"))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, 0.0, "f", second = -1.0))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, -1.0, "f", second = 0.0))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, Double.NaN, "f"))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, 0.0, "f", second = -1e-12))
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, Double.POSITIVE_INFINITY, "f", second = 0.0))
     }
 
     @Test
@@ -81,6 +92,47 @@ class NothingToChangeTest {
         val with = checkedProperties(Blends.chamfer(rounded, smooth + corner(rounded), 1.0, "c").orThrow()).volume
         assertEquals(checkedProperties(rounded).volume - 10.0, alone, 1e-6)
         assertEquals(alone, with, 1e-9)
+        val unevenAlone = checkedProperties(Blends.chamfer(rounded, listOf(corner(rounded)), 1.0, "c", second = 2.0).orThrow()).volume
+        val unevenWith = checkedProperties(Blends.chamfer(rounded, smooth + corner(rounded), 1.0, "c", second = 2.0).orThrow()).volume
+        assertEquals(unevenAlone, unevenWith, 1e-9)
+    }
+
+    @Test
+    fun aFilletWithSmoothEdgeAndRoundedRimRoundsTheRimInBothCornerModes() {
+        val column = Blends.fillet(block, block.edges.filter(::upright), 2.0, "u").orThrow()
+        val rim = column.facesCalled(FaceName("box.top")).single().edges
+        val smoothRail = smooth(column).first(::upright)
+        BlendCorner.entries.forEach { mode ->
+            val alone = checkedProperties(Blends.filletMade(column, rim, 2.0, "f", corner = mode).orThrow()).volume
+            val with = checkedProperties(Blends.filletMade(column, rim + smoothRail, 2.0, "f", corner = mode).orThrow()).volume
+            assertEquals(alone, with, 1e-9, "$mode")
+        }
+    }
+
+    @Test
+    fun unrelatedBoxesAddNoCornerWorkToAMixedSelection() {
+        val arch = arched()
+        val rails = smooth(arch)
+        val corner = arch.edges.first { upright(it) && it !in rails }
+        val counts = listOf(10, 1000).map { count ->
+            val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 + it * 2.0), "box$it").faces }
+            val stock = Body(arch.faces + others)
+            val before = BlendWork.turns
+            val made = Blends.filletMade(stock, rails + corner, 1.0, "round").orThrow()
+            assertTrue(made !== stock)
+            BlendWork.turns - before
+        }
+        assertTrue(counts.first() > 0)
+        assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun aCutAcrossARealCornerLeavesAPrismOrFailsIfNothingWouldRemain() {
+        val edges = listOf(corner(block))
+        assertIs<Outcome.Failed>(Blends.filletMade(block, edges, 50.0, "f"))
+        val prism = Blends.chamfer(block, edges, 50.0, "c").orThrow()
+        assertEquals(4000.0, checkedProperties(prism).volume, 1e-8)
+        assertIs<Outcome.Failed>(Blends.chamfer(block, edges, 80.0, "c"))
     }
 
     @Test
@@ -156,6 +208,18 @@ class NothingToChangeTest {
         assertSame(block, Shells.draft(block, side, 0.0, Frame.WORLD).orThrow())
         assertIs<Outcome.Failed>(Shells.draft(block, setOf(FaceName("box.none")), 0.0, Frame.WORLD))
         assertIs<Outcome.Failed>(Shells.draft(block, side, -0.1, Frame.WORLD))
+        assertIs<Outcome.Failed>(Shells.draft(block, side, Double.NaN, Frame.WORLD))
+        assertIs<Outcome.Failed>(Shells.offset(block, Double.NaN))
+        assertSame(block, Shells.offset(block, 0.0).orThrow())
+        assertSame(block, Shells.turnFace(block, FaceName("box.top"), Line(Vec3.ZERO, Vec3.X), 0.0).orThrow())
+        assertIs<Outcome.Failed>(Shells.turnFace(block, FaceName("box.top"), Line(Vec3.ZERO, Vec3.X), Double.NaN))
+    }
+
+    @Test
+    fun onlyAFiniteThicknessCanFillTheBody() {
+        listOf(Double.NaN, Double.POSITIVE_INFINITY).forEach { size ->
+            assertIs<Outcome.Failed>(Shells.shell(block, size, emptySet(), "s"))
+        }
     }
 
     @Test
@@ -163,6 +227,7 @@ class NothingToChangeTest {
         val plate = box(40.0, 30.0, 4.0)
         val drilled = Booleans.subtract(plate, cylinder(5.0, 10.0, Frame(Vec3(20.0, 15.0, -3.0), Vec3.X, Vec3.Y))).orThrow()
         val rod = cylinder(3.0, 30.0)
+        val pin = Solids.twisted(Profile.rectangle(3.0, 3.0), Frame.WORLD, listOf(Twist(20.0, PI / 2)), "pin").orThrow()
         val softened = Blends.fillet(plate, plate.edges.filter(::upright), 6.0, "r").orThrow()
         val upright = Frame(Vec3.ZERO, Vec3.X, Vec3.Z)
         val axis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
@@ -179,6 +244,7 @@ class NothingToChangeTest {
             Triple(drilled, 5.0, setOf("box.top")),
             Triple(rod, 3.0, emptySet()),
             Triple(rod, 4.0, setOf("cylinder.top")),
+            Triple(pin, 2.0, emptySet()),
             Triple(plate, 2.5, setOf("box.side0", "box.side1")),
             Triple(softened, 2.5, emptySet()),
             Triple(ring, 1.5, emptySet()),
