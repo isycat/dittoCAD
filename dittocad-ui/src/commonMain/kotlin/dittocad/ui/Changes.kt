@@ -158,14 +158,16 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     }
 }
 
-/** An element's switch turned: its Combine children, or its lock (regression case 487); or what its volume does set. */
+/** An element's switch turned: its Combine children, its Lock contents, or its lock (regression case 487); or what its volume does set. */
 private fun switchChange(olds: Map<ElementId, Element>, after: List<Element>): String {
     val switched = after.filter { element -> olds[element.id]?.let { it.joined != element.joined } == true }
     val locked = after.filter { element -> olds[element.id]?.let { it.locked != element.locked } == true }
+    val contents = after.filter { element -> olds[element.id]?.let { it.contentsLocked != element.contentsLocked } == true }
     val acting = after.mapNotNull { element -> olds[element.id]?.takeIf { it.operation != element.operation }?.let { it to element } }
     return when {
         acting.size == 1 -> acting.single().let { (old, new) -> operationChange(old.operation, new.operation, new.name) }
         switched.size == 1 -> switched.single().let { "Turn Combine children ${if (it.joined) "on" else "off"} for ${it.name}" }
+        contents.size == 1 -> contents.single().let { "Turn Lock contents ${if (it.contentsLocked) "on" else "off"} for ${it.name}" }
         locked.size == 1 -> locked.single().let { "${if (it.locked) LOCK_TITLE else UNLOCK_TITLE} ${it.name}" }
         else -> Language.spoken.changeElements()
     }

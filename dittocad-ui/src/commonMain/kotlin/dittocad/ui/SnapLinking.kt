@@ -17,7 +17,6 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
-import dittocad.model.document.locationHolderOf
 import dittocad.model.document.measured
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.OrderStep
@@ -255,7 +254,7 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
                 SnappedHandle(active, HandleOwner.Face(mover.face, mover.body), held)
             }
         }
-        is Target.FaceMove -> part.faceMoving(first.face, first.body)?.let {
+        is Target.FaceMove -> part.faceMoving(first.face, first.body, ::mayChange)?.let {
             SnappedHandle(active, HandleOwner.Feature(it), listOf(HandleName.DISTANCE))
         }
         else -> feature?.let { SnappedHandle(active, HandleOwner.Feature(it), names) }
@@ -327,7 +326,7 @@ private fun Session.owned(handle: SnappedHandle): Set<FeatureId> = when (val own
         part.features.filter { it.element in inside }.map { it.id }.toSet()
     }
     // A face's place is what made the face's, or the extension or cut of it that holds it.
-    is HandleOwner.Face -> featuresIn(owner.face).toSet() + listOfNotNull(part.locationHolderOf(owner.face, owner.body)?.id)
+    is HandleOwner.Face -> featuresIn(owner.face).toSet() + listOfNotNull(locationHolder(owner.face, owner.body)?.id)
     HandleOwner.Part -> emptySet()
 }
 

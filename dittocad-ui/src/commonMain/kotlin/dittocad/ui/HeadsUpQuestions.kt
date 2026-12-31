@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import com.isycat.compose.ditto.LocalQuestions
 import com.isycat.compose.ditto.Prompt
 import com.isycat.compose.ditto.Questions
+import dittocad.model.document.LockedThing
 import com.isycat.compose.ditto.Answer as PromptAnswer
 
 /**
@@ -80,7 +81,11 @@ private fun Session.linkQuestion() = Question(
 )
 
 private fun Session.unlockQuestion(offer: Unlocking) = Question(
-    Language.spoken.isLocked(offer.name),
+    if ((offer as? Unlocking.OfThing)?.thing is LockedThing.OfContents) {
+        Language.spoken.contentsAreLocked(offer.name)
+    } else {
+        Language.spoken.isLocked(offer.name)
+    },
     UNLOCK_QUESTION,
     listOf(
         Answer(Language.spoken.dismiss(), escape = true) { view.unlockOffer = null },

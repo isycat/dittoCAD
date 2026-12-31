@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
 
 /**
  * The reference composite (2026-11-20): a plate, a block beside it and a second block, grouped with Combine children on,
- * a plate apart from them, and a hole cut through where the plate and the block meet, made after them. Every face of the one solid drags; the
- * hole's wall is the hole's to size, locked or not; grouping leaves the hole cutting the one solid with nothing said
+ * a plate apart from them, and a hole cut through where the plate and the block meet, made after them. Every face of the one solid drags,
+ * by what made it, or, with the composite's contents locked, by a face move after it; the hole's wall is the hole's to size, locked or not; grouping leaves the hole cutting the one solid with nothing said
  * against it.
  */
 class CompositeFaceDragTest {
@@ -112,25 +112,29 @@ class CompositeFaceDragTest {
     }
 
     @Test
-    fun everyFlatFaceOfTheCompositeDrags() {
+    fun everyFlatFaceOfTheCompositeDrags() = listOf(false, true).forEach { locked ->
         val count = session().scene.faces.size
         val failed = (0 until count).mapNotNull { index ->
             val session = session()
+            session.setContentsLocked(session.part.elements.single().id, locked)
             val face = session.scene.faces[index]
             if (face.face.surface !is Plane || session.compositeOf(face) == null) return@mapNotNull null
             val volume = session.volume()
+            val before = session.part.features
             session.view.select(face)
             val dragged = session.dragPickedFace(2.0)
             val moved = session.part.features.filter { it.definition is FaceMoveFeature }
             when {
                 !dragged -> "${face.face.name}: no handle"
-                moved.size != 1 -> "${face.face.name}: ${moved.size} face moves made"
                 session.evaluation.problems.isNotEmpty() -> "${face.face.name}: ${session.evaluation.problems.map { it.said }}"
                 abs(session.volume() - volume) < 1.0 -> "${face.face.name}: the solid did not change"
+                locked && (moved.size != 1 || before != session.part.features - moved.toSet()) -> "${face.face.name}: ${moved.size} moved"
+                !locked && moved.any { it.element != null } -> "${face.face.name}: a face move among the children"
+                !locked && moved.isNotEmpty() -> "${face.face.name}: a face move, not what made it"
                 else -> null
             }
         }
-        assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+        assertTrue(failed.isEmpty(), "contents locked $locked:\n" + failed.joinToString("\n"))
     }
 
     private fun <A, B> assertNotNullPair(pair: Pair<A, B>?): Pair<A, B> = assertNotNull(pair)

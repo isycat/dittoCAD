@@ -672,6 +672,9 @@ private fun PanelStack.ElementInspector(session: Session, element: Element) {
             OnOffRow(COMBINE_CHILDREN, element.joined, {
                 session.setJoined(element.id, it)
             }, "$COMBINE_CHILDREN_TAG:${element.id.value}", COMBINE_CHILDREN_TIP)
+            OnOffRow(LOCK_CONTENTS, element.contentsLocked, {
+                session.setContentsLocked(element.id, it)
+            }, "$LOCK_CONTENTS_TAG:${element.id.value}", LOCK_CONTENTS_TIP)
             // What its one volume does, as a volume's Type says, and the volumes it acts on.
             Box(Modifier.testTag("$ELEMENT_MAKES_TAG:${element.id.value}")) {
                 Choice(ELEMENT_MAKES, Makes.entries, Makes.of(element.operation), Makes::label, Makes::icon, Makes::colour) {
@@ -924,6 +927,11 @@ val ELEMENT_MAKES: String get() = Language.spoken.type()
 const val ELEMENT_MAKES_TAG = "element-makes"
 val COMBINE_CHILDREN_TIP: String get() =
     Language.spoken.onEveryVolumeInsideThisElement()
+
+/** An element's switch that keeps what it holds from edits made outside it, what its tooltip says, and its tag, before its id. */
+val LOCK_CONTENTS: String get() = Language.spoken.lockContents()
+val LOCK_CONTENTS_TIP: String get() = Language.spoken.lockContentsTip()
+const val LOCK_CONTENTS_TAG = "lock-contents"
 
 /** The tag of an element's Combine children switch, before its id. */
 const val COMBINE_CHILDREN_TAG = "combine-children"

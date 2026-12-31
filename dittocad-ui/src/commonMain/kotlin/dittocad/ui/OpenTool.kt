@@ -16,7 +16,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
-import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.direction
@@ -362,7 +361,7 @@ private fun Session.placedFace(document: Document, held: Part, face: FaceReferen
     val (volume, shown) = evaluation.bodies.values.firstNotNullOfOrNull { volume -> volume.solid.faceNamed(name)?.let { volume to it } }
         ?.takeIf { it.second.surface is Plane } ?: return null
     val own = held.featureOrNull(makerOf(name))
-    val holds = own != null && held.locationHolderOf(face)?.id == own.id && faceMoveLevel(name) == own.element
+    val holds = own != null && locationHolder(face, of = held)?.id == own.id
     val normal = shown.normalAt(shown.edges.first().midpoint).let(volume::direction)
     return if (holds) faceMoved(document, Mover.Face(face, null), normal * distance) else null
 }

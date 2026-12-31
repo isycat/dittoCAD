@@ -93,7 +93,8 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * stays a volume of its own, as an imported file's solids and an assembly's do. An element
  * with a [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed
  * again. Where [locked] (regression case 487), nothing in it, however deep, nor where it stands, can be changed until it
- * is unlocked ([Part.lockedChanged]). Its [operation] is what it does with the one volume all it makes adds up to, as a
+ * is unlocked ([Part.lockedChanged]). Where [contentsLocked], what it holds changes only in its own edit context, and
+ * what is made outside it goes after it. Its [operation] is what it does with the one volume all it makes adds up to, as a
  * volume's is: a new volume of its own, as it always was where it does not say, or a cut, an add or
  * an intersection of the volumes it meets in what holds it, targets inferred and overridable. Format 138.
  */
@@ -109,6 +110,7 @@ data class Element(
     val joined: Boolean = true,
     val link: ElementLink? = null,
     val locked: Boolean = false,
+    val contentsLocked: Boolean = false,
     val operation: Operation = Operation.NewBody,
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Element =
@@ -1553,7 +1555,8 @@ data class Document(
         // Version 153 a pattern along a path naming the path as a sweep does (`path`): curves of a sketch or edges of a solid.
         // Version 154 keeps the material name and density of an imported part.
         // Version 156 holds a plane halfway between two others by one link place.
-        const val VERSION = 156
+        // Version 157 an element's contents locked, an attribute of it; absent, not locked.
+        const val VERSION = 157
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

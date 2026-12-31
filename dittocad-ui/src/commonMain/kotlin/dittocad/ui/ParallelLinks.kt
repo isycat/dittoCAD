@@ -10,7 +10,6 @@ import dittocad.model.document.HandleOwner
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
-import dittocad.model.document.rotationHolderOf
 import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.StandingFace
 import dittocad.model.evaluation.firstStanding
@@ -72,9 +71,9 @@ private fun edgeAlong(face: Face, axis: Vec3): Line? = face.edges.firstOrNull { 
 
 /** The line [mover]'s face was last rotated about, in the view's coordinates, where it runs along [axis]. */
 private fun Session.lastLine(mover: Mover.Face, axis: Vec3): Line? {
-    val last = part.rotationHolderOf(mover.face, null, mover.body)?.rotationsOf(mover.face)?.lastOrNull()?.about as? RotationAxis.Fixed
+    val last = rotationHolder(mover.face, null, mover.body)?.rotationsOf(mover.face)?.lastOrNull()?.about as? RotationAxis.Fixed
         ?: return null
-    val holder = part.rotationHolderOf(mover.face, last, mover.body) ?: return null
+    val holder = rotationHolder(mover.face, last, mover.body) ?: return null
     val frame = dittocad.model.evaluation.Locating.frameOf(part, holder.element, evaluation.parameters.inScope)
     val (x, y, z) = last.origin
     val (a, b, c) = last.direction

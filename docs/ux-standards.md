@@ -871,10 +871,19 @@ Already built, each held by its test:
   linked: GroupTest. A solid Convert makes again as several features is one composite: RemadeFromFileTest.
   Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
   they combine into: CombinedElementTest. Outside its edit context a composite is one normal solid for every feature
-  applied after it (CompositeAsOneSolidTest), and for every pick, handle, size, inspector, double click and Move: a
-  face of it picked lights the composite's row, never a child's; its handle moves that face alone, as a face move made
-  after the composite, never a child's number. One check, `compositeOf`, decides it for all of them:
-  CompositeIsOneVolumeTest. The edges where its children meet are real edges of the solid, named the
+  applied after it (CompositeAsOneSolidTest), and for every pick, double click and Move: a
+  face of it picked lights the composite's row, never a child's. One check, `compositeOf`, decides it for all of them:
+  CompositeIsOneVolumeTest.
+- **Edit first, then make.** A drag or a typed size changes what already makes the geometry, wherever that is, inside a
+  composite element too, exactly as with that element open. Something new, an extension or a cut, is made only where no
+  edit can do it, and goes after the composite, never in it, as a fillet between two of its volumes does. A face several
+  of its volumes make moves whole, each of them changed: GroupedEditsTest, EditFirstTest.
+- **Nothing outside a locked element changes it or lands in it.** An element locked, or with **Lock contents** on (off
+  unless turned on, in its inspector), is a hard boundary: what is made outside it goes after it, and an edit that would
+  change what it holds is refused, asking to unlock it. Lock contents leaves the element itself free to move and be
+  deleted, and its contents free to edit in its own edit context. `Part.lockedRound` says where the boundary is,
+  `Part.levelFor` puts what is made after it, and `Session.edit`, which every edit passes, holds it: GroupedEditsTest.
+- The edges where a composite's children meet are real edges of the solid, named the
   same at every rebuild, so a chamfer or fillet across a join, even of children turned to one another, works and makes
   the same solid each time; the children are added together once a rebuild: CompositeJoinBlendTest.
 - The view menu (the eye at the status line's end) stays open as its rows are ticked and holds how the view looks now: the projection, ortho when face-on,

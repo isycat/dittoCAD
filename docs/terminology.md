@@ -101,6 +101,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   sketches it is made from too): an edit that would change any of it is refused, saying it is locked, until it is
   **Unlock**ed (regression case 487; volumes and parts). Its row shows a closed lock, which unlocks it;
   the row selected of one unlocked shows an open lock, which locks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
+- **lock contents**: a composite element's switch, off unless turned on: what it holds changes only in its own edit
+  context, and what is made outside it goes after it. The element itself still moves, and can be deleted. **Lock** keeps
+  the element and all it holds, everywhere. Never "lock internals", "protect", "seal".
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
@@ -185,7 +188,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **sweep**: a profile carried along a path.
 - **loft**: a volume through two or more profiles, in order. Its **profiles** are sketch regions and flat faces.
 - **extension**: material added as a separate piece: a face carried outwards where it has to fork the solid, or past a
-  boundary the user set (a composite element's face); shown and edited as an extension. A face simply moved changes
+  boundary the user set (a face of a composite element with its contents locked); shown and edited as an extension. A face simply moved changes
   its own element and is no extension.
   Pushed inwards it is a **cut**. Never "press-pull", "pull", "push" as an element's name (report 283).
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.

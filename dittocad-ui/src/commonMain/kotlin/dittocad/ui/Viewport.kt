@@ -49,10 +49,12 @@ import com.isycat.compose.ui.listenForWheelNotches
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
@@ -60,7 +62,6 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
-import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.OwnMotion
@@ -1617,37 +1618,64 @@ private fun ownHandlesOn(face: FaceKey, handles: List<Handle>, blend: Boolean): 
  * face a cut split, or that a tool volume's face sizes; else the face move of it, an extension or a cut, which moves it
  * alone, on its own body where that is a piece a cutting plane left, the one face move it has edited from then on.
  */
-private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? =
-    if (session.compositeOf(face) != null &&
-        toolOf(face.body) == null
-    ) {
-        compositeFaceHandles(session, face)
-    } else {
-        madeFaceHandles(session, face, of)
+private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? = when {
+    toolOf(face.body) != null -> madeFaceHandles(session, face, face.name, of)
+    session.seenMakerOf(face) == null -> outsideFaceHandles(session, face)
+    else -> session.childFacesOf(face).let { names ->
+        names.singleOrNull()?.let { madeFaceHandles(session, face, it, of) } ?: childrenFaceHandles(session, face, names, of)
     }
+}
 
 /**
- * The handle of [face], a face of a composite seen as one solid: it moves alone, as any face of one volume no size of
- * its own maker moves; none of the composite's children's numbers is its to set.
+ * The handle of [face], made in an element locked, or its contents, against the edit context open: it moves alone, after
+ * that element; none of what is in the element is its to set.
  */
-private fun compositeFaceHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>>? {
-    val moving = session.part.faceMoving(face.name, null)?.let(session.part::feature)
+private fun outsideFaceHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>>? {
+    val moving = session.part.faceMoving(face.name, null, session::mayChange)?.let(session.part::feature)
     return faceMoveOf(session, face, session.view.shown.meshOf(face), moving, null)?.let { (moving?.id) to listOf(it) }
 }
 
-/** The handles of [face] as the feature that made it sizes it, else a face move of it. */
-private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
-    val original = session.part.originalOf(face.name)
-    if (original != face.name) return copyHandles(session, face, original, of)
+/**
+ * The handle of [face], one face of a composite that several of its children's faces, [names], make: it moves each of
+ * them, by what each is made with, all in one change; where one of them has nothing to change, [face] moves alone, whole.
+ */
+private fun childrenFaceHandles(
+    session: Session,
+    face: FaceKey,
+    names: List<FaceName>,
+    of: (FeatureId) -> List<Handle>,
+): Pair<FeatureId?, List<Handle>>? {
+    val moving = session.part.faceMoving(face.name, null, session::mayChange)
+    val each = if (moving == null) names.mapNotNull { pullOf(session, face, it, of) } else emptyList()
+    return if (each.size == names.size) null to listOf(pulledTogether(each)) else outsideFaceHandles(session, face)
+}
+
+/** The handle that moves child's face [name] of [face] by changing what is there, naming the feature it sets; null where none does. */
+private fun pullOf(session: Session, face: FaceKey, name: FaceName, of: (FeatureId) -> List<Handle>): Pair<Handle, FeatureId?>? {
+    val (maker, handles) = madeFaceHandles(session, face, name, of) ?: return null
+    val pull = handles.singleOrNull() ?: return null
+    val adds = (pull.moves as? Moves.Numbers)?.terms?.any { it.number is Target.FaceMove } ?: true
+    return (if (maker == null) pull else pull.naming(maker))?.takeUnless { adds }?.let { it to maker }
+}
+
+/** The handles of [face], [name] where it was made, as the feature that made it sizes it, else a face move of it. */
+private fun madeFaceHandles(
+    session: Session,
+    face: FaceKey,
+    name: FaceName,
+    of: (FeatureId) -> List<Handle>,
+): Pair<FeatureId?, List<Handle>>? {
+    val original = session.part.originalOf(name)
+    if (original != name) return copyHandles(session, face, original, of)
     // A face of a file's solid a blend row holds is the row's, though named after the solid.
-    val maker = session.evaluation.heldBlends[face.name] ?: makerOf(face)
+    val maker = session.evaluation.heldBlends[name] ?: makerOf(name)
     val mesh = session.view.shown.meshOf(face)
     // A tool volume's face is the cut's to size, never a face of the model to press or pull.
     val tool = toolOf(face.body) != null
     // Any face of a piece a split left, and a piece of a face a cut split in two, move alone (reports 22, 59, 250, 258); the walls one cut leaves in
     // several bodies, and a face a cut only trimmed, are their makers' to size.
     val derived = BodyId(face.body) in session.evaluation.derived
-    val split = baseOf(face.name).value != face.name.value
+    val split = baseOf(name).value != name.value
     // A face a later feature only trimmed, as the hole notches the plate's top, is still its maker's: dragging it
     // edits that size, never adding an element where one already defines the face (report 281).
     val alone = !(derived || split)
@@ -1662,7 +1690,7 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
             if (blend && middle != null) listOfNotNull(found.minByOrNull { it.at.distanceTo(middle) }) else found
         }
     if (sized.isNotEmpty() || tool || blend) return maker to sized
-    return movedAloneHandles(session, face, mesh, BodyId(face.body).takeIf { derived })
+    return movedAloneHandles(session, face, name, mesh, BodyId(face.body).takeIf { derived })
 }
 
 /** This handle of a blend's size setting that of the run of [face] alone, where a Fillet element holds that among others of a file's. */
@@ -1678,39 +1706,55 @@ private fun Handle.sizingRun(session: Session, face: FaceKey): Handle {
  * move of it, an extension or a cut, the one it has edited from then on; or, for a flat face of a solid read from a
  * file that no face move moves, the face's own place, held by the solid ([placingHandleOf]).
  */
-private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, on: BodyId?): Pair<FeatureId?, List<Handle>>? {
-    val moving = session.part.faceMoving(face.name, on)?.let(session.part::feature)
+private fun movedAloneHandles(
+    session: Session,
+    face: FaceKey,
+    name: FaceName,
+    mesh: FaceMesh?,
+    on: BodyId?,
+): Pair<FeatureId?, List<Handle>>? {
+    val moving = (
+        session.part.faceMoving(
+            name,
+            on,
+            session::mayChange,
+        ) ?: session.part.faceMoving(face.name, on, session::mayChange)
+        )?.let(session.part::feature)
     // A flat face its own volume holds the place of is carried along by that volume, not pressed or pulled into a row of
     // its own, until a face move moves it (Model: a face moved is not an element).
-    val placed = moving == null && placedBySolid(session, face, on)
-    val pressing = faceMoveOf(session, face, mesh, moving, on, pressed = !placed) ?: return null
-    val placing = if (placed) placingHandleOf(session, face, on, pressing) else null
-    return (moving?.id) to listOf(stoppedByBlends(session, face, on, moving, placing ?: pressing))
-}
-
-/**
- * [handle], moving [face] alone, kept short of where a fillet or chamfer after it fails: the face stops where the blend
- * stops it ([blendStop]). As it is where nothing stops it, and until the stop is known.
- */
-private fun stoppedByBlends(session: Session, face: FaceKey, on: BodyId?, moving: Feature?, handle: Handle): Handle {
-    val stop = session.blendStop(face.name, on, moving, handle) {
-        val level = if (moving == null) session.faceMoveLevel(face.name) else moving.element
-        session.view.beforeMoves.of(session.evaluation, session.part, BeforeMoves.Asked(face.name, BodyId(face.body), moving?.id, level))
+    val placed = moving == null && placedBySolid(session, face, name, on)
+    val level = when {
+        moving != null -> moving.element
+        placed -> session.part.featureOrNull(makerOf(name))?.element
+        else -> session.faceMoveLevel(name)
+    }
+    val pressing = faceMoveOf(session, face, mesh, moving, on, pressed = !placed, at = if (placed) name else face.name, level = level)
+        ?: return null
+    val handle = (if (placed) placingHandleOf(session, name, on, pressing) else null) ?: pressing
+    val stop = session.blendStop(name, on, moving, handle) {
+        session.view.beforeMoves.of(session.evaluation, session.part, BeforeMoves.Asked(name, BodyId(face.body), moving?.id, level))
             ?: session.view.shown.body(face.body)?.body
-    } ?: return handle
-    if (stop.start == Double.NEGATIVE_INFINITY && stop.endInclusive == Double.POSITIVE_INFINITY) return handle
-    val reach = handle.reach ?: UNSTOPPED
-    return handle.copying(reach = maxOf(reach.start, stop.start)..minOf(reach.endInclusive, stop.endInclusive))
+    }
+    return (moving?.id) to listOf(handle.stoppedAt(stop))
 }
 
 /**
- * Whether [face] is a flat face whose own volume holds its place ([placingHandleOf]): pulled, it changes a size that
- * volume already has. A face of a composite element is not: the composite is a boundary the user set, so a face pulled
- * past it is an extension of its own.
+ * This handle, moving a face alone, kept short of [stop], where a fillet or chamfer after the face fails: as it is where
+ * nothing stops it, and until the stop is known ([blendStop]).
  */
-private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean = face.isOn(Plane::class) &&
-    session.part.locationHolderOf(FaceReference(face.name.value), on)?.definition.let { it != null && it !is FaceMoveFeature } &&
-    session.faceMoveLevel(face.name) == session.part.featureOrNull(makerOf(face.name))?.element
+private fun Handle.stoppedAt(stop: ClosedFloatingPointRange<Double>?): Handle {
+    val free = stop?.let { it.start == Double.NEGATIVE_INFINITY && it.endInclusive == Double.POSITIVE_INFINITY }
+    if (stop == null || free == true) return this
+    val within = reach ?: UNSTOPPED
+    return copying(reach = maxOf(within.start, stop.start)..minOf(within.endInclusive, stop.endInclusive))
+}
+
+/**
+ * Whether [face], [name] where it was made, is a flat face whose own volume holds its place ([placingHandleOf]): pulled,
+ * it changes a size that volume already has, but where that is locked away in an element not open ([mayChange]).
+ */
+private fun placedBySolid(session: Session, face: FaceKey, name: FaceName, on: BodyId?): Boolean = face.isOn(Plane::class) &&
+    session.locationHolder(FaceReference(name.value), on)?.definition.let { it != null && it !is FaceMoveFeature }
 
 /**
  * The handle that carries flat [face] along its normal as [pressing], the handle of a new extension or cut of it, would:
@@ -1720,8 +1764,8 @@ private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean
  * face keeps [pressing], which changes its radius; and so does a face the solid cannot hold the place of. Null where
  * neither holds.
  */
-private fun placingHandleOf(session: Session, face: FaceKey, on: BodyId?, pressing: Handle): Handle? {
-    val reference = FaceReference(face.name.value)
+private fun placingHandleOf(session: Session, name: FaceName, on: BodyId?, pressing: Handle): Handle? {
+    val reference = FaceReference(name.value)
     val mover = Mover.Face(reference, on)
     val term = Term(Target.Along(listOf(mover), pressing.direction), session.handleOf(mover) dot pressing.direction, 1.0)
     val away = session.faceLocationIn(session.document, mover) dot pressing.direction
@@ -1763,7 +1807,7 @@ private fun copyHandles(
     if (sized.isNotEmpty()) return maker to sized
     // A face moved on the original shows on the copies only where they repeat its whole volume as it is edited.
     val followed = session.part.followedOriginalOf(face.name) ?: return null
-    val moving = session.part.faceMoving(followed)?.let(session.part::feature)
+    val moving = session.part.faceMoving(followed, may = session::mayChange)?.let(session.part::feature)
     return faceMoveOf(session, face, mesh, moving, null, followed)?.let { (moving?.id) to listOf(it) }
 }
 
@@ -1798,15 +1842,15 @@ private fun faceMoveOf(
     on: BodyId?,
     moves: FaceName = face.name,
     pressed: Boolean = true,
+    at: FaceName = face.name,
+    level: ElementId? = if (moving == null) session.faceMoveLevel(moves) else moving.element,
 ): Handle? {
     val values = session.evaluation.parameters.inScope
     val shown = session.view.shown.body(face.body)?.body ?: return null
-    // A new move goes where pressing or pulling the face puts it: after a composite whose one solid the face is of.
-    val level = if (moving == null) session.faceMoveLevel(moves) else moving.element
     val before = session.view.beforeMoves.of(
         session.evaluation,
         session.part,
-        BeforeMoves.Asked(face.name, BodyId(face.body), moving?.id, level),
+        BeforeMoves.Asked(at, BodyId(face.body), moving?.id, level),
     )
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
@@ -1816,8 +1860,8 @@ private fun faceMoveOf(
     val held = session.view.dragging != null
     val wanted = held || session.view.overHandle != null
     // Asked before the reach, so the drag's first step does not wait behind the reach's trial moves.
-    if (wanted && pressed && before != null) session.view.faceMovesReady.ahead(before, face.name, written)
-    val reach = session.view.faceReach.of(before ?: shown, face.name, distance, held, wanted)
+    if (wanted && pressed && before != null) session.view.faceMovesReady.ahead(before, at, written)
+    val reach = session.view.faceReach.of(before ?: shown, if (before != null) at else face.name, distance, held, wanted)
         ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on, moves)
 }

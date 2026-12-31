@@ -980,7 +980,7 @@ class Session(
         keepBuiltSizes(proposed)
         // A locked element keeps all it holds and where it stands until it is unlocked (regression case 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
-        document.lockedBy(changed, proposed)?.let { locked ->
+        document.lockedBy(changed, proposed, active, view.editing)?.let { locked ->
             view.unlockOffer = Unlocking.OfThing(locked)
             return
         }
@@ -1772,10 +1772,11 @@ private fun partsSolvedIn(next: Document, result: Evaluated, changed: Set<PartId
 /**
  * The name of what is locked that [proposed], changing the parts [changed] of this document, would change: a locked
  * element keeps all it holds and where it stands (regression case 487), a locked volume itself and its sketches, and a
- * locked part all it holds and where it stands. Null where it changes nothing locked.
+ * locked part all it holds and where it stands; an element whose contents are locked keeps what it holds from every edit made
+ * without it, or an element in it, [open] in the [active] part. Null where it changes nothing locked.
  */
-private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
-    changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: lockedPartChanged(proposed)
+private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document, active: PartId, open: ElementId?): LockedThing? =
+    changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next, open.takeIf { was.id == active }) } ?: lockedPartChanged(proposed)
 
 /** The box round [bodies], found side by side without a box made for each: null where there are none. */
 private fun boundsOf(bodies: List<SceneBody>): Aabb? {

@@ -160,7 +160,7 @@ private fun List<String>.setting(axis: Int, expression: String) = mapIndexed { i
 private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, expression: String): Part = when (target) {
     is Target.Parameter -> part.withParameter(target.name, expression)
     // The first step of a drag adds the face move, the next ones change it; it goes where the face's maker is.
-    is Target.FaceMove -> part.faceMoving(target.face, target.body)?.let { moving ->
+    is Target.FaceMove -> part.faceMoving(target.face, target.body, ::mayChange)?.let { moving ->
         part.updating(moving) { it.made((it.definition as FaceMoveFeature).copy(distance = expression)) }
     }
         ?: part.pressingOrPulling(

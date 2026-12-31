@@ -91,10 +91,10 @@ private fun Session.linkPlane(to: FaceKey, moved: FaceKey, way: FaceLinkWay) {
 private fun Session.linkArrow(to: FaceKey, moved: FaceKey, drawn: Vec3, off: Boolean) {
     val point = moved.inPart(drawn)
     val face = FaceName(moved.name.value)
-    if (part.faceMoving(face) == null) {
-        change(part.pressingOrPulling(face, UNMOVED, part.featureOrNull(makerOf(moved))?.element).first)
+    if (part.faceMoving(face, may = ::mayChange) == null) {
+        change(part.pressingOrPulling(face, UNMOVED, faceMoveLevel(face)).first)
     }
-    val owner = part.faceMoving(face) ?: return
+    val owner = part.faceMoving(face, may = ::mayChange) ?: return
     val arrow = handlesOf(this, active, HandleOwner.Feature(owner)).firstOrNull { it.name == HandleName.DISTANCE } ?: return
     val offset = if (off) startingSize(arrow.length - arrow.lengthReaching(point)) else ""
     if (!linkingAt(owner, HandleName.DISTANCE, point, offset)) refuseLoop(to)
@@ -217,7 +217,7 @@ private fun referenceOf(face: FaceKey) = FaceReference(face.name.value)
 /** The link holding one of [one] and [other] at a distance from the other, where there is one. */
 internal fun Session.distanceLinked(one: FaceKey, other: FaceKey): SnapLink? =
     listOf(one to other, other to one).firstNotNullOfOrNull { (moved, to) ->
-        val owner = part.faceMoving(FaceName(moved.name.value)) ?: return@firstNotNullOfOrNull null
+        val owner = part.faceMoving(FaceName(moved.name.value), may = ::mayChange) ?: return@firstNotNullOfOrNull null
         document.snapLinks.lastOrNull { link ->
             link.handle.part == active && link.handle.of == HandleOwner.Feature(owner) && link.offset.isNotBlank() &&
                 (link.to as? Anchor.OnFace)?.face?.made == to.name.value

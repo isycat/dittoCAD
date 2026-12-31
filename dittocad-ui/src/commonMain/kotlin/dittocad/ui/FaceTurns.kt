@@ -2,13 +2,10 @@ package dittocad.ui
 
 import dittocad.code.units.Dimension
 import dittocad.model.document.Document
-import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.lastRotationAbout
 import dittocad.model.document.rotatingFace
-import dittocad.model.document.rotationHolderOf
-import dittocad.model.evaluation.levelFor
 
 /**
  * The document as the drag began, flat [target] face rotated by [expression], an angle more, about the axis of its own
@@ -22,9 +19,9 @@ internal fun Session.faceSpun(target: Target.FaceSpin, expression: String): Docu
     val start = gestureFrom
     val held = start.partsById[active] ?: return start
     val about = target.axis ?: RotationAxis.OwnAxis(target.face, target.which)
-    val last = held.rotationHolderOf(target.face, about)?.lastRotationAbout(target.face, about)
+    val last = rotationHolder(target.face, about, of = held)?.lastRotationAbout(target.face, about)
     val from = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value } ?: 0.0
     val rotation = FaceRotation(target.face, about, Units.written.angle(from + turn))
-    val level = held.levelFor(FaceMoveFeature(target.face, "0 mm"), view.editing, evaluation)
-    return start.updatingPart(active) { held.rotatingFace(rotation, level) }
+    val level = newFaceMoveLevel(held, target.face, evaluation)
+    return start.updatingPart(active) { held.rotatingFace(rotation, level, ::mayChange) }
 }

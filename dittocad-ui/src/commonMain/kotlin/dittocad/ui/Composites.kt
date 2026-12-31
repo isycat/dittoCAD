@@ -1,20 +1,18 @@
 package dittocad.ui
 
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
-import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.isWithin
-import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /*
- * A composite element whose Combine children is on is one normal solid everywhere but in its own edit context: outside
- * it, a click, a handle, a size, the inspector, the elements panel and every tool
- * see the solid, never the children it is made of. These are the one place that asks.
+ * A composite element whose Combine children is on is one normal solid everywhere but in its own edit context: a click,
+ * the elements panel and every tool see the solid, never the children it is made of. What made a face of it is still
+ * what a drag or a typed size of that face changes, from outside as from inside, unless the element is locked or its
+ * contents are. These are the one place that asks.
  */
 
 /**
@@ -40,10 +38,10 @@ fun Session.compositeOf(face: FaceKey): ElementId? = compositeOf(BodyId(face.bod
 }
 
 /**
- * The feature that made [face] as the view sees it: its maker, but for a face of a composite seen as one solid, which
- * no child of it made as far as anything outside it knows (null then).
+ * The feature that made [face], whose sizes are the face's to show and set; null where it is locked away in an element
+ * not open for editing ([mayChange]).
  */
-fun Session.seenMakerOf(face: FaceKey): FeatureId? = ownerOf(face).takeIf { compositeOf(face) == null }
+fun Session.seenMakerOf(face: FaceKey): FeatureId? = ownerOf(face).takeIf { id -> part.featureOrNull(id)?.let(::mayChange) ?: true }
 
 /**
  * The feature [face] is: the blend row that holds it where it is a round of a file's solid, named after the solid
@@ -55,12 +53,14 @@ fun Session.ownerOf(face: FaceKey): FeatureId = evaluation.heldBlends[face.name]
 fun Session.anyInComposite(bodies: Collection<String>): Boolean = bodies.any { compositeOf(BodyId(it)) != null }
 
 /**
- * The feature the inspector shows for [selection], as [featureOf] gives it, but none for picks on a composite seen as
- * one solid: its children are not what was picked.
+ * The feature the inspector shows for [selection], as [featureOf] gives it: for faces, what made them, whose sizes are
+ * theirs to set ([seenMakerOf]); none for any other picks on a composite seen as one solid.
  */
-fun Session.featureShownFor(selection: Selection): FeatureId? =
-    (if (selection is Selection.Faces) selection.faces.map { ownerOf(it) }.distinct().singleOrNull() else featureOf(selection))
-        .takeIf { !picksInComposite(selection) }
+fun Session.featureShownFor(selection: Selection): FeatureId? = if (selection is Selection.Faces) {
+    selection.faces.map { seenMakerOf(it) }.distinct().singleOrNull()
+} else {
+    featureOf(selection).takeIf { !picksInComposite(selection) }
+}
 
 /** Whether [selection] picks anything on a composite seen as one solid: a face, an edge, a vertex or a body of it. */
 fun Session.picksInComposite(selection: Selection): Boolean = anyInComposite(
@@ -74,15 +74,3 @@ fun Session.picksInComposite(selection: Selection): Boolean = anyInComposite(
         else -> emptyList()
     },
 )
-
-/**
- * The element a new face move of [face] goes in: where the face lies on a composite seen as one solid, after that
- * composite, as on any normal solid ([levelFor]); else in the element its maker is in.
- */
-internal fun Session.faceMoveLevel(face: FaceName): ElementId? {
-    val made = part.featureOrNull(makerOf(face))?.element
-    val onComposite = evaluation.joins.values.any { joined ->
-        joined.keys.any { id -> compositeOf(id) != null && evaluation.bodies[id]?.solid?.faceOfName(face) != null }
-    }
-    return if (onComposite) part.levelFor(FaceMoveFeature(FaceReference(face.value), "0 mm"), made, evaluation) else made
-}

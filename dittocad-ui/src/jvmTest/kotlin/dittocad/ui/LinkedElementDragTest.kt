@@ -42,7 +42,7 @@ class LinkedElementDragTest {
         val handle = checkNotNull(handlesShown(session)).second.single()
         session.beginGesture()
         DRAGS.forEach { to ->
-            session.dragTo(handlesShown(session)?.first, checkNotNull(handle.drag(to)))
+            session.dragTo(handlesShown(session)?.first, checkNotNull(handle.drag(handle.length + to)))
             assertEquals(listOf(HIGH + to, HIGH + to), tops(), "dragged $to mm: the instance as tall as its source")
         }
         session.endGesture()

@@ -188,12 +188,13 @@ private fun closesAtEnd(written: String): Boolean {
 
 /**
  * The face move that moves [face], on [body] where it names one: the face keeps its name as it moves, so dragging it
- * again changes that face move's distance rather than adding another; null for a face none moves.
+ * again changes that face move's distance rather than adding another; null for a face none moves. Only one that [may] be
+ * changed counts.
  */
-fun Part.faceMoving(face: FaceName, body: BodyId? = null): FeatureId? {
+fun Part.faceMoving(face: FaceName, body: BodyId? = null, may: (Feature) -> Boolean = { true }): FeatureId? {
     val moving = featuresMoving(FaceReference(face.value))
     return moving.lastOrNull { feature ->
-        (feature.definition as? FaceMoveFeature)?.let { it.face.value == face.value && it.body == body } == true
+        (feature.definition as? FaceMoveFeature)?.let { it.face.value == face.value && it.body == body && may(feature) } == true
     }?.id
 }
 

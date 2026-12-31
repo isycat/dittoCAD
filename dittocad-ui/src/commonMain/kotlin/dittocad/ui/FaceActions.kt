@@ -11,14 +11,11 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
-import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.rotatingFace
-import dittocad.model.document.rotationHolderOf
 import dittocad.model.evaluation.followedOriginalOf
-import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
@@ -80,9 +77,9 @@ private fun round(face: FaceKey) = face.isOn(Cylinder::class) || face.isOn(Cone:
  */
 internal fun Session.turnFace(face: FaceKey, axis: RotationAxis) {
     val rotation = FaceRotation(referenceOf(face), axis, TURN_ANGLE)
-    val next = part.rotatingFace(rotation, part.levelFor(FaceMoveFeature(rotation.face, "0 mm"), view.editing, evaluation))
+    val next = part.rotatingFace(rotation, newFaceMoveLevel(part, rotation.face, evaluation), ::mayChange)
     change(next)
-    next.rotationHolderOf(rotation.face, axis)?.let { view.select(Selection.Feature(it.id)) }
+    rotationHolder(rotation.face, axis, of = next)?.let { view.select(Selection.Feature(it.id)) }
 }
 
 private fun referenceOf(face: FaceKey) = FaceReference(face.name.value)

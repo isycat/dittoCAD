@@ -7,6 +7,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.LockedThing
 import dittocad.model.document.isLocked
 import dittocad.model.document.locking
+import dittocad.model.document.lockingContents
 import dittocad.model.document.lockingPart
 
 /**
@@ -54,6 +55,9 @@ fun Session.toggleLock() {
     changeDocument(next)
 }
 
+/** Locks what [element] holds from outside its own edit context, or unlocks it: one undo step. */
+fun Session.setContentsLocked(element: ElementId, locked: Boolean) = change(part.lockingContents(element, locked))
+
 /** Whether [element] is locked, itself or by an element round it, as its row shows. */
 fun Session.isLocked(element: ElementId): Boolean = element in part.elementsById && part.isLocked(element)
 
@@ -98,6 +102,7 @@ fun Session.unlock(offer: Unlocking) {
         is Unlocking.OfParameter -> unlockParameter(offer.name)
         is Unlocking.OfThing -> when (val thing = offer.thing) {
             is LockedThing.OfElement -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
+            is LockedThing.OfContents -> changeDocument(document.updatingPart(thing.part) { it.lockingContents(thing.id, false) })
             is LockedThing.OfVolume -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
             is LockedThing.OfPart -> changeDocument(document.lockingPart(thing.part, false))
         }

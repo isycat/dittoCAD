@@ -17,9 +17,9 @@ import kotlin.test.assertTrue
 
 /**
  * A composite element is one volume outside its own edit context: a face of it picked lights the
- * composite's row, never a child's; its handle moves that face alone, as a face of one volume no size moves, after the
- * composite, never a child's number; the inspector, a double click and Move see the composite. Inside its edit context
- * its children are pieces of their own again.
+ * composite's row, never a child's; a double click and Move see the composite. Its handle and the inspector's sizes are
+ * those of what made the face, unless the composite's contents are locked: then it moves alone, after the composite.
+ * Inside its edit context its children are pieces of their own again.
  */
 class CompositeIsOneVolumeTest {
     private val wide = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")
@@ -51,13 +51,14 @@ class CompositeIsOneVolumeTest {
         session.view.select(side)
         assertTrue(session.holdsPick(Selection.Element(session.composite())), "the composite holds what is picked")
         session.part.features.forEach { assertTrue(!session.holdsPick(Selection.Feature(it.id)), "${it.name} is not lit") }
-        assertNull(session.featureShownFor(session.view.selection), "the inspector shows no child")
+        assertEquals(session.part.features.first().id, session.featureShownFor(session.view.selection), "the sizes of what made it")
         assertEquals(session.composite(), session.compositeOf(side))
     }
 
     @Test
-    fun aFaceDragMovesThatFaceAloneAfterTheComposite() {
+    fun aFaceDragMovesThatFaceAloneAfterACompositeWithItsContentsLocked() {
         val session = session()
+        session.setContentsLocked(session.composite(), true)
         val before = session.part.features.map { it.definition }
         val volume = session.volume()
         session.view.select(session.side())

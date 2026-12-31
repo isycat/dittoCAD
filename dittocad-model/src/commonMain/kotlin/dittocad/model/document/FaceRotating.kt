@@ -8,15 +8,21 @@ import dittocad.model.evaluation.word
  * moved is not an element). The feature that holds the rotations of [face]: the one feature that made it, where nothing
  * after it moves the face and [about] is there by then; else the extension or cut of the face alone that moves it last;
  * else none, and a rotation of it makes one, moved by nothing. What only reads the face after its maker, a fillet round
- * its edges or a shell opening it, follows the face where it is moved: it is no reason for an element of its own.
+ * its edges or a shell opening it, follows the face where it is moved: it is no reason for an element of its own. Only a
+ * feature that [may] be changed holds any.
  */
-fun Part.rotationHolderOf(face: FaceReference, about: RotationAxis?, body: BodyId? = null): Feature? {
+fun Part.rotationHolderOf(
+    face: FaceReference,
+    about: RotationAxis?,
+    body: BodyId? = null,
+    may: (Feature) -> Boolean = { true },
+): Feature? {
     val maker = makerHolding(face, about, body)
     // What moves the face after what made it: its rotation goes after them, so where it lies now is what turns.
     val after = featuresMoving(face).filter { it.id != maker?.id }
     return when {
-        maker != null && after.isEmpty() -> maker
-        else -> after.lastOrNull()?.takeIf { it.rotatesAlone(face, body) }
+        maker != null && after.isEmpty() -> maker.takeIf(may)
+        else -> after.lastOrNull(may)?.takeIf { it.rotatesAlone(face, body) }
     }
 }
 
@@ -26,10 +32,10 @@ fun Feature.rotationsOf(face: FaceReference): List<FaceRotation> = rotationsHeld
 /**
  * The part with [rotation] made the last rotation of its face where the face's rotations are held: the last one of that
  * face, about the same axis, set to it (none where its angle is nothing), or it added after the rest. Where nothing
- * holds them, an extension or cut of the face alone is made in [element] to hold it.
+ * holds them, or what does [may] not be changed, an extension or cut of the face alone is made in [element] to hold it.
  */
-fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?): Part {
-    val holder = rotationHolderOf(rotation.face, rotation.about, rotation.body)
+fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?, may: (Feature) -> Boolean = { true }): Part {
+    val holder = rotationHolderOf(rotation.face, rotation.about, rotation.body, may)
         ?: return if (isNothing(rotation.angle)) {
             this
         } else {
@@ -85,7 +91,8 @@ fun FaceRotation.alone(): FaceMoveFeature = FaceMoveFeature(face, UNMOVED, body,
  * The feature that holds the location of [face]: as for its rotations, what made it where nothing after moves or reads
  * it, else the extension or cut of the face alone that moves it last; none where neither does.
  */
-fun Part.locationHolderOf(face: FaceReference, body: BodyId? = null): Feature? = rotationHolderOf(face, null, body)
+fun Part.locationHolderOf(face: FaceReference, body: BodyId? = null, may: (Feature) -> Boolean = { true }): Feature? =
+    rotationHolderOf(face, null, body, may)
 
 /** The location of [face] that [holder] holds; none where it holds none. */
 fun Feature.locationOf(face: FaceReference): FaceLocation? = locationsHeld.lastOrNull { it.face == face }
@@ -95,11 +102,12 @@ val Feature.locationsHeld: List<FaceLocation> get() = (definition as? FaceMoveFe
 
 /**
  * The part with [location] the location of its face where the face's place is held, in place of the one it had (none
- * where it is nothing). Where nothing holds it, an extension or cut of the face alone is made in [element] to hold it.
+ * where it is nothing). Where nothing holds it, or what does [may] not be changed, an extension or cut of
+ * the face alone is made in [element] to hold it.
  */
-fun Part.locatingFace(location: FaceLocation, element: ElementId?): Part {
+fun Part.locatingFace(location: FaceLocation, element: ElementId?, may: (Feature) -> Boolean = { true }): Part {
     val nothing = location.location.all(::isNothing)
-    val holder = locationHolderOf(location.face, location.body)
+    val holder = locationHolderOf(location.face, location.body, may)
         ?: return if (nothing) {
             this
         } else {

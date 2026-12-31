@@ -28,7 +28,7 @@ import dittocad.model.document.TargetMode
  * them. A feature that depends on nothing found, or that acts on whatever its volume meets when it
  * applies, is made where it was asked for. For a feature made already, [before], only what applies before it counts.
  * One that acts on a volume a composite element's Combine children made of several goes after that element, which
- * is one solid to what follows it.
+ * is one solid to what follows it. Nothing asked for outside an element that is locked, or whose contents are, goes in it.
  */
 fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: Evaluation, before: FeatureId? = null): ElementId? {
     val targets = definition.targets
@@ -59,11 +59,20 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     // it comes after the composite, as on one normal solid.
     val path = levels.map(::pathTo).reduce(::sharedStart)
     val joining = path.indexOfFirst { element -> evaluation.joins[element].orEmpty().keys.any(bodies::contains) }
-    return (if (joining < 0) path else path.take(joining)).lastOrNull()
+    val locked = path.indexOf(lockedRound(path.lastOrNull(), asked))
+    return path.take(listOf(joining, locked).filter { it >= 0 }.minOrNull() ?: path.size).lastOrNull()
 }
 
 /** The elements from the part's own level down to [level], outermost first; empty for the part's own level. */
 private fun Part.pathTo(level: ElementId?): List<ElementId> = level?.let { ancestors(it).asReversed() + it }.orEmpty()
+
+/**
+ * The outermost element from the part's own level down to [level] that nothing may change or be made in with [open] open
+ * for editing: it is locked, or its contents are, and [open] is neither it nor inside it. Null where there is none.
+ */
+fun Part.lockedRound(level: ElementId?, open: ElementId?): ElementId? = pathTo(level).firstOrNull { id ->
+    element(id).let { it.locked || it.contentsLocked } && !isWithin(open, id)
+}
 
 private fun sharedStart(one: List<ElementId>, other: List<ElementId>): List<ElementId> =
     one.zip(other).takeWhile { (a, b) -> a == b }.map { it.first }

@@ -1,12 +1,15 @@
 package dittocad.model.document
 
+import dittocad.model.evaluation.isWithin
+
 /**
  * The locked element or volume [next] changes from this part, where it changes one (report 487; volumes): an element
  * locked in both whose features or elements, however deep, or whose own place, are not as
  * they were; a volume locked in both that is not as it was, or whose sketches are not. Locking and unlocking change
- * nothing a lock guards, and nor does a rename. Null where every locked one is as it was.
+ * nothing a lock guards, and nor does a rename. An element whose contents alone are locked keeps what it holds, but for
+ * edits made with [open], the element open for editing, at or inside it. Null where every locked one is as it was.
  */
-fun Part.lockedChanged(next: Part): LockedThing? = elements.filter { it.locked }.firstOrNull { element ->
+fun Part.lockedChanged(next: Part, open: ElementId? = null): LockedThing? = elements.filter { it.locked }.firstOrNull { element ->
     val after = next.elementsById[element.id]
     when {
         after == null -> true
@@ -20,7 +23,17 @@ fun Part.lockedChanged(next: Part): LockedThing? = elements.filter { it.locked }
         !after.locked -> false
         else -> guarded(feature) != next.guarded(after)
     }
-}?.let { LockedThing.OfVolume(id, it.id, it.name) }
+}?.let { LockedThing.OfVolume(id, it.id, it.name) } ?: lockedContentsChanged(next, open)
+
+// The element whose locked contents [next] changes from outside it. Deleted or taken apart whole, it guards nothing.
+private fun Part.lockedContentsChanged(next: Part, open: ElementId?): LockedThing? = elements.firstOrNull { element ->
+    element.contentsLocked && !isWithin(open, element.id) && next.elementsById[element.id]?.contentsLocked == true &&
+        contents(element.id) != next.contents(element.id)
+}?.let { LockedThing.OfContents(id, it.id, it.name) }
+
+private fun Part.contents(element: ElementId): Pair<List<Element>, List<Feature>> = guarded(element).let { (elements, features) ->
+    elements.filter { it.id != element } to features.map { it.copy(name = "", locked = false) }
+}
 
 /** What a lock on volume [feature] keeps as it is: the feature but for its name and lock, and the sketches it is made from. */
 private fun Part.guarded(feature: Feature): Pair<Feature, List<Feature?>> =
@@ -36,6 +49,10 @@ private fun Part.guarded(element: ElementId): Pair<List<Element>, List<Feature>>
 /** The part with [element] locked or, where [locked] is false, unlocked. */
 fun Part.locking(element: ElementId, locked: Boolean): Part =
     copy(elements = elements.map { if (it.id == element) it.copy(locked = locked) else it })
+
+/** The part with what [element] holds locked from outside it or, where [locked] is false, unlocked. */
+fun Part.lockingContents(element: ElementId, locked: Boolean): Part =
+    copy(elements = elements.map { if (it.id == element) it.copy(contentsLocked = locked) else it })
 
 /** Whether [element] is locked, itself or by an element round it. */
 fun Part.isLocked(element: ElementId): Boolean = (listOf(element) + ancestors(element)).any { elementsById[it]?.locked == true }

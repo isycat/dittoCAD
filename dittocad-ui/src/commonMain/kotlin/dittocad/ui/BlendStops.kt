@@ -17,7 +17,6 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.locatingFace
-import dittocad.model.document.locationHolderOf
 import dittocad.model.document.locationOf
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Locating
@@ -205,7 +204,7 @@ internal fun Session.blendStop(
 internal fun Session.dragStopOf(pressed: Handle): DragStop? {
     val moved = view.blendStops.moved(pressed.key) ?: return null
     val reference = FaceReference(moved.face.value)
-    val holder = moved.moving ?: part.locationHolderOf(reference, moved.on) ?: return null
+    val holder = moved.moving ?: locationHolder(reference, moved.on) ?: return null
     val blends = blendsAfter(reference, holder)
     val carried = if (blends.isEmpty()) null else carriedOf(holder, moved.moving, reference, moved.on, pressed)
     if (carried == null) return null
@@ -227,7 +226,7 @@ private fun Session.roomFinding(
     before: () -> Body?,
 ): (() -> ClosedFloatingPointRange<Double>)? {
     val reference = FaceReference(face.value)
-    val holder = moving ?: part.locationHolderOf(reference, on) ?: return null
+    val holder = moving ?: locationHolder(reference, on) ?: return null
     val values = evaluation.parameters.inScope
     val rounded = blendsAfter(reference, holder).flatMap { feature ->
         val blend = feature.definition as BlendFeature
@@ -291,7 +290,7 @@ private fun Session.placedBy(holder: Feature, reference: FaceReference, on: Body
     val values = evaluation.parameters.inScope
     // A face at its maker's own place holds no location: it stands nothing from there.
     val placeIn = { part: Part ->
-        part.locationHolderOf(reference, on)?.locationOf(reference)?.let { Locating.vectorOf(it.location, Dimension.LENGTH, values) }
+        locationHolder(reference, on, part)?.locationOf(reference)?.let { Locating.vectorOf(it.location, Dimension.LENGTH, values) }
             ?: Vec3.ZERO
     }
     // A place carried along the handle changes as the distance does, in step: found at two distances, it is found at any.
@@ -306,7 +305,11 @@ private fun Session.placedBy(holder: Feature, reference: FaceReference, on: Body
     val made = { document: Document, by: Double ->
         val location = at + per * by
         document.updatingPart(active) { part ->
-            part.locatingFace(FaceLocation(reference, listOf(location.x, location.y, location.z).map(::startingSize), on), holder.element)
+            part.locatingFace(
+                FaceLocation(reference, listOf(location.x, location.y, location.z).map(::startingSize), on),
+                holder.element,
+                ::mayChange,
+            )
         }
     }
     return FaceCarried(made) { part -> ((placeIn(part) - at) dot per) / along }

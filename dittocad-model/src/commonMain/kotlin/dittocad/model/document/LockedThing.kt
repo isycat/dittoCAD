@@ -6,6 +6,9 @@ sealed interface LockedThing {
 
     data class OfElement(val part: PartId, val id: ElementId, override val name: String) : LockedThing
 
+    /** What element [id] holds, locked from outside its own edit context. */
+    data class OfContents(val part: PartId, val id: ElementId, override val name: String) : LockedThing
+
     data class OfVolume(val part: PartId, val id: FeatureId, override val name: String) : LockedThing
 
     data class OfPart(val part: PartId, override val name: String) : LockedThing
