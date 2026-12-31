@@ -251,7 +251,8 @@ internal object FaceMoves {
         fun meridian() = outcomeOf { MeridianSteps(body, tolerance).moved(face, distance) }.orNull()
         fun projected() = outcomeOf { ProjectedBands(body, picked, tolerance).moved(distance) }.orNull()
         return when (picked.surface) {
-            is BSplineSurface -> outcomeOf { ExtrudedSteps(body, picked, tolerance).supported(distance) }.orNull()
+            is BSplineSurface -> FaceVanishing.strip(body, picked, distance, tolerance)
+                ?: outcomeOf { ExtrudedSteps(body, picked, tolerance).supported(distance) }.orNull()
             is Plane -> CrossedTeeth(body, tolerance).moved(picked, distance)
                 ?: outcomeOf { CrossingStrips(body, picked, tolerance).moved(distance) }.orNull()
                 ?: outcomeOf { TrimmedBevels(body, picked, tolerance).moved(distance) }.orNull()
