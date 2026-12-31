@@ -4,6 +4,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
@@ -41,7 +45,7 @@ class ManyPicksTitleTest {
         session.view.select(Selection.Faces(session.view.shown.faces.filter { it.body == "F1" }.take(3)))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNodeWithText("3 faces").assertExists()
+        onAllNodes(inTheTitle("3 faces")).assertCountEquals(1)
         onNodeWithText("3 faces on 1 volume").assertDoesNotExist()
         onNodeWithTag(MADE_BY).assertTextEquals("block").performClick()
         waitForIdle()
@@ -53,7 +57,7 @@ class ManyPicksTitleTest {
         session.view.select(Selection.Edges(listOf(edge("F1.side0"), edge("F1.side1"), edge("F1.side2"))))
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNodeWithText("3 edges").assertExists()
+        onAllNodes(inTheTitle("3 edges")).assertCountEquals(1)
         onNodeWithTag(MADE_BY).assertTextEquals("block")
     }
 
@@ -67,3 +71,6 @@ class ManyPicksTitleTest {
         assertEquals(Selection.Feature(FeatureId("F1")), session.view.selection)
     }
 }
+
+/** [text] anywhere but in the status line, which names what is picked too. */
+internal fun inTheTitle(text: String) = hasText(text) and !hasAnyAncestor(hasTestTag(STATUS_LINE))
