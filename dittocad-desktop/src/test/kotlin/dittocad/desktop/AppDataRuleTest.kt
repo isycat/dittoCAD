@@ -76,14 +76,15 @@ class AppDataRuleTest {
         builds.resolve("mine").createDirectories().resolve("part.dittocad").writeText("x")
         val shared = home.resolve("ditto/shell").createDirectories().resolve("toolkit-thumbnailer.dll").apply { writeText("x") }
         home.resolve("ditto/icons").createDirectories().resolve(DOC_ICON_ICO).writeText("x")
-        AppDataLeftovers.clear(home)
+        AppDataLeftovers.clear(home) { true }
         assertEquals(listOf(builds.resolve("mine")), builds.listDirectoryEntries())
         assertTrue(shared.exists(), "what other ditto apps use stays")
         assertFalse(home.resolve("ditto/icons").exists())
 
         builds.resolve("mine").deleteRecursively()
-        AppDataLeftovers.clear(home)
-        assertFalse(home.resolve("dittoCAD").exists(), "an empty folder goes")
+        builds.resolve("dittoCAD-c-jre").createDirectories().resolve("dittoCAD.launch").writeText("main=x")
+        AppDataLeftovers.clear(home) { false }
+        assertFalse(home.resolve("dittoCAD").exists(), "builds wait for no registry entry, and an empty folder goes")
     }
 
     @Test
