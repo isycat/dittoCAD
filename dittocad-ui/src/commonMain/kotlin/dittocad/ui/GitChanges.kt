@@ -35,6 +35,7 @@ import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.TextArea
 import com.isycat.compose.ditto.ValueChange
@@ -160,7 +161,11 @@ private fun ChangeItems(
         changes.map { (change, item) ->
             val key = GitController.worktreeDiffKey(change.path)
             changedItem(change.path, item, change.kind, git.expandedDiffPath == change.path, Modifier.testTag("$tag:${change.path}"), {
-                DiffRows(git.diffsByKey[key], loading = git.loadingKeys[key] == true)
+                DiffRows(
+                    git.diffsByKey[key],
+                    loading = git.loadingKeys[key] == true,
+                    sides = change.kind == ChangeKind.CONFLICTED,
+                )
             }) { actions(change, item) }
         },
         picked = null,
@@ -197,13 +202,28 @@ internal fun changedItem(
     )
 }
 
-/** What changed in a file, a line for each value: as it was, struck out, and as it is. */
+/**
+ * What changed in a file, a line for each value: as it was, struck out, and as it is. Where they are two [sides] to
+ * choose between, neither is old: each stands under the value's name.
+ */
 @Composable
-internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Column(Modifier.fillMaxWidth().testTag(GIT_DIFF_BOX)) {
-    when {
-        loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
-        changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
-        else -> changes.zip(namesOf(changes)) { change, name -> ValueChange(name, change.before, change.after) }
+internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean, sides: Boolean = false) =
+    Column(Modifier.fillMaxWidth().testTag(GIT_DIFF_BOX)) {
+        when {
+            loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
+            changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
+            else -> changes.zip(namesOf(changes)) { change, name ->
+                if (sides) Sides(name, ours = change.after, theirs = change.before) else ValueChange(name, change.before, change.after)
+            }
+        }
+    }
+
+/** The value [name] on both sides; a side without it shows a dash. */
+@Composable
+private fun Sides(name: String, ours: String?, theirs: String?) = Column(Modifier.fillMaxWidth()) {
+    Text(name, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+    listOf(Language.spoken.gitOurs() to ours, Language.spoken.gitTheirs() to theirs).forEach { (side, value) ->
+        PropertyRow(side) { Text(value ?: "–", style = Ditto.type.body) }
     }
 }
 

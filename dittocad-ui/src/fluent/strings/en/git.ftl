@@ -44,6 +44,8 @@ git-save-now = Save
 git-save-and-commit = Save & commit
 
 git-conflicts-heading = Conflicts ({ $count })
+git-ours = Ours
+git-theirs = Theirs
 git-keep-ours = Keep ours
 git-keep-theirs = Keep theirs
 git-abort-merge = Abort merge

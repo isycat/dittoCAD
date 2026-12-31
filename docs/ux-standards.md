@@ -1670,7 +1670,7 @@ name, numbered where the name is taken, never over one kept there.
   commit is on GitHub at once, so there is no Push. Where both sides changed a file, one is chosen in the panel.
 - **Branches are GitHub's own**: made, renamed, merged and deleted there at once, for everyone. Going to another brings
   the changes along, or asks to commit or discard them where a file differs there; there is no stash. A merge or a revert
-  that needs no choice is committed at once. Else each file changed on both sides shows its values, theirs to ours, and
+  that needs no choice is committed at once. Else each file changed on both sides shows each value as Ours and Theirs, and
   one side is chosen, and the commit finishes the merge or revert; until then either is aborted. The main branch is
   neither renamed nor deleted, as GitHub leaves that to the repository's owners (BranchesTest).
 - **A repository is no element.** Where a project is belongs to the project's place, as a directory does: nothing of it
