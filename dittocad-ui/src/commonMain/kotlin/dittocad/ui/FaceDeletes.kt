@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.ElementId
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
@@ -47,19 +48,25 @@ private enum class FacesGo { WITH_THEIR_MAKER, FROM_THEIR_SOLID }
 /** Takes [faces] out the way [go] says, with the faces [whole] deleted too, each from the solid it is a face of. */
 private fun Session.takeOut(faces: List<FaceKey>, whole: List<FaceName>, go: FacesGo) {
     val picked = view.selection
+
+    // Each of the faces deleted from the solid it is on, after what made it, with the ids of what holds them added to ids.
+    fun Part.deletingFrom(of: List<FaceKey>, with: List<FaceName>, ids: List<FeatureId>): Pair<Part, List<FeatureId>> =
+        of.groupBy { it.body }.entries.fold(this to ids) { (part, ids), (body, onIt) ->
+            val names = onIt.map { it.name }
+            part.deletingFaces(names + with, BodyId(body), facesLevel(names)).let { (added, id) -> added to ids + id }
+        }
     val byMaker = faces.groupBy { makerOf(it) }.entries
     val (next, healing) = byMaker.fold(part to emptyList<FeatureId>()) { (next, healing), (maker, of) ->
         val feature = next.featureOrNull(maker)
         val with = whole.filter { makerOf(it) == maker }
         when {
             feature == null -> next to healing
+            // Locked away, what made the face stays as it is: the face goes from the solid after it, the gap healed.
+            !mayChange(feature) -> next.deletingFrom(of, with, healing)
             // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.
             (feature.definition as? ImportedFeature)?.fromFile == true ->
-                next.deletingFaces(of.map { it.name } + with, null, feature).let { (added, id) -> added to healing + id }
-            go == FacesGo.FROM_THEIR_SOLID && feature.definition.trimmedOf(of) == feature.definition ->
-                of.groupBy { it.body }.entries.fold(next to healing) { (part, ids), (body, onIt) ->
-                    part.deletingFaces(onIt.map { it.name } + with, BodyId(body), feature).let { (added, id) -> added to ids + id }
-                }
+                of.map { it.name }.let { next.deletingFaces(it + with, null, facesLevel(it)) }.let { (added, id) -> added to healing + id }
+            go == FacesGo.FROM_THEIR_SOLID && feature.definition.trimmedOf(of) == feature.definition -> next.deletingFrom(of, with, healing)
             else -> next.without(feature, of, evaluation.targetsOf(maker)?.targets.orEmpty()) to healing
         }
     }
@@ -75,9 +82,9 @@ private fun Session.takeOut(faces: List<FaceKey>, whole: List<FaceName>, go: Fac
     }
 }
 
-/** The part with the faces [named] deleted from [body], or from every solid that has them, listed beside what [made] them. */
-internal fun Part.deletingFaces(named: List<FaceName>, body: BodyId?, made: Feature): Pair<Part, FeatureId> =
-    adding(DELETED_FACES, FaceDeleteFeature(named.distinct().map { FaceReference(it.value) }, body), element = made.element)
+/** The part with the faces [named] deleted from [body], or from every solid that has them, listed in [level]. */
+internal fun Part.deletingFaces(named: List<FaceName>, body: BodyId?, level: ElementId?): Pair<Part, FeatureId> =
+    adding(DELETED_FACES, FaceDeleteFeature(named.distinct().map { FaceReference(it.value) }, body), element = level)
 
 /** The definition with what the faces [picked] stand for no longer read; null where nothing is left for it to act on. */
 private fun FeatureDefinition.trimmedOf(picked: List<FaceKey>): FeatureDefinition? = picked.flatMap { referencesOf(it.name) }

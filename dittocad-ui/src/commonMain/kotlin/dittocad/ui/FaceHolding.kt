@@ -18,6 +18,7 @@ import dittocad.model.evaluation.isWithin
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.lockedRound
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.sharedLevel
 import dittocad.viewport.FaceKey
 
 /*
@@ -77,6 +78,9 @@ internal fun Session.faceMoveLevel(face: FaceName): ElementId? {
     }
     return if (closed == null) made else part.element(closed).parent
 }
+
+/** The element what is made of [faces] together goes in: the innermost holding where each one's goes ([faceMoveLevel]). */
+internal fun Session.facesLevel(faces: Collection<FaceName>): ElementId? = part.sharedLevel(faces.map(::faceMoveLevel))
 
 /**
  * The element a new extension or cut of [face] of [part] to hold its place goes in: after a composite not open for editing

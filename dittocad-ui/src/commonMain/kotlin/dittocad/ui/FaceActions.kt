@@ -13,6 +13,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
+import dittocad.model.document.FeatureId
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.rotatingFace
 import dittocad.model.evaluation.followedOriginalOf
@@ -29,17 +30,28 @@ internal fun Session.facesToMove(): List<FaceKey>? =
     (view.selection as? Selection.Faces)?.faces?.takeIf { faces -> faces.isNotEmpty() && faces.none { toolOf(it.body) != null } }
 
 /**
- * Pushes or pulls [faces] along their normals as a new face move, in the element the first one's maker is in, with its
- * distance open to type, as a drag of its handle would start one: several picked move together, each along its own
- * normal by the one distance.
+ * Pushes or pulls [faces] along their normals as a new face move, after what made them, with its distance open to type,
+ * as a drag of its handle would start one: several picked move together, each along its own normal by the one distance.
+ * Applied, what made the faces moves them instead, wherever that can ([Pulling]).
  */
 internal fun Session.pressOrPull(faces: List<FaceKey>) {
     // A copy's face is pressed or pulled on the original where every copy follows it.
     val moved = faces.map { part.followedOriginalOf(it.name) ?: it.name }.distinct()
-    val element = faceMoveLevel(moved.first())
-    val (next, id) = part.pressingOrPulling(moved.first(), PRESS_DISTANCE, element, others = moved.drop(1))
+    val pull = facesMoveHandle(this, faces)
+    val (next, id) = part.pressingOrPulling(moved.first(), PRESS_DISTANCE, facesLevel(moved), others = moved.drop(1))
     change(next)
+    view.pulling = pull?.let { (maker, handle) -> Pulling(id, maker, handle) }
     made(id)
+}
+
+/**
+ * What moves the faces that face move [move], open as a tool, moves, found before it was made: their own [handle], of
+ * [maker] where it is one's, as a drag of them sets it.
+ */
+internal class Pulling(val move: FeatureId, val maker: FeatureId?, val handle: Handle) {
+    /** What moving the faces [distance] changes; null where that is nothing but face moves, an extension or a cut each. */
+    fun by(distance: Double): List<Change>? =
+        handle.drag(handle.length + distance)?.takeUnless { changes -> changes.all { it.number is Target.FaceMove } }
 }
 
 /**

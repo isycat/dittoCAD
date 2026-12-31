@@ -1536,6 +1536,11 @@ internal fun faceMoveHandles(session: Session, face: FaceKey): Pair<FeatureId?, 
         maker to handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags }
     } ?: (null to emptyList())
 
+/** The handle that moves [faces] together along their normals, as picking them shows it, with the feature whose numbers it sets; null where none can. */
+internal fun facesMoveHandle(session: Session, faces: List<FaceKey>): Pair<FeatureId?, Handle>? =
+    facesHandles(session, faces, session.lockedParameters()) { sizeHandlesOf(session, it) }
+        ?.let { (maker, handles) -> handles.firstOrNull()?.let { maker to it } }
+
 /** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
 private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> = session.part.featureOrNull(feature)?.let {
     val scope = session.evaluation.frameOf(it.element)

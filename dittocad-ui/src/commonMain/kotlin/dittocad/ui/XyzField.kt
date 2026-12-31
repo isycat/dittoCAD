@@ -17,7 +17,13 @@ import com.isycat.compose.ditto.NumberField as SharedNumberField
  * [label]: each of the [values] kept as typed, as any value is ([KeptValue]).
  */
 @Composable
-fun XyzField(label: String, values: List<String>, check: (String) -> FieldCheck, showUnit: Boolean = true, onCommit: (Int, String) -> Unit) {
+fun XyzField(
+    label: String,
+    values: List<String>,
+    check: (String) -> FieldCheck,
+    showUnit: Boolean = true,
+    onCommit: (Int, String) -> Unit,
+) {
     val typed = remember { TypedLast() }
     // Every digit kept shows while the row is typed in, the document's places at rest.
     var typedIn by remember { mutableStateOf(false) }

@@ -693,6 +693,9 @@ class PartView(internal val session: Session) {
     /** How many edits there were to undo before the feature made last: where Cancel takes the history back to. */
     internal var madeFrom: Int? = null
 
+    /** What moves the faces a Move face open as a tool moves, which applying it sets ([Pulling]). */
+    internal var pulling: Pulling? = null
+
     /** The region of a selected sketch under the pointer, lit as what a click picks (report 633). */
     var regionHovered: Input.Region? by mutableStateOf(null)
 

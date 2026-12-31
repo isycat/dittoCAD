@@ -344,7 +344,8 @@ private fun Session.movesNowhere(feature: FeatureId): Boolean = (definitionOf(fe
  * The document with [feature], a move of several faces each along its own normal by one distance, taken out and each
  * face's own place moved so instead, where every face is a flat face its own volume holds the place of, the move
  * turning none and holding no place of its own: pulled together, they still only change sizes their volumes have.
- * Null where it is any other, or a face is not so held.
+ * Where one is not so held, as a round face, each is moved by what made it, as a drag of them does ([Pulling]).
+ * Null where it is any other, or nothing that made them can move them.
  */
 private fun Session.facesPlacedOf(feature: FeatureId): Document? {
     val move = (definitionOf(feature) as? FaceMoveFeature)?.takeIf { it.body == null && it.rotations.isEmpty() && it.locations.isEmpty() }
@@ -352,6 +353,7 @@ private fun Session.facesPlacedOf(feature: FeatureId): Document? {
     val without = document.updatingPart(active) { it.copy(features = it.features.filterNot { kept -> kept.id == feature }) }
     val held = without.partsById[active] ?: return null
     return move.faces.fold<FaceReference, Document?>(without) { so, face -> so?.let { placedFace(it, held, face, distance) } }
+        ?: view.pulling?.takeIf { it.move == feature }?.let { pull -> pull.by(distance)?.let { dragged(without, pull.maker, it) } }
 }
 
 /** [document] with [face]'s own place moved [distance] along its normal, where [held] holds it on the volume that made it. */
