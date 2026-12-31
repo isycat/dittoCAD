@@ -202,6 +202,18 @@ class StrokePassedTest {
     }
 
     @Test
+    fun theEndWallsOfTwoMovesInARowAnswerToNoNameInCommon() {
+        val part = sunkChannel()
+        val first = Shells.moveFace(part, part.outer().name, 0.75).orFail()
+        val second = Shells.moveFace(first, first.outer().name, 0.25).orFail()
+        val walls = second.faces.filter { Regex("~through\\.side\\d$").containsMatchIn(it.name.value) }
+        assertTrue(walls.size >= 2)
+        // Two walls that come of different moves are never taken for the pieces of one face.
+        assertEquals(walls.size, walls.map { it.origins.first() }.distinct().size)
+        assertEquals(walls.size, walls.map { it.name }.distinct().size)
+    }
+
+    @Test
     fun wallsThatCrossBeforeTheStripLandsEndWhereTheyCross() {
         val raised = Booleans.union(plate(), letter(above = 2.0), tolerance).orFail()
         assertEquals(-bend, grownBy(raised, -1.2), 1e-6)
