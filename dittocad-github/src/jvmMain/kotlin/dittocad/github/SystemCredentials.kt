@@ -4,8 +4,8 @@ import com.sun.jna.Function
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
-import com.sun.jna.Pointer
 import com.sun.jna.Platform
+import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
@@ -124,16 +124,28 @@ private class WindowsStore(target: String, private val account: String) : Store 
 }
 
 private class MacStore(name: String, account: String) : Store {
-    @Suppress("FunctionName")
+    @Suppress("FunctionName", "LongParameterList") // As macOS declares them.
     private interface Security : Library {
         fun SecKeychainFindGenericPassword(
-            keychain: Pointer?, serviceLength: Int, service: ByteArray, accountLength: Int, account: ByteArray,
-            length: IntByReference?, data: PointerByReference?, item: PointerByReference?,
+            keychain: Pointer?,
+            serviceLength: Int,
+            service: ByteArray,
+            accountLength: Int,
+            account: ByteArray,
+            length: IntByReference?,
+            data: PointerByReference?,
+            item: PointerByReference?,
         ): Int
 
         fun SecKeychainAddGenericPassword(
-            keychain: Pointer?, serviceLength: Int, service: ByteArray, accountLength: Int, account: ByteArray,
-            length: Int, data: ByteArray, item: PointerByReference?,
+            keychain: Pointer?,
+            serviceLength: Int,
+            service: ByteArray,
+            accountLength: Int,
+            account: ByteArray,
+            length: Int,
+            data: ByteArray,
+            item: PointerByReference?,
         ): Int
 
         fun SecKeychainItemModifyAttributesAndData(item: Pointer, attributes: Pointer?, length: Int, data: ByteArray): Int
@@ -156,7 +168,11 @@ private class MacStore(name: String, account: String) : Store {
     override fun read(): String? {
         val length = IntByReference()
         val data = PointerByReference()
-        if (security.SecKeychainFindGenericPassword(null, service.size, service, account.size, account, length, data, null) != DONE) return null
+        if (security.SecKeychainFindGenericPassword(null, service.size, service, account.size, account, length, data, null) !=
+            DONE
+        ) {
+            return null
+        }
         return try {
             data.value.getByteArray(0, length.value).decodeToString()
         } finally {
@@ -169,16 +185,21 @@ private class MacStore(name: String, account: String) : Store {
         val bytes = value?.encodeToByteArray()
         return when (security.SecKeychainFindGenericPassword(null, service.size, service, account.size, account, null, null, found)) {
             DONE -> try {
-                DONE == if (bytes == null) security.SecKeychainItemDelete(found.value)
-                else security.SecKeychainItemModifyAttributesAndData(found.value, null, bytes.size, bytes)
+                DONE == if (bytes == null) {
+                    security.SecKeychainItemDelete(found.value)
+                } else {
+                    security.SecKeychainItemModifyAttributesAndData(found.value, null, bytes.size, bytes)
+                }
             } finally {
                 foundation.CFRelease(found.value)
             }
-            NOT_FOUND -> bytes == null ||
-                security.SecKeychainAddGenericPassword(null, service.size, service, account.size, account, bytes.size, bytes, null) == DONE
+            NOT_FOUND -> bytes == null || added(bytes)
             else -> false
         }
     }
+
+    private fun added(bytes: ByteArray) =
+        DONE == security.SecKeychainAddGenericPassword(null, service.size, service, account.size, account, bytes.size, bytes, null)
 
     private companion object {
         const val DONE = 0
@@ -214,8 +235,11 @@ private class LinuxStore(private val name: String, private val account: String) 
     }
 
     override fun write(value: String?): Boolean = asked { error ->
-        if (value == null) clear.invokeInt(arrayOf(schema, null, error, ATTRIBUTE, account, null))
-        else store.invokeInt(arrayOf(schema, "default", name, value, null, error, ATTRIBUTE, account, null))
+        if (value == null) {
+            clear.invokeInt(arrayOf(schema, null, error, ATTRIBUTE, account, null))
+        } else {
+            store.invokeInt(arrayOf(schema, "default", name, value, null, error, ATTRIBUTE, account, null))
+        }
         true
     } == true
 

@@ -18,7 +18,16 @@ class ConnectionTest {
     private val http = Http { _, url, _, body ->
         if (away) throw Unreachable()
         sent += url to body
-        if (url.endsWith("/app")) Answer(200, """{"client":"client","slug":"dittocad","callback":"$BACK","connected":"https://sign.example/cad/connected"}""") else answer.also { after?.let { next -> answer = next } }
+        if (url.endsWith("/app")) {
+            Answer(200, """{"client":"client","slug":"dittocad","callback":"$BACK","connected":"https://sign.example/cad/connected"}""")
+        } else {
+            answer.also {
+                after?.let { next ->
+                    answer =
+                        next
+                }
+            }
+        }
     }
 
     /** GitHub's page as a person passes it: what it returns with, by what it was opened with. */
@@ -27,7 +36,15 @@ class ConnectionTest {
     private val pages = object : GitHubPages {
         override suspend fun visit(signIn: SignIn, at: (String, String?) -> String): Returned {
             val address = at(signIn.callback, "https://one.example/cad/github-return.html").also(visited::add)
-            return Returned(signIn.callback, returns(address.substringAfter('?').split('&').associate { it.substringBefore('=') to it.substringAfter('=') }))
+            return Returned(
+                signIn.callback,
+                returns(
+                    address.substringAfter('?').split('&').associate {
+                        it.substringBefore('=') to
+                            it.substringAfter('=')
+                    },
+                ),
+            )
         }
 
         override fun open(address: String) {
@@ -57,7 +74,10 @@ class ConnectionTest {
         assertFalse(half in visited.single())
         assertContains(visited.single(), "redirect_uri=https%3A%2F%2Fsign.example%2Fcad%2Fcallback")
         val page = visited.single().substringAfter("state=").substringBefore('&').substringAfter('.')
-        assertEquals("https://one.example/cad/github-return.html", Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode(page).decodeToString())
+        assertEquals(
+            "https://one.example/cad/github-return.html",
+            Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode(page).decodeToString(),
+        )
     }
 
     @Test

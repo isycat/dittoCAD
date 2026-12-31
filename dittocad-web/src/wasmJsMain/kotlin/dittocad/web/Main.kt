@@ -3,12 +3,11 @@ package dittocad.web
 import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
-import dittocad.github.BrowserHttp as GitHubHttp
 import dittocad.github.BrowserPages
 import dittocad.github.BrowserRandomness
-import dittocad.github.SignedInBrowser
 import dittocad.github.Connection
 import dittocad.github.KeptInBrowser
+import dittocad.github.SignedInBrowser
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.FileRequest
@@ -27,6 +26,7 @@ import kotlinx.browser.window
 import org.w3c.dom.events.KeyboardEvent
 import org.w3c.dom.events.MouseEvent
 import toolkit.files.Preferences
+import dittocad.github.BrowserHttp as GitHubHttp
 
 /**
  * The browser app on the editor module host, as on the desktop: its tabs, menu, keys and Preferences the host's, in

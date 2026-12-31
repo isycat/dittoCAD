@@ -91,12 +91,13 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
         val own = if (forms.firstOrNull() == FileForm.PART) 1 else files.size
         val types = files.take(own) + PROJECT_DIRECTORY + listOfNotNull(PROJECT_ON_GITHUB.takeIf { onGitHub }) + files.drop(own)
         val answer = dialog.ask(FileQuestion(Language.spoken.pickerSaveAs(), FileWork.Save, types, fileNameOf(name))) ?: return null
-        if (answer.type?.elsewhere == true) return SaveChoice("", onGitHub = true)
-        if (answer.type?.project == true) return SaveChoice(answer.path.toString(), project = projectAt(answer))
         val chosen = answer.path.toString()
-        // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
-        val carried = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
-        return SaveChoice(chosen, withDocument = carried)
+        return when {
+            answer.type?.elsewhere == true -> SaveChoice("", onGitHub = true)
+            answer.type?.project == true -> SaveChoice(chosen, project = projectAt(answer))
+            // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
+            else -> SaveChoice(chosen, withDocument = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP)
+        }
     }
 
     override suspend fun chooseFolder(title: String): String? = dialog.ask(FileQuestion(title, FileWork.Directory))?.path?.toString()

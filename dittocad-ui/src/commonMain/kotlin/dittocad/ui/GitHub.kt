@@ -9,6 +9,8 @@ import dittocad.github.KeptCopy
 import dittocad.github.Link
 import dittocad.github.NotConnected
 import dittocad.github.Repository
+import dittocad.github.read
+import dittocad.github.write
 import dittocad.model.document.ProjectFiles
 import dittocad.model.document.ProjectPieces
 
@@ -22,7 +24,9 @@ internal data class GitHubPlace(val name: String, val path: String) {
     companion object {
         /** The place [text] names, however many slashes, and whichever way they lean, a system's own paths left it with. */
         fun of(text: String): GitHubPlace? {
-            val steps = text.replace('\\', '/').takeIf { it.startsWith(SCHEME) }?.removePrefix(SCHEME)?.split('/')?.filter(String::isNotEmpty)
+            val steps = text.replace('\\', '/').takeIf {
+                it.startsWith(SCHEME)
+            }?.removePrefix(SCHEME)?.split('/')?.filter(String::isNotEmpty)
             return steps?.takeIf { it.size >= 2 }?.let { GitHubPlace("${it[0]}/${it[1]}", it.drop(2).joinToString("/")) }
         }
 
@@ -99,7 +103,8 @@ internal suspend fun Repository.rootIn(directory: String): String? {
 
 /** The projects in repositories on [gitHub], read from and written to their working copies: a save is no commit. */
 class GitHubProjects(private val gitHub: GitHub) : ProjectStore {
-    override suspend fun isThere(place: String): Boolean = GitHubPlace.of(place)?.let { gitHub.repository(it.name)?.copy?.paths?.contains(it.path) } == true
+    override suspend fun isThere(place: String): Boolean =
+        GitHubPlace.of(place)?.let { gitHub.repository(it.name)?.copy?.paths?.contains(it.path) } == true
 
     override suspend fun read(place: String): OpenedFile = at(place) { at ->
         val text = read(at.path) ?: throw FileFailure(Language.spoken.githubNoSuchFile(at.path, at.name))
@@ -111,17 +116,19 @@ class GitHubProjects(private val gitHub: GitHub) : ProjectStore {
         read(own.map { at.directory + it }).mapKeys { (path, _) -> path.removePrefix(at.directory) }
     }
 
-    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) = at(place) { at ->
-        val left = gone ?: ProjectFiles.stale(under(at.directory), files.keys)
-        write((left.associateWith { null } + files).mapKeys { (path, _) -> at.directory + path })
-    }
+    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) =
+        at(place) { at ->
+            val left = gone ?: ProjectFiles.stale(under(at.directory), files.keys)
+            write((left.associateWith { null } + files).mapKeys { (path, _) -> at.directory + path })
+        }
 
     override suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened {
         val root = checkNotNull(GitHubPlace.of(place))
         val texts = readProject(place)
         return ProjectPieces.open(
             object : ProjectPieces.Source {
-                override fun read(place: String): String = texts[place] ?: throw FileFailure(Language.spoken.githubNoSuchFile(place, root.name))
+                override fun read(place: String): String =
+                    texts[place] ?: throw FileFailure(Language.spoken.githubNoSuchFile(place, root.name))
 
                 override fun list(folder: String): List<String> = texts.keys.filter { it.startsWith(folder) }
                     .map { path -> path.removePrefix(folder).let { if ('/' in it) it.substringBefore('/') + "/" else it } }.distinct()
@@ -132,7 +139,14 @@ class GitHubProjects(private val gitHub: GitHub) : ProjectStore {
     }
 
     override suspend fun projectOf(place: String): String? = at(place) { at ->
-        generateSequence(at.directory) { directory -> directory.trimEnd('/').takeIf(String::isNotEmpty)?.let { it.substring(0, it.lastIndexOf('/') + 1) } }
+        generateSequence(at.directory) { directory ->
+            directory.trimEnd('/').takeIf(String::isNotEmpty)?.let {
+                it.substring(
+                    0,
+                    it.lastIndexOf('/') + 1,
+                )
+            }
+        }
             .toList().firstNotNullOfOrNull { rootIn(it) }?.let { GitHubPlace(at.name, it).toString() }
     }
 
@@ -149,19 +163,26 @@ class GitHubProjects(private val gitHub: GitHub) : ProjectStore {
     }
 }
 
-/** Why GitHub, or signing in to it, did not do what was asked, and what to do about it; null for any other failure. */
-internal fun whyNotOnGitHub(failure: Throwable): String? = when (failure) {
-    is GitHubFailure -> whyOnGitHub(failure)
+/** Does [work], and says what kept it from being done on GitHub; null where nothing did. */
+internal suspend fun whyNotOnGitHub(work: suspend () -> Unit): String? = try {
+    work()
+    null
+} catch (failed: GitHubFailure) {
+    whyOnGitHub(failed)
+} catch (none: NotConnected) {
+    whyNotConnected(none)
+}
+
+private fun whyNotConnected(none: NotConnected): String = when (none) {
     is NotConnected.Declined -> Language.spoken.githubDeclined()
     is NotConnected.Stale -> Language.spoken.githubStale()
     is NotConnected.NoAccess -> Language.spoken.githubNoAccess(APP_NAME)
     is NotConnected.SignedOut -> Language.spoken.githubSignedOut()
     is NotConnected.Blocked -> Language.spoken.githubBlocked()
     is NotConnected.Unavailable -> Language.spoken.githubUnavailable()
-    else -> null
 }
 
-private fun whyOnGitHub(failure: GitHubFailure): String = when (failure) {
+internal fun whyOnGitHub(failure: GitHubFailure): String = when (failure) {
     is GitHubFailure.Offline -> Language.spoken.githubOffline()
     is GitHubFailure.SignedOut -> Language.spoken.githubSignedOut()
     is GitHubFailure.NotAllowed -> Language.spoken.githubNoAccess(APP_NAME)

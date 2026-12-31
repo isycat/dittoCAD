@@ -5,6 +5,8 @@ import dittocad.github.Commit
 import dittocad.github.GitHubFailure
 import dittocad.github.Repository
 import dittocad.github.WorkingCopy
+import dittocad.github.changed
+import dittocad.github.read
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -53,7 +55,22 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
         return try {
             val (commits, more) = repository.history(count)
             val branch = GitRef(repository.copy.link.branch, GitRefKind.LOCAL_BRANCH)
-            History(base, count, commits.map { it.told(if (it.sha == base) listOf(branch) else emptyList()) }, more).also { histories[repoRoot] = it }
+            History(
+                base,
+                count,
+                commits.map {
+                    it.told(
+                        if (it.sha ==
+                            base
+                        ) {
+                            listOf(branch)
+                        } else {
+                            emptyList()
+                        },
+                    )
+                },
+                more,
+            ).also { histories[repoRoot] = it }
         } catch (_: GitHubFailure) {
             histories[repoRoot]
         }
@@ -62,7 +79,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
     private class History(val base: String?, val count: Int, val commits: List<GitCommit>, val more: Boolean)
 
     override suspend fun readFile(repoRoot: String, repoRelativePath: String, revision: String?): String? = try {
-        repository(repoRoot).run { 
+        repository(repoRoot).run {
             when (revision) {
                 null -> read(repoRelativePath)
                 "HEAD" -> committed(repoRelativePath)
@@ -88,9 +105,13 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
         return try {
             repository.does(repoRoot, op)
             GitActionResult.Ok()
+        } catch (moved: GitHubFailure.Moved) {
+            behind[repoRoot] = maxOf(1, behind[repoRoot] ?: 0)
+            GitActionResult.Failed(whyOnGitHub(moved))
+        } catch (out: GitHubFailure.SignedOut) {
+            GitActionResult.Failed(whyOnGitHub(out), signedOut = true)
         } catch (failed: GitHubFailure) {
-            if (failed is GitHubFailure.Moved) behind[repoRoot] = maxOf(1, behind[repoRoot] ?: 0)
-            GitActionResult.Failed(checkNotNull(whyNotOnGitHub(failed)), signedOut = failed is GitHubFailure.SignedOut)
+            GitActionResult.Failed(whyOnGitHub(failed))
         }
     }
 
@@ -99,7 +120,9 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             is GitOp.Stage -> change { it.stage(op.paths) }
             is GitOp.Unstage -> change { it.unstage(op.paths) }
             is GitOp.Discard -> change { it.discard(op.paths + op.untracked) }
-            is GitOp.ResolveConflict -> change { it.resolve(op.path, ours = op.resolution == ConflictResolution.OURS).stage(listOf(op.path)) }
+            is GitOp.ResolveConflict -> change {
+                it.resolve(op.path, ours = op.resolution == ConflictResolution.OURS).stage(listOf(op.path))
+            }
             is GitOp.Commit -> commit(op.message)
             GitOp.Fetch -> behind[repoRoot] = behind()
             GitOp.Pull -> {
@@ -121,7 +144,8 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
         checkNotNull(GitHubPlace.of(root)?.let { gitHub.repository(it.name) }) { "$root is not connected here" }
 }
 
-private fun Commit.told(refs: List<GitRef>) = GitCommit(sha, sha.take(SHORT_HASH), parents, author, date, message.lineSequence().first(), refs)
+private fun Commit.told(refs: List<GitRef>) =
+    GitCommit(sha, sha.take(SHORT_HASH), parents, author, date, message.lineSequence().first(), refs)
 
 private fun Changed.How.kind() = when (this) {
     Changed.How.ADDED -> ChangeKind.ADDED

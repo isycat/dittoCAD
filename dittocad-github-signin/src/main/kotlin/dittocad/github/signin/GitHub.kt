@@ -15,6 +15,7 @@ import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
 import java.time.Duration
 import java.util.Base64
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Why GitHub gave no access, in [reason]'s fixed word, which the app turns into words for a person. */
 class Refused(val reason: Reason) : Exception(reason.name)
@@ -61,7 +62,7 @@ class GitHub(
     private val settings: Settings,
     private val site: String = "https://github.com",
     private val api: String = "https://api.github.com",
-    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val now: () -> Long = { System.currentTimeMillis().milliseconds.inWholeSeconds },
 ) {
     private val http = HttpClient.newBuilder().connectTimeout(PATIENCE).build()
 
@@ -94,13 +95,16 @@ class GitHub(
      */
     fun access(pass: Pass, repository: Long): Access {
         if (repository !in pass.repositories && !fresh(pass)) throw Refused(Reason.SIGN_IN_FOR_THIS)
-        val wanted = reached(pass.access).firstOrNull { it.id == repository } ?: throw Refused(Reason.REPOSITORY)
-        val token = narrowed(pass.access, wanted)
+        val token = narrowed(pass.access, given(pass, repository))
         val only = runCatching { reached(token).map(Repository::id) == listOf(repository) }
         if (only.getOrDefault(false)) return Access(token, pass.until - now())
         revoke(token)
         throw only.exceptionOrNull() ?: Refused(Reason.REPOSITORY)
     }
+
+    /** The [repository] as GitHub says the person gave it to the app. */
+    private fun given(pass: Pass, repository: Long): Repository =
+        reached(pass.access).firstOrNull { it.id == repository } ?: throw Refused(Reason.REPOSITORY)
 
     /** A token made of [access] that reads and writes [repository]'s files and reaches nothing else. */
     private fun narrowed(access: String, repository: Repository): String {
@@ -145,12 +149,23 @@ class GitHub(
 
     private fun reached(token: String): List<Repository> =
         pages<Installations, Installation>("$api/user/installations", token) { it.installations }
-            .flatMap { pages<Repositories, Repository>("$api/user/installations/${it.id}/repositories", token) { page -> page.repositories } }
+            .flatMap {
+                pages<Repositories, Repository>("$api/user/installations/${it.id}/repositories", token) { page -> page.repositories }
+            }
 
     private inline fun <reified P, T> pages(address: String, token: String, crossinline read: (P) -> List<T>): List<T> =
         generateSequence(1) { it + 1 }
-            .map { page -> read(read<P>(send(request("$address?per_page=$PAGE&page=$page").header("Authorization", "Bearer $token").GET()))) }
-            .let { all -> buildList { for (page in all) { addAll(page); if (page.size < PAGE) break } } }
+            .map { page ->
+                read(read<P>(send(request("$address?per_page=$PAGE&page=$page").header("Authorization", "Bearer $token").GET())))
+            }
+            .let { all ->
+                buildList {
+                    for (page in all) {
+                        addAll(page)
+                        if (page.size < PAGE) break
+                    }
+                }
+            }
 
     private fun request(address: String): HttpRequest.Builder =
         HttpRequest.newBuilder(URI(address)).timeout(PATIENCE).header("Accept", "application/json").header("User-Agent", "dittoCAD")
@@ -162,11 +177,16 @@ class GitHub(
     }
 
     private inline fun <reified T> read(answer: HttpResponse<String>): T {
-        // Taken back on GitHub, or the App is gone there.
-        if (answer.statusCode() == UNAUTHORIZED) throw Refused(Reason.SIGN_IN)
-        if (answer.statusCode() != OK) throw Refused(Reason.GITHUB)
-        return runCatching { JSON.decodeFromString<T>(answer.body()) }.getOrElse { throw Refused(Reason.GITHUB) }
+        when (answer.statusCode()) {
+            OK -> Unit
+            // Taken back on GitHub, or the App is gone there.
+            UNAUTHORIZED -> throw Refused(Reason.SIGN_IN)
+            else -> throw Refused(Reason.GITHUB)
+        }
+        return runCatching { JSON.decodeFromString<T>(answer.body()) }.getOrElse { unreadable() }
     }
+
+    private fun unreadable(): Nothing = throw Refused(Reason.GITHUB)
 
     private class Lasting(val token: String, val seconds: Long, val renewal: String)
 

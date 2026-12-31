@@ -42,7 +42,9 @@ class Passes(keys: List<ByteArray>) {
         val once = bytes.copyOf(NONCE_BYTES)
         return keys.firstNotNullOfOrNull { key ->
             try {
-                Json.decodeFromString<Pass>(cipher(Cipher.DECRYPT_MODE, key, once, app).doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES).decodeToString())
+                Json.decodeFromString<Pass>(
+                    cipher(Cipher.DECRYPT_MODE, key, once, app).doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES).decodeToString(),
+                )
             } catch (_: GeneralSecurityException) {
                 null
             }

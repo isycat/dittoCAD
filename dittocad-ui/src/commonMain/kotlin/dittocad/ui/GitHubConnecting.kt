@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
@@ -49,18 +49,23 @@ object GitHubCommands {
     private val FILE: String get() = Language.spoken.file()
 
     val ALL: List<Command> get() = listOf(
-        Command(OPEN, Language.spoken.githubOpen(), FILE, Icons.Outlined.CloudDownload, available = { it.gitHubOffered }) { it.connectGitHub(null) },
+        Command(OPEN, Language.spoken.githubOpen(), FILE, Icons.Outlined.CloudDownload, available = {
+            it.gitHubOffered
+        }) { it.connectGitHub(null) },
         Command(CONNECT, Language.spoken.githubConnectRepository(), FILE, Icons.Outlined.CloudUpload, available = { it.canConnect() }) {
             it.connectGitHub(it.document)
         },
-        Command(DISCONNECT, Language.spoken.githubDisconnect(), FILE, Icons.Outlined.CloudOff, available = { it.repositoryInFront() != null }) {
+        Command(DISCONNECT, Language.spoken.githubDisconnect(), FILE, Icons.Outlined.CloudOff, available = {
+            it.repositoryInFront() != null
+        }) {
             it.git.pendingDialog = GitDialogState.Disconnect(checkNotNull(it.repositoryInFront()), it.git.snapshot?.changes?.size ?: 0)
         },
     )
 }
 
 /** Whether the document in front can go into a repository: where one is offered, and it is in none yet, here or on GitHub. */
-private fun Workspace.canConnect() = gitHubOffered && canSave() && document?.place?.let(::isOnGitHub) != true && git.activeForFront() == null
+private fun Workspace.canConnect() =
+    gitHubOffered && canSave() && document?.place?.let(::isOnGitHub) != true && git.activeForFront() == null
 
 /** The repository on GitHub the document in front is in; null where it is in none. */
 private fun Workspace.repositoryInFront(): String? = document?.place?.let(GitHubPlace::of)?.name
@@ -178,20 +183,20 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
     private suspend fun trying(back: Step, work: suspend () -> Unit): Boolean {
         problem = null
         step = Step.Waiting
-        return try {
-            work()
-            true
-        } catch (failed: Exception) {
-            problem = whyNotOnGitHub(failed) ?: throw failed
-            step = back
-            false
-        }
+        val why = whyNotOnGitHub(work) ?: return true
+        problem = why
+        step = back
+        return false
     }
 }
 
 /** What the dialog asks at [this] step, its title. */
 private fun GitHubConnecting.Step.question(): String = when (this) {
-    is GitHubConnecting.Step.Repositories -> if (given.isEmpty()) Language.spoken.githubAccessQuestion(APP_NAME) else Language.spoken.githubWhichRepository()
+    is GitHubConnecting.Step.Repositories -> if (given.isEmpty()) {
+        Language.spoken.githubAccessQuestion(APP_NAME)
+    } else {
+        Language.spoken.githubWhichRepository()
+    }
     is GitHubConnecting.Step.Projects -> Language.spoken.githubWhichProject(repository.copy.link.name)
     is GitHubConnecting.Step.Directory -> Language.spoken.githubDirectoryQuestion(repository.copy.link.name)
     else -> Language.spoken.githubAccessQuestion(APP_NAME)
@@ -201,14 +206,18 @@ private fun GitHubConnecting.Step.question(): String = when (this) {
 @Composable
 internal fun GitHubDialog(connecting: GitHubConnecting) {
     val scope = rememberCoroutineScope()
-    val problem: @Composable () -> Unit = { connecting.problem?.let { NoticeBar(it, Modifier.fillMaxWidth(), tone = Tone.Failed, inPanel = true) } }
+    val problem: @Composable () -> Unit = {
+        connecting.problem?.let { NoticeBar(it, Modifier.fillMaxWidth(), tone = Tone.Failed, inPanel = true) }
+    }
     when (val step = connecting.step) {
         GitHubConnecting.Step.Start -> Connect(connecting, Language.spoken.githubContinue(), { scope.launch { connecting.list() } }) {
             problem()
             Asked(Language.spoken.githubAccessDetail(APP_NAME))
         }
         GitHubConnecting.Step.Waiting -> Connect(connecting, Language.spoken.githubContinue(), {}, enabled = false) { Waiting() }
-        GitHubConnecting.Step.Choosing -> Connect(connecting, Language.spoken.githubChosen(), { scope.launch { connecting.list(chosen = true) } }) {
+        GitHubConnecting.Step.Choosing -> Connect(connecting, Language.spoken.githubChosen(), {
+            scope.launch { connecting.list(chosen = true) }
+        }) {
             problem()
             Asked(Language.spoken.githubChoosingDetail())
         }
@@ -220,7 +229,9 @@ internal fun GitHubDialog(connecting: GitHubConnecting) {
             enabled = connecting.pickedRoot != null,
         ) {
             ItemList(
-                step.roots.map { ListItem(it, projectTitleOf("${step.repository.copy.link.name}/$it"), about = it, icon = Icons.Outlined.Inventory2) },
+                step.roots.map {
+                    ListItem(it, projectTitleOf("${step.repository.copy.link.name}/$it"), about = it, icon = Icons.Outlined.Inventory2)
+                },
                 connecting.pickedRoot,
                 { connecting.pickedRoot = it ?: connecting.pickedRoot },
                 oneColumn = true,
@@ -230,14 +241,21 @@ internal fun GitHubDialog(connecting: GitHubConnecting) {
             val wrong = connecting.wrongDirectory(step)
             Connect(connecting, Language.spoken.save(), { connecting.save(step) }, enabled = wrong == null) {
                 Asked(Language.spoken.githubDirectoryDetail())
-                AskedName(Language.spoken.githubDirectory(), connecting.directory, { connecting.directory = it }, Language.spoken.githubDirectoryTop(), wrong)
+                AskedName(Language.spoken.githubDirectory(), connecting.directory, {
+                    connecting.directory = it
+                }, Language.spoken.githubDirectoryTop(), wrong)
             }
         }
     }
 }
 
 @Composable
-private fun Repositories(connecting: GitHubConnecting, step: GitHubConnecting.Step.Repositories, scope: CoroutineScope, problem: @Composable () -> Unit) {
+private fun Repositories(
+    connecting: GitHubConnecting,
+    step: GitHubConnecting.Step.Repositories,
+    scope: CoroutineScope,
+    problem: @Composable () -> Unit,
+) {
     val choose: () -> Unit = { scope.launch { connecting.choose() } }
     if (step.given.isEmpty()) {
         Connect(connecting, Language.spoken.githubChooseOnGithub(), choose) {
@@ -306,13 +324,8 @@ internal fun GitHubSignInDialog(gitHub: GitHub, dialog: GitDialogState.SignIn, c
             waiting = true
             problem = null
             scope.launch {
-                try {
-                    gitHub.connection.signIn(checkNotNull(gitHub.repository(name)).copy.link.number)
-                    dialog.again()
-                } catch (failed: Exception) {
-                    problem = whyNotOnGitHub(failed) ?: throw failed
-                    waiting = false
-                }
+                problem = whyNotOnGitHub { gitHub.connection.signIn(checkNotNull(gitHub.repository(name)).copy.link.number) }
+                if (problem == null) dialog.again() else waiting = false
             }
         },
         modifier,
@@ -343,7 +356,16 @@ internal fun GitHubDisconnectDialog(workspace: Workspace, dialog: GitDialogState
         width = DialogWidth.Form,
         aside = { Button(Language.spoken.githubPermissions(), { scope.launch { gitHub.connection.choose() } }, kind = ButtonKind.Text) },
     ) {
-        if (dialog.uncommitted > 0) NoticeBar(Language.spoken.githubDisconnectUncommitted(dialog.uncommitted), Modifier.fillMaxWidth(), tone = Tone.Warning, inPanel = true)
+        if (dialog.uncommitted >
+            0
+        ) {
+            NoticeBar(
+                Language.spoken.githubDisconnectUncommitted(dialog.uncommitted),
+                Modifier.fillMaxWidth(),
+                tone = Tone.Warning,
+                inPanel = true,
+            )
+        }
         Asked(Language.spoken.githubDisconnectDetail(APP_NAME))
     }
 }
@@ -351,8 +373,10 @@ internal fun GitHubDisconnectDialog(workspace: Workspace, dialog: GitDialogState
 /** Lets go of the repository [name]: what is open from it stays open, saved nowhere, so nothing in it is lost. */
 internal suspend fun Workspace.disconnect(name: String) {
     documents.filter { session -> session.place?.let(GitHubPlace::of)?.name.equals(name, ignoreCase = true) }.forEach { session ->
-        files?.letGo(checkNotNull(session.place))
-        session.unplaced()
+        val place = checkNotNull(session.place)
+        // Open as it was, all of it unsaved.
+        session.markSaved(session.title, null, session.savedDocument.copy(parts = emptyList()))
+        files?.remember(place, keep = false)
     }
     if (!checkNotNull(gitHub).disconnect(name)) {
         notices.notify(shown, Notice(Language.spoken.githubDisconnectUntold(name), failed = false))

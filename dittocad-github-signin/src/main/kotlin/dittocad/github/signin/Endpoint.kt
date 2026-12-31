@@ -155,7 +155,17 @@ class Endpoint(private val apps: Map<String, Settings>, private val passes: Pass
                 else -> exchange.send(NOT_FOUND, TEXT, "")
             }
         } catch (refused: Refused) {
-            exchange.send(if (refused.reason == Reason.GITHUB) BAD_GATEWAY else FORBIDDEN, JSON_TYPE, JSON.encodeToString(Failure(refused.reason.name, holder.keeps)))
+            exchange.send(
+                if (refused.reason ==
+                    Reason.GITHUB
+                ) {
+                    BAD_GATEWAY
+                } else {
+                    FORBIDDEN
+                },
+                JSON_TYPE,
+                JSON.encodeToString(Failure(refused.reason.name, holder.keeps)),
+            )
         } catch (_: Unreadable) {
             exchange.send(BAD_REQUEST, TEXT, "")
         }
@@ -173,9 +183,8 @@ class Endpoint(private val apps: Map<String, Settings>, private val passes: Pass
     // A page of another site cannot send this type without asking first, and is told yes for no origin.
     private fun HttpExchange.asked(settings: Settings): Asked {
         val typed = requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim() == JSON_TYPE
-        if (!typed || !settings.asksFrom(requestHeaders.getFirst("Origin"))) throw Unreadable()
-        val body = requestBody.readNBytes(LONGEST + 1)
-        if (body.size > LONGEST) throw Unreadable()
+        val body = if (typed && settings.asksFrom(requestHeaders.getFirst("Origin"))) requestBody.readNBytes(LONGEST + 1) else null
+        if (body == null || body.size > LONGEST) throw Unreadable()
         return try {
             JSON.decodeFromString<Asked>(body.decodeToString())
         } catch (_: SerializationException) {
@@ -186,7 +195,8 @@ class Endpoint(private val apps: Map<String, Settings>, private val passes: Pass
     private inline fun <reified T> HttpExchange.json(value: T) = send(OK, JSON_TYPE, JSON.encodeToString(value))
 
     private fun HttpExchange.page(html: String) {
-        responseHeaders["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        responseHeaders["Content-Security-Policy"] =
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         send(OK, "text/html; charset=utf-8", html)
     }
 

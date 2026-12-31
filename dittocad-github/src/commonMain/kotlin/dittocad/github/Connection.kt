@@ -1,10 +1,5 @@
 package dittocad.github
 
-import kotlin.io.encoding.Base64
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -12,10 +7,20 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** A repository the person gave dittoCAD access to on GitHub. */
 @Serializable
-data class Given(val id: Long, @SerialName("full_name") val name: String, @SerialName("default_branch") val branch: String = "", val private: Boolean = false)
+data class Given(
+    val id: Long,
+    @SerialName("full_name") val name: String,
+    @SerialName("default_branch") val branch: String = "",
+    val private: Boolean = false,
+)
 
 /**
  * GitHub's pages opened for a person, in a window of the browser's own, and what they come back with. Each platform's:
@@ -125,15 +130,21 @@ class Connection(
         tokens[number]?.takeIf { it.value != refused && it.until.hasNotPassedNow() }?.let { return it.value }
         tokens -= number
         if (signedOut?.hasNotPassedNow() == true) throw GitHubFailure.SignedOut()
-        try {
-            opened(number, null)
-        } catch (_: NotConnected.NoAccess) {
-            // No longer given on GitHub: it is let go of here too.
-            leave(number)
-            throw GitHubFailure.SignedOut()
-        } catch (none: NotConnected) {
-            throw if (none is NotConnected.Unavailable) GitHubFailure.Offline(none) else GitHubFailure.SignedOut()
-        }
+        openedAgain(number)
+    }
+
+    private suspend fun openedAgain(number: Long): String = try {
+        opened(number, null)
+    } catch (away: NotConnected.Unavailable) {
+        throw GitHubFailure.Offline(away)
+    } catch (none: NotConnected) {
+        throw signedOut(number, none)
+    }
+
+    private suspend fun signedOut(number: Long, why: NotConnected): GitHubFailure {
+        // No longer given on GitHub: it is let go of here too.
+        if (why is NotConnected.NoAccess) leave(number)
+        return GitHubFailure.SignedOut()
     }
 
     /** The repositories the person gave dittoCAD access to on GitHub, whose page they pass first unless they just did. */
@@ -215,13 +226,14 @@ class Connection(
         val returned = pages.visit(app) { back, page ->
             // The endpoint reads the page to go on to after the dot; what comes back is compared whole.
             state = secret + page?.let { "." + URL_SAFE.encode(it.encodeToByteArray()) }.orEmpty()
-            "$site/login/oauth/authorize?client_id=${app.client}&redirect_uri=${asked(back)}&state=$state&code_challenge=$challenge&code_challenge_method=S256"
+            val returns = asked(back)
+            "$site/login/oauth/authorize?client_id=${app.client}&redirect_uri=$returns&state=$state" +
+                "&code_challenge=$challenge&code_challenge_method=S256"
         }
         // What comes next is asked in the app, so the window doesn't stay in front of it.
         pages.done()
-        if (returned.values["state"] != state) throw NotConnected.Stale()
-        if (returned.values["error"] == "access_denied") throw NotConnected.Declined()
-        val code = returned.values["code"] ?: throw NotConnected.Stale()
+        val ours = returned.values.takeIf { it["state"] == state }.orEmpty()
+        val code = ours["code"] ?: throw if (ours["error"] == "access_denied") NotConnected.Declined() else NotConnected.Stale()
         return Code(code, verifier, returned.back)
     }
 

@@ -109,7 +109,7 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
             OpenedFile.of(it.name, context.files.read(it), it.shown)
         }
         return onInterface(context) {
-            val saved = here ?: onGitHub?.let { files.storeOf(it)?.read(it) }
+            val saved = here ?: onGitHub?.let { files.stores.of(it)?.read(it) }
             val session = saved?.let { files.sessionOf(it, kept = true) }
                 ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations)
             session.changeDocument(kept)

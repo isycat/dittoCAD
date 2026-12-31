@@ -59,16 +59,29 @@ class EndpointTest {
             method == "DELETE" -> 204 to ""
             only == null && token != "wide-$round" -> 401 to "{}"
             path == "/user/installations" -> 200 to """{"total_count":1,"installations":[{"id":3}]}"""
-            path == "/user/installations/3/repositories" -> 200 to
-                """{"repositories":[${(only?.let(::listOf) ?: given).joinToString { """{"id":$it,"full_name":"somebody/part-$it","default_branch":"main","private":true,"owner":{"id":5}}""" }}]}"""
+            path == "/user/installations/3/repositories" ->
+                200 to
+                    """{"repositories":[${(only?.let(::listOf) ?: given).joinToString {
+                        """{"id":$it,"full_name":"somebody/part-$it","default_branch":"main","private":true,"owner":{"id":5}}"""
+                    }}]}"""
             else -> 200 to ""
         }
     }
 
-    private val settings = Settings("https://sign.ours.example/cad/", "client", "app-secret", "app", listOf("https://one.example/cad/", "https://two.example/", "$OWN/cad/"))
-    private val other = Settings("https://sign.ours.example/other/", "other-client", "other-secret", "other-app", listOf("https://one.example/other/"))
+    private val settings =
+        Settings(
+            "https://sign.ours.example/cad/",
+            "client",
+            "app-secret",
+            "app",
+            listOf("https://one.example/cad/", "https://two.example/", "$OWN/cad/"),
+        )
+    private val other =
+        Settings("https://sign.ours.example/other/", "other-client", "other-secret", "other-app", listOf("https://one.example/other/"))
     private val at = "http://127.0.0.1:${gitHub.address.port}"
-    private val endpoint = Endpoint(mapOf("cad" to settings, "other" to other), Passes(listOf(ByteArray(32)))) { GitHub(it, site = at, api = at) { now } }.serve(0)
+    private val endpoint = Endpoint(mapOf("cad" to settings, "other" to other), Passes(listOf(ByteArray(32)))) {
+        GitHub(it, site = at, api = at) { now }
+    }.serve(0)
 
     @AfterTest
     fun stop() {
@@ -76,7 +89,13 @@ class EndpointTest {
         gitHub.stop(0)
     }
 
-    private fun ask(path: String, body: String? = null, origin: String? = null, type: String = "application/json", cookie: String? = null): HttpResponse<String> {
+    private fun ask(
+        path: String,
+        body: String? = null,
+        origin: String? = null,
+        type: String = "application/json",
+        cookie: String? = null,
+    ): HttpResponse<String> {
         val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${endpoint.address.port}$path"))
         body?.let { request.header("Content-Type", type).POST(HttpRequest.BodyPublishers.ofString(it)) }
         origin?.let { request.header("Origin", it) }
@@ -208,13 +227,16 @@ class EndpointTest {
     }
 
     @Test
-    fun `a used code says to connect again`() =
-        assertEquals("CODE", ask("/cad/token", code(repository = 7, code = "used")).said("reason"))
+    fun `a used code says to connect again`() = assertEquals("CODE", ask("/cad/token", code(repository = 7, code = "used")).said("reason"))
 
     @Test
     fun `a desktop returns to its own computer on any port, and nothing else returns anywhere new`() {
         assertEquals(200, ask("/cad/repositories", code(redirect = "http://127.0.0.1:50123/callback")).statusCode())
-        listOf("https://other.example/callback", "http://127.0.0.1:1@other.example/callback", "http://sign.ours.example/cad/callback").forEach {
+        listOf(
+            "https://other.example/callback",
+            "http://127.0.0.1:1@other.example/callback",
+            "http://sign.ours.example/cad/callback",
+        ).forEach {
             assertEquals(400, ask("/cad/repositories", code(redirect = it)).statusCode(), it)
         }
     }
@@ -230,18 +252,23 @@ class EndpointTest {
     fun `no answer names the secret or a hosting address`() = listOf("/cad/app", "/cad/connected").forEach { path ->
         val answer = ask(path)
         assertEquals(200, answer.statusCode())
-        (Settings.HOSTING + settings.secret).forEach { assertFalse(it in answer.body() || it in answer.headers().map().toString(), "$it in $path") }
+        (Settings.HOSTING + settings.secret).forEach {
+            assertFalse(it in answer.body() || it in answer.headers().map().toString(), "$it in $path")
+        }
     }
 
     @Test
     fun `a hosting address is no address of ours`() {
         listOf("https://some.web.app/", "https://some.firebaseapp.com/", "https://x.run.app/").forEach {
-            assertFailsWith<IllegalArgumentException>(it) { Settings("https://sign.ours.example/cad/", "client", "secret", "app", listOf(it)) }
+            assertFailsWith<IllegalArgumentException>(it) {
+                Settings("https://sign.ours.example/cad/", "client", "secret", "app", listOf(it))
+            }
             assertFailsWith<IllegalArgumentException>(it) { Settings(it, "client", "secret", "app", listOf("https://one.example/")) }
         }
     }
 
-    private fun back(page: String) = ask("/cad/callback?code=good&state=random." + Base64.getUrlEncoder().withoutPadding().encodeToString(page.toByteArray()))
+    private fun back(page: String) =
+        ask("/cad/callback?code=good&state=random." + Base64.getUrlEncoder().withoutPadding().encodeToString(page.toByteArray()))
 
     @Test
     fun `the person goes back to the domain they came from, and to no other`() {
@@ -250,7 +277,12 @@ class EndpointTest {
             assertEquals(302, answer.statusCode())
             assertEquals(true, answer.headers().firstValue("Location").get().startsWith("$page?code=good&state=random."))
         }
-        listOf("https://evil.example/github-return.html", "https://one.example/other/github-return.html", "https://one.example.evil.example/", "").forEach {
+        listOf(
+            "https://evil.example/github-return.html",
+            "https://one.example/other/github-return.html",
+            "https://one.example.evil.example/",
+            "",
+        ).forEach {
             assertEquals(400, back(it).statusCode(), it)
         }
         assertEquals(400, ask("/cad/callback?code=good").statusCode())
@@ -258,7 +290,10 @@ class EndpointTest {
 
     @Test
     fun `the app's own pages may read an answer, on each of its domains, and no other page`() {
-        assertEquals("https://two.example", ask("/cad/app", origin = "https://two.example").headers().firstValue("Access-Control-Allow-Origin").get())
+        assertEquals(
+            "https://two.example",
+            ask("/cad/app", origin = "https://two.example").headers().firstValue("Access-Control-Allow-Origin").get(),
+        )
         assertEquals(true, ask("/cad/app", origin = "https://evil.example").headers().firstValue("Access-Control-Allow-Origin").isEmpty)
     }
 
@@ -274,8 +309,12 @@ class EndpointTest {
     fun `the settings name each app's own`() {
         val told = Settings.from(
             mapOf(
-                "ADDRESS" to "https://sign.ours.example", "APPS" to "cad", "CAD_CLIENT_ID" to "id", "CAD_CLIENT_SECRET" to "secret",
-                "CAD_APP_SLUG" to "slug", "CAD_PAGES" to "https://one.example/cad/, https://two.example/",
+                "ADDRESS" to "https://sign.ours.example",
+                "APPS" to "cad",
+                "CAD_CLIENT_ID" to "id",
+                "CAD_CLIENT_SECRET" to "secret",
+                "CAD_APP_SLUG" to "slug",
+                "CAD_PAGES" to "https://one.example/cad/, https://two.example/",
             ),
         )
         assertEquals("https://sign.ours.example/cad/callback", told.getValue("cad").callback)

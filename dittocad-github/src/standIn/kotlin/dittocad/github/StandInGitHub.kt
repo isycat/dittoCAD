@@ -34,14 +34,18 @@ class StandInGitHub : Http {
     /** Commits [changes] on [branch] as somebody else would. */
     fun commit(changes: Map<String, String?>, branch: String = "main"): String {
         val on = branches[branch]
-        val files = on?.let { commits.getValue(it).tree }.orEmpty() + changes.filterValues { it != null }.mapValues { blob(it.value!!.encodeToByteArray()) }
+        val files =
+            on?.let { commits.getValue(it).tree }.orEmpty() +
+                changes.filterValues { it != null }.mapValues { blob(it.value!!.encodeToByteArray()) }
         val sha = name("commit")
         commits[sha] = Made(files - changes.filterValues { it == null }.keys, listOfNotNull(on), "theirs")
         branches[branch] = sha
         return sha
     }
 
-    fun files(branch: String = "main") = commits.getValue(branches.getValue(branch)).tree.mapValues { blobs.getValue(it.value).decodeToString() }
+    fun files(branch: String = "main") = commits.getValue(branches.getValue(branch)).tree.mapValues {
+        blobs.getValue(it.value).decodeToString()
+    }
 
     fun content(path: String, branch: String = "main") = blobs.getValue(commits.getValue(branches.getValue(branch)).tree.getValue(path))
 
@@ -68,7 +72,10 @@ class StandInGitHub : Http {
             "GET compare" -> last.split("...").let { (base, head) -> Answer(200, """{"ahead_by":${since(base, head)}}""") }
             "GET git/commits" -> Answer(200, commit(last))
             "GET git/trees" -> Answer(200, """{"truncated":false,"tree":[${entries(trees.getValue(last))}]}""")
-            "GET git/blobs" -> Answer(200, """{"content":"${Base64.Mime.encode(blobs.getValue(last)).replace("\r\n", "\\n")}","encoding":"base64"}""")
+            "GET git/blobs" -> Answer(
+                200,
+                """{"content":"${Base64.Mime.encode(blobs.getValue(last)).replace("\r\n", "\\n")}","encoding":"base64"}""",
+            )
             "POST git" -> Answer(
                 201,
                 when (last) {
@@ -95,20 +102,33 @@ class StandInGitHub : Http {
         val from = path.substringAfter("sha=").substringBefore('&')
         val page = path.substringAfter("&page=").toInt()
         val count = path.substringAfter("per_page=").substringBefore('&').toInt()
-        return generateSequence(from) { commits.getValue(it).parents.firstOrNull() }.drop((page - 1) * count).take(count).joinToString(",", "[", "]", transform = ::listed)
+        return generateSequence(from) {
+            commits.getValue(it).parents.firstOrNull()
+        }.drop((page - 1) * count).take(count).joinToString(",", "[", "]", transform = ::listed)
     }
 
     private fun listed(sha: String): String = commits.getValue(sha).let { commit ->
         val before = commit.parents.firstOrNull()?.let { commits.getValue(it).tree }.orEmpty()
         val files = (before.keys + commit.tree.keys).filter { before[it] != commit.tree[it] }.joinToString {
-            val how = if (it !in before) "added" else if (it !in commit.tree) "removed" else "modified"
+            val how = if (it !in before) {
+                "added"
+            } else if (it !in commit.tree) {
+                "removed"
+            } else {
+                "modified"
+            }
             """{"filename":"$it","status":"$how"}"""
         }
         """{"sha":"$sha","parents":[${commit.parents.joinToString { """{"sha":"$it"}""" }}],"files":[$files],
-            "commit":{"tree":{"sha":"${tree(commit.tree)}"},"author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":"${commit.message}"}}"""
+            "commit":{"tree":{"sha":"${tree(
+            commit.tree,
+        )}"},"author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":"${commit.message}"}}"""
     }
 
-    private fun since(base: String, head: String) = generateSequence(head) { commits.getValue(it).parents.firstOrNull() }.takeWhile { it != base }.count()
+    private fun since(base: String, head: String) = generateSequence(head) { commits.getValue(it).parents.firstOrNull() }.takeWhile {
+        it !=
+            base
+    }.count()
 
     private fun entries(files: Map<String, String>) =
         files.entries.joinToString { (path, sha) -> """{"path":"$path","type":"blob","sha":"$sha"}""" }
@@ -132,7 +152,8 @@ class StandInGitHub : Http {
     private fun newCommit(said: JsonObject): String {
         val sha = name("commit")
         val parents = said.getValue("parents").jsonArray.map { it.jsonPrimitive.content }
-        commits[sha] = Made(trees.getValue(said.getValue("tree").jsonPrimitive.content), parents, said.getValue("message").jsonPrimitive.content)
+        commits[sha] =
+            Made(trees.getValue(said.getValue("tree").jsonPrimitive.content), parents, said.getValue("message").jsonPrimitive.content)
         return sha(sha)
     }
 

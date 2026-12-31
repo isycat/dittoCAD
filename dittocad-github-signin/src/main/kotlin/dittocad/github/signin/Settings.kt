@@ -20,7 +20,9 @@ class Settings(val address: String, val clientId: String, val secret: String, va
         require(pages.isNotEmpty()) { "no address the app is served at is named" }
         (pages + address).forEach { said ->
             val uri = URI(said)
-            require(uri.scheme == "https" && uri.host != null && uri.query == null && said.endsWith("/")) { "$said is no https address ending in /" }
+            require(uri.scheme == "https" && uri.host != null && uri.query == null && said.endsWith("/")) {
+                "$said is no https address ending in /"
+            }
             require(HOSTING.none { uri.host == it || uri.host.endsWith(".$it") }) { "$said is a hosting address, not a domain of our own" }
         }
     }

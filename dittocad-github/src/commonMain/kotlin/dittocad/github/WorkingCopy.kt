@@ -53,8 +53,7 @@ data class WorkingCopy(
         return copy(staged = staged - back.keys, edited = back + edited)
     }
 
-    fun discard(paths: Collection<String>): WorkingCopy =
-        copy(edited = edited - paths.toSet(), conflicts = conflicts - paths.toSet())
+    fun discard(paths: Collection<String>): WorkingCopy = copy(edited = edited - paths.toSet(), conflicts = conflicts - paths.toSet())
 
     /** Keeps this side of [path], or where not [ours], GitHub's. */
     fun resolve(path: String, ours: Boolean): WorkingCopy = when {

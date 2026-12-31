@@ -44,7 +44,12 @@ data class Changed(val path: String, val how: How, val from: String? = null) {
  * GitHub's requests on the repository [name] (`owner/name`), with the access [token] gives: another than the one it is
  * told GitHub refused, if any. It fails with [GitHubFailure.SignedOut] where there is none.
  */
-class GitHubApi(private val http: Http, val name: String, private val api: String = "https://api.github.com", private val token: suspend (refused: String?) -> String) {
+class GitHubApi(
+    private val http: Http,
+    val name: String,
+    private val api: String = "https://api.github.com",
+    private val token: suspend (refused: String?) -> String,
+) {
     /** The commit [branch] stands at; null where the repository has no commit yet. */
     suspend fun head(branch: String): String? = ask("GET", "git/ref/heads/${escaped(branch)}", empty = setOf(EMPTY))
         ?.let { JSON.decodeFromString<Ref>(it).target.sha }
@@ -59,7 +64,8 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
         if (!tree.truncated) return tree.tree.blobs("")
         // GitHub cuts a listing past its limit: then each directory is listed by itself.
         val top = read<Tree>("git/trees/$sha").tree
-        return top.blobs("") + top.filter { it.type == TREE }.flatMap { folder -> files(folder.sha).map { (path, blob) -> "${folder.path}/$path" to blob } }
+        return top.blobs("") +
+            top.filter { it.type == TREE }.flatMap { folder -> files(folder.sha).map { (path, blob) -> "${folder.path}/$path" to blob } }
     }
 
     private fun List<Entry>.blobs(under: String) = filter { it.type == BLOB }.associate { under + it.path to it.sha }
@@ -92,7 +98,13 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
      * Writes a commit of [changes], each file's new content or null where it goes, on the commit [on], and has [branch]
      * stand at it. Where the branch has moved on from [on], nothing changes and [GitHubFailure.Moved] says so.
      */
-    suspend fun commit(branch: String, on: String, changes: Map<String, ByteArray?>, message: String, alsoOn: List<String> = emptyList()): Commit {
+    suspend fun commit(
+        branch: String,
+        on: String,
+        changes: Map<String, ByteArray?>,
+        message: String,
+        alsoOn: List<String> = emptyList(),
+    ): Commit {
         // Where the branch has moved already, nothing is sent; where it moves meanwhile, GitHub refuses the last step.
         if (head(branch) != on) throw GitHubFailure.Moved()
         val entries = changes.map { (path, content) -> entry(path, content) }
@@ -202,7 +214,11 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     private class Told(val tree: Sha, val author: Person, val message: String)
 
     @Serializable
-    private class ListedFile(@SerialName("filename") val path: String, val status: String, @SerialName("previous_filename") val from: String? = null)
+    private class ListedFile(
+        @SerialName("filename") val path: String,
+        val status: String,
+        @SerialName("previous_filename") val from: String? = null,
+    )
 
     @Serializable
     private class ListedCommit(val sha: String, val commit: Told, val parents: List<Sha>, val files: List<ListedFile> = emptyList()) {
@@ -221,6 +237,7 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     private companion object {
         val JSON = Json { ignoreUnknownKeys = true }
         val HOW = mapOf("added" to Changed.How.ADDED, "removed" to Changed.How.REMOVED, "renamed" to Changed.How.RENAMED)
+
         /** GitHub breaks what it encodes into lines. */
         val BROKEN_LINES = Base64.Mime
         const val VERSION = "2022-11-28"
@@ -241,14 +258,17 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     }
 }
 
+/** What stands in an address as it is (RFC 3986), and the slash between its steps. */
+private val AS_IT_IS = (('a'..'z') + ('A'..'Z') + ('0'..'9') + "-._~/".toList()).toSet()
+
 /** [text] as a step or more of an address, its slashes kept. */
 internal fun escaped(text: String): String = buildString {
     text.encodeToByteArray().forEach { byte ->
         val char = byte.toInt().toChar()
-        if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~/") {
+        if (char in AS_IT_IS) {
             append(char)
         } else {
-            append('%').append((byte.toInt() and 0xff).toString(16).uppercase().padStart(2, '0'))
+            append('%').append(byte.toHexString(HexFormat.UpperCase))
         }
     }
 }

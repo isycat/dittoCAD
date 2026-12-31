@@ -27,6 +27,26 @@ internal suspend fun Workspace.asksWhereToSave(): SaveAnswer? {
     }
 }
 
+/** What a page that keeps no places saves as files, and what goes into a repository instead. */
+internal class SavedInPage(private val workspace: Workspace) {
+    /** The documents saved as a file here, which are saved as one again without a question. */
+    private val downloaded = mutableSetOf<Session>()
+
+    /**
+     * Whether [session] is saved as a file, asked the first time and where [ask]ed; not where it goes into a repository
+     * on GitHub or the user cancels.
+     */
+    suspend fun asFile(session: Session, ask: Boolean): Boolean {
+        val asks = workspace.gitHubOffered && (ask || session !in downloaded)
+        val answer = if (asks) workspace.asksWhereToSave() else SaveAnswer.FILE
+        if (answer == SaveAnswer.GITHUB) workspace.connectGitHub(session)
+        if (answer != SaveAnswer.FILE) return false
+        downloaded.retainAll(workspace.documents.toSet())
+        downloaded += session
+        return true
+    }
+}
+
 /** The types a page saves as, one file at first. A project on GitHub is gone on with as it is chosen, as no file is saved then. */
 @Composable
 internal fun SaveQuestionDialog(question: CompletableDeferred<SaveAnswer?>) = AnswerDialog(

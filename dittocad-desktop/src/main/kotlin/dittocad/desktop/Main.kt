@@ -308,8 +308,13 @@ private fun desktopWorkspace(kept: Path, engine: EngineThread, drawing: ModelDra
     ).also { it.mcp.resume() }
 
 /** Where GitHub is signed in to, as this dittoCAD was built, or as it is started with; null where it was told nowhere. */
-private fun gitHubSignIn(): String? =
-    (System.getProperty("dittocad.githubSignIn") ?: DittoProgram::class.java.getResource("/dittocad/github-sign-in.txt")?.readText())?.trim()?.ifEmpty { null }
+private fun gitHubSignIn(): String? = (
+    System.getProperty(
+        "dittocad.githubSignIn",
+    ) ?: DittoProgram::class.java.getResource("/dittocad/github-sign-in.txt")?.readText()
+    )?.trim()?.ifEmpty {
+    null
+}
 
 /**
  * Each drag that turns or pans the view, how long its start took to show and what else was at work, in the log beside

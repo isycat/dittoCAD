@@ -112,7 +112,13 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     }
     snapshot.commits.firstOrNull { it.hash == git.selectedCommitHash }?.let { commit ->
         ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-            CommitDetail(workspace, session, commit, CommitAge.of(commit.dateIso, now).toldWithTime(), changes = snapshot.onGitHub == null) { path ->
+            CommitDetail(
+                workspace,
+                session,
+                commit,
+                CommitAge.of(commit.dateIso, now).toldWithTime(),
+                changes = snapshot.onGitHub == null,
+            ) { path ->
                 CadGitMapper.mapPath(path, snapshot.projectSubdir, active.rootFileName, session.document)
             }
         }
@@ -139,7 +145,9 @@ private fun commitItem(commit: GitCommit, by: String, names: List<GitRef>, hash:
     value = if (hash) commit.shortHash else "",
     about = by,
     modifier = Modifier.testTag("$GIT_COMMIT_ROW:${commit.shortHash}"),
-    trail = names.takeIf { it.isNotEmpty() }?.let { { Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { names.forEach { Badge(it.name) } } } },
+    trail = names.takeIf {
+        it.isNotEmpty()
+    }?.let { { Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { names.forEach { Badge(it.name) } } } },
     beside = lines,
 )
 
@@ -173,7 +181,14 @@ private fun CommitLanes(row: GraphRow, apart: Dp, ends: Boolean, last: Boolean, 
 /** The picked commit: what can be done from it, the repository changed only where [changes] says so, and what it changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CommitDetail(workspace: Workspace, session: Session, commit: GitCommit, age: String, changes: Boolean, itemOf: (String) -> CadGitItem) {
+private fun CommitDetail(
+    workspace: Workspace,
+    session: Session,
+    commit: GitCommit,
+    age: String,
+    changes: Boolean,
+    itemOf: (String) -> CadGitItem,
+) {
     val git = workspace.git
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()

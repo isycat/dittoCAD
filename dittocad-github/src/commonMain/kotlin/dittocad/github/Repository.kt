@@ -25,7 +25,7 @@ interface KeptCopy {
 }
 
 /** The working copy of the repository at [link], read from GitHub by [api] and kept in [kept] at each change. */
-class Repository(link: Link, private val api: GitHubApi, private val kept: KeptCopy) {
+class Repository(link: Link, internal val api: GitHubApi, private val kept: KeptCopy) {
     private val changing = Mutex()
 
     /** The working copy as it stands now. */
@@ -62,22 +62,13 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     }
 
     /** What [path] holds now, or as staged, or as committed; null where there is no such file. */
-    suspend fun content(path: String): ByteArray? = with(copy) { edited[path] ?: staged[path] ?: Edit(files[path]) }.blob?.let { contentOf(it) }
+    suspend fun content(path: String): ByteArray? =
+        with(copy) { edited[path] ?: staged[path] ?: Edit(files[path]) }.blob?.let { contentOf(it) }
 
-    /** The text [path] holds now; null where there is no such file. */
-    suspend fun read(path: String): String? = content(path)?.decodeToString()
-
+    /** The text [path] held when it was last committed or read from GitHub; null where there was no such file. */
     suspend fun committed(path: String): String? = copy.files[path]?.let { contentOf(it) }?.decodeToString()
 
-    /** What each of [paths] holds now, those that are there: what was not read before is asked of GitHub side by side. */
-    suspend fun read(paths: Collection<String>): Map<String, String> = coroutineScope {
-        paths.chunked(AT_ONCE).flatMap { some -> some.map { path -> async { read(path)?.let { path to it } } }.awaitAll() }.filterNotNull().toMap()
-    }
-
-    /** Writes each of [files]: its text, or null where it goes. One that holds what is committed is no edit. */
-    suspend fun write(files: Map<String, String?>) = writeContents(files.mapValues { it.value?.encodeToByteArray() })
-
-    /** Writes each of [files], whatever it holds, as [write] does a text. */
+    /** Writes each of [files]: what it holds, or null where it goes. One that holds what is committed is no edit. */
     suspend fun writeContents(files: Map<String, ByteArray?>) = changing.withLock {
         catchUp()
         val blobs = files.mapValues { (_, content) -> content?.let(::blobOf) }
@@ -99,7 +90,8 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         } else {
             val (path, content) = contents.entries.first { it.value != null }
             val first = api.start(copy.link.branch, path, checkNotNull(content), message)
-            (contents - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) } ?: first
+            (contents - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) }
+                ?: first
         }
         keep(copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap()))
     }
@@ -148,20 +140,34 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         return commits to commits.last().parents.isNotEmpty()
     }
 
-    /** The files the commit [sha] changed. */
-    suspend fun changed(sha: String): List<Changed> = api.changed(sha)
-
-    /** What [path] held in the commit [sha]; null where it was not there. */
-    suspend fun read(path: String, sha: String): String? = api.text(path, sha)
-
     /** Lets go of the copy, on this computer or in this browser; GitHub's files stay. */
     suspend fun forget() = changing.withLock { kept.forget() }
 
     private suspend fun contentOf(blob: String): ByteArray = kept.content(blob) ?: api.content(blob).also { kept.keep(blob, it) }
 
     private companion object {
-        /** The requests a browser sends one server side by side; more would only wait. */
-        const val AT_ONCE = 6
         const val HISTORY_PAGE = 50
     }
 }
+
+/** The requests a browser sends one server side by side; more would only wait. */
+private const val AT_ONCE = 6
+
+/** The text [path] holds now; null where there is no such file. */
+suspend fun Repository.read(path: String): String? = content(path)?.decodeToString()
+
+/** What each of [paths] holds now, those that are there: what was not read before is asked of GitHub side by side. */
+suspend fun Repository.read(paths: Collection<String>): Map<String, String> = coroutineScope {
+    paths.chunked(AT_ONCE).flatMap { some ->
+        some.map { path -> async { read(path)?.let { path to it } } }.awaitAll()
+    }.filterNotNull().toMap()
+}
+
+/** Writes each of [files]: its text, or null where it goes. */
+suspend fun Repository.write(files: Map<String, String?>) = writeContents(files.mapValues { it.value?.encodeToByteArray() })
+
+/** The files the commit [sha] changed. */
+suspend fun Repository.changed(sha: String): List<Changed> = api.changed(sha)
+
+/** What [path] held in the commit [sha]; null where it was not there. */
+suspend fun Repository.read(path: String, sha: String): String? = api.text(path, sha)

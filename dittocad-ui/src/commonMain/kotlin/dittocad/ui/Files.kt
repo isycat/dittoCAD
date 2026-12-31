@@ -209,7 +209,8 @@ interface PlacedFiles :
 
     /**
      * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
-     * "Save as type" does, and a project [onGitHub] where that is offered; the place chosen, its form read from its extension, or null when the user cancels.
+     * "Save as type" does, and a project [onGitHub] where that is offered; the place chosen, its form read from its extension, or null when
+     * the user cancels.
      */
     suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice?
 
@@ -335,6 +336,19 @@ private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
 // What Save as offers: the document's own forms, and STEP, geometry and names alone or carrying the document.
 private val SAVED_AS = DOCUMENTS + FileForm.STEP
 
+/** Where files are read from and written to: GitHub's repositories, or this computer where it finds files by their place. */
+internal class Stores(private val here: PlacedFiles?, private val gitHub: ProjectStore?) {
+    fun of(place: String): ProjectStore? = if (isOnGitHub(place)) gitHub else here
+}
+
+/** Where the user saves [session], a document in [writing]'s form, and as what; null where they cancel or go on to GitHub. */
+private suspend fun PlacedFiles.chosen(workspace: Workspace, session: Session, writing: FileForm): SaveTo? {
+    val chosen = choose(session.title, listOf(writing) + (SAVED_AS - writing), workspace.gitHubOffered) ?: return null
+    if (chosen.onGitHub) workspace.connectGitHub(session)
+    return SaveTo(chosen.place, chosen.project?.let { writing } ?: chosen.form, chosen.withDocument, chosen.project)
+        .takeIf { !chosen.onGitHub }
+}
+
 /**
  * Opening and saving the [workspace]'s parts through the platform's [files], one request at a time, and the files
  * opened or saved lately, kept in [preferences] where the platform can find them again.
@@ -344,8 +358,13 @@ class PartFiles(
     private val files: DocumentFiles,
     private val preferences: Preferences,
     /** The projects in repositories on GitHub, where dittoCAD is connected to it. */
-    private val gitHub: ProjectStore? = null,
+    gitHub: ProjectStore? = null,
 ) {
+    /** What each file is read from and written to. */
+    internal val stores = Stores(files as? PlacedFiles, gitHub)
+
+    private val inPage = SavedInPage(workspace)
+
     private val requests = Channel<FileRequest>(Channel.UNLIMITED)
 
     /** Whether documents can be saved as projects here: where the platform finds files again by their place. */
@@ -364,8 +383,7 @@ class PartFiles(
     /** The workspace and platform file store backing open project reload. */
     internal val owner: Workspace get() = workspace
 
-    /** What the file at [place] is read from and written to: GitHub, or this computer where it finds files by their place. */
-    internal fun storeOf(place: String): ProjectStore? = if (isOnGitHub(place)) gitHub else files as? PlacedFiles
+    private fun storeOf(place: String): ProjectStore? = stores.of(place)
 
     /** A piece of the project whose own file is at [root], called [title], as it was last read or saved. */
     internal class OpenPiece(val root: String, val piece: ProjectPieces.Piece, val title: String)
@@ -581,34 +599,12 @@ class PartFiles(
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
         val choosing = place == null && form == null && writing in SAVED_AS
-        if (choosing && files !is PlacedFiles) return downloadedOrOnGitHub(session, ask)?.let { SaveTo(place, writing, false) }
-        if (!choosing || files !is PlacedFiles) return SaveTo(place, writing, false)
-        val chosen = files.choose(session.title, listOf(writing) + (SAVED_AS - writing), workspace.gitHubOffered) ?: return null
-        if (chosen.onGitHub) {
-            workspace.connectGitHub(session)
-            return null
+        val placed = files as? PlacedFiles
+        return when {
+            !choosing -> SaveTo(place, writing, false)
+            placed == null -> SaveTo(place, writing, false).takeIf { inPage.asFile(session, ask) }
+            else -> placed.chosen(workspace, session, writing)
         }
-        return SaveTo(chosen.place, chosen.project?.let { writing } ?: chosen.form, chosen.withDocument, chosen.project)
-    }
-
-    /** The documents saved as a file here, which are saved as one again without a question. */
-    private val downloaded = mutableSetOf<Session>()
-
-    /**
-     * Whether [session] is saved as a file where the platform keeps no places, asked the first time and where [ask]ed;
-     * null where it is not, as it goes into a repository on GitHub or the user cancels.
-     */
-    private suspend fun downloadedOrOnGitHub(session: Session, ask: Boolean): Unit? {
-        if (workspace.gitHubOffered && (ask || session !in downloaded)) {
-            when (workspace.asksWhereToSave()) {
-                SaveAnswer.FILE -> Unit
-                SaveAnswer.GITHUB -> return workspace.connectGitHub(session).let { null }
-                null -> return null
-            }
-        }
-        downloaded.retainAll(workspace.documents.toSet())
-        downloaded += session
-        return Unit
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
@@ -1012,15 +1008,14 @@ class PartFiles(
     /** What a file at [place] is called on its tab while it is read: its name, without its folder or extension. */
     private fun nameOfPlace(place: String): String = place.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
 
-    /** Notes [place] among the files used lately, as opening or saving it does; [keep] false takes it off. */
+    /**
+     * Notes [place] among the files used lately, as opening or saving it does; [keep] false takes it off, and no longer
+     * takes it for a project's or a piece's unless it is open.
+     */
     internal fun remember(place: String, keep: Boolean = true) {
         recent = ((if (keep) listOf(place) else emptyList()) + recent.filterNot { it == place }).take(RECENT_FILES)
         preferences[RECENT] = recent.joinToString("\n").ifEmpty { null }
-    }
-
-    /** No longer takes [place] for a project's or a piece's: nothing is there any more. */
-    internal fun letGo(place: String) {
-        remember(place, keep = false)
+        if (keep || workspace.documents.any { it.place == place }) return
         projects -= place
         pieces -= place
     }
@@ -1046,7 +1041,7 @@ fun PartFiles.projectRootOf(place: String?): String? {
  * document reopened by other means than Open is saved back with its project, never over it as one file.
  */
 suspend fun PartFiles.rejoinsProject(place: String): Boolean = try {
-    storeOf(place)?.read(place)?.let { file -> keptDocument(file) }
+    stores.of(place)?.read(place)?.let { file -> keptDocument(file) }
     place in inProjects
 } catch (_: FileFailure) {
     false
@@ -1057,7 +1052,7 @@ suspend fun PartFiles.rejoinsProject(place: String): Boolean = try {
  * the working tree. Returns null on success or the first read problem encountered.
  */
 suspend fun PartFiles.reloadOpenProjects(repoRoot: String): String? {
-    val placed = storeOf(repoRoot) ?: return null
+    val placed = stores.of(repoRoot) ?: return null
     val prefix = repoRoot.replace('\\', '/').trimEnd('/').lowercase() + "/"
     var firstProblem: String? = null
     owner.documents.forEach { session ->

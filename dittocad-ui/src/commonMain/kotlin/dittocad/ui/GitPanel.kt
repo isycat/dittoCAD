@@ -129,7 +129,14 @@ private fun GitRepoSnapshot.branchName(): String =
 @Composable
 private fun RepositoryLine(name: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
     Icon(Icons.Outlined.Cloud, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
-    Text(name, Modifier.weight(1f), style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+        name,
+        Modifier.weight(1f),
+        style = Ditto.type.body,
+        color = Ditto.colors.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** The branch, and what goes between it and its remote. */
@@ -154,11 +161,13 @@ private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
                 if (behind > 0) Language.spoken.gitPullCount(behind) else Language.spoken.gitPull(),
             ) { git.performOp(GitOp.Pull, reloadAfter = true) }
             if (behind > 0) Count(Language.spoken.gitBehindOnly(behind))
-            if (snapshot.onGitHub == null) LineButton(
-                git,
-                Icons.Outlined.ArrowUpward,
-                if (ahead > 0) Language.spoken.gitPushCount(ahead) else Language.spoken.gitPush(),
-            ) { git.performOp(GitOp.Push) }
+            if (snapshot.onGitHub == null) {
+                LineButton(
+                    git,
+                    Icons.Outlined.ArrowUpward,
+                    if (ahead > 0) Language.spoken.gitPushCount(ahead) else Language.spoken.gitPush(),
+                ) { git.performOp(GitOp.Push) }
+            }
             if (ahead > 0) Count(Language.spoken.gitAheadOnly(ahead))
         }
         LineButton(git, Icons.Outlined.Refresh, Language.spoken.gitRefresh(), git::requestRefresh)

@@ -6,7 +6,9 @@ package dittocad.ui
  */
 internal fun namesOf(changes: List<CadPropertyChange>): List<String> {
     val names = changes.map { change ->
-        val steps = STEP.findAll(change.key).map { Step(it.groupValues[1].ifEmpty { it.value }, given = it.groupValues[1].isNotEmpty()) }.toList()
+        val steps = STEP.findAll(change.key).map {
+            Step(it.groupValues[1].ifEmpty { it.value }, given = it.groupValues[1].isNotEmpty())
+        }.toList()
         val last = steps.last()
         val owner = steps.dropLast(1).lastOrNull { it.given || it.name !in UNSAID }
         // A parameter is its value: "Hole", not "Expression".
@@ -18,7 +20,10 @@ internal fun namesOf(changes: List<CadPropertyChange>): List<String> {
 
 /** One step of the way to a property: a key of the file, or the name [given] to one of a list. */
 private class Step(val name: String, val given: Boolean) {
-    fun said(): String = (SAID.takeUnless { given }?.get(name)?.invoke() ?: if (given) name else name.replace(HUMP) { " ${it.value.lowercase()}" })
+    fun said(): String = (
+        SAID.takeUnless { given }?.get(name)?.invoke()
+            ?: if (given) name else name.replace(HUMP) { " ${it.value.lowercase()}" }
+        )
         .replaceFirstChar(Char::uppercase)
 }
 

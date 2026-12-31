@@ -59,7 +59,10 @@ class GitHubUiTest {
 
     private val http = Http { method, url, headers, body ->
         when (url) {
-            "https://sign.example/cad/app" -> Answer(200, """{"client":"c","slug":"s","callback":"https://sign.example/cad/callback","connected":""}""")
+            "https://sign.example/cad/app" -> Answer(
+                200,
+                """{"client":"c","slug":"s","callback":"https://sign.example/cad/callback","connected":""}""",
+            )
             "https://sign.example/cad/repositories" -> {
                 stays = true
                 Answer(200, """{"repositories":$given,"pass":"sealed"}""")
@@ -95,7 +98,9 @@ class GitHubUiTest {
     /** dittoCAD started anew: what it kept is there, and the system knows who is signed in. */
     private fun started() = Workspace(
         documentFiles = DesktopFiles(),
-        gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) { FolderCopy(kept, it) },
+        gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) {
+            FolderCopy(kept, it)
+        },
     )
 
     private fun plate(depth: String) = Document.of(
@@ -115,11 +120,16 @@ class GitHubUiTest {
             mainClock.advanceTimeByFrame()
             OffWindow.awaitQuiet()
             waitForIdle()
-            if (!workspace.git.busy && workspace.gitHubConnecting?.step != GitHubConnecting.Step.Waiting && OffWindow.endings == before) break
+            if (!workspace.git.busy && workspace.gitHubConnecting?.step != GitHubConnecting.Step.Waiting &&
+                OffWindow.endings == before
+            ) {
+                break
+            }
         }
     }
 
-    private fun ComposeUiTest.press(text: String, within: String) = onNode(hasText(text) and hasAnyAncestor(hasTestTag(within))).performClick()
+    private fun ComposeUiTest.press(text: String, within: String) =
+        onNode(hasText(text) and hasAnyAncestor(hasTestTag(within))).performClick()
 
     private fun ComposeUiTest.connect(workspace: Workspace, command: String) {
         workspace.runCommand(command)
@@ -182,7 +192,12 @@ class GitHubUiTest {
         }
         assertContains(depths(), "18 mm")
         assertEquals(asked, visited.size, "who is signed in stays so")
-        assertTrue(kept.toFile().walkTopDown().filter { it.isFile }.none { it.readText().let { text -> "only-1" in text || "sealed" in text } }, "no access is in a file")
+        assertTrue(
+            kept.toFile().walkTopDown().filter {
+                it.isFile
+            }.none { it.readText().let { text -> "only-1" in text || "sealed" in text } },
+            "no access is in a file",
+        )
     }
 
     @Test
@@ -326,7 +341,9 @@ class GitHubUiTest {
         val files = DesktopFiles()
         val workspace = Workspace(
             documentFiles = files,
-            gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) { FolderCopy(kept, it) },
+            gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) {
+                FolderCopy(kept, it)
+            },
         )
         shows(workspace)
         workspace.open(Session(plate("10 mm"), "Bracket"))

@@ -969,12 +969,6 @@ class Session(
         this.place = place
     }
 
-    /** Takes the document out of where it was saved: it stays open, all of it unsaved. */
-    internal fun unplaced() {
-        place = null
-        saved = saved.copy(parts = emptyList())
-    }
-
     private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
         if (proposed == document || dragDropped) return

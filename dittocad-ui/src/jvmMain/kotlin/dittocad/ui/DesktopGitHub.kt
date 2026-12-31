@@ -21,7 +21,9 @@ import kotlin.io.path.readBytes
  * [browse] does, and the system keeps who is signed in. */
 fun desktopGitHub(signIn: String, kept: Path, browse: (URI) -> Unit): GitHub {
     val http = DesktopHttp()
-    return GitHub(http, Connection(http, signIn, DesktopPages(browse), DesktopRandomness, SystemCredentials("$APP_NAME GitHub", signIn))) { FolderCopy(kept.resolve("github"), it) }
+    return GitHub(http, Connection(http, signIn, DesktopPages(browse), DesktopRandomness, SystemCredentials("$APP_NAME GitHub", signIn))) {
+        FolderCopy(kept.resolve("github"), it)
+    }
 }
 
 /** The working copy of the repository [name] in a directory of its own in [folder], and the files read of it, each by its content's name. */
