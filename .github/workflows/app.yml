@@ -65,7 +65,7 @@ jobs:
       fail-fast: false
       matrix:
         system: ${{ fromJSON(github.event.repository.private && '["linux"]' || '["linux", "macos"]') }}
-    runs-on: ${{ matrix.system == 'macos' && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       FILE: ${{ matrix.system == 'macos' && 'dittoCAD-macos-arm64.zip' || 'dittoCAD-linux-x64.tar.gz' }}
@@ -93,8 +93,12 @@ jobs:
             ditto -c -k --keepParent dittoCAD.app "$GITHUB_WORKSPACE/out/$FILE"
           else
             tar -czf "$GITHUB_WORKSPACE/out/$FILE" dittoCAD
-            # The oldest glibc a system may have to run it.
-            objdump -T dittoCAD/lib/app/*.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+            # The newest glibc the library asks of a system must not pass Ubuntu 24.04's (2.39): a build on a newer
+            # runner makes a library that cannot load there, and the start check below passes on that same runner.
+            newest=$(objdump -T dittoCAD/lib/app/*.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+            echo "$newest"
+            [ "$(printf '%s\n' "${newest#GLIBC_}" 2.39 | sort -V | tail -1)" = 2.39 ] \
+              || { echo "::error::The library needs $newest, newer than 2.39"; exit 1; }
           fi
       - name: Install a screen and a software graphics driver
         if: matrix.system == 'linux'
