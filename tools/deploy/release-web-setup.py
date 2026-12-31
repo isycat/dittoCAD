@@ -21,8 +21,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# The repository by its number, which no other can take over.
-REPOSITORY, REPOSITORY_ID = "isycat/dittoCAD", "1449013855"
 ROLES = ("roles/firebasehosting.admin", "roles/serviceusage.serviceUsageConsumer")
 PREVIEW = "--preview" in sys.argv[1:]
 if PREVIEW:
@@ -33,10 +31,14 @@ else:
     POOL, PROVIDER, ACCOUNT, SHOWN = "github", "dittocad-release", "web-release", "Web release from GitHub"
     WHEN, WORKFLOW = "assertion.ref_type == 'tag' && assertion.ref.startsWith('refs/tags/release-')", "release.yml"
     SECRETS = ("GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_SERVICE_ACCOUNT", "HOSTING_SITE")
-CONDITION = (
-    f"assertion.repository_id == '{REPOSITORY_ID}' && {WHEN} && "
-    f"assertion.workflow_ref.contains('/.github/workflows/{WORKFLOW}@')"
-)
+
+def repository():
+    """This checkout's repository on GitHub: its name, and its number, which no other repository can take over."""
+    origin = subprocess.run(["git", "-C", str(Path(__file__).parent), "remote", "get-url", "origin"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    name = "/".join(origin.removesuffix(".git").replace(":", "/").split("/")[-2:])
+    with urllib.request.urlopen(f"https://api.github.com/repos/{name}") as answer:
+        return name, str(json.load(answer)["id"])
 
 
 def settings():
@@ -76,6 +78,11 @@ def add_site(project, site):
 
 def main():
     kept = settings()
+    name_on_github, number_on_github = repository()
+    condition = (
+        f"assertion.repository_id == '{number_on_github}' && {WHEN} && "
+        f"assertion.workflow_ref.contains('/.github/workflows/{WORKFLOW}@')"
+    )
     project, site = kept["googleProject"], kept["hostingSite"]
     if PREVIEW:
         site = kept.get("previewSite") or f"{site}-preview"
@@ -96,15 +103,15 @@ def main():
         gcloud("iam", "workload-identity-pools", "providers", "create-oidc", PROVIDER, *pool,
                "--issuer-uri=https://token.actions.githubusercontent.com",
                "--attribute-mapping=google.subject=assertion.sub,attribute.repository_id=assertion.repository_id",
-               f"--attribute-condition={CONDITION}")
+               f"--attribute-condition={condition}")
     number = gcloud("projects", "describe", project, "--format=value(projectNumber)")
     pools = f"projects/{number}/locations/global/workloadIdentityPools/{POOL}"
     gcloud("iam", "service-accounts", "add-iam-policy-binding", member, here, "--role=roles/iam.workloadIdentityUser",
-           f"--member=principalSet://iam.googleapis.com/{pools}/attribute.repository_id/{REPOSITORY_ID}")
+           f"--member=principalSet://iam.googleapis.com/{pools}/attribute.repository_id/{number_on_github}")
     secrets = dict(zip(SECRETS, (f"{pools}/providers/{PROVIDER}", member, site)))
     gh = shutil.which("gh")
     for name, value in secrets.items():
-        done = gh and subprocess.run([gh, "secret", "set", name, "--repo", REPOSITORY], input=value, text=True).returncode == 0
+        done = gh and subprocess.run([gh, "secret", "set", name, "--repo", name_on_github], input=value, text=True).returncode == 0
         print(f"{name}: set on GitHub" if done else f"{name}={value}")
 
 
