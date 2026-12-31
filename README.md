@@ -196,5 +196,5 @@ Projects on GitHub need the sign-in endpoint (`dittocad-github-signin`), a small
 the GitHub App's secret and keeps nothing about anyone: who stays signed in holds that sealed, a page as a cookie and a
 desktop in the system's credential store. `tools/deploy/github-sign-in-setup.py` sets it up and says what goes in
 `hosting.local.properties`. Its address, `githubSignIn=` there or the repository variable `SIGN_IN_ADDRESS` for a release,
-is what puts GitHub in the app: without it, the app offers no GitHub. No hosting address may be in a built site;
-`deployApp` fails where one is.
+is what puts GitHub in the app: without it, the app offers no GitHub. No hosting address may be in a built site: its
+build (`hostedSite`) fails where one is.
