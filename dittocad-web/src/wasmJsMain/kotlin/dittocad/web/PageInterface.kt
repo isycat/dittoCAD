@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
+import com.isycat.compose.ditto.takePinches
 import dittocad.render.GraphicsAgain
 import dittocad.ui.FileRequest
 import dittocad.ui.Session
@@ -45,6 +46,8 @@ internal class PageInterface(private val workspace: Workspace, private val conte
         val made = checkNotNull(document.querySelector(INTERFACE)) { "the interface is not in the page" }
         val canvas = checkNotNull(canvasOf(made)) { "the interface has no canvas" }
         again.had()
+        // No pinch zooms the page, with no view open either.
+        takePinches()
         canvas.focus()
         canvas.addEventListener("webglcontextlost") {
             println("The graphics the interface is drawn with are lost")

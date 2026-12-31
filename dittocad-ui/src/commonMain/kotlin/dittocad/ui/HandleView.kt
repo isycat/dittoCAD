@@ -251,6 +251,15 @@ private const val OFF_VIEW = -100_000
 /** The handles the view shows now, for the pointer to find before anything else in the view; none while none show. */
 class HandleGrips {
     internal var now: Grips? = null
+
+    // The handle held pressed, until it is let go.
+    internal var held: HandleHeld? = null
+
+    /** A second finger came down: the handle held stays where it was dragged to, and is not clicked. */
+    fun giveWay() {
+        held?.giveWay()
+        held = null
+    }
 }
 
 /**
@@ -261,14 +270,13 @@ class HandleGrips {
 @Composable
 fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
     // The last click let go, so a handle its first click brought under the pointer leaves the second to the model, which
-    // counts the two as a double click (regression case 294); the handle still shows at once. And the handle held.
+    // counts the two as a double click (regression case 294); the handle still shows at once.
     val lastClick = remember { arrayOfNulls<LetGo>(1) }
-    val holding = remember { arrayOfNulls<HandleHeld>(1) }
     return pointerSteps(session to grips, PointerEventPass.Initial) { step ->
         val reach = HIT.toPx()
-        holding[0]?.let { held ->
+        grips.held?.let { held ->
             if (!held.on(step)) return@pointerSteps
-            holding[0] = null
+            grips.held = null
             // A drag let go is no click: a press straight after it, where the handle it moved now stands, takes the
             // handle again, never pairing with it as a double click (report 576).
             lastClick[0] = held.letGo?.let { LetGo(step.position, it, held.key).takeIf { !held.moved } }
@@ -285,7 +293,9 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
             return@pointerSteps
         }
         // Only a handle shown now: those composed last stand until the next frame replaces them, however late it comes.
-        val on = now?.let { handleAt(session, it, step.position, reach) }?.takeIf { stillShown(session, it.grab) }
+        // A step another took first is a pinch's, over the whole view.
+        val on = now?.takeIf { !step.consumed }
+            ?.let { handleAt(session, it, step.position, reach) }?.takeIf { stillShown(session, it.grab) }
         when (step.kind) {
             StepKind.MOVE, StepKind.ENTER -> {
                 session.view.overHandle = on?.key
@@ -296,14 +306,14 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
                 session.view.overHandle = null
                 takesMoves = false
             }
-            StepKind.RELEASE -> lastClick[0] = LetGo(step.position, step.uptimeMillis, null)
+            StepKind.RELEASE -> if (!step.consumed) lastClick[0] = LetGo(step.position, step.uptimeMillis, null)
             StepKind.PRESS -> {
                 val second = lastClick[0]?.pairs(on?.key, step, viewConfiguration) == true
-                val taken = on?.takeIf { step.buttons.isPrimaryPressed && !step.consumed && !second }
+                val taken = on?.takeIf { step.buttons.isPrimaryPressed && !second }
                 if (now != null && taken != null) {
                     step.consume()
                     claim()
-                    holding[0] = HandleHeld.of(HoldStart(session, taken.key, step, DEAD_ZONE.toPx(), viewConfiguration), taken.grab, now)
+                    grips.held = HandleHeld.of(HoldStart(session, taken.key, step, DEAD_ZONE.toPx(), viewConfiguration), taken.grab, now)
                 }
             }
             else -> Unit
@@ -354,7 +364,7 @@ private class LetGo(val where: Offset, val at: Long, val handle: String?) {
 }
 
 /** How a hold began: [session]'s handle [key] pressed at [down], dragging past [deadZone], as [configuration] times clicks. */
-private class HoldStart(
+internal class HoldStart(
     val session: Session,
     val key: String,
     val down: PointerStep,
@@ -367,7 +377,7 @@ private class HoldStart(
  * takes them as its own: once the pointer has moved past [deadZone] it drags, [drag] given each step, once a frame,
  * as one edit of [session]. Another button pressed while it is held changes nothing.
  */
-private abstract class HandleHeld(start: HoldStart) {
+internal abstract class HandleHeld(start: HoldStart) {
     val session = start.session
     val key = start.key
     val down = start.down
@@ -404,11 +414,7 @@ private abstract class HandleHeld(start: HoldStart) {
                 }
             }
             StepKind.RELEASE -> if (!step.pressed) {
-                if (moved) ending()
-                session.view.dragging = null
-                if (moved) session.endGesture()
-                letGo = step.uptimeMillis
-                done(step)
+                end(step)
                 return true
             }
             else -> Unit
@@ -416,12 +422,29 @@ private abstract class HandleHeld(start: HoldStart) {
         return false
     }
 
+    private fun end(step: PointerStep) {
+        if (moved) ending()
+        session.view.dragging = null
+        if (moved) session.endGesture()
+        letGo = step.uptimeMillis
+        done(step)
+    }
+
+    // Whether it ended for a second finger, not let go.
+    private var gaveWay = false
+
+    /** Ends the hold where it stands, without a click. */
+    fun giveWay() {
+        gaveWay = true
+        end(down)
+    }
+
     /**
      * Whether, let go at [release] without having moved, it was a click the handle takes: one quick enough, and not one
      * the model under it takes first (report 345).
      */
     fun clicked(release: PointerStep, actions: HandleActions): Boolean =
-        !moved && release.uptimeMillis - down.uptimeMillis <= configuration.longPressTimeoutMillis &&
+        !moved && !gaveWay && release.uptimeMillis - down.uptimeMillis <= configuration.longPressTimeoutMillis &&
             !actions.model(down.position, release.uptimeMillis, release.keyboardModifiers.addsToSelection)
 
     companion object {

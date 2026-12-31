@@ -24,14 +24,14 @@ import javax.imageio.ImageIO;
 /**
  * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK DOCUMENT.
  * The app has started once it has drawn on the page; an uncaught error before that, such as a Wasm module whose imports
- * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser; so does a page that does not fetch its own font (ditto-fonts/roboto-flex.ttf) or a console that
+ * are missing, fails it with the browser's own message; so does a pinch, of a touchpad or of two fingers, left to the browser; so does a page that does not fetch its own font (ditto-fonts/roboto-flex.ttf) or a console that
  * says a font is missing. It is opened
  * as in a browser without WebGPU, so the outcome is the same on a machine with no GPU. It is then opened with DOCUMENT,
  * a .dittocad file, as in a browser that has WebGPU and finds no graphics adapter for it: the viewport must say so, and
  * nothing may fail uncaught. Last it is opened with DOCUMENT and the browser's own software WebGPU, and the graphics of
- * the model and of the interface are taken away once the model is drawn: both must come back by themselves. The browser
- * is Chrome, Chromium or Edge, private, signed in to nothing, in a throwaway profile in WORK; DITTOCAD_BROWSER names
- * another. WORK keeps the last pictures, started.png, no-adapter.png and graphics-again.png.
+ * the model and of the interface are taken away once the model is drawn: both must come back by themselves, and two
+ * fingers parted on the page must leave its own zoom as it is. The browser is Chrome, Chromium or Edge, private, signed
+ * in to nothing, in a throwaway profile in WORK; DITTOCAD_BROWSER names another. WORK keeps the last pictures, started.png, no-adapter.png and graphics-again.png.
  */
 public class StartCheck {
     static final Map<String, String> TYPES = Map.of(
@@ -129,7 +129,12 @@ public class StartCheck {
             }
             byte[] picture = picture();
             if (picture != null) Files.write(work.resolve("graphics-again.png"), picture);
-            return error.isDone() ? "with its graphics taken away, " + error.join() : null;
+            if (error.isDone()) return "with its graphics taken away, " + error.join();
+            for (int y : PARTED_AT) {
+                String parted = parted(y);
+                if (parted != null) return parted;
+            }
+            return error.isDone() ? "with two fingers on it, " + error.join() : null;
         } catch (Exception e) {
             return "the check could not run: " + e;
         }
@@ -160,8 +165,35 @@ public class StartCheck {
     static String pinched() throws Exception {
         String answer = Drive.send("Runtime.evaluate", "{\"expression\":\"(() => { const pinch = new WheelEvent('wheel',"
             + " { deltaY: -10, ctrlKey: true, bubbles: true, composed: true, cancelable: true });"
-            + " document.body.dispatchEvent(pinch); return pinch.defaultPrevented; })()\"}");
+            + " (" + CANVAS + ").dispatchEvent(pinch); return pinch.defaultPrevented; })()\"}");
         return answer.contains("\"value\":true") ? null : "a touchpad's pinch zooms the page, not the view: " + answer;
+    }
+
+    /** Parts two fingers [y] pixels down the page on a touch screen; the failure where the page itself would zoom by it. */
+    static String parted(int y) throws Exception {
+        Drive.send("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":2}");
+        touch("touchStart", y, PINCHED_FROM);
+        touch("touchStart", y, PINCHED_FROM, -PINCHED_FROM);
+        for (int apart = PINCHED_FROM; apart <= PINCHED_TO; apart += PINCHED_STEP) touch("touchMove", y, apart, -apart);
+        touch("touchEnd", y);
+        String scale = evaluate("visualViewport.scale");
+        return scale.contains("\"value\":1,") ? null : "two fingers " + y + " pixels down zoom the page: " + scale;
+    }
+
+    /** The canvas the interface is drawn on, in the page's words. */
+    static final String CANVAS = "[...document.querySelectorAll('*')].map((node) => node.shadowRoot?.querySelector('canvas')).find((canvas) => canvas)";
+
+    // Where two fingers part: on the title bar, which has no use for them, and over the model.
+    static final int[] PARTED_AT = { 20, 450 };
+
+    // How far from the middle of the page two fingers come down and go, and each of their steps, in pixels.
+    static final int PINCHED_FROM = 60, PINCHED_TO = 180, PINCHED_STEP = 20;
+
+    /** Tells the browser that fingers stand at [across] pixels beside the middle of the page, [y] down it. */
+    static void touch(String type, int y, int... across) throws Exception {
+        String points = java.util.Arrays.stream(across).mapToObj(x -> "{\"x\":" + (640 + x) + ",\"y\":" + y + ",\"id\":" + (x > 0 ? 1 : 2) + "}")
+            .collect(java.util.stream.Collectors.joining(","));
+        Drive.send("Input.dispatchTouchEvent", "{\"type\":\"" + type + "\",\"touchPoints\":[" + points + "]}");
     }
 
     /**

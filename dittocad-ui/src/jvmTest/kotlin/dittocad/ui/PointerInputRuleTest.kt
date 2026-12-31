@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
  * The pointer's rate never adds work (docs/ux-standards.md, "The pointer's rate"): the interface reads the pointer's
  * events in one place, PointerSteps.kt with PerFrame.kt, which hands everything else steps, a frame's moves and wheel
  * turns merged into one. Any other file of the interface that reads them itself, or follows a drag or the wheel by
- * Compose's own gestures, fails here: it takes [pointerSteps], [pointerPresses], [dragEachFrame] or [taps] instead.
+ * Compose's own gestures, fails here: it takes [pointerSteps], [pointerPresses], [pinchSteps], [dragEachFrame] or [taps] instead.
  */
 class PointerInputRuleTest {
     @Test
@@ -23,7 +23,7 @@ class PointerInputRuleTest {
     private companion object {
         val SOURCES = listOf("src/commonMain/kotlin", "src/jvmMain/kotlin", "src/wasmJsMain/kotlin")
         val RAW = Regex(
-            """\.pointerInput\(|onPointerEvent\(|awaitPointerEvent|awaitEachGesture|detect\w*Gestures|\.draggable\(|""" +
+            """\.pointerInput\(|\.pinches\(|onPointerEvent\(|awaitPointerEvent|awaitEachGesture|detect\w*Gestures|\.draggable\(|""" +
                 """PointerEventType\.(Move|Scroll)""",
         )
         val LAYER = setOf("PointerSteps.kt", "PerFrame.kt")

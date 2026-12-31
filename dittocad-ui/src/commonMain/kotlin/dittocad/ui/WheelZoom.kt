@@ -5,8 +5,22 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.Picking
+import dittocad.viewport.depthOf
 import dittocad.viewport.lookingAt
 import kotlin.math.exp
+
+/**
+ * This camera after [pinch] by two fingers over a view [width] by [height] pixels: what lies [depth] along the view stays
+ * under them as they go along and part, and comes as many times nearer as it grows on the screen.
+ */
+internal fun Camera.pinched(pinch: PinchStep, width: Int, height: Int, depth: Double): Camera {
+    val moved = panned(pinch.moved.x.toDouble(), pinch.moved.y.toDouble(), height, depth)
+    val (x, y) = pinch.at.x.toDouble() to pinch.at.y.toDouble()
+    val ray = moved.ray(x, y, width, height)
+    val from = moved.depthOf(ray.origin)
+    val under = ray.origin + ray.direction * ((depth - from) / (moved.depthOf(ray.origin + ray.direction) - from))
+    return moved.zoomed(1.0 / pinch.zoom, x, y, width, height, under)
+}
 
 /**
  * The wheel's steps of [session]'s view: each zooms towards what is under the pointer and has the view look at what is

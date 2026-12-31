@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.pinches
+import com.isycat.compose.ditto.touchpadZoom
 import com.isycat.compose.ui.wheelNotches
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -47,18 +49,12 @@ enum class StepKind {
     DRAGGED,
 }
 
-/** How far the pointer [moved], the wheel turned ([scrolled], in [notches]) and a touchpad was [pinched] over a step. */
-internal class Travel(
-    val moved: Offset = Offset.Zero,
-    val scrolled: Offset = Offset.Zero,
-    val notches: Float = 0f,
-    val pinched: Float = 0f,
-)
+/** How far the pointer [moved] and the wheel turned ([scrolled], in [notches]) over a step. */
+internal class Travel(val moved: Offset = Offset.Zero, val scrolled: Offset = Offset.Zero, val notches: Float = 0f)
 
 /**
  * One step of the pointer: what it is, where the pointer is, how far it [moved] and how far the wheel turned
- * ([scrolled], in [notches]) or a touchpad was [pinched] since the step before of its kind, with the buttons and keys held, as its [last] event
- * says. A press, a release, coming in or going out, or a drag told apart is one event, which [consume] takes for this
+ * ([scrolled], in [notches]) since the step before of its kind, with the buttons and keys held, as its [last] event says. A press, a release, coming in or going out, or a drag told apart is one event, which [consume] takes for this
  * handler alone ([own]); [consumed] says whether another took it first, and a merged step was where its last event was.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -74,9 +70,6 @@ class PointerStep internal constructor(
     val moved: Offset get() = travel.moved
     val scrolled: Offset get() = travel.scrolled
     val notches: Float get() = travel.notches
-
-    /** The natural logarithm of how many times further away a touchpad's pinch takes the view; what is pinched turns no notches. */
-    val pinched: Float get() = travel.pinched
     val buttons: PointerButtons get() = last.buttons
     val button: PointerButton? get() = last.button
     val keyboardModifiers: PointerKeyboardModifiers get() = last.keyboardModifiers
@@ -162,6 +155,61 @@ fun Modifier.pointerSteps(
     }
 }
 
+/**
+ * A frame's pinch of the view: what it shows goes along by [moved], then becomes [zoom] times as large about [at]. Of
+ * two [fingers] on a touch screen, whose middle is now at [at], or else of a touchpad, with the pointer there.
+ */
+class PinchStep internal constructor(val at: Offset, val moved: Offset, val zoom: Float, val fingers: Boolean)
+
+/**
+ * Pinches of this view and of all in it, merged a frame at a time and handed to [pinched] at most once a frame. A second
+ * finger down has [givesWay] end what the first began; from then until the last has left, when [over] is called, every
+ * step below comes consumed. A touchpad's pinch has neither. It goes before the view's own steps in the chain.
+ */
+@Composable
+fun Modifier.pinchSteps(givesWay: () -> Unit, over: () -> Unit, pinched: (PinchStep) -> Unit): Modifier {
+    val perFrame = remember { PerFrame() }
+    FlushEachFrame(perFrame)
+    val merged = remember { MergedPinch() }
+    val handles by rememberUpdatedState(pinched)
+    val frame = remember { { merged.take()?.let { handles(it) } ?: Unit } }
+    return pinches(
+        onStart = {
+            perFrame.flush()
+            merged.fingers = true
+            givesWay()
+        },
+        onEnd = {
+            perFrame.flush()
+            merged.fingers = false
+            over()
+        },
+    ) {
+        merged.add(it.at, it.moved, it.zoom)
+        perFrame.offer(frame)
+    }
+}
+
+/** The pinches of a frame as one: how far they moved added up, how far they zoomed multiplied, about where the last was. */
+private class MergedPinch {
+    var fingers = false
+    private var at: Offset? = null
+    private var moved = Offset.Zero
+    private var zoom = 1f
+
+    fun add(at: Offset, moved: Offset, zoom: Float) {
+        this.at = at
+        this.moved += moved
+        this.zoom *= zoom
+    }
+
+    fun take(): PinchStep? = at?.let { PinchStep(it, moved, zoom, fingers) }.also {
+        at = null
+        moved = Offset.Zero
+        zoom = 1f
+    }
+}
+
 private suspend fun stepsOf(scope: PointerInputScope, pass: PointerEventPass, reader: StepReader) {
     scope.awaitPointerEventScope {
         while (true) {
@@ -236,7 +284,8 @@ private class StepReader(
         if (event.type == PointerEventType.Move) draggedPast(event)
         when (event.type) {
             PointerEventType.Move -> kept(event, steps.claimed || steps.takesMoves, wheel = false)
-            PointerEventType.Scroll -> kept(event, claimsWheel, wheel = true)
+            // A touchpad's pinch comes as a turn of the wheel too: it is [pinchSteps]' alone.
+            PointerEventType.Scroll -> if (event.touchpadZoom() == 1f) kept(event, claimsWheel, wheel = true)
             PointerEventType.Enter, PointerEventType.Exit -> crossed(event)
             else -> now(event)
         }
@@ -252,8 +301,9 @@ private class StepReader(
     /** Keeps a move or wheel turn for the frame, merged into its kind's step, taken from what is around this where [takes]. */
     private fun kept(event: PointerEvent, takes: Boolean, wheel: Boolean) {
         val each = perFrame ?: return
-        if (takes) event.changes.forEach { it.consume() }
+        // Merged before it is taken, so the step says whether another took it first.
         if (wheel) merged.scroll(event) else merged.move(event)
+        if (takes) event.changes.forEach { it.consume() }
         each.offer(frame)
     }
 
@@ -320,7 +370,6 @@ private class Merged {
     private var moving: PointerEvent? = null
     private var scrolled = Offset.Zero
     private var notches = 0f
-    private var pinched = 0f
     private var scrolling: PointerEvent? = null
     private var consumed = false
 
@@ -334,8 +383,7 @@ private class Merged {
 
     fun scroll(event: PointerEvent) {
         scrolled += event.changes.first().scrollDelta
-        val pinch = event.pinched()
-        if (pinch == 0f) notches += event.wheelNotches() else pinched += pinch
+        notches += event.wheelNotches()
         scrolling = event
         last = event
     }
@@ -350,12 +398,11 @@ private class Merged {
 
     fun takeScroll(): PointerStep? {
         val event = scrolling ?: return null
-        val travel = Travel(scrolled = scrolled, notches = notches, pinched = pinched)
+        val travel = Travel(scrolled = scrolled, notches = notches)
         return PointerStep(StepKind.SCROLL, event, travel, event.changes.first().isConsumed, own = false).also {
             scrolling = null
             scrolled = Offset.Zero
             notches = 0f
-            pinched = 0f
         }
     }
 
