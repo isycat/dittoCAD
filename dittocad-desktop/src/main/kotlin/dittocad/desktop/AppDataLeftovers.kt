@@ -33,9 +33,12 @@ internal object AppDataLeftovers {
      * Removes from [local] the builds earlier exes unpacked and the document icon, with the folders this empties.
      * Only a folder that holds an unpacked build goes, and only while nothing runs from it: Windows renames no folder
      * in use. Anything else found there stays.
+     *
+     * The icon goes only once [putRight] has read the registry back and found the entries there naming another file: not
+     * where it says no, nor where it failed. No entry names a build, so those wait for nothing.
      */
     @OptIn(kotlin.io.path.ExperimentalPathApi::class)
-    fun clear(local: Path) {
+    fun clear(local: Path, putRight: () -> Boolean) {
         val builds = local.resolve("dittoCAD").resolve("builds")
         for (build in runCatching { builds.listDirectoryEntries() }.getOrDefault(emptyList())) {
             if (!Files.isDirectory(build, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(build.resolve(LAUNCH))) continue
@@ -47,17 +50,17 @@ internal object AppDataLeftovers {
             }
         }
         val icons = local.resolve("ditto").resolve("icons")
-        runCatching { icons.resolve(DOC_ICON_ICO).deleteIfExists() }
+        runCatching { if (putRight()) icons.resolve(DOC_ICON_ICO).deleteIfExists() }
         // A folder with anything left in it is not deleted.
         listOf(builds, builds.parent, icons).forEach { runCatching { it.deleteIfExists() } }
     }
 
-    /** Clears them away from the app's start, on a thread of its own; the file types let go of them first. */
+    /** Clears them away from the app's start, on a thread of its own, and only in a run in the person's own home. */
     fun clearAside() {
+        if (!ShellFiles.isPersons()) return
         val local = folder() ?: return
         Thread({
-            // The icon goes only once nothing in the registry names it.
-            if (runCatching { WindowsFileOpeners.leaveAppData() }.isSuccess) clear(local)
+            clear(local, ShellFiles::putRight)
         }, "dittocad-appdata-leftovers").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY

@@ -108,7 +108,7 @@ object DesktopFileOpeners {
  */
 class WindowsFileOpeners(private val exe: File) : FileOpeners {
     override fun opensThem(): Boolean {
-        runCatching { leaveAppData() }
+        runCatching { ShellFiles.putRight() }
         val docIcon = resolveDocumentIcon()
         val thumbDll = resolveThumbnailerDll()
         val entries = desiredEntries(exe, docIcon, thumbDll)
@@ -192,7 +192,7 @@ class WindowsFileOpeners(private val exe: File) : FileOpeners {
         internal const val THUMBNAIL_SHELLEX = "{e357fccd-a995-4576-b01f-234630154e96}"
         private const val DOC_ICON_RESOURCE = "/dittocad/dittoCAD-doc.ico"
         private const val THUMBNAILER_RESOURCE = "/toolkit/single/native/windows-x86_64/toolkit-thumbnailer.dll"
-        private const val THUMBNAILER = "toolkit-thumbnailer.dll"
+        internal const val THUMBNAILER = "toolkit-thumbnailer.dll"
         private const val THUMBNAILER_KEY = "$CLASSES\\CLSID\\$THUMBNAIL_CLSID\\InprocServer32"
 
         /** Registry entries (`HKCU` key, value name, value data) for dittoCAD's document icons and thumbnails. */
@@ -227,40 +227,21 @@ class WindowsFileOpeners(private val exe: File) : FileOpeners {
 
         private fun resolveDocumentIcon(): File? = shellFolder().resolve(DOC_ICON_ICO).toFile().takeIf { it.isFile }
 
-        private fun installDocumentIcon(): File? = installed(DOC_ICON_RESOURCE, DOC_ICON_ICO)
+        private fun installDocumentIcon(): File? = install(DOC_ICON_ICO)
 
         private fun resolveThumbnailerDll(): File? = shellFolder().resolve(THUMBNAILER).toFile().takeIf { it.isFile }
 
-        private fun installThumbnailerDll(): File? = installed(THUMBNAILER_RESOURCE, THUMBNAILER)
+        private fun installThumbnailerDll(): File? = install(THUMBNAILER)
 
-        private fun installed(resource: String, name: String): File? =
-            WindowsFileOpeners::class.java.getResourceAsStream(resource)?.use { it.readBytes() }
-                ?.let { writeIfChanged(shellFolder().resolve(name), it) }
+        /** Puts [name], the document icon or the thumbnailer, in the app's own folder, and says where it is; null where it could not. */
+        internal fun install(name: String): File? =
+            WindowsFileOpeners::class.java.getResourceAsStream(if (name == THUMBNAILER) THUMBNAILER_RESOURCE else DOC_ICON_RESOURCE)
+                ?.use { it.readBytes() }?.let { writeIfChanged(shellFolder().resolve(name), it) }
 
         /** The default value of [key], or null where it has none. */
         private fun registered(key: String): String? = WinReg.HKEY_CURRENT_USER.let { root ->
             if (!Advapi32Util.registryKeyExists(root, key) || !Advapi32Util.registryValueExists(root, key, "")) return null
             Advapi32Util.registryGetStringValue(root, key, "")
-        }
-
-        /**
-         * Moves the document icons and the thumbnailer an earlier dittoCAD kept elsewhere ([AppDataLeftovers.holds]) into
-         * the app's own folder, in the registry too; nothing else of the file types changes, and nothing at all where none are there.
-         */
-        @Synchronized
-        internal fun leaveAppData() {
-            val icons = CAD_FILE_TYPES.map { "$CLASSES\\${it.progId}\\DefaultIcon" }.distinct()
-            val left = (icons + THUMBNAILER_KEY).filter { key -> registered(key)?.let(AppDataLeftovers::holds) == true }
-            if (left.isEmpty()) return
-            for (key in left) {
-                val value = if (key == THUMBNAILER_KEY) {
-                    checkNotNull(installThumbnailerDll()) { "no thumbnailer to install" }.absolutePath
-                } else {
-                    "\"${checkNotNull(installDocumentIcon()) { "no document icon to install" }.absolutePath}\",0"
-                }
-                Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, key, "", value)
-            }
-            Shell32Notify.INSTANCE.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, null, null)
         }
 
         private fun writeIfChanged(target: Path, bytes: ByteArray): File? {
