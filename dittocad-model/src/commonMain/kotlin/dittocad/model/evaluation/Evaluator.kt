@@ -29,6 +29,7 @@ import dittocad.exchange.step.motionOf
 import dittocad.kernel.Tasks
 import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.filletedEdges
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
@@ -1940,7 +1941,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 ) { bodies.movedAway(run.part, definition) }
             }
             val (results, grown) = heldIn.madeOrGrown(blending.keys.associateWith(touched::getValue), on, sizeAt(null).first) { id, body ->
-                connected(id, body, run.part.withRoundsBetween(body, feature, blending.getValue(id), tolerance), sizeAt(null).first)
+                connected(id, body, blending.getValue(id), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
                         val edges = run.part.withRoundsBetween(on, feature, its, tolerance)
                         val step = preview?.takeIf { standing.size == 1 }
@@ -1975,17 +1976,17 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * together: then each row is made on its own, in turn.
          */
         private fun connected(id: BodyId, body: Body, own: List<Edge>, radius: Double): Body? {
-            if (!joinable(feature) || radius == 0.0) return null
+            val active = joiningEdges(body, own, radius) ?: return null
             val corner = (feature.definition as BlendFeature).corner
-            val waiting = joining.filter { other ->
+            val others = joining.filter { other ->
                 (other.definition as BlendFeature).corner == corner && body.faces.none { it.name.value.startsWith("${other.id.value}[") }
             }.mapNotNull { other ->
-                blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
-                    other to run.part.withRoundsBetween(body, other, it, tolerance)
-                }
-            }.let { others -> others.filter { (row, _) -> row !in madeInTurn(others + (feature to own)) { sizeOf(it, radius) } } }
+                waitingEdges(id, body, other)?.let { other to it }
+            }
+            val separate = madeInTurn(others + (feature to active)) { sizeOf(it, radius) }
+            val waiting = others.filterNot { (row, _) -> row in separate }
             val ends = { edges: List<Edge> -> edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
-            val group = generateSequence(listOf(feature to own)) { found ->
+            val group = generateSequence(listOf(feature to active)) { found ->
                 val reached = ends(found.flatMap { it.second })
                 found +
                     waiting.filter { (other, edges) ->
@@ -2007,6 +2008,20 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val first = group.minBy { run.part.featurePlaces.getValue(it.first.id) }.first.id.value
             return made.namedAfterFillets(body, owner, named, first)
         }
+
+        private fun joiningEdges(body: Body, edges: List<Edge>, radius: Double): List<Edge>? {
+            if (!joinable(feature) || radius <= 0.0 || joining.isEmpty()) return null
+            return edgesToRound(body, feature, edges, radius).takeIf { it.isNotEmpty() }
+        }
+
+        private fun waitingEdges(id: BodyId, body: Body, other: Feature): List<Edge>? {
+            val edges = blendedEdges(other.definition as BlendFeature, id, body).ifEmpty { return null }
+            val size = radiusOf(other).takeIf { it > 0.0 } ?: return null
+            return edgesToRound(body, other, edges, size).takeIf { it.isNotEmpty() }
+        }
+
+        private fun edgesToRound(body: Body, row: Feature, edges: List<Edge>, radius: Double): List<Edge> =
+            run.part.withRoundsBetween(body, row, filletedEdges(body, edges, radius, tolerance), tolerance)
 
         private fun radiusOf(row: Feature): Double = length((row.definition as BlendFeature).size, "radius")
 

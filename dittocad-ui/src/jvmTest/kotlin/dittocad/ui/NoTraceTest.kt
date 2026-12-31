@@ -62,6 +62,7 @@ class NoTraceTest {
         val rectangle = ProfileDefinition.Rectangle("10 mm", "10 mm")
         val nothing: Map<String, FeatureDefinition> = mapOf(
             "a fillet of no radius" to BlendFeature(listOf(corner), "0 mm"),
+            "a fillet of the round's own radius" to BlendFeature(listOf(smooth), "5 mm"),
             "a chamfer of no distance" to BlendFeature(listOf(corner), "0 mm", shape = BlendShape.CHAMFER),
             "a chamfer of a smooth edge" to BlendFeature(listOf(smooth), "1 mm", shape = BlendShape.CHAMFER),
             "a shell with no room" to ShellFeature("40 mm", bodies = listOf(BodyId("F1"))),

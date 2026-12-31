@@ -22,6 +22,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.changesNothing
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -114,6 +115,19 @@ class RevolveTest {
         assertEquals(emptyList(), evaluation.problems)
         assertTrue(evaluation.bodies.isEmpty(), "no volume")
         assertNotNull(assertIs<FeatureOutcome.Done>(evaluation.outcomes[revolve]).turn, "its handle still has an axis to turn about")
+    }
+
+    @Test
+    fun aCutRevolvedThroughNoAngleLeavesItsTargetAlone() {
+        val (ring, _) = rectangle(10.0, 0.0, 20.0, 30.0)
+        val (block, target) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "40 mm"))
+        val (part, _, turn) = revolved(ring, angle = "0 deg", part = block)
+        val cutting = part.updating(turn) { feature ->
+            feature.copy(definition = (feature.definition as RevolveFeature).copy(operation = Operation.Cut()))
+        }
+        val result = evaluate(cutting)
+        assertTrue(result.changesNothing(cutting.feature(turn)))
+        assertNear(40.0 * 40.0 * 40.0, volumeOf(result, target), "the block is unchanged")
     }
 
     @Test
