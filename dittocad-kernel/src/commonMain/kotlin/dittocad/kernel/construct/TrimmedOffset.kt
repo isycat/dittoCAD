@@ -39,8 +39,8 @@ internal fun trimmedOffset(body: Body, face: Face, distance: Double, tolerance: 
     if (reach <= tolerance.linear || surface.periodU != null || surface.periodV != null) return null
     val along = if (face.forward) distance else -distance
     val offset = when (surface) {
-        is BSplineSurface -> OffsetSurface(surface.runOnPastBorders(reach, tolerance), along)
-        is OffsetSurface -> OffsetSurface(surface.base, surface.distance + along)
+        is BSplineSurface -> OffsetSurface(surface.runOnPastBorders(reach, tolerance), along).also { it.trimmed = true }
+        is OffsetSurface -> OffsetSurface(surface.base, surface.distance + along).also { it.trimmed = true }
         else -> null
     }
     return offset?.let { OffsetRim(body, face, it, tolerance).moved() }

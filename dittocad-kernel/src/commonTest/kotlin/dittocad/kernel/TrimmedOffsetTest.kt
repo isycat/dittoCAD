@@ -60,7 +60,7 @@ class TrimmedOffsetTest {
         val v = listOf(0.0, 0.0, 1.0, 1.0)
         val rail = listOf(Vec3(0.0, 0.0, -2.0), Vec3(2.0, 0.0, 2.0), Vec3(4.0, 0.0, -2.0))
         val surface = BSplineSurface(2, 1, u, v, rail.map { listOf(it, it + Vec3.Y * 4.0) })
-        val offset = OffsetSurface(surface, -1.5)
+        val offset = OffsetSurface(surface, -1.5).also { it.trimmed = true }
         val p = offset.point(Vec2(0.0, 0.5))
         assertTrue(offset.bendBound(p, 0.1).isFinite())
         assertTrue(offset.bends.fits(p, 0.1) { it.isFinite() })

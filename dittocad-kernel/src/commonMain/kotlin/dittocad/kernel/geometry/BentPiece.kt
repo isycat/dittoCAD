@@ -50,7 +50,7 @@ internal class Piecing(val precision: Double, val flat: Double) {
  * principal curvature κ, signed along the normal, made κ / (1 − d κ) ([Curvatures.offset]), without bound where d κ may
  * come to one; and a piece settled where that is near what is found on it, as offset, which [piecing] says how near.
  */
-internal class Offset(private val piecing: Piecing, val distance: Double) {
+internal class Offset(private val piecing: Piecing, val distance: Double, private val nearBounds: Boolean = false) {
     /** How far the offset lies off the surface, either side. */
     val reach = abs(distance)
 
@@ -78,9 +78,10 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
      */
     fun settled(piece: Piece): Boolean = piece.fixed || piece.settled(distance, work)
 
-    // A fold can settle the span at infinity yet lie outside the ball being traced.
+    // A fold can settle the span at infinity yet lie outside the ball being traced: asked only of a trimmed offset ([nearBounds]).
     fun settledNear(piece: Piece, bend: Double): Boolean = when {
         !settled(piece) -> false
+        !nearBounds -> true
         piece.fixed || distance == 0.0 || bend.isFinite() || piece.size <= piecing.precision -> true
         else -> piece.seen?.let { seen ->
             (0 until seen.size / 2).all { sharpest(seen, it) * piecing.precision >= 1.0 }
