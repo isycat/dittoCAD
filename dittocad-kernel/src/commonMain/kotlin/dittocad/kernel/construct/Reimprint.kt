@@ -42,9 +42,7 @@ import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.sign
 
 /**
@@ -321,7 +319,9 @@ internal class Reimprint(
                 pieces.shuffle(mixer)
                 sheets.forEach { it.rimPieces.shuffle(mixer) }
             }
-            return sheets.all { it.walk() }
+            val onSheet = pieces.flatMap { piece -> piece.sheets.map { it to piece } }.groupBy({ it.first }, { it.second })
+            sheets.forEach { sheet -> sheet.includeSharedRims(onSheet[sheet].orEmpty()) }
+            return reached.isEmpty() && sheets.all { it.walk(onSheet[it].orEmpty()) }
         }
 
         private fun rimEdges(): List<Edge> = cluster.flatMap { it.edges }.distinct().filter { edge ->
@@ -836,7 +836,7 @@ internal class Reimprint(
             val bounding = chosen.filter { it.sheet === sheet }.flatMap { it.darts }.filter { dart ->
                 dart.piece == null || sheet.cellOf(dart.piece, -dart.way) !in chosen
             }
-            val (regions, open) = (if (bounding.isEmpty()) emptyList() else sheet.orbits(bounding))?.let(sheet::grouped) ?: return null
+            val (regions, open) = sheet.grouped(bounding) ?: return null
             val owned = regions.map { region ->
                 val kernelLoops = region.map { loop -> Loop(coedgesOf(loop)) }
                 val once = kernelLoops.none { loop -> loop.coedges.distinct().size != loop.coedges.size }
@@ -922,100 +922,58 @@ internal class Reimprint(
 
             fun cellOf(piece: Piece, way: Int): Cell? = cellOfDart[piece to way]
 
+            // A cut touching the outside of a rim runs along it once, shared with the face beyond.
+            fun includeSharedRims(across: List<Piece>) {
+                if (rimPieces.isEmpty()) return
+                val lines = across.filter { it.curve is Line }.groupBy { setOf(it.v0, it.v1) }
+                for (rim in rimPieces) {
+                    if (rim.edge.curve !is Line) continue
+                    val shared = lines[setOf(rim.v0, rim.v1)] ?: continue
+                    val middle = rim.edge.curve.point((rim.t0 + rim.t1) / 2)
+                    val walls = shared.flatMap { it.others(this) }
+                    facesOf.getValue(rim.edge).filterTo(reached) { face ->
+                        face !in cluster && walls.any { it.touchesOutside(face, middle) }
+                    }
+                }
+            }
+
+            private fun touchesOutside(face: Face, point: Vec3): Boolean {
+                val normal = surface.normal(surface.parameters(point))
+                val outward = if (forward) normal else -normal
+                return outward.distanceTo(face.normalAt(point)) <= tolerance.angular
+            }
+
             /** Its cells: every loop of its pieces and rim walked, and grouped as faces are. False where that cannot be told. */
-            fun walk(): Boolean {
-                val darts = ArrayList<Dart>()
-                pieces.filter { this in it.sheets }.forEach { piece ->
-                    darts += Dart(piece, null, 1, false, piece.curve, piece.from to piece.to)
-                    darts += Dart(piece, null, -1, false, piece.curve, piece.to to piece.from)
+            fun walk(across: List<Piece>): Boolean {
+                val darts = buildList {
+                    across.forEach { piece ->
+                        add(Dart(piece, null, 1, false))
+                        add(Dart(piece, null, -1, false))
+                    }
+                    rimPieces.forEach { rim ->
+                        add(Dart(null, rim, 0, false))
+                        add(Dart(null, rim, 0, true))
+                    }
                 }
-                rimPieces.forEach { rim ->
-                    val run = if (rim.along) rim.from to rim.to else rim.to to rim.from
-                    darts += Dart(null, rim, 0, false, rim.edge.curve, run)
-                    darts += Dart(null, rim, 0, true, rim.edge.curve, run.second to run.first)
-                }
-                val (regions, open) = orbits(darts)?.let(::grouped) ?: return false
+                val (regions, open) = grouped(darts) ?: return false
                 cells = regions.map { Cell(this, it, false) } + Cell(this, open, true)
                 cells.forEach { cell -> cell.darts.forEach { d -> d.piece?.let { cellOfDart[it to d.way] = cell } } }
                 return true
             }
 
-            /**
-             * Each dart's next: at its end, the dart leaving there that turns most to the right, so a cell lies on the
-             * left. Null where two leave one corner the same way, which their tangents alone do not tell apart.
-             */
-            fun orbits(darts: List<Dart>): List<List<Dart>>? {
-                val next = nextOf(darts) ?: return null
-                val seen = LinkedHashSet<Dart>()
-                val orbits = ArrayList<List<Dart>>()
-                for (dart in darts) {
-                    if (dart in seen) continue
-                    val orbit = ArrayList<Dart>()
-                    var d = dart
-                    while (d !in seen) {
-                        seen += d
-                        orbit += d
-                        d = next.getValue(d)
-                    }
-                    if (d !== dart) return null
-                    orbits += orbit
-                }
-                return orbits
+            fun grouped(darts: List<Dart>): Pair<List<List<List<Dart>>>, List<List<Dart>>>? {
+                val byUse = darts.associateBy(::drawnUse)
+                if (byUse.size != darts.size) return null
+                val (regions, open) = tracer.groupedUses(byUse.keys.toList()) ?: return null
+                fun around(loop: Loop) = loop.coedges.map(byUse::getValue)
+                return regions.map { it.map(::around) } to open.map(::around)
             }
 
-            /** Each of [darts] with the one after it round its cell; null where two leave a corner alike. */
-            private fun nextOf(darts: List<Dart>): Map<Dart, Dart>? {
-                val leaving = darts.groupBy { it.from }
-                val next = LinkedHashMap<Dart, Dart>()
-                for (dart in darts) {
-                    val frame = frameAt(dart.to.position)
-                    val back = angle(frame, dart.arriving())
-                    val out = leaving[dart.to].orEmpty()
-                    val turns = out.map { normalised(back - angle(frame, it.leaving())) }.sorted()
-                    // Curves that leave a corner touching, as a round's edge and a line along it, are told apart by
-                    // where they go: the chord to each one's middle, as to the middle of the one arrived by.
-                    val touching = turns.zipWithNext().any { (a, b) -> b - a <= tolerance.angular } ||
-                        turns.any { it <= tolerance.angular }
-                    val chordBack = angle(frame, dart.middle() - dart.to.position)
-                    next[dart] = out.minByOrNull {
-                        if (touching) {
-                            normalised(chordBack - angle(frame, it.middle() - it.from.position))
-                        } else {
-                            normalised(back - angle(frame, it.leaving()))
-                        }
-                    } ?: return null
-                }
-                return next
-            }
-
-            /** The way out of the sheet at [p], and two ways along it square to that and each other, turning anticlockwise seen from outside. */
-            private fun frameAt(p: Vec3): Triple<Vec3, Vec3, Vec3> {
-                val out = surface.normal(surface.parameters(p)) * if (forward) 1.0 else -1.0
-                val x = out.anyPerpendicular()
-                return Triple(out, x, out cross x)
-            }
-
-            private fun angle(frame: Triple<Vec3, Vec3, Vec3>, way: Vec3): Double = atan2(way dot frame.third, way dot frame.second)
-
-            private fun normalised(a: Double): Double {
-                var x = a % (2 * PI)
-                if (x <= 0.0) x += 2 * PI
-                return x
-            }
-
-            /** [loops] grouped as faces are, and apart the loops round the open region; null where that cannot be told. */
-            fun grouped(loops: List<List<Dart>>): Pair<List<List<List<Dart>>>, List<List<Dart>>>? {
-                val drawn = loops.associateBy { loop -> Loop(loop.map(::drawnUse)) }
-                val (regions, open) = tracer.grouped(drawn.keys.toList()) ?: return null
-                return regions.map { region -> region.map(drawn::getValue) } to open.map(drawn::getValue)
-            }
-
-            /** [dart] as a use of an edge of its own: a piece's, or its stretch of a rim edge. */
             fun drawnUse(dart: Dart): Coedge {
                 dart.piece?.let { return Coedge(edgeOf(it), dart.way > 0) }
                 val rim = dart.rim!!
                 val edge = rimEdgeOf.getOrPut(rim) { Edge(rim.edge.curve, rim.t0, rim.t1, rim.v0, rim.v1) }
-                return Coedge(edge, dart.from === rim.v0 && dart.ta == rim.t0)
+                return Coedge(edge, rim.along != dart.outward)
             }
         }
 
@@ -1026,33 +984,7 @@ internal class Reimprint(
             val belied: Boolean by lazy { belied(this) }
         }
 
-        /**
-         * A piece or rim piece used one way on a sheet, along [curve] from [ta] to [tb]: [way] +1 along the piece, -1
-         * against; a rim's [outward] use faces away.
-         */
-        private inner class Dart(
-            val piece: Piece?,
-            val rim: RimPiece?,
-            val way: Int,
-            val outward: Boolean,
-            val curve: Curve,
-            val run: Pair<Stop, Stop>,
-        ) {
-            val from: Vertex get() = run.first.vertex
-            val to: Vertex get() = run.second.vertex
-            val ta: Double get() = run.first.at
-            val tb: Double get() = run.second.at
-            private val sign = if (tb > ta) 1.0 else -1.0
-
-            /** The way it leaves [from]. */
-            fun leaving(): Vec3 = curve.derivative(ta) * sign
-
-            /** The point halfway along it. */
-            fun middle(): Vec3 = curve.point((ta + tb) / 2)
-
-            /** The way back along it from [to], where it arrives. */
-            fun arriving(): Vec3 = curve.derivative(tb) * -sign
-        }
+        private inner class Dart(val piece: Piece?, val rim: RimPiece?, val way: Int, val outward: Boolean)
 
         private inner class Piece(
             val curve: Curve,
