@@ -19,7 +19,8 @@ permissions:
   contents: read
 
 env:
-  VERSION: ${{ inputs.version || '0.0.0' }}
+  # Empty where it is started by hand: a development build, which never updates itself.
+  VERSION: ${{ inputs.version }}
 
 jobs:
   windows:

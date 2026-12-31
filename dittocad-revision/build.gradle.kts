@@ -43,16 +43,37 @@ abstract class Revision : ValueSource<String, Revision.Parameters> {
 
 val revision = providers.of(Revision::class) { parameters.root.set(rootProject.layout.projectDirectory) }
 
+// The release's version, `-PreleaseVersion=<x.y.z>` as the release workflow gives it; empty (or not given) for every other build, which
+// is then never updated by a release (docs/updates.md).
+val releaseVersion = providers.gradleProperty("releaseVersion").orElse("")
+
+// The number of the release being made, in gradle.properties alone: a release must be it, any other build is its development build.
+val nextVersion = providers.gradleProperty("dittocad.version")
+
 val generateRevision by tasks.registering {
-    description = "Writes BuildRevision.kt: the commit this build is made from"
+    description = "Writes BuildRevision.kt: the commit this build is made from, and the release it is"
     val out = layout.buildDirectory.file("generated/revision/dittocad/revision/BuildRevision.kt")
     val label = revision
+    val version = releaseVersion
+    val next = nextVersion
+    inputs.property("version", version)
+    inputs.property("next", next)
     outputs.file(out)
     outputs.upToDateWhen { false }
     doLast {
+        val released = version.get()
+        if (released.isNotEmpty() && released != next.get()) {
+            throw GradleException("the release $released is not the version in gradle.properties, ${next.get()}")
+        }
+        val commit = label.get().takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
+        val shown = released.ifEmpty { "${next.get()}-dev$commit" }
         val text = "package dittocad.revision\n\n" +
             "/** The commit this build is made from and its time, written by the build; empty where it could not be read. */\n" +
-            "val BUILD_REVISION: String = \"${label.get()}\"\n"
+            "val BUILD_REVISION: String = \"${label.get()}\"\n\n" +
+            "/** The release this build is, as 1.4.0; empty where it is none, as every build but a release's. */\n" +
+            "val BUILD_VERSION: String = \"$released\"\n\n" +
+            "/** The version About shows: a release's number, else the next release's as a development build, with the commit. */\n" +
+            "val BUILD_LABEL: String = \"$shown\"\n"
         // Written only where it changed, so the same commit built again compiles nothing.
         val file = out.get().asFile
         if (!file.isFile || file.readText() != text) {

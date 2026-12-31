@@ -29,7 +29,7 @@ import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.ProgramAbout
 import dittocad.model.document.Document
 import dittocad.model.document.Part
-import dittocad.revision.BUILD_REVISION
+import dittocad.revision.BUILD_LABEL
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import toolkit.appshell.keys.MarkupKeyBindings
@@ -416,7 +416,8 @@ fun dittoProgram(
     about = ProgramAbout(
         // Its name says what it is; the start page says it in the language chosen.
         line = "",
-        version = BUILD_REVISION,
+        // A release's number, or the next one's as a development build with the commit.
+        version = BUILD_LABEL,
         mark = { icon() ?: partIcon() },
         licences = licences?.let { read -> { licencesIn(read()) } },
     ),
@@ -431,6 +432,7 @@ fun dittoProgram(
     pages = { dittoPreferencesPages(workspace()) },
     titleBar = { DittoTitleBarText },
     actionBar = actionBarPiece(),
+    updates = DITTOCAD_UPDATES,
 ) { DittoStart(workspace(), icon()) }
 
 /**

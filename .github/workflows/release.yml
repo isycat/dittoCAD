@@ -40,6 +40,8 @@ jobs:
         run: |
           [[ "$GITHUB_REF" =~ ^refs/tags/release-[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$GITHUB_REF is no tag release-<x.y.z>"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          next=$(sed -n 's/^dittocad\.version=//p' gradle.properties)
+          [ "${GITHUB_REF_NAME#release-}" = "$next" ] || { echo "::error::$GITHUB_REF_NAME is not the version in gradle.properties, $next"; exit 1; }
           echo "version=${GITHUB_REF_NAME#release-}" >> "$GITHUB_OUTPUT"
 
   app:
@@ -64,13 +66,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/gh
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
       - uses: actions/download-artifact@v4
         with:
           pattern: app-*
           merge-multiple: true
           path: release
+      # The app updates itself from the files update.json signs: the Windows exe, the one file of its program. Linux's
+      # folder and the Mac's bundle are not signed yet, so the app on them finds nothing to update to.
+      - name: Sign the files the app updates from
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          [ -n "$RELEASE_KEY" ] || { echo "::error::The repository has no secret RELEASE_KEY to sign the release with"; exit 1; }
+          mkdir -p signed/windows-x64
+          ln release/dittoCAD-windows-x64.exe signed/windows-x64/
+          ./gradlew --no-daemon :dittocad-desktop:signRelease "-PreleaseVersion=$VERSION" "-Prelease.dir=$PWD/signed" ||
+            { echo "::error::RELEASE_KEY is not a release key the app knows, so nothing was published"; exit 1; }
+          mv signed/update.json release/
       - name: Publish the GitHub Release with the apps
         run: |
           cd release
@@ -132,11 +154,11 @@ jobs:
           cache-read-only: true
       - uses: ./.github/actions/chrome
       - name: Build the web app and open it in a headless browser
-        run: ./gradlew hostedStartCheck -Dorg.gradle.priority=normal
+        run: ./gradlew hostedStartCheck "-PreleaseVersion=${GITHUB_REF_NAME#release-}" -Dorg.gradle.priority=normal
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
       - name: Deploy it
-        run: ./gradlew deployApp "-PgoogleProject=$PROJECT" "-PhostingSite=$SITE" -Dorg.gradle.priority=normal
+        run: ./gradlew deployApp "-PreleaseVersion=${GITHUB_REF_NAME#release-}" "-PgoogleProject=$PROJECT" "-PhostingSite=$SITE" -Dorg.gradle.priority=normal

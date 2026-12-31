@@ -102,6 +102,8 @@ private fun runCheck(launch: Launch) {
  * screen ([Launch]).
  */
 fun main(args: Array<String>) {
+    // First of all: a new version's trial run ends here, and a start after an update waits for the run before it.
+    NewVersions.OWN.start(args.toList())
     val launch = launched(args)
     startHome(launch)
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.

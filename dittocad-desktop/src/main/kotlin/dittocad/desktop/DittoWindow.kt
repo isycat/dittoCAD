@@ -85,13 +85,10 @@ internal fun runDittoWindow(
     if (run.offScreen) toolkit.ui.OffScreen.start()
     FinderFiles.install()
     toolkit.ui.InterfaceSetup.prepare()
-    // What lasts goes to its home; nothing is kept off the screen.
-    val kept = if (run.offScreen) {
-        SessionHome.NOTHING
-    } else {
-        sessionHome(ditto.home.filePath, program.id, CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
-    }
+    val kept = keptFor(ditto, run)
     val log = Log(file = kept.log)
+    // A check's run asks nothing.
+    val updates = if (run.offScreen || run.quitAfter != null) null else NewVersions.OWN.asked(kept, log::info)
     javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::dark)
     if (!run.offScreen) javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::tiled)
     var editor: RunningEditor? = null
@@ -111,6 +108,7 @@ internal fun runDittoWindow(
             val running = remember {
                 RunningEditor(ditto, workspace, scope, kept, log, onQuit = ::exitApplication).also {
                     editor = it
+                    it.session.documents.updates = updates
                     it.open(run)
                 }
             }
@@ -131,11 +129,19 @@ internal fun runDittoWindow(
             }
         }
     }
+    if (ran.isSuccess) NewVersions.OWN.ended(updates, editor?.session?.documents?.startsAnewWith)
     ran.exceptionOrNull()?.let { fault ->
         System.err.println("${program.name}: it failed: $fault")
         failure.failed(fault)
     }
     exitProcess(if (ran.isSuccess) 0 else 1)
+}
+
+/** Where [ditto]'s run keeps what lasts: its home; nothing is kept off the screen. */
+private fun keptFor(ditto: DittoProgram, run: EditorRun): SessionHome = if (run.offScreen) {
+    SessionHome.NOTHING
+} else {
+    sessionHome(ditto.home.filePath, ditto.program.id, CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
 }
 
 /**
