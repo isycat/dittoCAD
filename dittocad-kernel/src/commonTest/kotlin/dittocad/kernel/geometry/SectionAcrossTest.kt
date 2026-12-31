@@ -3,7 +3,9 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -12,6 +14,40 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SectionAcrossTest {
+    @Test
+    fun aMirroredFilletKeepsTheArcAcrossItsSeam() {
+        val pipe = Pipe(Line(Vec3.Z, Vec3.X), 1.0, Plane(Frame.WORLD), 0.0)
+        val cutter = Plane(Frame.fromZ(Vec3.ZERO, Vec3.X))
+        val mirror = Transform.reflection(Vec3.ZERO, Vec3.X)
+        val left = TWO_PI - PI / 4
+        val right = TWO_PI + PI / 4
+        for ((from, to) in listOf(left to right, right to left)) {
+            val cut = SectionAcross(pipe, cutter, 0.0, from, to)
+            val reflected = cut.transformed(mirror)
+            for (at in listOf(0.0, 0.5, 1.0)) {
+                assertTrue(mirror.point(cut.point(at)).distanceTo(reflected.point(at)) <= Tolerance.DEFAULT.linear)
+                assertTrue(mirror.direction(cut.derivative(at)).distanceTo(reflected.derivative(at)) <= Tolerance.DEFAULT.linear)
+            }
+        }
+    }
+
+    @Test
+    fun reflectingPipeSectionsOnlySolvesTheOneAskedFor() {
+        val pipe = Pipe(Line(Vec3.Z, Vec3.X), 1.0, Plane(Frame.WORLD), 0.0)
+        val mirror = Transform.reflection(Vec3.ZERO, Vec3.X)
+        fun crossings(count: Int): Long {
+            val before = SectionWork.crossings
+            val cuts = List(count) { index ->
+                val cutter = Plane(Frame.fromZ(Vec3.X * index.toDouble(), Vec3.X))
+                SectionAcross(pipe, cutter, index.toDouble(), -PI / 4, PI / 4).transformed(mirror)
+            }
+            assertEquals(before, SectionWork.crossings)
+            assertTrue(cuts.first().point(0.5).length <= Tolerance.DEFAULT.linear)
+            return SectionWork.crossings - before
+        }
+        assertEquals(crossings(10), crossings(1_000))
+    }
+
     @Test
     fun aChamferOnASplineFindsTheCrossingWithinItsContactAtEveryParameterScale() {
         val round = Cylinder(Frame.WORLD, sqrt(0.5))
