@@ -7,8 +7,8 @@ import kotlin.system.exitProcess
 
 /**
  * Run on the Java runtime the exe ships with (`gradlew :dittocad-desktop:runtimeCheck`): a user's Kotlin script runs
- * on it, through kotl, over its collections, ranges and text, and the app's jar holds every class of the Kotlin
- * standard library it was built with. Exits with 1, naming what failed, otherwise.
+ * on it, through kotl, over its collections, ranges and text, the updater's way to the releases loads, and the app's jar
+ * holds every class of the Kotlin standard library it was built with. Exits with 1, naming what failed, otherwise.
  */
 fun main(args: Array<String>) {
     val (appJar, stdlibJar) = args
@@ -23,6 +23,7 @@ fun main(args: Array<String>) {
             is Checked.Rejected -> add("the script was refused: ${run.diagnostics.joinToString { it.message }}")
             is Checked.Accepted -> run.value.declarations.bodies.size.takeIf { it != 1 }?.let { add("the script made $it bodies, not 1") }
         }
+        runCatching { Class.forName("toolkit.shell.Web") }.onFailure { add("the updater can't reach the releases: $it") }
         val shipped = kotlinClasses(appJar)
         val missing = kotlinClasses(stdlibJar) - shipped
         if (missing.isNotEmpty()) {

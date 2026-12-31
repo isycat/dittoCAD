@@ -111,6 +111,7 @@ val runtimeModules = listOf(
     "java.desktop",
     "java.logging",
     "java.management",
+    "java.net.http",
     "jdk.management",
     "jdk.httpserver",
     "jdk.unsupported",
@@ -287,7 +288,8 @@ val fatJar by tasks.registering(MergeJars::class) {
 // The Java the exe runs on, made with jlink from the build's own JDK and shipped beside it, so nothing is installed. Its
 // modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging, java.management for the freeze
 // watch, which ran without it and wrote no freeze, jdk.management for the heap's rest, which set the heap's free room
-// through HotSpot's own bean and failed for want of it, jdk.httpserver for the MCP server) and jdk.unsupported, which
+// through HotSpot's own bean and failed for want of it, java.net.http for the updater's look at the releases, without
+// which a release ended as it started, jdk.httpserver for the MCP server) and jdk.unsupported, which
 // the native libraries (Skia, LWJGL, kool) reach by reflection; user scripts run in kotl, on java.base alone. Its folder
 // is named for the JDK's version and how it is made: it is made again only when either changes, never under a running
 // app. It holds the archive of the JDK's own classes that the app's archive (below) is made on. `-PruntimeJdk=<folder>`
@@ -305,7 +307,7 @@ val runtimeOs = runtimeJdk.map { home ->
 val runtimeForHere = runtimeOs.map { it == platformOf(System.getProperty("os.name")) }
 // Named for its modules and platform too, so a runtime made otherwise is made beside it, never over one a running app is
 // using.
-val runtimeFolder = runtimeVersion.zip(runtimeOs) { version, os -> "runtime/$version-$os-cds-management-hotspot" }
+val runtimeFolder = runtimeVersion.zip(runtimeOs) { version, os -> "runtime/$version-$os-cds-management-hotspot-http" }
 val bundledRuntime by tasks.registering(Exec::class) {
     description = "Makes the Java runtime the exe ships with, from the build's JDK or -PruntimeJdk"
     val modules = runtimeModules.joinToString(",")

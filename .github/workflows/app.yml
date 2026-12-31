@@ -1,7 +1,8 @@
 name: App
 
 # Builds the desktop app for Windows and Linux, and for macOS once the repository is public, starts the macOS and Linux
-# ones as packed, and keeps the files for a day. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
+# ones as packed, and keeps the files for a day. The Windows exe is not started: it needs a graphics card's OpenGL and
+# Vulkan, which GitHub's Windows machines have not. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
 # publishes nothing.
 #
 # Windows' exe is made on Linux by tools/deploy/cloud-exe.sh, as every exe installed so far was. Every job runs
@@ -14,6 +15,11 @@ on:
         required: true
         type: string
   workflow_dispatch:
+    inputs:
+      version:
+        description: Build it as this release, x.y.z, to try one before its tag (empty for a development build)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -38,7 +44,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: ./.github/actions/rust
       - name: Install the Windows cross compilers
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mingw-w64 mono-mcs mono-devel unzip
+        timeout-minutes: 10
+        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q && sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -q --no-install-recommends mingw-w64 mono-mcs mono-devel unzip
       - name: Build the exe
         run: |
           tools/deploy/cloud-exe.sh --version "$VERSION"
