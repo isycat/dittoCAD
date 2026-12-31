@@ -34,10 +34,10 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.w3c.dom.HTMLCanvasElement
+import toolkit.ui.windowDensity
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import toolkit.ui.windowDensity
 
 /** The id of the canvas the GPU draws the model on. */
 private const val CANVAS = "dittocad-model"
