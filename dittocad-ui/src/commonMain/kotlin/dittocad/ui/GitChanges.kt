@@ -57,7 +57,11 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
         if (snapshot.merging || conflicts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) { GitHeading(Language.spoken.gitConflictsHeading(conflicts.size)) }
-                Button(Language.spoken.gitAbortMerge(), { git.performOp(GitOp.AbortMerge, reloadAfter = true) }, enabled = !git.busy)
+                if (snapshot.merging) {
+                    Button(Language.spoken.gitAbortMerge(), {
+                        git.performOp(GitOp.AbortMerge, reloadAfter = true)
+                    }, enabled = !git.busy)
+                }
             }
             conflicts.forEach { change ->
                 ChangeItems(git, session, listOf(change to itemOf(change)), GIT_CONFLICT_ROW)
@@ -198,7 +202,7 @@ internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Col
     when {
         loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
         changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
-        else -> changes.forEach { ValueChange(it.key.replaceFirstChar(Char::uppercase), it.before, it.after) }
+        else -> changes.zip(namesOf(changes)) { change, name -> ValueChange(name, change.before, change.after) }
     }
 }
 
@@ -209,7 +213,7 @@ private fun CommitBox(git: GitController, staged: Int) =
             git.commitDraft,
             { git.commitDraft = it },
             Language.spoken.gitCommitPlaceholder(),
-            Modifier.fillMaxWidth().testTag(GIT_COMMIT_FIELD),
+            Modifier.fillMaxWidth().typingField { it.hasFocus }.testTag(GIT_COMMIT_FIELD),
             placeholder = Language.spoken.gitCommitPlaceholder(),
             least = 2,
             onDraft = { draft -> draft?.let { git.commitDraft = it } },

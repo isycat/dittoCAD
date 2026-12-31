@@ -104,10 +104,12 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
      */
     override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
         val kept = kept(context, copy)
-        val saved = file?.takeIf {
-            context.files.kind(it) == FileKind.FILE
-        }?.let { OpenedFile.of(it.name, context.files.read(it), it.shown) }
+        val onGitHub = file?.let { GitHubPlace.of(it.shown) }?.toString()
+        val here = file?.takeIf { onGitHub == null && context.files.kind(it) == FileKind.FILE }?.let {
+            OpenedFile.of(it.name, context.files.read(it), it.shown)
+        }
         return onInterface(context) {
+            val saved = here ?: onGitHub?.let { files.stores.of(it)?.read(it) }
             val session = saved?.let { files.sessionOf(it, kept = true) }
                 ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations)
             session.changeDocument(kept)
@@ -426,6 +428,7 @@ fun dittoProgram(
         licences = licences?.let { read -> { licencesIn(read()) } },
     ),
     menuLetters = true,
+    menuOrder = { _, rows -> dittoMenu(rows, menuItem(workspace(), GitHubCommands.OPEN)) },
     // New, Ctrl+N and the tab bar's + make a new part at once.
     newMakesDocument = true,
     // Its documents share the one model surface its window draws: a tab pulled off the bar stays in the window.

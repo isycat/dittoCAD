@@ -1656,6 +1656,23 @@ one of another type is refused under the area saying why. Dropped while nothing 
 hint over the page saying so while they are dragged. A file from the computer is kept in the browser under its own
 name, numbered where the name is taken, never over one kept there.
 
+**A project in a repository on GitHub** is worked on without git, in the browser and on every desktop alike:
+
+- **Open from GitHub…** (start page, menu, under Open…) opens a project there; **Connect repository…** (menu) and
+  **Project on GitHub…** among the types of Save as save the document in front into one. All are left out where signing
+  in is not offered, never shown to fail.
+- **GitHub's own page grants access**, to the repositories ticked there; what works on one can reach no other. dittoCAD
+  never shows or asks for a key, a token or a password.
+- **A person signs in once.** The browser's cookie or the system's credential store keeps it, never a file, until
+  Disconnect. GitHub is asked again only where that has ended, and when something needs it: opening, saving and staging
+  need no access, once a project was read here.
+- **A save is no commit.** Saves stay on this computer or in this browser until they are committed in the Git panel; a
+  commit is on GitHub at once, so there is no Push. Where both sides changed a file, one is chosen in the panel.
+- **A repository is no element.** Where a project is belongs to the project's place, as a directory does: nothing of it
+  is a row, an element or a stored kind.
+- **No address but our own** and GitHub's shows while signing in. Domains are settings, never code (GitHubUiTest,
+  EndpointTest).
+
 ## 17. Saves and crashes
 
 - **A save is all or nothing.** A project's save leaves every one of its files as it was or as saved. One that fails

@@ -43,9 +43,9 @@ import kotlin.time.TimeSource
 /**
  * Where a save goes, [place], in the [form] its extension says; a .step or .stp the document is carried in where the
  * user chose STEP with the dittoCAD document for it ([withDocument]), as a .stepx always carries it. Where a [project] was
- * chosen instead of one file, it goes there.
+ * chosen instead of one file, it goes there; [onGitHub], it goes into a repository the user names next.
  */
-class SaveChoice(val place: String, val withDocument: Boolean = false, val project: ProjectChoice? = null) {
+class SaveChoice(val place: String, val withDocument: Boolean = false, val project: ProjectChoice? = null, val onGitHub: Boolean = false) {
     val form: FileForm get() = FileForm.of(place)
 }
 
@@ -164,36 +164,9 @@ interface RecentPlaces {
     suspend fun picture(place: String): ImageBitmap? = null
 }
 
-/** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
-interface PlacedFiles :
-    DocumentFiles,
-    RecentPlaces {
+/** Files found again by their place, projects among them: this computer's, or a repository's on GitHub ([GitHub]). */
+interface ProjectStore : RecentPlaces {
     suspend fun read(place: String): OpenedFile
-
-    /**
-     * The place of each of the files at [places] each time it is written, a burst of writes said once, for as long as it
-     * is collected; nothing where the platform cannot watch files.
-     */
-    fun changes(places: Set<String>): Flow<String> = emptyFlow()
-
-    /**
-     * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
-     * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
-     */
-    suspend fun choose(name: String, forms: List<FileForm>): SaveChoice?
-
-    /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
-    suspend fun chooseFolder(title: String): String?
-
-    /**
-     * Asks, under [title], where a project goes (decision 16): a directory called [name] suggested, its own file
-     * [ProjectFiles.ROOT] in it, or its own file under any name ending in `.dittocad`; that file's place and optional git
-     * setup, the project's files written beside it, or null when the user cancels.
-     */
-    suspend fun chooseProject(title: String, name: String): ProjectChoice? = null
-
-    /** The place of a file named [name], in [form], in the folder at [folder]. */
-    fun placeIn(folder: String, name: String, form: FileForm): String
 
     /**
      * The files of the project whose own file is at [place], each by its place under it as [ProjectFiles.read] takes
@@ -222,6 +195,37 @@ interface PlacedFiles :
      * or the user cancels.
      */
     suspend fun projectOf(place: String): String? = null
+}
+
+/** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */
+interface PlacedFiles :
+    DocumentFiles,
+    ProjectStore {
+    /**
+     * The place of each of the files at [places] each time it is written, a burst of writes said once, for as long as it
+     * is collected; nothing where the platform cannot watch files.
+     */
+    fun changes(places: Set<String>): Flow<String> = emptyFlow()
+
+    /**
+     * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
+     * "Save as type" does, and a project [onGitHub] where that is offered; the place chosen, its form read from its extension, or null when
+     * the user cancels.
+     */
+    suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice?
+
+    /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
+    suspend fun chooseFolder(title: String): String?
+
+    /**
+     * Asks, under [title], where a project goes (decision 16): a directory called [name] suggested, its own file
+     * [ProjectFiles.ROOT] in it, or its own file under any name ending in `.dittocad`; that file's place and optional git
+     * setup, the project's files written beside it, or null when the user cancels.
+     */
+    suspend fun chooseProject(title: String, name: String): ProjectChoice? = null
+
+    /** The place of a file named [name], in [form], in the folder at [folder]. */
+    fun placeIn(folder: String, name: String, form: FileForm): String
 }
 
 /** [name] as a file may be called on any system: what Windows, macOS and Linux refuse in a name made a dash. */
@@ -259,6 +263,8 @@ sealed interface FileRequest {
         val withDocument: Boolean = false,
         /** Saved as a project (decision 16), a `.dittocad` file for each top-level row, where the user chooses. */
         val asProject: Boolean = false,
+        /** Saved as the project whose own file is at this place, chosen already, as one in a repository on GitHub is. */
+        val project: String? = null,
     ) : FileRequest
 
     /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
@@ -330,11 +336,35 @@ private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
 // What Save as offers: the document's own forms, and STEP, geometry and names alone or carrying the document.
 private val SAVED_AS = DOCUMENTS + FileForm.STEP
 
+/** Where files are read from and written to: GitHub's repositories, or this computer where it finds files by their place. */
+internal class Stores(private val here: PlacedFiles?, private val gitHub: ProjectStore?) {
+    fun of(place: String): ProjectStore? = if (isOnGitHub(place)) gitHub else here
+}
+
+/** Where the user saves [session], a document in [writing]'s form, and as what; null where they cancel or go on to GitHub. */
+private suspend fun PlacedFiles.chosen(workspace: Workspace, session: Session, writing: FileForm): SaveTo? {
+    val chosen = choose(session.title, listOf(writing) + (SAVED_AS - writing), workspace.gitHubOffered) ?: return null
+    if (chosen.onGitHub) workspace.connectGitHub(session)
+    return SaveTo(chosen.place, chosen.project?.let { writing } ?: chosen.form, chosen.withDocument, chosen.project)
+        .takeIf { !chosen.onGitHub }
+}
+
 /**
  * Opening and saving the [workspace]'s parts through the platform's [files], one request at a time, and the files
  * opened or saved lately, kept in [preferences] where the platform can find them again.
  */
-class PartFiles(private val workspace: Workspace, private val files: DocumentFiles, private val preferences: Preferences) {
+class PartFiles(
+    private val workspace: Workspace,
+    private val files: DocumentFiles,
+    private val preferences: Preferences,
+    /** The projects in repositories on GitHub, where dittoCAD is connected to it. */
+    gitHub: ProjectStore? = null,
+) {
+    /** What each file is read from and written to. */
+    internal val stores = Stores(files as? PlacedFiles, gitHub)
+
+    private val inPage = SavedInPage(workspace)
+
     private val requests = Channel<FileRequest>(Channel.UNLIMITED)
 
     /** Whether documents can be saved as projects here: where the platform finds files again by their place. */
@@ -352,14 +382,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** The workspace and platform file store backing open project reload. */
     internal val owner: Workspace get() = workspace
-    internal val placedStore: PlacedFiles? get() = files as? PlacedFiles
+
+    private fun storeOf(place: String): ProjectStore? = stores.of(place)
 
     /** A piece of the project whose own file is at [root], called [title], as it was last read or saved. */
     internal class OpenPiece(val root: String, val piece: ProjectPieces.Piece, val title: String)
 
     /** The places of the files opened or saved lately, the latest first. */
     var recent: List<String> by mutableStateOf(
-        if (files is PlacedFiles) preferences[RECENT]?.lines()?.filter(String::isNotBlank).orEmpty() else emptyList(),
+        preferences[RECENT]?.lines()?.filter { it.isNotBlank() && storeOf(it) != null }.orEmpty(),
     )
         private set
 
@@ -452,14 +483,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         try {
             openAt(place, asked)
         } catch (failed: FileFailure) {
-            remember(place, keep = false)
+            // A repository out of reach now is no reason to forget it.
+            remember(place, keep = isOnGitHub(place))
             throw failed
         }
     }
 
     /** The file at [place], shown in its tab where it is open already. */
     private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
-        val placed = files as? PlacedFiles ?: return
+        val placed = storeOf(place) ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
         // Its tab opens as it is asked for, before a byte is read.
         val reading = workspace.openReading(nameOfPlace(place))
@@ -483,6 +515,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun saved(request: FileRequest.Save): Boolean {
         val place = request.session.place
         return when {
+            request.project != null -> saveProject(request.session, ProjectChoice(request.project))
             request.asProject -> projectChosen(request.session)?.let { saveProject(request.session, it) } == true
             !request.ask && request.form == null && place != null && place in projects ->
                 saveProject(request.session, ProjectChoice(place))
@@ -508,18 +541,18 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         return true
     }
 
-    private val projectFiles: PlacedFiles
-        get() = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
+    private fun writingTo(place: String): ProjectStore =
+        storeOf(place) ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
 
     /** Where the user chooses to save [session] as a project; null where they cancel. */
     private suspend fun projectChosen(session: Session): ProjectChoice? =
-        projectFiles.chooseProject(Language.spoken.saveAsAProject(session.title), session.title)
+        (files as? PlacedFiles)?.chooseProject(Language.spoken.saveAsAProject(session.title), session.title)
 
     /** [session] written as the project [chosen] (report 515, decision 16). */
     private suspend fun saveProject(session: Session, chosen: ProjectChoice): Boolean {
         val root = chosen.place
         return writeProject(session, projectTitleOf(root), root) { saving ->
-            projectFiles.writeProject(root, ProjectFiles.write(saving, fileNameIn(root)), git = chosen.git)
+            writingTo(root).writeProject(root, ProjectFiles.write(saving, fileNameIn(root)), git = chosen.git)
             projects += root
         }
     }
@@ -529,7 +562,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val open = pieces.getValue(place)
         return writeProject(session, open.title, place, open.root) { saving ->
             val saved = ProjectPieces.write(saving, open.piece, fileNameIn(open.root))
-            projectFiles.writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
+            writingTo(open.root).writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
             pieces[place] = OpenPiece(open.root, saved.piece, open.title)
         }
     }
@@ -566,9 +599,11 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
         val choosing = place == null && form == null && writing in SAVED_AS
-        if (!choosing || files !is PlacedFiles) return SaveTo(place, writing, false)
-        return files.choose(session.title, listOf(writing) + (SAVED_AS - writing))?.let {
-            SaveTo(it.place, it.project?.let { writing } ?: it.form, it.withDocument, it.project)
+        val placed = files as? PlacedFiles
+        return when {
+            !choosing -> SaveTo(place, writing, false)
+            placed == null -> SaveTo(place, writing, false).takeIf { inPage.asFile(session, ask) }
+            else -> placed.chosen(workspace, session, writing)
         }
     }
 
@@ -728,15 +763,16 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** The own file of the project [file] is a piece of, found in a directory above it. */
     private suspend fun rootOfPiece(file: OpenedFile): String {
-        val placed = files as? PlacedFiles ?: throw FileFailure(CANNOT_READ_PROJECTS)
-        return placed.projectOf(placeOf(file))
+        val place = placeOf(file)
+        val placed = storeOf(place) ?: throw FileFailure(CANNOT_READ_PROJECTS)
+        return placed.projectOf(place)
             ?: throw FileFailure("${file.name} is a piece of a project, and no directory above it has the project's own file")
     }
 
     /** The piece of the project whose own file is at [root] that [file] heads, read by itself. */
     private suspend fun pieceOf(file: OpenedFile, root: String): Document {
-        val placed = files as PlacedFiles
         val place = placeOf(file)
+        val placed = checkNotNull(storeOf(place))
         val opened = try {
             placed.openPiece(root, place)
         } catch (unreadable: IllegalArgumentException) {
@@ -751,7 +787,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** The document of the project whose own file is at [root], read whole from its files. */
     private suspend fun projectAt(root: String): Document {
-        val placed = files as? PlacedFiles ?: throw FileFailure(CANNOT_READ_PROJECTS)
+        val placed = storeOf(root) ?: throw FileFailure(CANNOT_READ_PROJECTS)
         return try {
             ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also {
                 projects += root
@@ -972,10 +1008,16 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     /** What a file at [place] is called on its tab while it is read: its name, without its folder or extension. */
     private fun nameOfPlace(place: String): String = place.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
 
-    /** Notes [place] among the files used lately, as opening or saving it does; [keep] false takes it off. */
+    /**
+     * Notes [place] among the files used lately, as opening or saving it does; [keep] false takes it off, and no longer
+     * takes it for a project's or a piece's unless it is open.
+     */
     internal fun remember(place: String, keep: Boolean = true) {
         recent = ((if (keep) listOf(place) else emptyList()) + recent.filterNot { it == place }).take(RECENT_FILES)
         preferences[RECENT] = recent.joinToString("\n").ifEmpty { null }
+        if (keep || workspace.documents.any { it.place == place }) return
+        projects -= place
+        pieces -= place
     }
 
     private companion object {
@@ -999,7 +1041,7 @@ fun PartFiles.projectRootOf(place: String?): String? {
  * document reopened by other means than Open is saved back with its project, never over it as one file.
  */
 suspend fun PartFiles.rejoinsProject(place: String): Boolean = try {
-    placedStore?.read(place)?.let { file -> keptDocument(file) }
+    stores.of(place)?.read(place)?.let { file -> keptDocument(file) }
     place in inProjects
 } catch (_: FileFailure) {
     false
@@ -1010,7 +1052,7 @@ suspend fun PartFiles.rejoinsProject(place: String): Boolean = try {
  * the working tree. Returns null on success or the first read problem encountered.
  */
 suspend fun PartFiles.reloadOpenProjects(repoRoot: String): String? {
-    val placed = placedStore ?: return null
+    val placed = stores.of(repoRoot) ?: return null
     val prefix = repoRoot.replace('\\', '/').trimEnd('/').lowercase() + "/"
     var firstProblem: String? = null
     owner.documents.forEach { session ->
@@ -1025,7 +1067,7 @@ suspend fun PartFiles.reloadOpenProjects(repoRoot: String): String? {
     return firstProblem
 }
 
-private suspend fun PartFiles.reloadOneProjectSession(placed: PlacedFiles, session: Session, place: String, root: String): String? = try {
+private suspend fun PartFiles.reloadOneProjectSession(placed: ProjectStore, session: Session, place: String, root: String): String? = try {
     when {
         place in projects -> {
             val reloaded = ProjectFiles.read(placed.readProject(place), fileNameIn(place))

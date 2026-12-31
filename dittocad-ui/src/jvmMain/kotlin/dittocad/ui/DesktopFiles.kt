@@ -85,17 +85,19 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
 
     override suspend fun isThere(place: String): Boolean = withContext(offWindowFiles) { File(place).isFile }
 
-    override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
+    override suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice? {
         val files = forms.map(::savedAs)
         // One file or a project, after the document's own type (the first where it is saved as one).
         val own = if (forms.firstOrNull() == FileForm.PART) 1 else files.size
-        val types = files.take(own) + PROJECT_DIRECTORY + files.drop(own)
+        val types = files.take(own) + PROJECT_DIRECTORY + listOfNotNull(PROJECT_ON_GITHUB.takeIf { onGitHub }) + files.drop(own)
         val answer = dialog.ask(FileQuestion(Language.spoken.pickerSaveAs(), FileWork.Save, types, fileNameOf(name))) ?: return null
-        if (answer.type?.project == true) return SaveChoice(answer.path.toString(), project = projectAt(answer))
         val chosen = answer.path.toString()
-        // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
-        val carried = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
-        return SaveChoice(chosen, withDocument = carried)
+        return when {
+            answer.type?.elsewhere == true -> SaveChoice("", onGitHub = true)
+            answer.type?.project == true -> SaveChoice(chosen, project = projectAt(answer))
+            // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
+            else -> SaveChoice(chosen, withDocument = answer.type == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP)
+        }
     }
 
     override suspend fun chooseFolder(title: String): String? = dialog.ask(FileQuestion(title, FileWork.Directory))?.path?.toString()
@@ -255,6 +257,9 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
                 Language.spoken.pickerProjectDirectoryAbout(),
                 project = true,
             )
+
+        /** A project in a repository, which the steps after this ask for. */
+        val PROJECT_ON_GITHUB: FileType get() = FileType(Language.spoken.githubProjectOnGithub(), emptyList(), elsewhere = true)
 
         /** The first lines of [file], where a project's own file says so, read without reading it whole. */
         private fun headOf(file: File): String = file.bufferedReader().use { reader ->

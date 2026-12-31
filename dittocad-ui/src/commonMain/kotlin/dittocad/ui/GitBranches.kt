@@ -34,7 +34,7 @@ internal fun ColumnScope.GitBranchesTab(git: GitController, snapshot: GitRepoSna
     var filter by remember { mutableStateOf("") }
     val (remote, local) = snapshot.branches.filter { it.name.contains(filter.trim(), ignoreCase = true) }.partition { it.isRemote }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-        SearchField(filter, { filter = it }, Language.spoken.gitFilterBranches(), Modifier.weight(1f))
+        SearchField(filter, { filter = it }, Language.spoken.gitFilterBranches(), Modifier.weight(1f).typingField { it.hasFocus })
         IconButton(Icons.Outlined.Add, Language.spoken.gitNewBranch(), {
             git.pendingDialog = GitDialogState.NewBranch(startPoint = null)
         }, enabled = !git.busy)

@@ -3,9 +3,15 @@ package dittocad.web
 import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
+import dittocad.github.BrowserPages
+import dittocad.github.BrowserRandomness
+import dittocad.github.Connection
+import dittocad.github.KeptInBrowser
+import dittocad.github.SignedInBrowser
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.FileRequest
+import dittocad.ui.GitHub
 import dittocad.ui.LICENCE_LIST
 import dittocad.ui.LoadLink
 import dittocad.ui.Session
@@ -20,6 +26,7 @@ import kotlinx.browser.window
 import org.w3c.dom.events.KeyboardEvent
 import org.w3c.dom.events.MouseEvent
 import toolkit.files.Preferences
+import dittocad.github.BrowserHttp as GitHubHttp
 
 /**
  * The browser app on the editor module host, as on the desktop: its tabs, menu, keys and Preferences the host's, in
@@ -45,6 +52,7 @@ fun main() {
         hostKeymap = settings.keymap,
         panelsBefore = overPanelsPlaces(store),
         interfaceSettings = settings.interfaceSettings,
+        gitHub = gitHub(),
     )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
@@ -72,6 +80,13 @@ fun main() {
     // The host's theme is the base; dittoCAD's own colours go on it inside the host's theme, where its editor module is drawn ([DittoLocals]).
     val modules = listOf(DittoCadModule(workspace))
     PageInterface(workspace) { BrowserEditor(program, modules, settings) }.show()
+}
+
+/** GitHub, signed in to where the page says; null where it says nowhere. */
+private fun gitHub(): GitHub? {
+    val signIn = document.querySelector("meta[name=dittocad-github]")?.getAttribute("content")?.ifEmpty { null } ?: return null
+    val http = GitHubHttp(signIn)
+    return GitHub(http, Connection(http, signIn, BrowserPages(), BrowserRandomness, SignedInBrowser()), ::KeptInBrowser)
 }
 
 /** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */

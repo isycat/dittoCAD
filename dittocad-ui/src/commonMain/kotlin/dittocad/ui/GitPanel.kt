@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.runtime.Composable
@@ -93,16 +94,20 @@ internal fun ColumnScope.GitPanelContent(workspace: Workspace, session: Session,
             Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Caption(Language.spoken.gitLoading()) }
             return@Column
         }
+        snapshot.onGitHub?.let { RepositoryLine(it) }
         BranchLine(git, snapshot)
+        // Without git, a repository on GitHub is worked on in one branch.
+        val tabs = if (snapshot.onGitHub == null) GitTab.entries else GitTab.entries - GitTab.BRANCHES
+        val tab = git.selectedTab.takeIf { it in tabs } ?: GitTab.CHANGES
         SegmentedChoice(
-            GitTab.entries.map { Choice(it, it.title()) },
-            git.selectedTab,
+            tabs.map { Choice(it, it.title()) },
+            tab,
             { git.selectedTab = it },
             Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp).testTag(GIT_TABS),
             fill = true,
         )
         git.problem?.let { NoticeBar(it, tone = Tone.Failed, onClose = { git.problem = null }, inPanel = true) }
-        when (git.selectedTab) {
+        when (tab) {
             GitTab.CHANGES -> GitChangesTab(workspace, session, active, snapshot)
             GitTab.BRANCHES -> GitBranchesTab(git, snapshot)
             GitTab.HISTORY -> GitHistoryTab(workspace, session, active, snapshot)
@@ -119,6 +124,20 @@ internal fun GitTab.title(): String = when (this) {
 /** The branch the project is on, or where it is with none checked out. */
 private fun GitRepoSnapshot.branchName(): String =
     branch ?: detachedHash?.let { Language.spoken.gitDetachedHead(it) } ?: Language.spoken.gitNoBranch()
+
+/** The repository on GitHub the project is in, which one worked on with git on this computer has no line for. */
+@Composable
+private fun RepositoryLine(name: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    Icon(Icons.Outlined.Cloud, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
+    Text(
+        name,
+        Modifier.weight(1f),
+        style = Ditto.type.body,
+        color = Ditto.colors.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
 
 /** The branch, and what goes between it and its remote. */
 @Composable
@@ -142,11 +161,13 @@ private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
                 if (behind > 0) Language.spoken.gitPullCount(behind) else Language.spoken.gitPull(),
             ) { git.performOp(GitOp.Pull, reloadAfter = true) }
             if (behind > 0) Count(Language.spoken.gitBehindOnly(behind))
-            LineButton(
-                git,
-                Icons.Outlined.ArrowUpward,
-                if (ahead > 0) Language.spoken.gitPushCount(ahead) else Language.spoken.gitPush(),
-            ) { git.performOp(GitOp.Push) }
+            if (snapshot.onGitHub == null) {
+                LineButton(
+                    git,
+                    Icons.Outlined.ArrowUpward,
+                    if (ahead > 0) Language.spoken.gitPushCount(ahead) else Language.spoken.gitPush(),
+                ) { git.performOp(GitOp.Push) }
+            }
             if (ahead > 0) Count(Language.spoken.gitAheadOnly(ahead))
         }
         LineButton(git, Icons.Outlined.Refresh, Language.spoken.gitRefresh(), git::requestRefresh)

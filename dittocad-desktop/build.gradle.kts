@@ -1,4 +1,5 @@
 import dittocad.packing.CrateLicences
+import dittocad.packing.gitHubSignIn
 import dittocad.packing.licences
 import edu.sc.seis.launch4j.tasks.DefaultLaunch4jTask
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
@@ -140,6 +141,11 @@ tasks.processResources {
     }
     // What the app is packed with that others made, for its About dialog.
     from(packedLicences) { into("dittocad") }
+    // Where GitHub is signed in to, as the build is told; empty, the app offers no GitHub.
+    from(resources.text.fromString(gitHubSignIn().get()).asFile()) {
+        rename { "github-sign-in.txt" }
+        into("dittocad")
+    }
 }
 
 tasks.test {

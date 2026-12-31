@@ -27,6 +27,8 @@ permissions:
 env:
   # Empty where it is started by hand: a development build, which never updates itself.
   VERSION: ${{ inputs.version }}
+  # Where GitHub is signed in to; not set, the app offers no GitHub.
+  ORG_GRADLE_PROJECT_githubSignIn: ${{ vars.SIGN_IN_ADDRESS }}
 
 jobs:
   windows:

@@ -9,6 +9,7 @@ import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
 import com.isycat.compose.ditto.Popover
 import com.isycat.compose.ditto.Side
+import com.isycat.editormodule.host.HostMenu
 
 const val APP_NAME = "dittoCAD"
 
@@ -69,11 +70,48 @@ internal fun OpenPopover(close: () -> Unit, modifier: Modifier = Modifier, conte
 
 /** dittoCAD's menu ([appMenuGroups]) as the host's menu lists a document's commands: the groups apart, each with its keys. */
 internal fun appMenuItems(workspace: Workspace): List<toolkit.ui.MenuItem> = appMenuGroups(workspace).flatMapIndexed { index, group ->
-    val rows = group.map { command ->
-        val look = command.lookIn(workspace)
-        toolkit.ui.MenuItem(look.title, keysReaching(workspace, command.id), look.icon, enabled = workspace.available(command.id)) {
-            workspace.runCommand(command.id)
-        }
-    }
+    val rows = group.map { hostRowOf(workspace, it) }
     if (index == 0) rows else listOf(toolkit.ui.MenuItem.SEPARATOR) + rows
+}
+
+/** The command [id] as the host's menu lists it; null where it can't run. */
+internal fun menuItem(workspace: Workspace, id: String): toolkit.ui.MenuItem? =
+    workspace.commandsById.getValue(id).takeIf { workspace.available(id) }?.let { hostRowOf(workspace, it) }
+
+private fun hostRowOf(workspace: Workspace, command: Command): toolkit.ui.MenuItem {
+    val look = command.lookIn(workspace)
+    return toolkit.ui.MenuItem(look.title, keysReaching(workspace, command.id), look.icon, enabled = workspace.available(command.id)) {
+        workspace.runCommand(command.id)
+    }
+}
+
+/** The menu's rows as the host orders them, with [openElsewhere] under its Open. */
+internal fun dittoMenu(rows: HostMenu, openElsewhere: toolkit.ui.MenuItem?): List<toolkit.ui.MenuItem> {
+    val line = toolkit.ui.MenuItem.SEPARATOR
+    return buildList {
+        add(rows.new)
+        addAll(rows.program)
+        add(line)
+        add(rows.open)
+        openElsewhere?.let(::add)
+        add(rows.recent)
+        addAll(rows.directories)
+        add(rows.save)
+        add(rows.saveAs)
+        add(rows.close)
+        rows.showInFileManager?.let(::add)
+        if (rows.document.isNotEmpty()) add(line)
+        addAll(rows.document)
+        add(line)
+        add(rows.undo)
+        add(rows.redo)
+        add(line)
+        addAll(listOfNotNull(rows.leftPanels, rows.bottomPanels))
+        addAll(rows.panels)
+        addAll(rows.overPanels)
+        add(rows.quickSearch)
+        add(rows.preferences)
+        add(rows.shortcuts)
+        addAll(listOfNotNull(rows.about, rows.quit))
+    }
 }

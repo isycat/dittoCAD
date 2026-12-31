@@ -41,12 +41,12 @@ git-no-branch = Unborn branch
 
 git-unsaved-edits = Unsaved edits in open document
 git-save-now = Save
-git-save-and-commit = Save & Commit
+git-save-and-commit = Save & commit
 
 git-conflicts-heading = Conflicts ({ $count })
-git-keep-ours = Keep Ours
-git-keep-theirs = Keep Theirs
-git-abort-merge = Abort Merge
+git-keep-ours = Keep ours
+git-keep-theirs = Keep theirs
+git-abort-merge = Abort merge
 
 git-staged-heading = Staged ({ $count })
 git-unstaged-heading = Changes ({ $count })
@@ -58,7 +58,7 @@ git-discard = Discard
 git-discard-title = Discard changes
 git-discard-question = Discard changes to { $item }?
 git-discard-detail = Uncommitted edits to this file will be lost.
-git-clean-working-tree = Working tree clean
+git-clean-working-tree = Nothing to commit
 git-commit-placeholder = Commit message…
 git-commit-staged-button = Commit ({ $count })
 git-commit-needs-message = Enter a commit message first
@@ -113,9 +113,9 @@ git-no-tags = No tags yet
 git-dirty-switch-title = Unsaved or uncommitted changes
 git-dirty-switch-question = Switch to { $branch }?
 git-dirty-switch-detail = Your open project has unsaved or uncommitted changes. Choose what to do before switching.
-git-save-and-switch = Save & Switch
-git-stash-and-switch = Stash & Switch
-git-discard-and-switch = Discard & Switch
+git-save-and-switch = Save & switch
+git-stash-and-switch = Stash & switch
+git-discard-and-switch = Discard & switch
 
 git-load-more = Load more
 git-no-commits = No commits yet

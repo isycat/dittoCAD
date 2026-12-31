@@ -30,6 +30,7 @@ import dittocad.ui.PrintShelf
 import dittocad.ui.ReportFolders
 import dittocad.ui.Workspace
 import dittocad.ui.caught
+import dittocad.ui.desktopGitHub
 import dittocad.ui.oncePictured
 import dittocad.ui.runUntilOpened
 import dittocad.ui.selectHoleWall
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import toolkit.ui.host.AppWindowScope
 import java.awt.AWTEvent
+import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.Transparency
 import java.awt.event.ContainerEvent
@@ -302,7 +304,17 @@ private fun desktopWorkspace(kept: Path, engine: EngineThread, drawing: ModelDra
         panelsBefore = program.panelsBefore,
         interfaceSettings = program.settings.interfaceSettings,
         gitBackend = DesktopGitBackend(),
+        gitHub = gitHubSignIn()?.let { signIn -> desktopGitHub(signIn, kept) { Desktop.getDesktop().browse(it) } },
     ).also { it.mcp.resume() }
+
+/** Where GitHub is signed in to, as this dittoCAD was built, or as it is started with; null where it was told nowhere. */
+private fun gitHubSignIn(): String? = (
+    System.getProperty(
+        "dittocad.githubSignIn",
+    ) ?: DittoProgram::class.java.getResource("/dittocad/github-sign-in.txt")?.readText()
+    )?.trim()?.ifEmpty {
+    null
+}
 
 /**
  * Each drag that turns or pans the view, how long its start took to show and what else was at work, in the log beside

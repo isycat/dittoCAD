@@ -179,7 +179,12 @@ class FileQuestionsTest {
         var answer: Deferred<SaveChoice?>? = null
         setContent {
             val scope = rememberCoroutineScope()
-            if (answer == null) answer = scope.async { DesktopFiles(dialog).choose("bracket", listOf(FileForm.PART, FileForm.STEP)) }
+            if (answer ==
+                null
+            ) {
+                answer =
+                    scope.async { DesktopFiles(dialog).choose("bracket", listOf(FileForm.PART, FileForm.STEP), onGitHub = false) }
+            }
             DittoTheme { Box(Modifier.size(1000.dp, 700.dp)) { dialog.Shown() } }
         }
         settleUntil("the dialog showing its directory") { dialog.state?.directory != null }

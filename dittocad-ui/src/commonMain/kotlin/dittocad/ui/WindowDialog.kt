@@ -27,6 +27,8 @@ import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.DialogFrame
 import com.isycat.compose.ditto.DialogWidth
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoSized
+import com.isycat.compose.ditto.DittoSizes
 import com.isycat.compose.ditto.Field
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ScrollColumn
@@ -101,17 +103,20 @@ internal fun Asked(about: String, question: String = "") {
 internal fun AskedName(name: String, value: String, onValue: (String) -> Unit, placeholder: String, wrong: String?) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    PropertyRow(name, wraps = true) {
-        Field(
-            value,
-            onValue,
-            name,
-            Modifier.weight(1f).focusRequester(focus).typingField { it.hasFocus },
-            placeholder = placeholder,
-            error = wrong,
-            room = wrong != null,
-            live = true,
-        )
+    PropertyRow(name, wraps = wrong != null) {
+        // A field in a dialog is as high as its buttons, not as one in a panel, which is what the row makes of it.
+        DittoSized(DittoSizes.Standard) {
+            Field(
+                value,
+                onValue,
+                name,
+                Modifier.weight(1f).focusRequester(focus).typingField { it.hasFocus },
+                placeholder = placeholder,
+                error = wrong,
+                room = wrong != null,
+                live = true,
+            )
+        }
     }
 }
 

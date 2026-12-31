@@ -16,7 +16,7 @@ class StartPageTest {
 
         override suspend fun read(place: String): OpenedFile = throw FileFailure("$place is not there")
 
-        override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? = null
+        override suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice? = null
 
         override suspend fun chooseFolder(title: String): String? = null
 

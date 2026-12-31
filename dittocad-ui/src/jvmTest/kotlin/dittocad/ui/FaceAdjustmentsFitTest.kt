@@ -85,8 +85,8 @@ class FaceAdjustmentsFitTest {
                 }.map { "overflowing: ${it.layoutInput.text}" }
         }
         assertTrue(cut.isEmpty(), "cut short at $width: $cut")
-        // Every value's box shows the whole of its value, as the document's places write it.
-        listOf("0 mm", "-0.4137 mm", "-2.4931 mm", "-15°").forEach { value ->
+        // Every value's box shows the whole of its value, as the document's places write it; a place shows no unit.
+        listOf("0", "-0.4137", "-2.4931", "-15°").forEach { value ->
             assertTrue(nodes.any(reads(value)::matches), "$value shown whole at $width")
         }
     }

@@ -31,6 +31,12 @@ sealed interface GitDialogState {
 
     data class RevertConfirm(val commit: GitCommit) : GitDialogState
 
+    /** Access to the repository at [repoRoot] is asked of GitHub again, and then [again] does what needed it. */
+    data class SignIn(val repoRoot: String, val again: () -> Unit) : GitDialogState
+
+    /** Whether to let go of the [repository] on GitHub, with [uncommitted] changes in its copy here. */
+    data class Disconnect(val repository: String, val uncommitted: Int) : GitDialogState
+
     data class AddRemote(val currentUrl: String?) : GitDialogState
 }
 
