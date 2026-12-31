@@ -93,14 +93,16 @@ class ShellFilesTest {
         val file = local.resolve("ditto/icons").createDirectories().resolve(DOC_ICON_ICO).apply { writeText("x") }
         try {
             val lost = Kept(found.toMutableMap(), writes = false)
-            AppDataLeftovers.clearOnceRight(local) { putRight(lost, setOf(oldIcon)) }
+            AppDataLeftovers.clear(local) { putRight(lost, setOf(oldIcon)) }
             assertTrue(file.exists(), "a write that did not hold")
-            AppDataLeftovers.clearOnceRight(local) { error("reg import failed") }
+            AppDataLeftovers.clear(local) { error("reg import failed") }
             assertTrue(file.exists(), "a write that failed")
-            AppDataLeftovers.clearOnceRight(local) { false }
+            AppDataLeftovers.clear(local) { putRight(Kept(mutableMapOf()), setOf(oldIcon)) }
+            assertTrue(file.exists(), "a registry that reads as empty")
+            AppDataLeftovers.clear(local) { false }
             assertTrue(file.exists(), "a run with a home of its own")
             val registry = Kept(found.toMutableMap())
-            AppDataLeftovers.clearOnceRight(local) { putRight(registry, setOf(oldIcon)) }
+            AppDataLeftovers.clear(local) { putRight(registry, setOf(oldIcon)) }
             assertFalse(file.exists())
             assertEquals(found.mapValues { right }, registry.values.toMap())
         } finally {

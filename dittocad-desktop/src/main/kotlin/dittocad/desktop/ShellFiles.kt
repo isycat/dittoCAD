@@ -21,7 +21,10 @@ internal class ShellFiles(
     private val stands: (String) -> Boolean = { File(it).isFile },
     private val changed: () -> Unit = {},
 ) {
-    /** Has every entry name a file that stands, and says whether all do now, so an earlier one may go. */
+    /**
+     * Has every entry name a file that stands, and says whether they are seen to now, so an earlier one may go: false too
+     * where none is found, since a registry that could not be read looks the same.
+     */
     fun putRight(): Boolean {
         val values = stale().mapNotNull { (entry, _) ->
             val file = install(entry.file) ?: return@mapNotNull null
@@ -32,7 +35,7 @@ internal class ShellFiles(
             changed()
         }
         // Read back, not taken from what was written: a file still named must never be removed.
-        return stale().isEmpty()
+        return named().isNotEmpty() && stale().isEmpty()
     }
 
     private fun stale() = named().filter { (_, path) -> AppDataLeftovers.holds(path) || !stands(path) }
