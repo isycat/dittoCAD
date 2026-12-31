@@ -78,6 +78,18 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
      */
     fun settled(piece: Piece): Boolean = piece.fixed || piece.settled(distance, work)
 
+    // A fold can settle the span at infinity yet lie outside the ball being traced.
+    fun settledNear(piece: Piece, bend: Double): Boolean = when {
+        !settled(piece) -> false
+        piece.fixed || distance == 0.0 || bend.isFinite() || piece.size <= piecing.precision -> true
+        else -> piece.seen?.let { seen ->
+            (0 until seen.size / 2).all { sharpest(seen, it) * piecing.precision >= 1.0 }
+        } ?: false
+    }
+
+    private fun sharpest(seen: DoubleArray, index: Int): Double =
+        max(abs(offsetBy(distance, seen[2 * index])), abs(offsetBy(distance, seen[2 * index + 1])))
+
     /** [worked], made once: a lambda made at each piece asked about was about 1.8 GB in 40 s of the RC buggy's collision search. */
     private val work: (Piece) -> Boolean = ::worked
 
@@ -86,7 +98,7 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
         var least = Double.POSITIVE_INFINITY
         var most = 0.0
         for (k in 0 until seen.size / 2) {
-            val sharper = max(abs(offsetBy(distance, seen[2 * k])), abs(offsetBy(distance, seen[2 * k + 1])))
+            val sharper = sharpest(seen, k)
             least = min(least, sharper)
             most = max(most, sharper)
         }
