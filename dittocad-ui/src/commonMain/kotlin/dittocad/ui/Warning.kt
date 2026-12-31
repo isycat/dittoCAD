@@ -108,7 +108,7 @@ private fun menuItemOf(warning: Warning) =
 
 /** How many overlaps are not warned of for being no thicker than the document's overlap warning threshold, [threshold]. */
 internal fun thinnerInWords(count: Int, threshold: String): String =
-    "${if (count == 1) "1 overlap" else "$count overlaps"} no thicker than the $OVERLAP_THRESHOLD, $threshold"
+    "${if (count == 1) "1 overlap" else "$count overlaps"} no thicker than the $OVERLAP_THRESHOLD_FULL, $threshold"
 
 /** Marks the warning sign, and the list of warnings it opens, its rows by their place in it: `warnings-menu:0`. */
 const val WARNINGS = "warnings"

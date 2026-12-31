@@ -777,6 +777,7 @@ outline = 轮廓
 over = 上方
 over-constrained-constraints-cannot-all-hold = 过约束：{ $size } 个约束不能全部成立
 overlap = 重叠
+overlap-limit = 重叠警告
 overlap-warning-threshold = 重叠警告阈值
 overlaps = 重叠
 pairs-of-parts-still-being-compared = 仍有 { $it } 对零件正在比较

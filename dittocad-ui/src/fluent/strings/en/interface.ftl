@@ -778,6 +778,7 @@ outline = Outline
 over = Over
 over-constrained-constraints-cannot-all-hold = Over-constrained: { $size } constraints cannot all hold
 overlap = Overlap
+overlap-limit = Overlap limit
 overlap-warning-threshold = Overlap warning threshold
 overlaps = Overlaps
 pairs-of-parts-still-being-compared = { $it } pairs of parts still being compared

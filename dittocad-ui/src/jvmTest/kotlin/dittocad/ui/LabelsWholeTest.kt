@@ -102,6 +102,25 @@ class LabelsWholeTest {
         assertEquals(emptyList(), labelsWrapped())
     }
 
+    @Test
+    fun theDocumentsRowNamesStandWholeInEveryLanguage() {
+        try {
+            Language.entries.forEach { language ->
+                Language.speak(language)
+                uiTest {
+                    val session = Session(SampleModel.document(), SampleModel.TITLE)
+                    session.view.enterPart(null)
+                    session.view.select(Selection.Empty)
+                    setContent { DittoTheme { Column(Modifier.width(PANEL).testTag(INSPECTOR)) { InspectorContent(session) } } }
+                    waitForIdle()
+                    assertEquals(emptyList(), cutShort(), "cut short in ${language.tag}")
+                }
+            }
+        } finally {
+            Language.speak(Language.English)
+        }
+    }
+
     /** Each typed value's row whose label takes more than one line. */
     private fun ComposeUiTest.labelsWrapped(): List<String> {
         val boxes = onAllNodes(

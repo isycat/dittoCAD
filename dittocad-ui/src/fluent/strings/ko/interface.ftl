@@ -777,6 +777,7 @@ outline = 윤곽선
 over = 위
 over-constrained-constraints-cannot-all-hold = 과구속: 구속조건 { $size }개를 모두 만족할 수 없습니다
 overlap = 겹침
+overlap-limit = 겹침 경고
 overlap-warning-threshold = 겹침 경고 기준값
 overlaps = 겹침
 pairs-of-parts-still-being-compared = 부품 { $it }쌍을 아직 비교하는 중입니다
