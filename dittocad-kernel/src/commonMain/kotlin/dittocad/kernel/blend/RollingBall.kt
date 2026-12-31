@@ -34,6 +34,7 @@ import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.checkOffsetFits
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.endTangent
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.leg
@@ -440,10 +441,10 @@ internal class RollingBall(
      * further along, though never past the side's far end.
      */
     private fun rollsPast(): Double = listOf(edge.startVertex, edge.endVertex).maxOf { corner ->
-        val along = edge.curve.derivative(edge.parameterOf(corner.position)).normalized()
+        val along = edge.curve.endTangent(edge.parameterOf(corner.position))
         val (onward, sides) = listOf(first, second).flatMap(Face::edges)
             .filter { it !in shared && (it.startVertex === corner || it.endVertex === corner) }
-            .map { it to (it.curve.derivative(it.parameterOf(corner.position)).normalized() cross along).length }
+            .map { it to (it.curve.endTangent(it.parameterOf(corner.position)) cross along).length }
             .partition { (_, turn) -> turn <= SMOOTH }
         val far = sides.map { (side, turn) -> minOf(size / turn, side.startVertex.position.distanceTo(side.endVertex.position)) }
         if (onward.isEmpty()) 0.0 else far.maxOrNull() ?: 0.0
