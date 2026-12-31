@@ -16,6 +16,9 @@ interface KeptCopy {
     suspend fun text(blob: String): String?
 
     suspend fun keep(blob: String, text: String)
+
+    /** Lets go of the copy and of every text read into it. */
+    suspend fun forget()
 }
 
 /** The working copy of the repository at [link], read from GitHub by [api] and kept in [kept] at each change. */
@@ -125,10 +128,32 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         )
     }
 
+    /** At least the [count] newest commits of the branch as far as this copy has it, and whether there are more; asked of GitHub. */
+    suspend fun history(count: Int): Pair<List<Commit>, Boolean> {
+        val base = copy.base ?: return emptyList<Commit>() to false
+        val commits = mutableListOf<Commit>()
+        var page = 1
+        do {
+            commits += api.commits(base, HISTORY_PAGE, page++)
+        } while (commits.size < count && commits.last().parents.isNotEmpty())
+        // The first commit of all has none before it.
+        return commits to commits.last().parents.isNotEmpty()
+    }
+
+    /** The files the commit [sha] changed. */
+    suspend fun changed(sha: String): List<Changed> = api.changed(sha)
+
+    /** What [path] held in the commit [sha]; null where it was not there. */
+    suspend fun read(path: String, sha: String): String? = api.text(path, sha)
+
+    /** Lets go of the copy, on this computer or in this browser; GitHub's files stay. */
+    suspend fun forget() = changing.withLock { kept.forget() }
+
     private suspend fun text(blob: String): String = kept.text(blob) ?: api.text(blob).also { kept.keep(blob, it) }
 
     private companion object {
         /** The requests a browser sends one server side by side; more would only wait. */
         const val AT_ONCE = 6
+        const val HISTORY_PAGE = 50
     }
 }

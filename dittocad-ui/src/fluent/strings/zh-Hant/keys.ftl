@@ -204,6 +204,7 @@ explains-view-fps = 顯示或隱藏每秒繪製的幀數
 explains-view-black-level = 設定視圖中最暗色調的深淺
 explains-document-open-from-github = 無需 git，從 GitHub 儲存庫開啟專案
 explains-document-connect-repository = 將文件作為專案儲存到 GitHub 儲存庫
+explains-document-disconnect-repository = 在此處中斷 GitHub 儲存庫；其檔案保留在 GitHub 上
 explains-document-save-as-project = 將文件儲存為專案目錄，每個零件一個檔案
 explains-report-tool-select = 選擇圖片上的標記
 explains-report-tool-crop = 只保留圖片的一部分

@@ -24,7 +24,7 @@ interface GitHubPages {
     /** Opens [address], where the person chooses what dittoCAD may reach; nothing tells when that is done. */
     fun open(address: String)
 
-    /** Closes the window, once nothing more is asked in it. */
+    /** Closes the window, once GitHub has answered or nobody waits for it. */
     fun done()
 }
 
@@ -83,7 +83,6 @@ class Connection(
     /** Gets access to the repository [number] alone, for this session. */
     suspend fun connect(number: Long) {
         tokens[number] = JSON.decodeFromString<Access>(ask("token", signedIn(number))).token
-        pages.done()
     }
 
     /** Opens GitHub's page where the person chooses the repositories dittoCAD may reach. */
@@ -129,6 +128,8 @@ class Connection(
             state = secret + page?.let { "." + URL_SAFE.encode(it.encodeToByteArray()) }.orEmpty()
             "$site/login/oauth/authorize?client_id=${app.client}&redirect_uri=${asked(back)}&state=$state&code_challenge=$challenge&code_challenge_method=S256"
         }
+        // What comes next is asked in the app, so the window doesn't stay in front of it.
+        pages.done()
         if (returned.values["state"] != state) throw NotConnected.Stale()
         if (returned.values["error"] == "access_denied") throw NotConnected.Declined()
         val code = returned.values["code"] ?: throw NotConnected.Stale()

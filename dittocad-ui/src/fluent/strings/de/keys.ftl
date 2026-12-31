@@ -204,6 +204,7 @@ explains-view-fps = Zeigt oder verbirgt, wie viele Bilder pro Sekunde gezeichnet
 explains-view-black-level = Legt fest, wie dunkel der dunkelste Ton in der Ansicht ist
 explains-document-open-from-github = Öffnet ein Projekt aus einem Repository auf GitHub, ohne git
 explains-document-connect-repository = Speichert das Dokument als Projekt in einem Repository auf GitHub
+explains-document-disconnect-repository = Vergisst das GitHub-Repository hier; seine Dateien bleiben auf GitHub
 explains-document-save-as-project = Speichert das Dokument als Projektverzeichnis, eine Datei pro Teil
 explains-report-tool-select = Wählt Markierungen auf dem Bild
 explains-report-tool-crop = Behält nur einen Teil des Bildes

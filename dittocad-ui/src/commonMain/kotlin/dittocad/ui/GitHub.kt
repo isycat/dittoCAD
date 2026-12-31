@@ -56,6 +56,20 @@ class GitHub(private val http: Http, val connection: Connection, private val cop
         return repository
     }
 
+    /** Lets go of the repository [name] here, and of this session's access to it; what is on GitHub stays. */
+    internal suspend fun disconnect(name: String) {
+        val repository = repository(name) ?: return
+        repository.forget()
+        opened -= name.lowercase()
+        try {
+            connection.disconnect(repository.copy.link.number)
+        } catch (_: GitHubFailure) {
+            // The access is forgotten here either way, and GitHub ends it by itself within hours.
+        } catch (_: NotConnected) {
+            // As above.
+        }
+    }
+
     private suspend fun open(link: Link): Repository {
         val api = GitHubApi(http, link.name) { connection.token(link.number) }
         return Repository(link, api, copies(link.name.lowercase())).also {
@@ -146,7 +160,7 @@ internal fun whyNotOnGitHub(failure: Throwable): String? = when (failure) {
     is GitHubFailure -> whyOnGitHub(failure)
     is NotConnected.Declined -> Language.spoken.githubDeclined()
     is NotConnected.Stale -> Language.spoken.githubStale()
-    is NotConnected.NoAccess -> Language.spoken.githubNoAccess()
+    is NotConnected.NoAccess -> Language.spoken.githubNoAccess(APP_NAME)
     is NotConnected.Blocked -> Language.spoken.githubBlocked()
     is NotConnected.Unavailable -> Language.spoken.githubUnavailable()
     else -> null
@@ -155,7 +169,7 @@ internal fun whyNotOnGitHub(failure: Throwable): String? = when (failure) {
 private fun whyOnGitHub(failure: GitHubFailure): String = when (failure) {
     is GitHubFailure.Offline -> Language.spoken.githubOffline()
     is GitHubFailure.SignedOut -> Language.spoken.githubSignedOut()
-    is GitHubFailure.NotAllowed -> Language.spoken.githubNoAccess()
+    is GitHubFailure.NotAllowed -> Language.spoken.githubNoAccess(APP_NAME)
     is GitHubFailure.TooMany -> Language.spoken.githubTooMany()
     is GitHubFailure.Moved -> Language.spoken.githubMoved()
     is GitHubFailure.Unexpected -> Language.spoken.githubUnexpected(failure.status)

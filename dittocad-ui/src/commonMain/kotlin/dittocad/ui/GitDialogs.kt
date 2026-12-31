@@ -47,6 +47,7 @@ fun GitDialogHost(workspace: Workspace, dialog: GitDialogState) {
         is GitDialogState.RenameBranch -> RenameBranchDialog(git, dialog, close, tagged)
         is GitDialogState.NewTag -> NewTagDialog(git, dialog, close, tagged)
         is GitDialogState.SignIn -> GitHubSignInDialog(checkNotNull(workspace.gitHub), dialog, close, tagged)
+        is GitDialogState.Disconnect -> GitHubDisconnectDialog(workspace, dialog, close, tagged)
         is GitDialogState.AddRemote -> RemoteDialog(git, dialog, close, tagged)
         is GitDialogState.DeleteBranch -> AnswerDialog(
             Language.spoken.gitDeleteBranchQuestion(dialog.name),

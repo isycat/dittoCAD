@@ -110,6 +110,7 @@ val siteTask = tasks.register<Sync>("site") {
     val signIn = gitHubSignIn()
     inputs.property("gitHubSignIn", signIn)
     from(layout.projectDirectory.dir("page")) {
+        filesMatching("github-return.html") { filter { it.replace("%APP%", "dittoCAD") } }
         filesMatching("index.html") { filter { it.replace("name=\"dittocad-github\" content=\"\"", "name=\"dittocad-github\" content=\"${signIn.get()}\"") } }
     }
     from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }

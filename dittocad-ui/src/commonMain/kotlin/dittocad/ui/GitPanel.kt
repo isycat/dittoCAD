@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.runtime.Composable
@@ -93,12 +94,14 @@ internal fun ColumnScope.GitPanelContent(workspace: Workspace, session: Session,
             Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Caption(Language.spoken.gitLoading()) }
             return@Column
         }
+        snapshot.onGitHub?.let { RepositoryLine(it) }
         BranchLine(git, snapshot)
-        // A repository on GitHub worked on without git has its changes alone here.
-        val tab = if (snapshot.onGitHub == null) git.selectedTab else GitTab.CHANGES
-        if (snapshot.onGitHub == null) SegmentedChoice(
-            GitTab.entries.map { Choice(it, it.title()) },
-            git.selectedTab,
+        // Without git, a repository on GitHub is worked on in one branch.
+        val tabs = if (snapshot.onGitHub == null) GitTab.entries else GitTab.entries - GitTab.BRANCHES
+        val tab = git.selectedTab.takeIf { it in tabs } ?: GitTab.CHANGES
+        SegmentedChoice(
+            tabs.map { Choice(it, it.title()) },
+            tab,
             { git.selectedTab = it },
             Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp).testTag(GIT_TABS),
             fill = true,
@@ -122,13 +125,20 @@ internal fun GitTab.title(): String = when (this) {
 private fun GitRepoSnapshot.branchName(): String =
     branch ?: detachedHash?.let { Language.spoken.gitDetachedHead(it) } ?: Language.spoken.gitNoBranch()
 
+/** The repository on GitHub the project is in, which one worked on with git on this computer has no line for. */
+@Composable
+private fun RepositoryLine(name: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    Icon(Icons.Outlined.Cloud, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
+    Text(name, Modifier.weight(1f), style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
 /** The branch, and what goes between it and its remote. */
 @Composable
 private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Icon(Icons.Outlined.AccountTree, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
         Text(
-            snapshot.onGitHub?.let { Language.spoken.githubBranch(it, snapshot.branchName()) } ?: snapshot.branchName(),
+            snapshot.branchName(),
             Modifier.weight(1f),
             style = Ditto.type.body,
             fontWeight = FontWeight.SemiBold,

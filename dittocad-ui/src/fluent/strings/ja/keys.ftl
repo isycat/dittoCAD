@@ -204,6 +204,7 @@ explains-view-fps = 1秒あたりの描画フレーム数を表示または非�
 explains-view-black-level = ビューの最も暗い色の暗さを設定します
 explains-document-open-from-github = GitHubのリポジトリからプロジェクトを開きます（git不要）
 explains-document-connect-repository = ドキュメントをGitHubのリポジトリにプロジェクトとして保存します
+explains-document-disconnect-repository = このGitHubリポジトリの接続を解除します。ファイルはGitHubに残ります
 explains-document-save-as-project = ドキュメントを部品ごとに1ファイルのプロジェクトディレクトリとして保存します
 explains-report-tool-select = 画像上のマークを選びます
 explains-report-tool-crop = 画像の一部だけを残します

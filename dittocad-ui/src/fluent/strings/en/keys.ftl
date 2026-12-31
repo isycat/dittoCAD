@@ -204,6 +204,7 @@ explains-view-fps = Shows or hides how many frames are drawn each second
 explains-view-black-level = Sets how dark the darkest shade in the view is
 explains-document-open-from-github = Opens a project from a repository on GitHub, without git
 explains-document-connect-repository = Saves the document as a project in a repository on GitHub
+explains-document-disconnect-repository = Forgets the repository on GitHub here; its files stay on GitHub
 explains-document-save-as-project = Saves the document as a project directory, one file per part
 explains-report-tool-select = Picks marks on the picture
 explains-report-tool-crop = Keeps only part of the picture

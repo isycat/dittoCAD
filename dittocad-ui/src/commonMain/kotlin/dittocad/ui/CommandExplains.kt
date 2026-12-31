@@ -226,6 +226,7 @@ private val LINES: Map<String, (Strings) -> String> =
         "view.black-level" to Strings::explainsViewBlackLevel,
         "document.open-from-github" to Strings::explainsDocumentOpenFromGithub,
         "document.connect-repository" to Strings::explainsDocumentConnectRepository,
+        "document.disconnect-repository" to Strings::explainsDocumentDisconnectRepository,
         "document.save-as-project" to Strings::explainsDocumentSaveAsProject,
         "report.tool.select" to Strings::explainsReportToolSelect,
         "report.tool.crop" to Strings::explainsReportToolCrop,

@@ -49,6 +49,13 @@ import kotlin.time.Clock
 internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, active: ActiveGitProject, snapshot: GitRepoSnapshot) {
     val git = workspace.git
     val rows = remember(snapshot.commits) { CadGitMapper.computeGraphLanes(snapshot.commits) }
+    if (!snapshot.historyRead) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+            Caption(Language.spoken.githubHistoryDetail())
+            Button(Language.spoken.githubContinue(), { git.pendingDialog = GitDialogState.SignIn(snapshot.repoRoot, git::requestRefresh) })
+        }
+        return
+    }
     if (rows.isEmpty()) {
         Box(Modifier.fillMaxWidth().padding(18.dp), Alignment.Center) { Caption(Language.spoken.gitNoCommits()) }
         return
@@ -90,7 +97,7 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     }
     snapshot.commits.firstOrNull { it.hash == git.selectedCommitHash }?.let { commit ->
         ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-            CommitDetail(workspace, session, commit, CommitAge.of(commit.dateIso, now).toldWithTime()) { path ->
+            CommitDetail(workspace, session, commit, CommitAge.of(commit.dateIso, now).toldWithTime(), changes = snapshot.onGitHub == null) { path ->
                 CadGitMapper.mapPath(path, snapshot.projectSubdir, active.rootFileName, session.document)
             }
         }
@@ -139,10 +146,10 @@ private fun CommitLanes(row: GraphRow, apart: Dp, ends: Boolean, last: Boolean, 
     }
 }
 
-/** The picked commit: what can be done from it, and what it changed. */
+/** The picked commit: what can be done from it, the repository changed only where [changes] says so, and what it changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CommitDetail(workspace: Workspace, session: Session, commit: GitCommit, age: String, itemOf: (String) -> CadGitItem) {
+private fun CommitDetail(workspace: Workspace, session: Session, commit: GitCommit, age: String, changes: Boolean, itemOf: (String) -> CadGitItem) {
     val git = workspace.git
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -160,9 +167,11 @@ private fun CommitDetail(workspace: Workspace, session: Session, commit: GitComm
             color = Ditto.colors.onSurfaceVariant,
         )
         FlowRow(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-            Button(Language.spoken.gitBranchHere(), { ask(GitDialogState.NewBranch(startPoint = commit.hash)) }, enabled = !git.busy)
-            Button(Language.spoken.gitTagCommit(), { ask(GitDialogState.NewTag(target = commit.hash)) }, enabled = !git.busy)
-            Button(Language.spoken.gitRevert(), { ask(GitDialogState.RevertConfirm(commit)) }, enabled = !git.busy)
+            if (changes) {
+                Button(Language.spoken.gitBranchHere(), { ask(GitDialogState.NewBranch(startPoint = commit.hash)) }, enabled = !git.busy)
+                Button(Language.spoken.gitTagCommit(), { ask(GitDialogState.NewTag(target = commit.hash)) }, enabled = !git.busy)
+                Button(Language.spoken.gitRevert(), { ask(GitDialogState.RevertConfirm(commit)) }, enabled = !git.busy)
+            }
             Button(
                 Language.spoken.gitCopyHash(),
                 {

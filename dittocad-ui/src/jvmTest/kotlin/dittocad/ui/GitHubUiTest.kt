@@ -222,6 +222,57 @@ class GitHubUiTest {
     }
 
     @Test
+    fun theHistoryIsReadFromGitHubAndNeedsAccess() = uiTest {
+        gitHub.commit(ProjectFiles.write(plate("10 mm")))
+        gitHub.commit(ProjectFiles.write(plate("12 mm")))
+        val workspace = started()
+        shows(workspace)
+        connect(workspace, GitHubCommands.OPEN)
+        workspace.git.selectedTab = GitTab.HISTORY
+        settle(workspace)
+        val snapshot = checkNotNull(workspace.git.snapshot)
+        assertEquals(2, snapshot.commits.size)
+        assertEquals(listOf("main"), snapshot.commits.first().refs.map(GitRef::name))
+        assertFalse(snapshot.hasMoreCommits)
+        workspace.git.toggleCommit(snapshot.commits.first().hash)
+        settle(workspace)
+        val file = workspace.git.commitFilesBySha.getValue(snapshot.commits.first().hash).single()
+        workspace.git.toggleCommitFileDiff(snapshot.commits.first(), file)
+        settle(workspace)
+        val change = workspace.git.diffsByKey.values.single().single()
+        assertEquals("10 mm" to "12 mm", change.before to change.after)
+
+        // Without access the kept files open as ever, and the history says what it needs.
+        val again = started()
+        runBlocking { checkNotNull(again.files).perform(FileRequest.OpenAt("github://somebody/part/project.dittocad")) }
+        runBlocking { again.git.syncNow(checkNotNull(again.front)) }
+        assertFalse(checkNotNull(again.git.snapshot).historyRead)
+    }
+
+    @Test
+    fun disconnectingKeepsWhatIsOpenAndForgetsTheRest() = uiTest {
+        gitHub.commit(ProjectFiles.write(plate("10 mm")))
+        val workspace = started()
+        shows(workspace)
+        connect(workspace, GitHubCommands.OPEN)
+        val session = checkNotNull(workspace.front)
+        val held = session.document
+        assertTrue(kept.toFile().walkTopDown().any { it.isFile })
+        workspace.runCommand(GitHubCommands.DISCONNECT)
+        settle(workspace)
+        press(Language.spoken.githubDisconnectNow(), GIT_DIALOG)
+        settle(workspace)
+        assertNull(session.place)
+        assertTrue(session.dirty)
+        assertEquals(held, session.document)
+        assertNull(checkNotNull(workspace.gitHub).connection.token(1))
+        assertTrue(kept.toFile().walkTopDown().none { it.isFile }, "nothing of the repository is kept")
+        assertTrue(checkNotNull(workspace.files).recent.isEmpty())
+        assertTrue(workspace.commandsById.getValue(GitHubCommands.CONNECT).available(workspace))
+        assertFalse(workspace.commandsById.getValue(GitHubCommands.DISCONNECT).available(workspace))
+    }
+
+    @Test
     fun aPlaceOnGitHubIsKnownAgainFromThePathTheHostKeeps() {
         val place = "github://somebody/part/parts/project.dittocad"
         assertEquals(place, GitHubPlace.of(FilePath.of(place).shown).toString())

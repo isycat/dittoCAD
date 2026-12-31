@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import dittocad.github.Changed
+import dittocad.github.Commit
 import dittocad.github.GitHubFailure
 import dittocad.github.Repository
 import dittocad.github.WorkingCopy
@@ -11,6 +13,9 @@ import kotlinx.coroutines.flow.emptyFlow
  * commit goes to the branch on GitHub at once, so there is nothing to push.
  */
 class GitHubBackend(private val gitHub: GitHub) : GitBackend {
+    // The history read last of each repository, for as many commits and at the commit it was read at.
+    private val histories = mutableMapOf<String, History>()
+
     // How many commits GitHub had more when last asked, by repository.
     private val behind = mutableMapOf<String, Int>()
 
@@ -18,7 +23,9 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
         GitHubPlace.of(directory)?.takeIf { gitHub.repository(it.name) != null }?.copy(path = "")?.toString()
 
     override suspend fun snapshot(repoRoot: String, projectDir: String, commitLimit: Int): GitRepoSnapshot {
-        val copy = repository(repoRoot).copy
+        val repository = repository(repoRoot)
+        val history = historyOf(repoRoot, repository, commitLimit)
+        val copy = repository.copy
         return GitRepoSnapshot(
             repoRoot = repoRoot,
             projectSubdir = checkNotNull(GitHubPlace.of(projectDir)).path,
@@ -32,19 +39,45 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             changes = changesIn(copy),
             branches = emptyList(),
             tags = emptyList(),
-            commits = emptyList(),
-            hasMoreCommits = false,
+            commits = history?.commits.orEmpty(),
+            hasMoreCommits = history?.more == true,
             onGitHub = copy.link.name,
+            historyRead = history != null,
         )
     }
 
+    /** The commits the copy stands on, read anew once it stands on another; null while there is no access to read them. */
+    private suspend fun historyOf(repoRoot: String, repository: Repository, count: Int): History? {
+        val base = repository.copy.base
+        histories[repoRoot]?.takeIf { it.base == base && it.count >= count }?.let { return it }
+        return try {
+            val (commits, more) = repository.history(count)
+            val branch = GitRef(repository.copy.link.branch, GitRefKind.LOCAL_BRANCH)
+            History(base, count, commits.map { it.told(if (it.sha == base) listOf(branch) else emptyList()) }, more).also { histories[repoRoot] = it }
+        } catch (_: GitHubFailure) {
+            histories[repoRoot]
+        }
+    }
+
+    private class History(val base: String?, val count: Int, val commits: List<GitCommit>, val more: Boolean)
+
     override suspend fun readFile(repoRoot: String, repoRelativePath: String, revision: String?): String? = try {
-        repository(repoRoot).run { if (revision == null) read(repoRelativePath) else committed(repoRelativePath) }
+        repository(repoRoot).run { 
+            when (revision) {
+                null -> read(repoRelativePath)
+                "HEAD" -> committed(repoRelativePath)
+                else -> read(repoRelativePath, revision)
+            }
+        }
     } catch (_: GitHubFailure) {
         null
     }
 
-    override suspend fun commitFiles(repoRoot: String, hash: String): List<GitCommitFile> = emptyList()
+    override suspend fun commitFiles(repoRoot: String, hash: String): List<GitCommitFile> = try {
+        repository(repoRoot).changed(hash).map { GitCommitFile(it.path, it.how.kind(), it.from) }
+    } catch (_: GitHubFailure) {
+        emptyList()
+    }
 
     override suspend fun run(repoRoot: String, op: GitOp): GitActionResult {
         val repository = repository(repoRoot)
@@ -88,6 +121,17 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
     private suspend fun repository(root: String): Repository =
         checkNotNull(GitHubPlace.of(root)?.let { gitHub.repository(it.name) }) { "$root is not connected here" }
 }
+
+private fun Commit.told(refs: List<GitRef>) = GitCommit(sha, sha.take(SHORT_HASH), parents, author, date, message.lineSequence().first(), refs)
+
+private fun Changed.How.kind() = when (this) {
+    Changed.How.ADDED -> ChangeKind.ADDED
+    Changed.How.MODIFIED -> ChangeKind.MODIFIED
+    Changed.How.REMOVED -> ChangeKind.DELETED
+    Changed.How.RENAMED -> ChangeKind.RENAMED
+}
+
+private const val SHORT_HASH = 7
 
 private fun changesIn(copy: WorkingCopy): List<GitChange> {
     fun kindOf(path: String, gone: Boolean, new: ChangeKind) = when {

@@ -204,6 +204,7 @@ explains-view-fps = 초당 그리는 프레임 수를 표시하거나 숨깁니�
 explains-view-black-level = 뷰에서 가장 어두운 색의 어둡기를 정합니다
 explains-document-open-from-github = git 없이 GitHub 저장소의 프로젝트를 엽니다
 explains-document-connect-repository = 문서를 GitHub 저장소에 프로젝트로 저장합니다
+explains-document-disconnect-repository = 여기서 GitHub 저장소 연결을 해제합니다. 파일은 GitHub에 남습니다
 explains-document-save-as-project = 문서를 부품마다 파일 하나인 프로젝트 디렉터리로 저장합니다
 explains-report-tool-select = 그림 위의 표시를 선택합니다
 explains-report-tool-crop = 그림의 일부만 남깁니다

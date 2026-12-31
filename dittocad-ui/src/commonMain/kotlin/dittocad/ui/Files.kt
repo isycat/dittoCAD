@@ -994,6 +994,13 @@ class PartFiles(
         preferences[RECENT] = recent.joinToString("\n").ifEmpty { null }
     }
 
+    /** No longer takes [place] for a project's or a piece's: nothing is there any more. */
+    internal fun letGo(place: String) {
+        remember(place, keep = false)
+        projects -= place
+        pieces -= place
+    }
+
     private companion object {
         const val RECENT = "files.recent"
         const val RECENT_FILES = 10

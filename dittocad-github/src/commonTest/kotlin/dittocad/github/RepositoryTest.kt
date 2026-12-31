@@ -24,6 +24,11 @@ class RepositoryTest {
         override suspend fun keep(blob: String, text: String) {
             texts[blob] = text
         }
+
+        override suspend fun forget() {
+            copy = null
+            texts.clear()
+        }
     }
 
     private val gitHub = StandInGitHub()

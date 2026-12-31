@@ -34,37 +34,28 @@ private external fun fetched(method: String, url: String, headers: String, body:
 
 /**
  * GitHub's pages in a window beside the page, so the page and what is open in it stay. The endpoint sends the window
- * back to the page's own domain, where it and the page speak on a channel no other domain hears; it is one window throughout.
+ * back to the page's own domain, where it tells the page GitHub's answer on a channel no other domain hears.
  */
 class BrowserPages : GitHubPages {
     private var window: JsAny? = null
 
-    override suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned =
-        Returned(signIn.callback, wait(at(signIn.callback, besidePage(RETURN_PAGE))))
-
-    override fun open(address: String) {
-        go(address)
+    override suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned {
+        val returned = CompletableDeferred<String>()
+        go(at(signIn.callback, besidePage(RETURN_PAGE))) { returned.complete(it) }
+        return Returned(signIn.callback, Json.decodeFromString(returned.await()))
     }
+
+    override fun open(address: String) = go(address) {}
 
     override fun done() {
         window?.let(::close)
         window = null
     }
 
-    private suspend fun wait(address: String): Map<String, String> {
-        val returned = CompletableDeferred<String>()
-        listen(go(address)) { returned.complete(it) }
-        return Json.decodeFromString(returned.await())
-    }
-
-    /** The one window, at [address]. */
-    private fun go(address: String): JsAny {
-        val open = window?.also { goOn(it, address) } ?: opened(address, CHANNEL).also { window = it }
-        if (!isOpen(open)) {
-            done()
-            throw NotConnected.Blocked()
-        }
-        return open
+    /** Opens the window at [address], in place of one still open; [on] takes what comes back. */
+    private fun go(address: String, on: (String) -> Unit) {
+        done()
+        window = opened(address, CHANNEL, on) ?: throw NotConnected.Blocked()
     }
 
     private companion object {
@@ -79,37 +70,20 @@ fun besidePage(path: String): String = resolved(path)
 @JsFun("(path) => new URL(path, document.baseURI.split(/[?#]/)[0]).href")
 private external fun resolved(path: String): String
 
+// GitHub's pages may cut the window off from this page, so whether it is closed can't be seen, and it is asked to close
+// on the channel too.
 @JsFun(
-    """(address, name) => {
-        const open = { channel: new BroadcastChannel(name), here: false, on: null };
-        open.channel.onmessage = ({ data }) => {
-            open.here = data !== 'gone';
-            if (typeof data === 'string' && data.startsWith('{')) open.on?.(data);
-        };
-        open.window = window.open(address, name, 'popup,width=960,height=780');
-        return open;
+    """(address, name, on) => {
+        const window = globalThis.open(address, name, 'popup,width=960,height=780');
+        if (!window) return null;
+        const channel = new BroadcastChannel(name);
+        channel.onmessage = ({ data }) => on(data);
+        return { window, channel };
     }""",
 )
-private external fun opened(address: String, name: String): JsAny
+private external fun opened(address: String, name: String, on: (String) -> Unit): JsAny?
 
-// A window that came back to this domain goes on by the channel; one still elsewhere, or closed, is opened anew. The
-// window itself is not asked: GitHub's pages may cut it off from this one, and then it always says it is closed.
-@JsFun(
-    """(open, address) => {
-        if (open.here) open.channel.postMessage('go ' + address);
-        else open.window = window.open(address, open.channel.name, 'popup,width=960,height=780');
-        open.here = false;
-    }""",
-)
-private external fun goOn(open: JsAny, address: String)
-
-@JsFun("(open) => !!open.window")
-private external fun isOpen(open: JsAny): Boolean
-
-@JsFun("(open, on) => { open.on = on; }")
-private external fun listen(open: JsAny, on: (String) -> Unit)
-
-@JsFun("(open) => { open.channel.postMessage('close'); open.channel.close(); open.window?.close(); }")
+@JsFun("({ window, channel }) => { channel.postMessage('close'); channel.close(); window.close(); }")
 private external fun close(open: JsAny)
 
 object BrowserRandomness : Randomness {

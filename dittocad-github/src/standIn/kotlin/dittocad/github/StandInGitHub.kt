@@ -52,7 +52,13 @@ class StandInGitHub : Http {
         if (!signedIn) return Answer(401, "")
         val said = body?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty()
         val last = path.substringAfterLast('/').substringBefore('?')
+        if (method == "GET" && path.startsWith("commits?sha=")) return Answer(200, history(path))
+        if (method == "GET" && path.startsWith("contents/")) {
+            val (file, at) = path.removePrefix("contents/").split("?ref=")
+            return commits.getValue(at).tree[file]?.let { Answer(200, blobs.getValue(it)) } ?: Answer(404, "")
+        }
         return when ("$method ${path.substringBeforeLast('/')}") {
+            "GET commits" -> Answer(200, listed(last))
             "GET git/ref/heads" -> when {
                 branches.isEmpty() -> Answer(409, "")
                 else -> branches[last]?.let { Answer(200, """{"object":{"sha":"$it"}}""") } ?: Answer(404, "")
@@ -74,6 +80,23 @@ class StandInGitHub : Http {
             }
             else -> Answer(404, "")
         }
+    }
+
+    private fun history(path: String): String {
+        val from = path.substringAfter("sha=").substringBefore('&')
+        val page = path.substringAfter("&page=").toInt()
+        val count = path.substringAfter("per_page=").substringBefore('&').toInt()
+        return generateSequence(from) { commits.getValue(it).parents.firstOrNull() }.drop((page - 1) * count).take(count).joinToString(",", "[", "]", transform = ::listed)
+    }
+
+    private fun listed(sha: String): String = commits.getValue(sha).let { commit ->
+        val before = commit.parents.firstOrNull()?.let { commits.getValue(it).tree }.orEmpty()
+        val files = (before.keys + commit.tree.keys).filter { before[it] != commit.tree[it] }.joinToString {
+            val how = if (it !in before) "added" else if (it !in commit.tree) "removed" else "modified"
+            """{"filename":"$it","status":"$how"}"""
+        }
+        """{"sha":"$sha","parents":[${commit.parents.joinToString { """{"sha":"$it"}""" }}],"files":[$files],
+            "commit":{"tree":{"sha":"${tree(commit.tree)}"},"author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":"${commit.message}"}}"""
     }
 
     private fun since(base: String, head: String) = generateSequence(head) { commits.getValue(it).parents.firstOrNull() }.takeWhile { it != base }.count()

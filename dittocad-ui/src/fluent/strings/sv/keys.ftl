@@ -204,6 +204,7 @@ explains-view-fps = Visar eller döljer hur många bilder som ritas varje sekund
 explains-view-black-level = Ställer in hur mörk den mörkaste tonen i vyn är
 explains-document-open-from-github = Öppnar ett projekt från ett repo på GitHub, utan git
 explains-document-connect-repository = Sparar dokumentet som ett projekt i ett repo på GitHub
+explains-document-disconnect-repository = Glömmer GitHub-repot här; filerna finns kvar på GitHub
 explains-document-save-as-project = Sparar dokumentet som en projektkatalog, en fil per del
 explains-report-tool-select = Väljer markeringar på bilden
 explains-report-tool-crop = Behåller bara en del av bilden

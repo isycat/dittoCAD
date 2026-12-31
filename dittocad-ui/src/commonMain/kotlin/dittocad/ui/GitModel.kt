@@ -113,6 +113,8 @@ data class GitRepoSnapshot(
     val hasMoreCommits: Boolean,
     /** The repository's name where the project is in one on GitHub itself, worked on without git: a commit is there at once. */
     val onGitHub: String? = null,
+    /** Whether [commits] were read; on GitHub that needs access. */
+    val historyRead: Boolean = true,
 )
 
 /** Outcome of a mutating Git operation. */
