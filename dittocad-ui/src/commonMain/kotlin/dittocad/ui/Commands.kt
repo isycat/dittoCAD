@@ -767,7 +767,7 @@ object Commands {
         RowCommands.ALL +
         MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL + GitHubCommands.ALL
 
     /** What every selection can do, in the order a clicky action bar holds it, [DELETE] last. */
     val FOR_ANY_SELECTION = listOf(HIDE, ISOLATE, FRAME_SELECTION, DUPLICATE, DELETE)
@@ -790,7 +790,7 @@ object Commands {
     val MENU: List<List<String>> = listOf(
         // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
         // the model is. New, Open, Save, Save as, Close and Preferences are the host's menu's own.
-        listOf(ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER),
+        listOf(GitHubCommands.OPEN, GitHubCommands.CONNECT, ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
         listOf(ReportCommands.REPORT_BUG),
     )

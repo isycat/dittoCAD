@@ -8,9 +8,11 @@ fun GitController.performOp(op: GitOp, reloadAfter: Boolean = false, onSuccess: 
         busy = true
         problem = null
         try {
+            // What is open and unsaved is a side of its own when GitHub's changes come in: it is saved first, never lost.
+            if (op == GitOp.Pull && isOnGitHub(repo.repoRoot) && !saveAll(workspace.files, dirtySessionsIn(repo.repoRoot))) return@enqueue
             when (val result = backend?.run(repo.repoRoot, op)) {
                 is GitActionResult.Ok -> onSuccess()
-                is GitActionResult.Failed -> problem = Language.spoken.gitActionFailed(result.reason)
+                is GitActionResult.Failed -> failed(repo, result) { performOp(op, reloadAfter, onSuccess) }
                 null -> Unit
             }
             runRefresh()
@@ -18,6 +20,15 @@ fun GitController.performOp(op: GitOp, reloadAfter: Boolean = false, onSuccess: 
         } finally {
             busy = false
         }
+    }
+}
+
+/** Says why [result] was not done; where GitHub asks who is there first, it is asked, and then [again] does it. */
+private fun GitController.failed(repo: ActiveGitProject, result: GitActionResult.Failed, again: () -> Unit) {
+    if (result.signedOut) {
+        pendingDialog = GitDialogState.SignIn(repo.repoRoot, again)
+    } else {
+        problem = if (isOnGitHub(repo.repoRoot)) result.reason else Language.spoken.gitActionFailed(result.reason)
     }
 }
 
@@ -61,7 +72,7 @@ fun GitController.saveAndCommit(session: Session) {
             if (!stageIfEmpty(repo)) return@enqueue
             when (val committed = backend?.run(repo.repoRoot, GitOp.Commit(trimmed))) {
                 is GitActionResult.Ok -> commitDraft = ""
-                is GitActionResult.Failed -> problem = Language.spoken.gitActionFailed(committed.reason)
+                is GitActionResult.Failed -> failed(repo, committed) { commitStaged(trimmed) }
                 null -> Unit
             }
             runRefresh()

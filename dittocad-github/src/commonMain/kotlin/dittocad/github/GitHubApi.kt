@@ -71,6 +71,10 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     suspend fun commits(from: String, count: Int, page: Int): List<Commit> =
         read<List<ListedCommit>>("commits?sha=${escaped(from)}&per_page=$count&page=$page").map(ListedCommit::commit)
 
+    /** How many commits [head] has that [base] does not have; null where they share none. */
+    suspend fun newer(base: String, head: String): Int? =
+        ask("GET", "compare/$base...$head?per_page=1", empty = setOf(MISSING))?.let { JSON.decodeFromString<Compared>(it).ahead }
+
     /** The files the commit [sha] changed from its first parent. */
     suspend fun changed(sha: String): List<Changed> = buildList {
         var page = 1
@@ -183,6 +187,9 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     private class ListedCommit(val sha: String, val commit: Told, val parents: List<Sha>, val files: List<ListedFile> = emptyList()) {
         fun commit() = Commit(sha, commit.tree.sha, parents.map(Sha::sha), commit.author.name, commit.author.date, commit.message)
     }
+
+    @Serializable
+    private class Compared(@SerialName("ahead_by") val ahead: Int)
 
     @Serializable
     private class Entry(val path: String, val type: String, val sha: String)

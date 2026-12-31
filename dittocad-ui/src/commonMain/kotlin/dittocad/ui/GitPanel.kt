@@ -94,7 +94,9 @@ internal fun ColumnScope.GitPanelContent(workspace: Workspace, session: Session,
             return@Column
         }
         BranchLine(git, snapshot)
-        SegmentedChoice(
+        // A repository on GitHub worked on without git has its changes alone here.
+        val tab = if (snapshot.onGitHub == null) git.selectedTab else GitTab.CHANGES
+        if (snapshot.onGitHub == null) SegmentedChoice(
             GitTab.entries.map { Choice(it, it.title()) },
             git.selectedTab,
             { git.selectedTab = it },
@@ -102,7 +104,7 @@ internal fun ColumnScope.GitPanelContent(workspace: Workspace, session: Session,
             fill = true,
         )
         git.problem?.let { NoticeBar(it, tone = Tone.Failed, onClose = { git.problem = null }, inPanel = true) }
-        when (git.selectedTab) {
+        when (tab) {
             GitTab.CHANGES -> GitChangesTab(workspace, session, active, snapshot)
             GitTab.BRANCHES -> GitBranchesTab(git, snapshot)
             GitTab.HISTORY -> GitHistoryTab(workspace, session, active, snapshot)
@@ -126,7 +128,7 @@ private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Icon(Icons.Outlined.AccountTree, null, size = Ditto.sizes.smallIcon, tint = Ditto.colors.onSurfaceVariant)
         Text(
-            snapshot.branchName(),
+            snapshot.onGitHub?.let { Language.spoken.githubBranch(it, snapshot.branchName()) } ?: snapshot.branchName(),
             Modifier.weight(1f),
             style = Ditto.type.body,
             fontWeight = FontWeight.SemiBold,
@@ -142,7 +144,7 @@ private fun BranchLine(git: GitController, snapshot: GitRepoSnapshot) =
                 if (behind > 0) Language.spoken.gitPullCount(behind) else Language.spoken.gitPull(),
             ) { git.performOp(GitOp.Pull, reloadAfter = true) }
             if (behind > 0) Count(Language.spoken.gitBehindOnly(behind))
-            LineButton(
+            if (snapshot.onGitHub == null) LineButton(
                 git,
                 Icons.Outlined.ArrowUpward,
                 if (ahead > 0) Language.spoken.gitPushCount(ahead) else Language.spoken.gitPush(),

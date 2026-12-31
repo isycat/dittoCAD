@@ -16,17 +16,21 @@ data class Given(val id: Long, @SerialName("full_name") val name: String, @Seria
  */
 interface GitHubPages {
     /**
-     * Opens the page at the address [at] makes of the one GitHub is to return to, and waits until it does: that address,
-     * and what came with it. Cancelling the wait closes what it opened.
+     * Opens the page at the address [at] makes of the one GitHub is to return to, and of the app's page the endpoint is
+     * to send the person on to, null where GitHub returns here by itself; waits until it does, with what came back.
      */
-    suspend fun visit(at: (back: String) -> String): Returned
+    suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned
 
-    /** Opens [address], where the person chooses what dittoCAD may reach, and waits until that is done where it can be told. */
-    suspend fun open(address: String)
+    /** Opens [address], where the person chooses what dittoCAD may reach; nothing tells when that is done. */
+    fun open(address: String)
 
     /** Closes the window, once nothing more is asked in it. */
     fun done()
 }
+
+/** What the endpoint says of signing in: the GitHub App's number and name, where GitHub returns, and where a browser is left after. */
+@Serializable
+class SignIn(val client: String, val slug: String, val callback: String, val connected: String)
 
 /** What GitHub returned to [back] with. */
 class Returned(val back: String, val values: Map<String, String>)
@@ -46,6 +50,9 @@ sealed class NotConnected(message: String) : Exception(message) {
     /** What came back does not belong to what was asked, or is too old: connect again. */
     class Stale : NotConnected("the answer does not fit the question")
 
+    /** The browser did not open GitHub's window. */
+    class Blocked : NotConnected("the browser opened no window")
+
     /** GitHub gives access to no such repository, or would give more than that one. */
     class NoAccess : NotConnected("no access to this repository")
 
@@ -54,7 +61,7 @@ sealed class NotConnected(message: String) : Exception(message) {
 }
 
 /**
- * Access to GitHub for this session, through the sign-in endpoint at [endpoint] (`.../github/`). It is held in memory
+ * Access to GitHub for this session, through the sign-in endpoint at [endpoint], which ends in `/`. It is held in memory
  * alone, one token for each repository, and written nowhere: another session asks GitHub again.
  */
 class Connection(
@@ -65,7 +72,7 @@ class Connection(
     private val site: String = "https://github.com",
 ) {
     private val tokens = mutableMapOf<Long, String>()
-    private var known: App? = null
+    private var known: SignIn? = null
 
     /** The token that reaches the repository [number]; null while there is none. */
     fun token(number: Long): String? = tokens[number]
@@ -96,15 +103,31 @@ class Connection(
     /** Stops asking: the window closes. */
     fun cancel() = pages.done()
 
-    private suspend fun app(): App = known ?: JSON.decodeFromString<App>(sent("GET", "app", null)).also { known = it }
+    /** Whether signing in is offered here: the endpoint answers as itself. */
+    suspend fun offered(): Boolean = try {
+        app()
+        true
+    } catch (_: GitHubFailure.Offline) {
+        false
+    } catch (_: NotConnected) {
+        false
+    } catch (_: IllegalArgumentException) {
+        // A site without the endpoint may answer every address with its page.
+        false
+    }
+
+    private suspend fun app(): SignIn = known ?: JSON.decodeFromString<SignIn>(sent("GET", "app", null)).also { known = it }
 
     private suspend fun signedIn(repository: Long?): String {
-        val state = secret()
+        val secret = secret()
         val verifier = secret()
         val challenge = URL_SAFE.encode(randomness.sha256(verifier.encodeToByteArray()))
-        val client = app().client
-        val returned = pages.visit { back ->
-            "$site/login/oauth/authorize?client_id=$client&redirect_uri=${asked(back)}&state=$state&code_challenge=$challenge&code_challenge_method=S256"
+        val app = app()
+        var state = secret
+        val returned = pages.visit(app) { back, page ->
+            // The endpoint reads the page to go on to after the dot; what comes back is compared whole.
+            state = secret + page?.let { "." + URL_SAFE.encode(it.encodeToByteArray()) }.orEmpty()
+            "$site/login/oauth/authorize?client_id=${app.client}&redirect_uri=${asked(back)}&state=$state&code_challenge=$challenge&code_challenge_method=S256"
         }
         if (returned.values["state"] != state) throw NotConnected.Stale()
         if (returned.values["error"] == "access_denied") throw NotConnected.Declined()
@@ -129,9 +152,6 @@ class Connection(
             else -> NotConnected.Unavailable()
         }
     }
-
-    @Serializable
-    private class App(val client: String, val slug: String)
 
     @Serializable
     private class Code(val code: String, val verifier: String, val redirect: String, val repository: Long? = null)

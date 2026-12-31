@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,6 +56,12 @@ fun StartPage(workspace: Workspace, icon: Painter?, modifier: Modifier = Modifie
                     keyCaps(workspace.keymap.keysFor(Commands.OPEN)),
                 ) { files.request(FileRequest.Open) }
             },
+            if (!workspace.gitHubOffered) null else StartAction(
+                Language.spoken.githubOpen(),
+                Language.spoken.githubOpenDetail(),
+                Icons.Outlined.CloudDownload,
+                keyCaps(workspace.keymap.keysFor(GitHubCommands.OPEN)),
+            ) { workspace.connectGitHub(null) },
         ),
         files?.recent.orEmpty().map { recentDocument(checkNotNull(files), it) },
         listOf(PresetGroup(Language.spoken.samples(), samples(workspace))),
@@ -89,7 +96,7 @@ private class Looked(val there: Boolean, val picture: ImageBitmap?)
 @Composable
 private fun recentDocument(files: PartFiles, place: String): RecentDocument {
     val looked by produceState(Looked(there = true, picture = null), place) {
-        files.placedStore?.let { store -> value = Looked(store.isThere(place), store.picture(place)) }
+        files.storeOf(place)?.let { store -> value = Looked(store.isThere(place), store.picture(place)) }
     }
     val name = place.substringAfterLast('/').substringAfterLast('\\')
     val directory = place.removeSuffix(name).trimEnd('/', '\\')

@@ -1,3 +1,4 @@
+import dittocad.packing.gitHubSignIn
 import dittocad.packing.licences
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
@@ -106,7 +107,11 @@ val siteTask = tasks.register<Sync>("site") {
     from(pageResources.elements.map { zips -> zips.map { archives.zipTree(it.asFile) } }) { exclude(listed) }
     from(pageFonts.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { exclude(listed + "META-INF/**") }
     from(packedLicences)
-    from(layout.projectDirectory.dir("page"))
+    val signIn = gitHubSignIn()
+    inputs.property("gitHubSignIn", signIn)
+    from(layout.projectDirectory.dir("page")) {
+        filesMatching("index.html") { filter { it.replace("name=\"dittocad-github\" content=\"\"", "name=\"dittocad-github\" content=\"${signIn.get()}\"") } }
+    }
     from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
     into(site)
 }

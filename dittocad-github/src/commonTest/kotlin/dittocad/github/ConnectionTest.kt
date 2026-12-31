@@ -1,6 +1,7 @@
 package dittocad.github
 
 import kotlinx.coroutines.test.runTest
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -14,19 +15,19 @@ class ConnectionTest {
     private var answer = Answer(200, """{"token":"one","seconds":28800}""")
     private val http = Http { _, url, _, body ->
         sent += url to body
-        if (url.endsWith("/app")) Answer(200, """{"client":"client","slug":"dittocad"}""") else answer
+        if (url.endsWith("/app")) Answer(200, """{"client":"client","slug":"dittocad","callback":"$BACK","connected":"https://sign.example/cad/connected"}""") else answer
     }
 
     /** GitHub's page as a person passes it: what it returns with, by what it was opened with. */
     private var returns: (Map<String, String>) -> Map<String, String> = { mapOf("code" to "good", "state" to it.getValue("state")) }
     private val visited = mutableListOf<String>()
     private val pages = object : GitHubPages {
-        override suspend fun visit(at: (String) -> String): Returned {
-            val address = at("https://one.example/cad/github/callback").also(visited::add)
-            return Returned("https://one.example/cad/github/callback", returns(address.substringAfter('?').split('&').associate { it.substringBefore('=') to it.substringAfter('=') }))
+        override suspend fun visit(signIn: SignIn, at: (String, String?) -> String): Returned {
+            val address = at(signIn.callback, "https://one.example/cad/github-return.html").also(visited::add)
+            return Returned(signIn.callback, returns(address.substringAfter('?').split('&').associate { it.substringBefore('=') to it.substringAfter('=') }))
         }
 
-        override suspend fun open(address: String) {
+        override fun open(address: String) {
             visited += address
         }
 
@@ -38,7 +39,7 @@ class ConnectionTest {
 
         override suspend fun sha256(bytes: ByteArray) = ByteArray(32) { (bytes[it] + 1).toByte() }
     }
-    private val connection = Connection(http, "https://one.example/cad/github/", pages, randomness)
+    private val connection = Connection(http, "https://sign.example/cad/", pages, randomness)
 
     @Test
     fun access_is_to_one_repository_and_the_secret_half_never_reaches_the_page() = runTest {
@@ -50,7 +51,9 @@ class ConnectionTest {
         val half = asked.substringAfter("\"verifier\":\"").substringBefore('"')
         assertEquals(43, half.length)
         assertFalse(half in visited.single())
-        assertContains(visited.single(), "redirect_uri=https%3A%2F%2Fone.example%2Fcad%2Fgithub%2Fcallback")
+        assertContains(visited.single(), "redirect_uri=https%3A%2F%2Fsign.example%2Fcad%2Fcallback")
+        val page = visited.single().substringAfter("state=").substringBefore('&').substringAfter('.')
+        assertEquals("https://one.example/cad/github-return.html", Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode(page).decodeToString())
     }
 
     @Test
@@ -71,5 +74,9 @@ class ConnectionTest {
         answer = Answer(403, """{"reason":"REPOSITORY"}""")
         assertFailsWith<NotConnected.NoAccess> { connection.connect(7) }
         assertNull(connection.token(7))
+    }
+
+    private companion object {
+        const val BACK = "https://sign.example/cad/callback"
     }
 }

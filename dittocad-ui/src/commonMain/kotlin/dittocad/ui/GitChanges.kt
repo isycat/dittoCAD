@@ -57,7 +57,7 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
         if (snapshot.merging || conflicts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) { GitHeading(Language.spoken.gitConflictsHeading(conflicts.size)) }
-                Button(Language.spoken.gitAbortMerge(), { git.performOp(GitOp.AbortMerge, reloadAfter = true) }, enabled = !git.busy)
+                if (snapshot.merging) Button(Language.spoken.gitAbortMerge(), { git.performOp(GitOp.AbortMerge, reloadAfter = true) }, enabled = !git.busy)
             }
             conflicts.forEach { change ->
                 ChangeItems(git, session, listOf(change to itemOf(change)), GIT_CONFLICT_ROW)

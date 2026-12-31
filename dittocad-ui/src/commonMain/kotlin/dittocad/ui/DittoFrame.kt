@@ -235,6 +235,8 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
+    GitHubOffer(workspace)
+    workspace.gitHubConnecting?.let { GitHubDialog(it) }
     workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
     // Over everything else: what is asked of the files waits on it.
     workspace.documentFiles?.Picker()

@@ -111,13 +111,15 @@ data class GitRepoSnapshot(
     val tags: List<GitTag>,
     val commits: List<GitCommit>,
     val hasMoreCommits: Boolean,
+    /** The repository's name where the project is in one on GitHub itself, worked on without git: a commit is there at once. */
+    val onGitHub: String? = null,
 )
 
 /** Outcome of a mutating Git operation. */
 sealed interface GitActionResult {
     data class Ok(val message: String? = null) : GitActionResult
 
-    data class Failed(val reason: String) : GitActionResult
+    data class Failed(val reason: String, val signedOut: Boolean = false) : GitActionResult
 }
 
 /** Which side to keep when resolving a conflict on a project file. */

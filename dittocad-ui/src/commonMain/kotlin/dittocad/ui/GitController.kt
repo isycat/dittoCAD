@@ -31,6 +31,9 @@ sealed interface GitDialogState {
 
     data class RevertConfirm(val commit: GitCommit) : GitDialogState
 
+    /** Access to the repository at [repoRoot] is asked of GitHub again, and then [again] does what needed it. */
+    data class SignIn(val repoRoot: String, val again: () -> Unit) : GitDialogState
+
     data class AddRemote(val currentUrl: String?) : GitDialogState
 }
 

@@ -43,7 +43,15 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     }
 
     /** Changes the copy as [change] says, and keeps it before anything reads it. */
-    suspend fun change(change: (WorkingCopy) -> WorkingCopy) = changing.withLock { keep(change(copy)) }
+    suspend fun change(change: (WorkingCopy) -> WorkingCopy) = changing.withLock {
+        catchUp()
+        keep(change(copy))
+    }
+
+    /** Takes up what another window of dittoCAD kept of the same copy meanwhile, so that neither undoes the other's edits. */
+    private suspend fun catchUp() {
+        kept.copy()?.takeIf { it.link.number == copy.link.number }?.let { copy = it.copy(link = it.link.copy(name = copy.link.name)) }
+    }
 
     /** What [path] holds now, or as staged, or as committed; null where there is no such file. */
     suspend fun read(path: String): String? = with(copy) { (edited[path] ?: staged[path])?.let { return it.text } }.let { committed(path) }
@@ -68,6 +76,7 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
 
     /** Commits what is staged on the branch; [GitHubFailure.Moved] where it has commits this copy does not have. */
     suspend fun commit(message: String) = changing.withLock {
+        catchUp()
         val going = copy.staged
         check(going.isNotEmpty() && copy.conflicts.isEmpty()) { "nothing is ready to commit" }
         val texts = going.mapValues { it.value.text }
@@ -84,8 +93,12 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         keep(copy.copy(base = made.sha, files = files, staged = emptyMap()))
     }
 
-    /** Whether the branch on GitHub has commits this copy does not have. */
-    suspend fun behind(): Boolean = api.head(copy.link.branch) != copy.base
+    /** How many commits the branch on GitHub has that this copy does not have. */
+    suspend fun behind(): Int {
+        val head = api.head(copy.link.branch) ?: return 0
+        val base = copy.base
+        return if (head == base) 0 else base?.let { api.newer(it, head) } ?: 1
+    }
 
     /**
      * Brings the branch's newer commits into the copy. A file changed on one side alone is as that side has it; one
@@ -93,6 +106,7 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
      * standing until then.
      */
     suspend fun update() = changing.withLock {
+        catchUp()
         val head = api.head(copy.link.branch) ?: return@withLock
         if (head == copy.base) return@withLock
         val files = api.files(api.commit(head).tree)

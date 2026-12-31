@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Connected to GitHub</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111118;color:#e4e2ea;font:15px/1.5 system-ui,sans-serif;text-align:center}
+h1{font-size:21px;font-weight:600;margin:0 0 8px}
+p{margin:0;color:#c7c5d0}
+</style>
+</head>
+<body>
+<main><h1>Connected to GitHub</h1><p>You can close this window and go back to dittoCAD.</p></main>
+<script>
+// Hands GitHub's answer to the app's page, on a channel pages of this domain alone hear, and clears it from the address.
+// The app then opens GitHub's page here again, for the repository chosen, or closes the window.
+const back = Object.fromEntries(new URLSearchParams(location.search));
+history.replaceState(null, '', location.pathname);
+const app = new BroadcastChannel('dittocad-github');
+app.onmessage = ({ data }) => {
+  if (data === 'close') window.close();
+  else if (typeof data === 'string' && data.startsWith('go https://github.com/')) location.href = data.slice(3);
+};
+addEventListener('pagehide', () => app.postMessage('gone'));
+app.postMessage(JSON.stringify(back));
+</script>
+</body>
+</html>

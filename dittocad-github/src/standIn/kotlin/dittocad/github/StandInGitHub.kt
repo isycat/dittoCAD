@@ -57,6 +57,7 @@ class StandInGitHub : Http {
                 branches.isEmpty() -> Answer(409, "")
                 else -> branches[last]?.let { Answer(200, """{"object":{"sha":"$it"}}""") } ?: Answer(404, "")
             }
+            "GET compare" -> last.split("...").let { (base, head) -> Answer(200, """{"ahead_by":${since(base, head)}}""") }
             "GET git/commits" -> Answer(200, commit(last))
             "GET git/trees" -> Answer(200, """{"truncated":false,"tree":[${entries(trees.getValue(last))}]}""")
             "GET git/blobs" -> Answer(200, blobs.getValue(last))
@@ -74,6 +75,8 @@ class StandInGitHub : Http {
             else -> Answer(404, "")
         }
     }
+
+    private fun since(base: String, head: String) = generateSequence(head) { commits.getValue(it).parents.firstOrNull() }.takeWhile { it != base }.count()
 
     private fun entries(files: Map<String, String>) =
         files.entries.joinToString { (path, sha) -> """{"path":"$path","type":"blob","sha":"$sha"}""" }

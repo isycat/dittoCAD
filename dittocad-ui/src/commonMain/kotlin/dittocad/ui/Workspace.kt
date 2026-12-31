@@ -84,8 +84,10 @@ class Workspace(
     panelsBefore: String? = null,
     /** What the person chose for the interface of every program on the host: its language, its search bar and how full its action bars are. */
     val interfaceSettings: InterfaceSettings = InterfaceSettings(null),
-    /** How the platform talks to Git for open projects (desktop alone; null in the browser). */
+    /** How the platform talks to Git for open projects (desktop alone; the browser has [gitHub]). */
     gitBackend: GitBackend? = null,
+    /** The repositories on GitHub worked in, where the platform can sign in to it. */
+    val gitHub: GitHub? = null,
 ) {
     internal val behindPicture = BehindPicture(evaluations) { awaitsPicture }
 
@@ -272,10 +274,16 @@ class Workspace(
 
     /** Whether each way of the hold tools places a datum from what is picked, found once for it ([WaysPlaced]). */
     internal val waysPlaced = WaysPlaced()
-    val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
+    val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences, gitHub?.let(::GitHubProjects)) }
 
     /** Internal CAD Git controller for open project directories inside a Git repository. */
-    val git = GitController(this, gitBackend)
+    val git = GitController(this, gitHub?.let { GitWhereItIs(gitBackend, GitHubBackend(it)) } ?: gitBackend)
+
+    /** Whether GitHub can be signed in to here, found out as the window opens. */
+    internal var gitHubOffered: Boolean by mutableStateOf(false)
+
+    /** The repository being connected, while its dialog asks for it. */
+    internal var gitHubConnecting: GitHubConnecting? by mutableStateOf(null)
 
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session

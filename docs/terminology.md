@@ -73,6 +73,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   is composable). The same document as one file holds. Never "folder", "document
   folder", "repository" or "workspace" in a label; the directory it lives in is only ever named by
   its location.
+- **repository**: a repository on GitHub a project is in, by its name there, `owner/name`. It is **connected**, never
+  "linked", "synced" or "mounted"; a **commit** puts what was saved there. In German, Japanese and the others, GitHub's
+  own word for it.
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
   "body", "model" (the model is everything shown).
 - **prism**: a volume made by sweeping a regular polygon, by its radius to the corners, its sides, its angle and its

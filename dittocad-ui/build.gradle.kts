@@ -22,6 +22,8 @@ kotlin {
             api(project(":dittocad-code-kotlin"))
             api(project(":dittocad-viewport"))
             api(project(":dittocad-constraints"))
+            // Projects in a GitHub repository, in the browser and on the desktop alike.
+            api(project(":dittocad-github"))
             // Every word the interface shows (dittocad-strings, from src/fluent/strings here).
             api(project(":dittocad-strings"))
             // The commit the build is made from, shown at the foot of the start page.
@@ -48,6 +50,8 @@ kotlin {
             optIn("dittocad.viewport.InPart")
             optIn("dittocad.viewport.MeshPlacing")
         }
+        // The stand-in for GitHub its own module's tests use.
+        jvmTest { kotlin.srcDir(project(":dittocad-github").file("src/standIn/kotlin")) }
         // The interface's tests all run on the JVM: V8 on its own cannot load the browser's Skia, which this module imports.
         jvmTest.dependencies {
             implementation(kotlin("test"))

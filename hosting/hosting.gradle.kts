@@ -124,6 +124,8 @@ val hostedSite by tasks.registering(Sync::class) {
         val meta = "<meta charset=\"utf-8\">"
         check(meta in page.readText()) { "The page has no $meta to put robots' after" }
         page.writeText(page.readText().replaceFirst(meta, "$meta\n  <meta name=\"robots\" content=\"noindex, nofollow\">"))
+        val seen = dittocad.packing.hostingAddressesIn(folder)
+        check(seen.isEmpty()) { "The site names a hosting address, where people are to see our own domains alone: $seen" }
         folder.resolve("robots.txt").writeText("User-agent: *\nDisallow: /\n")
     }
 }

@@ -33,19 +33,17 @@ private external interface Fetched : JsAny {
 private external fun fetched(method: String, url: String, headers: String, body: String?): Promise<Fetched>
 
 /**
- * GitHub's pages in a window beside the page, so the page and what is open in it stay. The window comes back to the
- * page's own domain, where it and the page speak on a channel no other domain hears; it is one window throughout.
+ * GitHub's pages in a window beside the page, so the page and what is open in it stay. The endpoint sends the window
+ * back to the page's own domain, where it and the page speak on a channel no other domain hears; it is one window throughout.
  */
 class BrowserPages : GitHubPages {
     private var window: JsAny? = null
 
-    override suspend fun visit(at: (back: String) -> String): Returned {
-        val back = besidePage(CALLBACK)
-        return Returned(back, wait(at(back)))
-    }
+    override suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned =
+        Returned(signIn.callback, wait(at(signIn.callback, besidePage(RETURN_PAGE))))
 
-    override suspend fun open(address: String) {
-        wait(address)
+    override fun open(address: String) {
+        go(address)
     }
 
     override fun done() {
@@ -55,13 +53,22 @@ class BrowserPages : GitHubPages {
 
     private suspend fun wait(address: String): Map<String, String> {
         val returned = CompletableDeferred<String>()
-        val open = window?.also { goOn(it, address) } ?: opened(address, CHANNEL).also { window = it }
-        listen(open) { returned.complete(it) }
+        listen(go(address)) { returned.complete(it) }
         return Json.decodeFromString(returned.await())
     }
 
+    /** The one window, at [address]. */
+    private fun go(address: String): JsAny {
+        val open = window?.also { goOn(it, address) } ?: opened(address, CHANNEL).also { window = it }
+        if (!isOpen(open)) {
+            done()
+            throw NotConnected.Blocked()
+        }
+        return open
+    }
+
     private companion object {
-        const val CALLBACK = "github/callback"
+        const val RETURN_PAGE = "github-return.html"
         const val CHANNEL = "dittocad-github"
     }
 }
@@ -74,22 +81,32 @@ private external fun resolved(path: String): String
 
 @JsFun(
     """(address, name) => {
-        const channel = new BroadcastChannel(name);
-        return { channel, window: window.open(address, name, 'popup,width=960,height=780') };
+        const open = { channel: new BroadcastChannel(name), here: false, on: null };
+        open.channel.onmessage = ({ data }) => {
+            open.here = data !== 'gone';
+            if (typeof data === 'string' && data.startsWith('{')) open.on?.(data);
+        };
+        open.window = window.open(address, name, 'popup,width=960,height=780');
+        return open;
     }""",
 )
 private external fun opened(address: String, name: String): JsAny
 
-// A window that came back to this domain goes on by the channel; one still on GitHub's pages, or closed, is opened anew.
+// A window that came back to this domain goes on by the channel; one still elsewhere, or closed, is opened anew. The
+// window itself is not asked: GitHub's pages may cut it off from this one, and then it always says it is closed.
 @JsFun(
     """(open, address) => {
-        open.channel.postMessage('go ' + address);
-        if (!open.window || open.window.closed) open.window = window.open(address, open.channel.name, 'popup,width=960,height=780');
+        if (open.here) open.channel.postMessage('go ' + address);
+        else open.window = window.open(address, open.channel.name, 'popup,width=960,height=780');
+        open.here = false;
     }""",
 )
 private external fun goOn(open: JsAny, address: String)
 
-@JsFun("(open, on) => { open.channel.onmessage = ({ data }) => { if (typeof data === 'string' && data.startsWith('{')) on(data); }; }")
+@JsFun("(open) => !!open.window")
+private external fun isOpen(open: JsAny): Boolean
+
+@JsFun("(open, on) => { open.on = on; }")
 private external fun listen(open: JsAny, on: (String) -> Unit)
 
 @JsFun("(open) => { open.channel.postMessage('close'); open.channel.close(); open.window?.close(); }")
