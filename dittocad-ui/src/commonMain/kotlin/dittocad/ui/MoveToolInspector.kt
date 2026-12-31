@@ -101,7 +101,7 @@ internal fun StandingFields(session: Session, mover: Mover, location: Boolean = 
     val (at, turned) = standing ?: return
     val values = parametersInScope(session)
     if (location) {
-        XyzField(LOCATION_ROW, at, expressionCheck(values, Dimension.LENGTH)) { axis, written ->
+        XyzField(LOCATION_ROW, at, expressionCheck(values, Dimension.LENGTH), showUnit = false) { axis, written ->
             session.dragTo(null, listOf(Change(Target.Location(mover, axis), written)))
         }
     }

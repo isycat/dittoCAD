@@ -39,9 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Action
 import com.isycat.compose.ditto.ActionRow
@@ -53,7 +51,6 @@ import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.ItemList
-import com.isycat.compose.ditto.LabelColumn
 import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
@@ -473,21 +470,13 @@ private fun PanelStack.DocumentSettings(session: Session) {
 /** The places its sizes show to, and, with more than one part, what is said of parts that overlap. */
 @Composable
 private fun DocumentRows(session: Session) {
-    // No name is cut short: the column is as wide as the longest.
-    val measurer = rememberTextMeasurer()
-    val longest =
-        with(LocalDensity.current) { measurer.measure(labelText(OVERLAP_THRESHOLD), Ditto.type.body, maxLines = 1).size.width.toDp() }
-    val names = maxOf(longest + NAME_GAP, Ditto.sizes.label)
-    PropertyRows(column = remember(names) { LabelColumn(names) }) {
+    PropertyRows {
         DecimalsRow(session)
         // With one part there is nothing for it to overlap.
         if (session.document.parts.size > 1) CheckOverlapsRow(session)
         OverlapThresholdRow(session)
     }
 }
-
-// What stands between a name and its value.
-private val NAME_GAP = 12.dp
 
 /** The document as a whole: how it shows and checks sizes, the parameters every part reads, and its joints. */
 @Composable

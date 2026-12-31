@@ -77,7 +77,7 @@ private fun adjustmentsOf(session: Session, holder: Feature, shows: (FaceReferen
         val removes = { placed(holder.locationsHeld - location) }
         adjustment(session, listOf(holder.id, LOCATION_OF, index), LOCATION_OF, location.face, location.body, removes) {
             val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-            XyzField(Language.spoken.location(), location.location, check) { axis, written ->
+            XyzField(Language.spoken.location(), location.location, check, showUnit = false) { axis, written ->
                 val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
                 placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
             }

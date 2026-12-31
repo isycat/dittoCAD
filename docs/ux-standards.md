@@ -1173,6 +1173,8 @@ and leaves its unit, so a number typed alone keeps the unit: 25 over 20 mm is 25
 replaces the one shown, never stands beside it: 2.5 cm over 20 mm is 2.5 cm, and 25 mm is 25 mm. It is done once, in
 the shared field, for every typed value (ValueKeysTest).
 
+**A location carries no unit** (2026-12-31). The X, Y and Z of a Location are bare numbers in the document's unit, since a person keeps track of world units; a unit typed after a number still counts (2 cm is read as 2 cm), and every other value keeps its unit.
+
 **A click on a value lands on the value.** What acts on a value, as a parameter's Remove and lock, stands beside its
 field, never in it, so a click on the field never removes, locks or resolves anything (`InspectorLooksTest`, the
 `parameter-hover` window check).
