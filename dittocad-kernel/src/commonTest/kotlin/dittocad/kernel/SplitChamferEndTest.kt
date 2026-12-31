@@ -13,10 +13,16 @@ import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.RuledWork
 import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.withLoops
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -61,15 +67,49 @@ class SplitChamferEndTest {
         assertTrue(BodyCheck.findings(made).isEmpty())
     }
 
+    private fun splineBracket(): Body {
+        val stock = bracket()
+        val edge = picked(stock)
+        val curve = edge.curve.asSpline(edge.start, edge.end, 1e-6)
+        val rail = Edge(curve, edge.start, edge.end, edge.startVertex, edge.endVertex)
+        return Body(stock.faces.map { face ->
+            face.withLoops(face.loops.map { loop ->
+                Loop(loop.coedges.map { if (it.edge === edge) it.copy(edge = rail) else it })
+            })
+        })
+    }
+
+    @Test
+    fun aContactTurningBackAtTheBoreEndsBeforeTheFold() {
+        val raw = splineBracket()
+        val edge = picked(raw)
+        val placements = listOf(Transform.IDENTITY, Transform.reflection(Vec3.ZERO, Vec3.X), Transform.translation(Vec3(50.0, -30.0, 20.0)))
+        val removed = placements.map { placement ->
+            val stock = raw.transformed(placement)
+            val pick = stock.edges.minBy { it.midpoint.distanceTo(placement.point(edge.midpoint)) }
+            val made = Blends.chamfer(stock, listOf(pick), 1.05, "cut").orThrow()
+            assertTrue(BodyCheck.findings(made).isEmpty())
+            val closure = made.faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }
+            assertTrue(closure.length < Tolerance.DEFAULT.linear)
+            stock.properties.volume - made.properties.volume
+        }
+        assertTrue(removed.first() > 0.0)
+        removed.forEach { assertEquals(removed.first(), it, Tolerance.DEFAULT.linear) }
+    }
+
     @Test
     fun distantBoxesDoNotAddContactSolves() {
+        assertLocalSolves(bracket(), 0.2)
+        assertLocalSolves(splineBracket(), 1.05)
+    }
+
+    private fun assertLocalSolves(base: Body, size: Double) {
         val counts = listOf(10, 1000).map { count ->
-            val base = bracket()
             val picked = picked(base)
             val others = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (10.0 + it * 2.0), "box$it").faces }
             val stock = Body(base.faces + others)
             val before = RuledWork.feet
-            Blends.chamfer(stock, listOf(picked), 0.2, "cut").orThrow()
+            Blends.chamfer(stock, listOf(picked), size, "cut").orThrow()
             RuledWork.feet - before
         }
         assertTrue(counts.first() > 0)
