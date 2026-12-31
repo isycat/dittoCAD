@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.CheckWork
 import dittocad.kernel.check.MassProperties
@@ -15,6 +16,7 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
@@ -180,6 +182,23 @@ class StrokePassedTest {
         assertEquals(gained, made.properties.volume - part.properties.volume, tolerance.linear)
         assertEquals(2, made.faces.count { it.surface is BSplineSurface })
         assertLocalChecks(part, 0.75, gained)
+    }
+
+    @Test
+    fun theEndWallsOfAPassedStripAreEachAddressedByTheirOwnUpperEdge() {
+        val part = sunkChannel()
+        val pick = part.outer()
+        val cap = part.faces.filter { it.surface is Plane && part.facesBeside(pick).contains(it) }.maxBy { it.bounds.center.z }
+        assertEquals(1, Blends.edgesBetween(part, pick.name, cap.name).size)
+        val made = Shells.moveFace(part, pick.name, 0.75).orFail()
+        // The strip's own edge is gone: no edge between the picked name and the cap is left to blend again.
+        assertEquals(0, Blends.edgesBetween(made, pick.name, cap.name).size)
+        val walls = made.faces.filter { it.name.value.startsWith(pick.name.value + "~through") }
+        assertEquals(2, walls.size)
+        assertTrue(walls.all { it.surface is Plane })
+        // Each end wall meets the cap along one edge that can be picked alone: the walls hold only their own origins.
+        walls.forEach { wall -> assertEquals(1, Blends.edgesBetween(made, wall.name, cap.name).size) }
+        assertTrue(walls.none { pick.name in it.origins })
     }
 
     @Test
