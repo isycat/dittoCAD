@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
 import org.gradle.process.ExecOperations
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import java.io.OutputStream
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
@@ -186,12 +187,21 @@ val wgpuNativeSource by tasks.registering {
     val bindings = layout.projectDirectory.dir("tools/wgpu-native/bindings")
     val source = wgpuNativeDir.map { it.dir("source") }
     val run = objects.newInstance<Runs>().exec
+    val cargo = cargoFound
+    val missing = cargoMissing
     inputs.property("release", release)
     inputs.files(patches)
     inputs.files(ownPatches)
     inputs.dir(bindings)
     outputs.dir(source)
     outputs.dir(wgpu)
+    doFirst {
+        if (!missing) return@doFirst
+        throw GradleException(
+            "No cargo found to build wgpu's native library: install Rust (https://rustup.rs), or name cargo with " +
+                "-Pcargo=<path> or CARGO_HOME",
+        )
+    }
     doLast {
         val dir = source.get().asFile
         dir.deleteRecursively()
@@ -215,6 +225,13 @@ val wgpuNativeSource by tasks.registering {
         ownPatches.files.sorted().forEach { patch -> run.exec { workingDir(wgpuDir); commandLine("git", "apply", patch.path) } }
         patches.files.sorted().forEach { patch -> run.exec { workingDir(dir); commandLine("git", "apply", patch.path) } }
         bindings.asFile.copyRecursively(dir.resolve("ffi/bindings"))
+        // The lock file in line with the patches, as cargo would write it while it builds: the source then stays as this
+        // task leaves it, and a later run does not fetch it again.
+        run.exec {
+            workingDir(dir)
+            commandLine(cargo, "metadata", "--quiet", "--format-version", "1")
+            standardOutput = OutputStream.nullOutputStream()
+        }
     }
 }
 // The platform the app is built for: this machine's, or with -PtargetOs=windows Windows on x86-64 from another machine,
@@ -247,20 +264,11 @@ val wgpuNativeBuild by tasks.registering(Exec::class) {
     environment("CARGO_TARGET_DIR", wgpuNativeDir.get().dir("target").asFile.path)
     executable = cargoFound
     args(listOf("build", "--release", "--quiet", "--lib") + listOfNotNull(wgpuCrossTarget?.let { "--target=$it" }))
-    val missing = cargoMissing
-    doFirst {
-        if (!missing) return@doFirst
-        throw GradleException(
-            "No cargo found to build wgpu's native library: install Rust (https://rustup.rs), or name cargo with " +
-                "-Pcargo=<path> or CARGO_HOME",
-        )
-    }
 }
 // The licences of the Rust libraries linked into it, for the app's About dialog.
 val wgpuLicences by tasks.registering(CrateLicences::class) {
     description = "Writes the licences of the Rust libraries in wgpu's native library"
-    // After the build, which brings the lock file in line with the patches.
-    dependsOn(wgpuNativeBuild)
+    dependsOn(wgpuNativeSource)
     title = "wgpu, with the Rust libraries in it"
     source = wgpuNativeDir.map { it.dir("source") }
     lock = wgpuNativeDir.map { it.file("source/Cargo.lock") }
