@@ -1,0 +1,224 @@
+package dittocad.github
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+
+/** Why GitHub did not do what was asked. */
+sealed class GitHubFailure(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    /** No answer came; what was changed is still in the working copy. */
+    class Offline(cause: Throwable) : GitHubFailure("GitHub cannot be reached", cause)
+
+    /** There is no access now, or it ended: the person connects again. */
+    class SignedOut : GitHubFailure("access to GitHub has ended")
+
+    /** GitHub keeps the person from it, or there is no such thing. */
+    class NotAllowed : GitHubFailure("GitHub gives no access to this")
+
+    /** GitHub asks to wait before asking more. */
+    class TooMany : GitHubFailure("GitHub asks to wait")
+
+    /** The branch has commits this working copy does not have yet. */
+    class Moved : GitHubFailure("the branch has newer commits")
+
+    /** GitHub answered [status] where none of the above says why. */
+    class Unexpected(val status: Int) : GitHubFailure("GitHub answered $status")
+}
+
+/** A commit in a repository. */
+data class Commit(val sha: String, val tree: String, val parents: List<String>, val author: String, val date: String, val message: String)
+
+/** Files changed by a commit: how, where, and where from. */
+data class Changed(val path: String, val how: How, val from: String? = null) {
+    enum class How { ADDED, MODIFIED, REMOVED, RENAMED }
+}
+
+/** GitHub's requests on the repository [name] (`owner/name`), with the access [token] gives, null while there is none. */
+class GitHubApi(private val http: Http, val name: String, private val api: String = "https://api.github.com", private val token: () -> String?) {
+    /** The commit [branch] stands at; null where the repository has no commit yet. */
+    suspend fun head(branch: String): String? = ask("GET", "git/ref/heads/${escaped(branch)}", empty = setOf(EMPTY))
+        ?.let { JSON.decodeFromString<Ref>(it).target.sha }
+
+    suspend fun commit(sha: String): Commit = read<GitCommit>("git/commits/$sha").let {
+        Commit(it.sha, it.tree.sha, it.parents.map(Sha::sha), it.author.name, it.author.date, it.message)
+    }
+
+    /** Every file of the tree [sha]: its blob by its path. */
+    suspend fun files(sha: String): Map<String, String> {
+        val tree = read<Tree>("git/trees/$sha?recursive=1")
+        if (!tree.truncated) return tree.tree.blobs("")
+        // GitHub cuts a listing past its limit: then each directory is listed by itself.
+        val top = read<Tree>("git/trees/$sha").tree
+        return top.blobs("") + top.filter { it.type == TREE }.flatMap { folder -> files(folder.sha).map { (path, blob) -> "${folder.path}/$path" to blob } }
+    }
+
+    private fun List<Entry>.blobs(under: String) = filter { it.type == BLOB }.associate { under + it.path to it.sha }
+
+    suspend fun text(blob: String): String = checkNotNull(ask("GET", "git/blobs/$blob", accept = RAW))
+
+    /** The text of [path] in the commit or branch [at]; null where it has no such file. */
+    suspend fun text(path: String, at: String): String? =
+        ask("GET", "contents/${escaped(path)}?ref=${escaped(at)}", accept = RAW, empty = setOf(MISSING))
+
+    /** The commits before and with [from], the newest first: [count] of them on [page], counted from 1. */
+    suspend fun commits(from: String, count: Int, page: Int): List<Commit> =
+        read<List<ListedCommit>>("commits?sha=${escaped(from)}&per_page=$count&page=$page").map(ListedCommit::commit)
+
+    /** The files the commit [sha] changed from its first parent. */
+    suspend fun changed(sha: String): List<Changed> = buildList {
+        var page = 1
+        do {
+            val files = read<ListedCommit>("commits/$sha?per_page=$PAGE&page=${page++}").files
+            files.mapTo(this) { Changed(it.path, HOW[it.status] ?: Changed.How.MODIFIED, it.from) }
+        } while (files.size == PAGE)
+    }
+
+    /**
+     * Writes a commit of [changes], each file's new text or null where it goes, on the commit [on], and has [branch]
+     * stand at it. Where the branch has moved on from [on], nothing changes and [GitHubFailure.Moved] says so.
+     */
+    suspend fun commit(branch: String, on: String, changes: Map<String, String?>, message: String, alsoOn: List<String> = emptyList()): Commit {
+        // Where the branch has moved already, nothing is sent; where it moves meanwhile, GitHub refuses the last step.
+        if (head(branch) != on) throw GitHubFailure.Moved()
+        val tree = buildJsonObject {
+            put("base_tree", JsonPrimitive(commit(on).tree))
+            put("tree", buildJsonArray { changes.forEach { (path, text) -> add(entry(path, text)) } })
+        }
+        val made = JSON.decodeFromString<Sha>(post("git/trees", tree)).sha
+        val commit = buildJsonObject {
+            put("message", JsonPrimitive(message))
+            put("tree", JsonPrimitive(made))
+            put("parents", buildJsonArray { (listOf(on) + alsoOn).forEach { add(JsonPrimitive(it)) } })
+        }
+        val written = JSON.decodeFromString<Sha>(post("git/commits", commit)).sha
+        val move = buildJsonObject {
+            put("sha", JsonPrimitive(written))
+            put("force", JsonPrimitive(false))
+        }
+        ask("PATCH", "git/refs/heads/${escaped(branch)}", move, refused = { if (it == INVALID) GitHubFailure.Moved() else null })
+        return commit(written)
+    }
+
+    /** The first commit of a repository that has none, one file: GitHub takes no other there. */
+    suspend fun start(branch: String, path: String, text: String, message: String): Commit {
+        val file = buildJsonObject {
+            put("message", JsonPrimitive(message))
+            put("branch", JsonPrimitive(branch))
+            put("content", JsonPrimitive(kotlin.io.encoding.Base64.encode(text.encodeToByteArray())))
+        }
+        ask("PUT", "contents/${escaped(path)}", file)
+        return commit(head(branch) ?: throw GitHubFailure.Unexpected(EMPTY))
+    }
+
+    private fun entry(path: String, text: String?): JsonElement = buildJsonObject {
+        put("path", JsonPrimitive(path))
+        put("mode", JsonPrimitive("100644"))
+        put("type", JsonPrimitive(BLOB))
+        if (text == null) put("sha", JsonNull) else put("content", JsonPrimitive(text))
+    }
+
+    private suspend inline fun <reified T> read(path: String): T = try {
+        JSON.decodeFromString<T>(checkNotNull(ask("GET", path)))
+    } catch (_: SerializationException) {
+        throw GitHubFailure.Unexpected(OK)
+    }
+
+    private suspend fun post(path: String, body: JsonElement): String = checkNotNull(ask("POST", path, body))
+
+    private suspend fun ask(
+        method: String,
+        path: String,
+        body: JsonElement? = null,
+        accept: String = "application/vnd.github+json",
+        empty: Set<Int> = emptySet(),
+        refused: (Int) -> GitHubFailure? = { null },
+    ): String? {
+        val headers = mapOf("Authorization" to "Bearer ${token() ?: throw GitHubFailure.SignedOut()}", "Accept" to accept, "X-GitHub-Api-Version" to VERSION)
+        val answer = try {
+            http.send(method, "$api/repos/$name/$path", headers, body?.let { JSON.encodeToString(it) })
+        } catch (away: Unreachable) {
+            throw GitHubFailure.Offline(away)
+        }
+        return when (answer.status) {
+            in OK until REDIRECTED -> answer.body
+            in empty -> null
+            else -> throw refused(answer.status) ?: failure(answer)
+        }
+    }
+
+    private fun failure(answer: Answer): GitHubFailure = when (answer.status) {
+        UNAUTHORIZED -> GitHubFailure.SignedOut()
+        TOO_MANY -> GitHubFailure.TooMany()
+        FORBIDDEN -> if ("rate limit" in answer.body) GitHubFailure.TooMany() else GitHubFailure.NotAllowed()
+        MISSING -> GitHubFailure.NotAllowed()
+        else -> GitHubFailure.Unexpected(answer.status)
+    }
+
+    @Serializable
+    private class Sha(val sha: String)
+
+    @Serializable
+    private class Ref(@SerialName("object") val target: Sha)
+
+    @Serializable
+    private class Person(val name: String = "", val date: String = "")
+
+    @Serializable
+    private class GitCommit(val sha: String, val tree: Sha, val parents: List<Sha>, val author: Person, val message: String)
+
+    @Serializable
+    private class Told(val tree: Sha, val author: Person, val message: String)
+
+    @Serializable
+    private class ListedFile(@SerialName("filename") val path: String, val status: String, @SerialName("previous_filename") val from: String? = null)
+
+    @Serializable
+    private class ListedCommit(val sha: String, val commit: Told, val parents: List<Sha>, val files: List<ListedFile> = emptyList()) {
+        fun commit() = Commit(sha, commit.tree.sha, parents.map(Sha::sha), commit.author.name, commit.author.date, commit.message)
+    }
+
+    @Serializable
+    private class Entry(val path: String, val type: String, val sha: String)
+
+    @Serializable
+    private class Tree(val tree: List<Entry>, val truncated: Boolean = false)
+
+    private companion object {
+        val JSON = Json { ignoreUnknownKeys = true }
+        val HOW = mapOf("added" to Changed.How.ADDED, "removed" to Changed.How.REMOVED, "renamed" to Changed.How.RENAMED)
+        const val VERSION = "2022-11-28"
+        const val RAW = "application/vnd.github.raw+json"
+        const val BLOB = "blob"
+        const val TREE = "tree"
+
+        /** GitHub's own most for a page of a list. */
+        const val PAGE = 100
+        const val OK = 200
+        const val REDIRECTED = 300
+        const val UNAUTHORIZED = 401
+        const val FORBIDDEN = 403
+        const val MISSING = 404
+        const val EMPTY = 409
+        const val INVALID = 422
+        const val TOO_MANY = 429
+    }
+}
+
+/** [text] as a step or more of an address, its slashes kept. */
+internal fun escaped(text: String): String = buildString {
+    text.encodeToByteArray().forEach { byte ->
+        val char = byte.toInt().toChar()
+        if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~/") {
+            append(char)
+        } else {
+            append('%').append((byte.toInt() and 0xff).toString(16).uppercase().padStart(2, '0'))
+        }
+    }
+}

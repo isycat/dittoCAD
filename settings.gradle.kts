@@ -79,4 +79,6 @@ include(":dittocad-desktop")
 include(":dittocad-web")
 include(":dittocad-bench")
 include(":dittocad-render")
+include(":dittocad-github")
+include(":dittocad-github-signin")
 
