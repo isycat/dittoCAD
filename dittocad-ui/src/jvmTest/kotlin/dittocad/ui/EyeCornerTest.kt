@@ -40,8 +40,8 @@ class EyeCornerTest {
         assertEquals(area().bottom - 26f, eye.center.y, 1f)
         assertEquals(eye.center.x, cube.center.x, 1f, "one middle line")
         assertTrue(cube.bottom <= eye.top)
-        assertEquals(area().top + 16f, inspector().top, 1f)
-        assertEquals(area().right - 16f, inspector().right, 1f)
+        assertEquals(area().top + 10f, inspector().top, 1f)
+        assertEquals(area().right - 10f, inspector().right, 1f)
     }
 
     @Test
@@ -56,7 +56,7 @@ class EyeCornerTest {
         val (eye, cube) = at(VIEW_MENU) to at(VIEW_CUBE)
         assertTrue(eye.right <= inspector().left && cube.right <= inspector().left, "$eye, $cube beside ${inspector()}")
         assertEquals(
-            area().bottom - 16f,
+            area().bottom - 10f,
             Panel.entries.filter {
                 it.side == Edge.Right
             }.mapNotNull(workspace.panels::bounds).maxOf { it.bottom },
@@ -74,11 +74,11 @@ class EyeCornerTest {
         session.view.select(Selection.Body(BodyId.of(session.part.features.first().id)))
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        assertEquals(inspector().left - 16f, at(VIEW_CUBE).right, 1f)
+        assertEquals(inspector().left - 10f, at(VIEW_CUBE).right, 1f)
         session.view.select(Selection.Empty)
         waitForIdle()
         assertEquals(area().right - 26f, at(VIEW_MENU).center.x, 1f, "the eye alone in the corner")
-        assertEquals(area().right - 16f, at(VIEW_CUBE).right, 1f, "and in the corner with none there")
+        assertEquals(area().right - 10f, at(VIEW_CUBE).right, 1f, "and in the corner with none there")
     }
 
     @Test
@@ -90,10 +90,10 @@ class EyeCornerTest {
         setContent { DittoScreen(workspace) }
         waitForIdle()
         val inspector = workspace.at(Panel.INSPECTOR)
-        assertEquals(area().bottom - 16f, inspector.bottom, 1f, "at the foot of its side")
+        assertEquals(area().bottom - 10f, inspector.bottom, 1f, "at the foot of its side")
         assertTrue(inspector.top > area().top + 150f, "and no higher than it needs: $inspector")
         assertEquals(inspector.left - 8f, at(VIEW_MENU).right, 1f, "the eye beside it")
-        assertEquals(area().right - 16f, at(VIEW_CUBE).right, 1f, "the cube in its own corner")
+        assertEquals(area().right - 10f, at(VIEW_CUBE).right, 1f, "the cube in its own corner")
     }
 
     @Test

@@ -208,7 +208,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         // In the middle of an edge the cube stands inside the action bar there.
         fun inside(top: Boolean) =
-            PANEL_EDGE + if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
+            if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_EDGE + ACTION_BAR_HEIGHT + PANEL_GAP else PANEL_EDGE
         listOf(true, false).forEach { top ->
             Box(
                 Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
@@ -217,7 +217,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         DockedActionBar(workspace, session, besidePanels(places, area.panels), Modifier.fillMaxSize())
         // A hold menu opened by its key stands over the middle of the bar, or where the bar would be.
-        Box(Modifier.align(Alignment.BottomCenter).offset(x = area.barShift).padding(bottom = PANEL_EDGE).height(ACTION_BAR_HEIGHT)) {
+        Box(Modifier.align(Alignment.BottomCenter).offset(x = area.barShift).padding(bottom = ACTION_BAR_EDGE).height(ACTION_BAR_HEIGHT)) {
             KeyedHoldMenu(workspace)
         }
         CubeLanding(spot) { place ->
