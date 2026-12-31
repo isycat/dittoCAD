@@ -116,18 +116,21 @@ class StrokePassedTest {
 
     @Test
     fun movingAMixedRimChecksOnlyTheChangedFaces() {
+        val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
+        assertLocalChecks(mixedRims(raised, high = true), -1.2, -quarterRing)
+    }
+
+    private fun assertLocalChecks(part: Body, distance: Double, gained: Double) {
         val counts = listOf(10, 1000).map { count ->
-            val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
-            val part = mixedRims(raised, high = true)
             val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
             val stock = Body(part.faces + boxes)
             val name = part.outer().name
             forgetLately()
             val before = CheckWork.faces
-            val made = Shells.moveFace(stock, name, -1.2).orFail()
+            val made = Shells.moveFace(stock, name, distance).orFail()
             val checks = CheckWork.faces - before
             assertTrue(checks > 0)
-            assertEquals(quarterRing, MassProperties.taken(stock, made, part.bounds), tolerance.linear)
+            assertEquals(gained, MassProperties.taken(made, stock, part.bounds), tolerance.linear)
             checks
         }
         assertEquals(counts.first(), counts.last())
@@ -143,6 +146,40 @@ class StrokePassedTest {
     fun aSunkStrokePassedIsFilledBetweenTheWallsAtItsEnds() {
         val sunk = Booleans.subtract(plate(), letter(above = 1.6), tolerance).orFail()
         assertEquals(bend, grownBy(sunk, 0.8), 1e-6)
+    }
+
+    private fun sunkChannel(): Body {
+        fun bend(from: Vec3, control: Vec3, to: Vec3): Segment {
+            val curve = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), listOf(from, control, to))
+            return Segment.CurveTo(Vec2(to.x, to.y), curve)
+        }
+        val right = Vec3(1.0, 0.25, 0.0)
+        val left = Vec3(-1.0, 0.25, 0.0)
+        val start = Vec2(-2.0, -0.25)
+        val sides = listOf(
+            Segment.LineTo(Vec2(2.0, -0.25)),
+            Segment.LineTo(Vec2(2.0, 1.25)),
+            bend(Vec3(2.0, 1.25, 0.0), Vec3(1.5, 0.5, 0.0), right),
+            bend(right, Vec3(0.0, -0.25, 0.0), left),
+            bend(left, Vec3(-1.5, 0.5, 0.0), Vec3(-2.0, 1.25, 0.0)),
+            Segment.LineTo(start),
+        )
+        val frame = Frame.WORLD.copy(origin = Vec3(1.0, 1.0, 1.6))
+        val cut = Solids.extrude(Profile(ProfileLoop.Path(start, sides)), frame, 0.4, "channel", tolerance).orFail()
+        return Booleans.subtract(plate(), cut, tolerance).orFail()
+    }
+
+    @Test
+    fun aStripAcrossAGapLeavesItsTangentNeighboursInPlace() {
+        val part = sunkChannel()
+        val pick = part.outer()
+        val made = Shells.moveFace(part, pick.name, 0.75).orFail()
+        assertTrue(BodyCheck.findings(made).isEmpty())
+        // The area below y = x²/4 down to y = -1/4 is 2/3 inside [-1, 1], plus 1/8 between the two end normals.
+        val gained = (2.0 / 3.0 + 1.0 / 8.0) * 0.4
+        assertEquals(gained, made.properties.volume - part.properties.volume, tolerance.linear)
+        assertEquals(2, made.faces.count { it.surface is BSplineSurface })
+        assertLocalChecks(part, 0.75, gained)
     }
 
     @Test
