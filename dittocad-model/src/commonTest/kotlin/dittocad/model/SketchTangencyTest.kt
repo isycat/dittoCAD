@@ -16,10 +16,14 @@ import kotlin.test.assertFalse
 
 class SketchTangencyTest {
     private val ends = listOf(
-        3.0 to 0.0, 101.5 to 0.0,
-        104.5 to 3.0, 104.5 to 78.0,
-        101.5 to 81.0, 3.0 to 81.0,
-        0.0 to 78.0, 0.0 to 3.0,
+        3.0 to 0.0,
+        101.5 to 0.0,
+        104.5 to 3.0,
+        104.5 to 78.0,
+        101.5 to 81.0,
+        3.0 to 81.0,
+        0.0 to 78.0,
+        0.0 to 3.0,
     ).mapIndexed { i, (x, y) -> SketchPoint(SketchPointId("end$i"), x, y) }
     private val centres = listOf(101.5 to 3.0, 101.5 to 78.0, 3.0 to 78.0, 3.0 to 3.0).mapIndexed { i, (x, y) ->
         SketchPoint(SketchPointId("centre$i"), x, y)

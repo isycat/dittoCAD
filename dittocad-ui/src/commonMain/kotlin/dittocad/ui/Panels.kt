@@ -159,6 +159,9 @@ class ViewRoom {
     /** How long the action bar is at most, nothing while it is not there. */
     var bar: Dp by mutableStateOf(0.dp)
 
+    /** How much room the action bar needs below the panels and corners. */
+    var barInset: Dp by mutableStateOf(0.dp)
+
     /** How far from the middle of the view's foot the action bar stands there, towards the right. */
     var barShift: Dp by mutableStateOf(0.dp)
 

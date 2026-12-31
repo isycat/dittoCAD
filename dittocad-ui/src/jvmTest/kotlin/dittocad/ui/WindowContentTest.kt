@@ -173,14 +173,15 @@ class WindowContentTest {
         val buttons = onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(SELECTION_ACTIONS)))
         val bar = List(buttons.fetchSemanticsNodes().size) { buttons[it].getBoundsInRoot() }
         val starts = bar.minOf { it.left }
-        assertTrue(status.right <= starts, "the status ends at ${status.right}, the bar starts at $starts")
+        val frame = onNodeWithTag(SELECTION_ACTIONS).onChildren().fetchSemanticsNodes().map { it.boundsInRoot }
+        val top = frame.minOf { it.top }.dp
+        val first = frame.minOf { it.left }.dp
+        assertTrue(status.right > status.left && (status.right <= first || status.bottom <= top), "the status $status clears $frame")
         // What finds no room goes under More: nothing of the bar is cut off at either side.
         assertTrue(starts >= 0.dp, "the bar starts at $starts")
         assertTrue(bar.maxOf { it.right } <= NARROW_WIDTH, "the bar ends at ${bar.maxOf { it.right }}")
-        // The bar itself, its frame past its last button, ends before the eye.
         val eye = onNodeWithTag(VIEW_MENU).getBoundsInRoot()
-        val ends = onNodeWithTag(SELECTION_ACTIONS).onChildren().fetchSemanticsNodes().maxOf { it.boundsInRoot.right }
-        assertTrue(ends.dp <= eye.left, "the bar ends at $ends, the eye starts at ${eye.left}")
+        assertTrue(frame.maxOf { it.right }.dp <= eye.left || eye.bottom <= top, "the bar $frame clears the eye $eye")
     }
 
     @Test

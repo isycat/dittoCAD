@@ -29,10 +29,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.ActionBar
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.DarkColors
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.Tool
+import com.isycat.compose.ditto.ViewCubeSize
 import com.isycat.editormodule.host.ActionBarPiece
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
@@ -83,7 +85,8 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
     val long = barLength(groups)
     // What a sketch is made into and its Finish stay out where the bar has little room; its other tools go under More first.
     val staying = groups.takeLast(if (sketch != null) 1 else 0)
-    val foot = footRoom(long, least = barLength(2 + staying.size, 2 + staying.sumOf { it.size }))
+    val least = barLength(2 + staying.size, 2 + staying.sumOf { it.size })
+    val foot = footRoom(long, least, workspace.places.cube)
     StandsAlongItsEdge(place, long, foot)
     val sideways = place.at == BarPlace.At.Left || place.at == BarPlace.At.Right
     ActionBar(
@@ -108,33 +111,42 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
 }
 
 /** What a bar along the view's foot leaves free at its [start] and its [end]. */
-private data class FootRoom(val start: Dp, val end: Dp)
+private data class FootRoom(val start: Dp, val end: Dp, val below: Boolean = false)
 
 /**
- * The room for a bar [long] at the view's foot: between the panels that reach down there at the left and the eye at the
- * right, wherever it stands, [least] what the bar takes with a single tool left of those that go under More. The bar stays in the view's middle while it fits there whole, else it moves over as far as it must.
+ * The bar stays between the panels and corners where they leave room for its fixed tools, one drawing tool and More.
  */
 @Composable
-private fun footRoom(long: Dp, least: Dp): FootRoom {
+private fun footRoom(long: Dp, least: Dp, cube: CubePlace): FootRoom {
     val area = LocalViewRoom.current
     val places = LocalPanelPlaces.current
     val density = LocalDensity.current
     // By value: panels moved or sized elsewhere compose nothing here.
-    return remember(area, places, density, long, least) {
+    return remember(area, places, density, long, least, cube) {
         derivedStateOf {
             with(density) {
-                val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE).toPx()
-                val low = area.panels.filter { places?.docked(Edge.Left, listOf(it)) == true }.mapNotNull { places?.bounds(it) }.filter {
-                    it.bottom >
-                        high
+                val width = area.size.width.toDp()
+                val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE + PANEL_GAP).toPx()
+                fun low(side: Edge): Dp = area.panels.filter { places?.docked(side, listOf(it)) == true }
+                    .mapNotNull { places?.bounds(it) }.filter { it.bottom > high }
+                    .maxOfOrNull { if (side == Edge.Left) (it.right - area.origin.x).toDp() else width - (it.left - area.origin.x).toDp() }
+                    ?: 0.dp
+                fun sideWidth(side: Edge): Dp =
+                    if (places != null && places.docked(side, area.panels)) PANEL_EDGE + places.width(side) else 0.dp
+                val status = if (cube == CubePlace.BottomLeft) PANEL_EDGE + ViewCubeSize else EYE_ROOM - PANEL_GAP
+                val eye = if (cube == CubePlace.BottomRight) EYE_EDGE + ViewCubeSize else EYE_ROOM - PANEL_GAP
+                // Use dock widths here so moving the panels up cannot change which row the bar needs.
+                if (width < maxOf(status, sideWidth(Edge.Left)) + least + sideWidth(Edge.Right) + eye) {
+                    FootRoom(ACTION_BAR_EDGE, ACTION_BAR_EDGE, below = true)
+                } else {
+                    val left = maxOf(status, low(Edge.Left))
+                    val right = maxOf(low(Edge.Right), eye + (places?.eyeEdge() ?: EYE_EDGE) - EYE_EDGE)
+                    val gap = ((width - left - right - least) / 2).coerceIn(0.dp, PANEL_GAP)
+                    val spare = width - long
+                    val start = left + gap
+                    val end = right + gap
+                    FootRoom(maxOf(start, minOf(end, spare - end)), maxOf(end, minOf(start, spare - start)))
                 }
-                val left = low.maxOfOrNull { (it.right - area.origin.x).toDp() + PANEL_GAP } ?: EYE_ROOM
-                val right = EYE_ROOM + ((places?.eyeEdge() ?: EYE_EDGE) - EYE_EDGE)
-                val spare = area.size.width.toDp() - long
-                val end = maxOf(right, minOf(left, spare - left))
-                // Where both sides leave too little for a tool, More and what stays out, the bar goes over the panel at the left.
-                val most = maxOf(EYE_ROOM, area.size.width.toDp() - end - least)
-                FootRoom(maxOf(left, minOf(right, spare - right)).coerceAtMost(most), end)
             }
         }
     }.value
@@ -146,10 +158,13 @@ private fun StandsAlongItsEdge(place: BarPlace, long: Dp, foot: FootRoom) {
     val area = LocalViewRoom.current
     val density = LocalDensity.current
     val at = place.at
-    val shift = if (at == BarPlace.At.Bottom) (foot.start - foot.end) / 2 else 0.dp
-    val room = remember(area.origin, area.size, at, long, shift, density) {
+    val bottom = at == BarPlace.At.Bottom
+    val shift = if (bottom) (foot.start - foot.end) / 2 else 0.dp
+    val available = with(density) { area.size.width.toDp() } - foot.start - foot.end
+    val length = if (bottom) minOf(long, available.coerceAtLeast(0.dp)) else long
+    val room = remember(area.origin, area.size, at, length, shift, density) {
         val view = Rect(area.origin, Size(area.size.width.toFloat(), area.size.height.toFloat()))
-        val (along, across) = with(density) { long.toPx() to (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE).toPx() }
+        val (along, across) = with(density) { length.toPx() to (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE).toPx() }
         when (at) {
             BarPlace.At.Bottom -> {
                 val middle = view.center.x + with(density) { shift.toPx() }
@@ -159,13 +174,15 @@ private fun StandsAlongItsEdge(place: BarPlace, long: Dp, foot: FootRoom) {
             else -> null
         }
     }
-    DisposableEffect(area, room, long, shift) {
+    DisposableEffect(area, room, length, shift, foot.below) {
         if (room != null) area.over[ACTION_BAR] = room
-        area.bar = long
+        area.bar = length
+        area.barInset = if (bottom && foot.below) ACTION_BAR_HEIGHT + ACTION_BAR_EDGE else 0.dp
         area.barShift = shift
         onDispose {
             area.over -= ACTION_BAR
             area.bar = 0.dp
+            area.barInset = 0.dp
             area.barShift = 0.dp
         }
     }

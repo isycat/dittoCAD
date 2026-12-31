@@ -177,6 +177,9 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         val spot = remember(cube) { CubeSpot(cube) { workspace.places.cube = it } }
         val carried = if (spot.carried) CARRIED else 0f
         val barAt = workspace.places.bar.at
+        val below = area.barInset
+        // Where the status at the left's foot ends at the latest: before the eye at the right's.
+        val beforeEye = (maxWidth - places.eyeEdge() - (EYE_ROOM - EYE_EDGE)).coerceAtLeast(0.dp)
         val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, spot) }
         // A tool that opens, and what is to take the keys in the inspector, show there even where the panels are hidden or folded.
         val toolOpen = watched(session) { session.openTool() != null }
@@ -188,19 +191,19 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         SideEffect { places.eyeRoom = eyeRoom }
         // No status bar (regression case 229): the status floats at the left's foot, the eye at the right's.
         Column(
-            Modifier.align(Alignment.BottomStart).zIndex(carried),
+            Modifier.align(Alignment.BottomStart).padding(bottom = below).zIndex(carried),
             verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
         ) {
             if (cube.at(Edge.Left, false)) Box(Modifier.padding(start = PANEL_EDGE)) { anchored(Edge.Left, false) }
             // Standing over the model, so what is written on it keeps clear of it as of the panels.
             val standing = standingOver(area, STATUS_LINE) { true }
             // The shared line leaves out what would lie under the action bar, the last fact first.
-            Status(session, workspace.places.bar, standing)
+            Status(session, workspace.places.bar, standing.widthIn(max = beforeEye))
         }
         EyeCorner(
             workspace,
             places,
-            Modifier.zIndex(carried),
+            Modifier.padding(bottom = below).zIndex(carried),
             if (cube.at(Edge.Right, false)) ({ anchored(Edge.Right, false) }) else null,
         )
         // At a top corner the cube stands beside the panels there that come as high.
@@ -227,13 +230,16 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                 CubePlace.TopRight -> PaddingValues(end = places.pastAtTop(Edge.Right, area, density), top = PANEL_GAP)
                 CubePlace.Top -> PaddingValues(top = inside(true))
                 CubePlace.Bottom -> PaddingValues(bottom = inside(false))
-                CubePlace.BottomLeft -> PaddingValues(start = PANEL_EDGE, bottom = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP)
-                CubePlace.BottomRight -> PaddingValues(end = places.eyeEdge(), bottom = OVER_EYE)
+                CubePlace.BottomLeft -> PaddingValues(start = PANEL_EDGE, bottom = below + PANEL_EDGE + FLOATING_STATUS + PANEL_GAP)
+                CubePlace.BottomRight -> PaddingValues(end = places.eyeEdge(), bottom = below + OVER_EYE)
             }
         }
         FrameRateShown(workspace, places, area, Modifier.align(Alignment.TopStart))
         val foot = PANEL_EDGE + FLOATING_STATUS + PANEL_GAP + if (cube.at(Edge.Left, false)) ViewCubeSize + PANEL_GAP else 0.dp
-        PartPanels(workspace, session, places) { side -> margins(if (side == Edge.Left) foot else PANEL_EDGE + eyeRoom) }
+        val leftFoot = if (below > 0.dp && places.eyeBeside) maxOf(foot, PANEL_EDGE + eyeRoom) else foot
+        PartPanels(workspace, session, places, Modifier.fillMaxSize().padding(bottom = below)) { side ->
+            margins(if (side == Edge.Left) leftFoot else PANEL_EDGE + eyeRoom)
+        }
         LargerCode(session, maxWidth, maxHeight)
         val overMiddle =
             (if (cube.at(null, true)) ViewCubeSize + PANEL_GAP else 0.dp) +
@@ -271,7 +277,7 @@ private const val CARRIED = 1f
 
 /** The panels over the part: its elements, what is picked with what belongs to it, and Git's where its project is in a repository. */
 @Composable
-private fun PartPanels(workspace: Workspace, session: Session, places: PanelPlaces, margins: (Edge) -> PaddingValues) {
+private fun PartPanels(workspace: Workspace, session: Session, places: PanelPlaces, modifier: Modifier, margins: (Edge) -> PaddingValues) {
     PanelsKept(workspace.layouts)
     val stack = PanelStack()
     // Titled by what it shows: the part's name is on its tab, and where editing in place is, in the path above.
@@ -293,7 +299,7 @@ private fun PartPanels(workspace: Workspace, session: Session, places: PanelPlac
     // The Git panel shows only for open project directories inside a Git repository (Decision 16).
     stack.GitPanel(workspace, session)
     CompositionLocalProvider(LocalOpening provides inspectorOpening(session)) {
-        StackShown(stack, places, LocalViewRoom.current, margins, Modifier.fillMaxSize())
+        StackShown(stack, places, LocalViewRoom.current, margins, modifier)
     }
 }
 
