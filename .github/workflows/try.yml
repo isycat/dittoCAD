@@ -1,0 +1,24 @@
+name: Try
+on:
+  push:
+    branches: [rbt/project-thread-97l23z-try]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-windows
+          path: app
+          run-id: 52883504395
+          github-token: ${{ github.token }}
+      - shell: bash
+        run: python tools/deploy/windows-start.py app/dittoCAD-windows-x64.exe samples/sample-model.dittocad pictures
+      - if: always()
+        shell: bash
+        run: ls -la ~/.dittocad pictures; python -c "import PIL" 2>/dev/null; powershell -c "Get-Process dittoCAD*,java* | ft Name,MainWindowTitle,Id"
