@@ -177,9 +177,6 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         val spot = remember(cube) { CubeSpot(cube) { workspace.places.cube = it } }
         val carried = if (spot.carried) CARRIED else 0f
         val barAt = workspace.places.bar.at
-        // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
-        val footMiddle = if (barAt == BarPlace.At.Bottom) area.bar else 0.dp
-        val wide = maxWidth
         val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, spot) }
         // A tool that opens, and what is to take the keys in the inspector, show there even where the panels are hidden or folded.
         val toolOpen = watched(session) { session.openTool() != null }
@@ -197,7 +194,8 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             if (cube.at(Edge.Left, false)) Box(Modifier.padding(start = PANEL_EDGE)) { anchored(Edge.Left, false) }
             // Standing over the model, so what is written on it keeps clear of it as of the panels.
             val standing = standingOver(area, STATUS_LINE) { true }
-            Status(session, workspace.places.bar, standing.widthIn(max = ((wide - footMiddle) / 2 + area.barShift).coerceAtLeast(0.dp)))
+            // The shared line leaves out what would lie under the action bar, the last fact first.
+            Status(session, workspace.places.bar, standing)
         }
         EyeCorner(
             workspace,
