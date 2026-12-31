@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.endTangent
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
@@ -70,8 +71,8 @@ internal fun pastSharpCorners(edge: Edge, faces: Pair<Face, Face>, radius: Doubl
             .filter { (into, out) -> (into.edge === edge) != (out.edge === edge) }
         corners.maxOfOrNull { (into, out) ->
             val (at, normal) = into.endVertex.position.let { it to face.normalAt(it) }
-            val back = into.edge.curve.derivative(into.endParameter).normalized() * if (into.forward) -1.0 else 1.0
-            val ahead = out.edge.curve.derivative(out.startParameter).normalized() * if (out.forward) 1.0 else -1.0
+            val back = into.edge.curve.endTangent(into.endParameter) * if (into.forward) -1.0 else 1.0
+            val ahead = out.edge.curve.endTangent(out.startParameter) * if (out.forward) 1.0 else -1.0
             val turnsBack = ((ahead cross back) dot normal) < -tolerance.angular
             val setback = radius * halfTangent(normal, other.normalAt(at))
             if (turnsBack) minOf(setback / halfTangent(back, ahead), face.bounds.size.length) else 0.0
