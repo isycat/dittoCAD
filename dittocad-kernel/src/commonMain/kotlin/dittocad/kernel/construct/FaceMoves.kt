@@ -622,11 +622,20 @@ internal object FaceMoves {
         // The swept strip uses the original edges, even when the walls beside it run on.
         private val passed: Lazy<Body?> = original?.passed ?: lazy {
             val picked = body.faceCalled(face)?.takeIf { it.surface is BSplineSurface } ?: return@lazy null
+            if (!runsOnAtBothEnds(picked)) return@lazy null
             whileWanted(going)
             val made = outcomeOf { StrokePassed(body, picked, tolerance).moved(distance) }.orNull()
             made?.takeIf { FaceOffsets.sound(it, body, tolerance) }
         }
         val stroke by passed
+
+        /** Whether the strip's two straight end edges each run on smoothly into a neighbour: a wall that ends at a sharp corner is swept by slabs. */
+        private fun runsOnAtBothEnds(picked: Face): Boolean {
+            val uprights = picked.edges.filter { it.curve is Line }
+            return uprights.size >= 2 && uprights.all { edge ->
+                body.facesOn(edge).any { other -> other !== picked && smoothAlong(edge, picked, other, tolerance) }
+            }
+        }
 
         /** This move, going no further than where the chamfer it pulls [closes]: past that its edge stays sharp (KB-30). */
         fun upTo(closes: Double?) = if (closes == null || distance <= closes) this else Move(body, face, closes, tolerance, going)
