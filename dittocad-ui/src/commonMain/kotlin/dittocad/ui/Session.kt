@@ -43,6 +43,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.importChanged
 import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
+import dittocad.model.document.lockedLinked
 import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.partFound
@@ -980,10 +981,7 @@ class Session(
         keepBuiltSizes(proposed)
         // A locked element keeps all it holds and where it stands until it is unlocked (regression case 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
-        document.lockedBy(changed, proposed, active, view.editing)?.let { locked ->
-            view.unlockOffer = Unlocking.OfThing(locked)
-            return
-        }
+        if (keptByLock(changed, proposed)) return
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
             changed.firstNotNullOfOrNull { (was, next) ->
@@ -1302,7 +1300,7 @@ class Session(
     internal var amended: Document
         get() = document
         set(next) {
-            if (next != document) show(next)
+            if (next != document && !keptByLock(emptyList(), next)) show(next)
         }
 
     /** The orders a dragged row is weighed by, those that repeat from one place to the next kept. */
@@ -1777,6 +1775,14 @@ private fun partsSolvedIn(next: Document, result: Evaluated, changed: Set<PartId
  */
 private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document, active: PartId, open: ElementId?): LockedThing? =
     changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next, open.takeIf { was.id == active }) } ?: lockedPartChanged(proposed)
+
+/** Whether something locked keeps [proposed], changing the parts [changed], from being made, which is offered to unlock then. */
+private fun Session.keptByLock(changed: List<Pair<Part, Part>>, proposed: Document): Boolean {
+    val open = view.editing
+    val locked = document.lockedBy(changed, proposed, active, open) ?: document.lockedLinked(proposed, active, open) ?: return false
+    view.unlockOffer = Unlocking.OfThing(locked)
+    return true
+}
 
 /** The box round [bodies], found side by side without a box made for each: null where there are none. */
 private fun boundsOf(bodies: List<SceneBody>): Aabb? {

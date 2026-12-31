@@ -35,6 +35,7 @@ import dittocad.model.evaluation.partPlaceReads
 import dittocad.model.evaluation.planePointAt
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.reads
+import dittocad.viewport.FaceKey
 import kotlin.math.abs
 
 /** The answers "Create link?" takes: Always and Never also set how later snaps link. */
@@ -96,16 +97,16 @@ private fun Session.linking(link: SnapLink) {
 }
 
 /**
- * Links the length of [owner]'s handle [name] to the face of the model at [point], standing [offset] off it, as part of
- * the last edit: a face held to another is a link, as any snap makes. False where the place cannot be named so it lasts,
- * or a link would chase what it moves.
+ * Links the length of [owner]'s handle [name] to face [to] at [drawn], a point of its surface where it is drawn, standing
+ * [offset] off it, as part of the last edit: a face held to another is a link, as any snap makes. False where the face
+ * cannot be named so it lasts, or a link would chase what it moves.
  */
-internal fun Session.linkingAt(owner: FeatureId, name: String, point: Vec3, offset: String): Boolean {
+internal fun Session.linkingTo(to: FaceKey, owner: FeatureId, name: String, drawn: Vec3, offset: String): Boolean {
     val handle = SnappedHandle(active, HandleOwner.Feature(owner), listOf(name))
-    val anchor =
-        anchorOf(SnapTarget(point, Snapped.FACE), { part, body -> wouldCycle(handle, part, setOf(body.creator)) }) { part, anchor ->
-            wouldCycle(handle, part, anchor.reads() - owned(handle))
-        } ?: return false
+    val chases = { reads: Set<FeatureId> -> wouldCycle(handle, active, reads) }
+    val anchor = to.anchorAt(active, drawn, evaluation.bodies.laidOutView())
+        ?.takeUnless { chases(setOf(BodyId(to.body).creator)) || chases(it.reads() - owned(handle)) }
+        ?: return false
     amended = document.linkingSnap(SnapLink(handle, anchor, offset))
     return true
 }

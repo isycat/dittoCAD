@@ -9,6 +9,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
@@ -74,8 +75,8 @@ internal fun Session.linkFaces(to: FaceKey, moved: FaceKey, way: FaceLinkWay) {
 }
 
 /**
- * Links flat [moved] in [to]'s plane, or at the distance it is from it now: the length of [moved]'s extension or cut,
- * made where it has none, follows a place on [to], standing that distance off it.
+ * Links flat [moved] in [to]'s plane, or at the distance it is from it now: the size that moves [moved], what made it or
+ * its extension or cut ([linkArrow]), follows a place on [to], standing that distance off it.
  */
 private fun Session.linkPlane(to: FaceKey, moved: FaceKey, way: FaceLinkWay) {
     val on = to.plane ?: return
@@ -85,19 +86,25 @@ private fun Session.linkPlane(to: FaceKey, moved: FaceKey, way: FaceLinkWay) {
 }
 
 /**
- * Flat [moved]'s extension or cut, made where it has none, its arrow linked to [drawn], a point on [to] where it is drawn,
- * standing as far off as now where [off].
+ * What moves flat [moved], its arrow linked to [drawn], a point on [to] where it is drawn, standing as far off as now where
+ * [off]: the size of what made it, where that moves it and would not chase itself, else its extension or cut, made where
+ * it has none.
  */
 private fun Session.linkArrow(to: FaceKey, moved: FaceKey, drawn: Vec3, off: Boolean) {
     val point = moved.inPart(drawn)
+
+    fun linked(owner: FeatureId, name: String): Boolean {
+        val arrow = handlesOf(this, active, HandleOwner.Feature(owner)).singleOrNull { it.name == name } ?: return false
+        return linkingTo(to, owner, name, drawn, if (off) startingSize(arrow.length - arrow.lengthReaching(point)) else "")
+    }
+    val (maker, size) = facesMoveHandle(this, listOf(moved)) ?: (null to null)
+    if (maker != null && size != null && linked(maker, size.name)) return
     val face = FaceName(moved.name.value)
     if (part.faceMoving(face, may = ::mayChange) == null) {
         change(part.pressingOrPulling(face, UNMOVED, faceMoveLevel(face)).first)
     }
     val owner = part.faceMoving(face, may = ::mayChange) ?: return
-    val arrow = handlesOf(this, active, HandleOwner.Feature(owner)).firstOrNull { it.name == HandleName.DISTANCE } ?: return
-    val offset = if (off) startingSize(arrow.length - arrow.lengthReaching(point)) else ""
-    if (!linkingAt(owner, HandleName.DISTANCE, point, offset)) refuseLoop(to)
+    if (!linked(owner, HandleName.DISTANCE)) refuseLoop(to)
 }
 
 /** Flat [moved]'s rotation linked to [to]'s, so it stays parallel to it, rotated so now. */

@@ -63,6 +63,9 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     return path.take(listOf(joining, locked).filter { it >= 0 }.minOrNull() ?: path.size).lastOrNull()
 }
 
+/** The innermost level that holds every one of [levels]: what builds on something at each of them is made there; the part's own, null, for none. */
+fun Part.sharedLevel(levels: Collection<ElementId?>): ElementId? = levels.map(::pathTo).reduceOrNull(::sharedStart)?.lastOrNull()
+
 /** The elements from the part's own level down to [level], outermost first; empty for the part's own level. */
 private fun Part.pathTo(level: ElementId?): List<ElementId> = level?.let { ancestors(it).asReversed() + it }.orEmpty()
 

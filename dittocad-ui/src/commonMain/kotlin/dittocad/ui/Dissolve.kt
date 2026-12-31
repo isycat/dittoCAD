@@ -95,14 +95,14 @@ private fun Session.dissolveCorners(corners: List<CornersGone>) {
         val volume = evaluation.bodies[corner.body]
         val left = volume?.let { joined(it, corner) } ?: Rejoined.Refused(NOT_A_CORNER)
         val by = volume?.solid?.let { solid -> corner.edges(solid).firstNotNullOfOrNull { solid.facesOn(it).firstOrNull() } }
-            ?.let { made(it.name) }
+            ?.takeIf { made(it.name) != null }?.name
         when {
             volume == null || left is Rejoined.Refused || by == null -> {
                 val at = volume?.let { corner.gone.map { gone -> it.point(gone.position) } }.orEmpty()
                 view.refused = Problem((left as? Rejoined.Refused)?.why ?: NOT_A_CORNER, at = at, remedy = REMEDY)
                 return
             }
-            left is Rejoined.Closed -> next.part(active).deletingFaces(left.faces, corner.body, by).let { (added, id) ->
+            left is Rejoined.Closed -> next.part(active).deletingFaces(left.faces, corner.body, facesLevel(left.faces)).let { (added, id) ->
                 next.updatingPart(active) { added } to made + id
             }
             else -> {
@@ -116,13 +116,14 @@ private fun Session.dissolveCorners(corners: List<CornersGone>) {
 }
 
 /** [next] with a plane cutting [corner] off as [left], tied to the corners it goes through; null, saying why, where none can. */
-private fun Session.sloping(next: Document, corner: CornersGone, left: Rejoined.Sloped, by: Feature): Pair<Document, FeatureId>? {
+private fun Session.sloping(next: Document, corner: CornersGone, left: Rejoined.Sloped, by: FaceName): Pair<Document, FeatureId>? {
     val cut = Cutting(Keep.BEHIND, targets = TargetScope(TargetMode.LISTED, listOf(corner.body)))
-    val (plane, place) = tiedMade(ConstructionPick.Through(left.through), cutting = cut, level = by.element) ?: run {
+    val level = faceMoveLevel(by)
+    val (plane, place) = tiedMade(ConstructionPick.Through(left.through), cutting = cut, level = level) ?: run {
         view.refused = Problem(NOT_A_CORNER, remedy = REMEDY)
         return null
     }
-    val (added, id) = next.part(active).adding(Language.spoken.cuttingPlane(), plane, element = by.element)
+    val (added, id) = next.part(active).adding(Language.spoken.cuttingPlane(), plane, element = level)
     return next.updatingPart(active) { added }.tying(active, id, place(id)) to id
 }
 

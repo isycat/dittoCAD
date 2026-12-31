@@ -877,12 +877,18 @@ Already built, each held by its test:
 - **Edit first, then make.** A drag or a typed size changes what already makes the geometry, wherever that is, inside a
   composite element too, exactly as with that element open. Something new, an extension or a cut, is made only where no
   edit can do it, and goes after the composite, never in it, as a fillet between two of its volumes does. A face several
-  of its volumes make moves whole, each of them changed: GroupedEditsTest, EditFirstTest.
+  of its volumes make moves whole, each of them changed: GroupedEditsTest, EditFirstTest. The same holds for every
+  other way to move a face: Move on several faces, once applied, and a face linked in a plane or at a distance, whose
+  own size is linked unless that would chase itself. EveryOperationTest runs every command on each sort of pick, so one
+  added is held to this too.
 - **Nothing outside a locked element changes it or lands in it.** An element locked, or with **Lock contents** on (off
   unless turned on, in its inspector), is a hard boundary: what is made outside it goes after it, and an edit that would
   change what it holds is refused, asking to unlock it. Lock contents leaves the element itself free to move and be
   deleted, and its contents free to edit in its own edit context. `Part.lockedRound` says where the boundary is,
-  `Part.levelFor` puts what is made after it, and `Session.edit`, which every edit passes, holds it: GroupedEditsTest.
+  `Part.levelFor` and `Session.faceMoveLevel` put what is made after it, and `Session.edit`, which every edit passes,
+  holds it: GroupedEditsTest, EveryOperationTest. Delete or Dissolve on a face of it takes the face from the solid after
+  the element, what made it kept; Delete on a volume in it is refused. No link made outside may move what it holds;
+  parameters and links it had already are still followed.
 - The edges where a composite's children meet are real edges of the solid, named the
   same at every rebuild, so a chamfer or fillet across a join, even of children turned to one another, works and makes
   the same solid each time; the children are added together once a rebuild: CompositeJoinBlendTest.

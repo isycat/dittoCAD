@@ -1,6 +1,7 @@
 package dittocad.model.document
 
 import dittocad.model.evaluation.isWithin
+import dittocad.model.evaluation.lockedRound
 
 /**
  * The locked element or volume [next] changes from this part, where it changes one (report 487; volumes): an element
@@ -78,6 +79,29 @@ fun Document.lockedPartChanged(next: Document): LockedThing? = parts.filter { it
             placesByPart[part.id] != next.placesByPart[part.id]
     }
 }?.let { LockedThing.OfPart(it.id, it.name) }
+
+/**
+ * What is locked that a link [next] adds would move, [open] the element open for editing in part [active]: a feature in a
+ * locked element, or in one whose contents are, or a locked element itself. A link it had before it was locked holds on, as
+ * a parameter it reads does; one of a face's own place is held outside the lock. Null where no link added moves such.
+ */
+fun Document.lockedLinked(next: Document, active: PartId, open: ElementId?): LockedThing? {
+    if (next.snapLinks === snapLinks) return null
+    val had = snapLinks.toSet()
+    return next.snapLinks.filter { it !in had }.firstNotNullOfOrNull { link ->
+        val part = partsById[link.handle.part] ?: return@firstNotNullOfOrNull null
+        val from = open.takeIf { part.id == active }
+        val feature = (link.handle.of as? HandleOwner.Feature)?.let { part.featureOrNull(it.feature) }
+        val element = (link.handle.of as? HandleOwner.Element)?.let { part.elementsById[it.element] }
+        when {
+            feature?.locked == true -> LockedThing.OfVolume(part.id, feature.id, feature.name)
+            element?.locked == true -> LockedThing.OfElement(part.id, element.id, element.name)
+            else -> part.lockedRound(feature?.element ?: element?.parent, from)?.let(part::element)?.let {
+                if (it.locked) LockedThing.OfElement(part.id, it.id, it.name) else LockedThing.OfContents(part.id, it.id, it.name)
+            }
+        }
+    }
+}
 
 /** The document with part [part] locked or, where [locked] is false, unlocked. */
 fun Document.lockingPart(part: PartId, locked: Boolean): Document = updatingPart(part) { it.copy(locked = locked) }

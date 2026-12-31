@@ -19,6 +19,7 @@ import dittocad.ui.frame
 import dittocad.ui.holdsPick
 import dittocad.ui.newDocument
 import dittocad.ui.runKeys
+import dittocad.ui.setContentsLocked
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
@@ -30,7 +31,8 @@ internal const val PASTE_INSTANCE_COPY_CHECK = "paste-instance-copy"
 /**
  * `composite-one-volume`: two overlapping blocks in a composite "pair", the side of the first
  * picked. The composite's row holds the pick, neither block's does; the inspector says the face is of "pair"; dragging
- * the face's arrow adds a face move after the composite and changes neither block.
+ * the face's arrow changes the block that made it, not the other, and adds nothing. Its contents locked, the same drag
+ * adds a face move after the composite and changes neither block.
  */
 internal fun UiRun.compositeOneVolume(): String {
     val session = pairDocument()
@@ -46,20 +48,39 @@ internal fun UiRun.compositeOneVolume(): String {
     if (!settles("the inspector says the face is of $PAIR") { PAIR in inspectorTexts() }) {
         fail("$name: the inspector does not say the face is of $PAIR: ${inspectorTexts()}")
     }
-    val arrow = step("the face's arrow") { nodesTagged(DRAG_HANDLE, prefix = true).singleOrNull()?.boundsInRoot?.center }
-        ?: fail("$name: the side of the composite shows no single arrow")
-    val before = step("the blocks") { session.part.features.map { it.definition } }
-    clickAt(arrow, "the side's arrow", dragTo = arrow + Offset(-DRAG_OUT, DRAG_OUT / 2))
-    val problems = settled(session, "the side dragged")
-    val moved = step("what the drag made") { session.part.features.filter { it.definition is FaceMoveFeature } }
+    val made = step("the blocks") { session.part.features.map { it.definition } }
+    dragSide(session, "the side")
+    val sized = step("the blocks dragged") { session.part.features.map { it.definition } }
     val wrong = listOfNotNull(
-        "problems: ${problems.joinToString("; ")}".takeIf { problems.isNotEmpty() },
-        "no face move made".takeIf { moved.size != 1 },
-        "the face move stands inside ${moved.firstOrNull()?.element}".takeIf { moved.firstOrNull()?.element != null },
-        "a block changed".takeIf { session.part.features.filter { it.definition !is FaceMoveFeature }.map { it.definition } != before },
+        "${sized.size - made.size} elements added".takeIf { sized.size != made.size },
+        "the block that made it stayed as it was".takeIf { sized.first() == made.first() },
+        "the other block changed".takeIf { sized[1] != made[1] },
     )
     if (wrong.isNotEmpty()) fail("$name: dragging the composite's side ($side): ${wrong.joinToString("; ")}")
-    return "a face of a composite lights the composite's row alone, is said to be of $PAIR, and drags as a face move after it"
+    step("undoing it, the contents locked") {
+        session.undo()
+        session.setContentsLocked(session.part.elements.single().id, true)
+        session.view.select(sideOf(session))
+    }
+    settled(session, "the contents locked").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
+    dragSide(session, "the locked side")
+    val moved = step("what the locked drag made") { session.part.features.filter { it.definition is FaceMoveFeature } }
+    val broken = listOfNotNull(
+        "no face move made".takeIf { moved.size != 1 },
+        "the face move stands inside ${moved.firstOrNull()?.element}".takeIf { moved.firstOrNull()?.element != null },
+        "a block changed".takeIf { session.part.features.filter { it.definition !is FaceMoveFeature }.map { it.definition } != made },
+    )
+    if (broken.isNotEmpty()) fail("$name: dragging the side with the contents locked: ${broken.joinToString("; ")}")
+    return "a face of a composite lights the composite's row alone, is said to be of $PAIR, and drags what made it; " +
+        "with its contents locked, as a face move after it"
+}
+
+/** Drags the arrow of the face picked, [what], out from the composite, and waits until it is made. */
+private fun UiRun.dragSide(session: Session, what: String) {
+    val arrow = step("the arrow of $what") { nodesTagged(DRAG_HANDLE, prefix = true).singleOrNull()?.boundsInRoot?.center }
+        ?: fail("$name: $what of the composite shows no single arrow")
+    clickAt(arrow, "the arrow of $what", dragTo = arrow + Offset(-DRAG_OUT, DRAG_OUT / 2))
+    settled(session, "$what dragged").takeIf { it.isNotEmpty() }?.let { fail("$name: $what dragged: ${it.joinToString("; ")}") }
 }
 
 /**

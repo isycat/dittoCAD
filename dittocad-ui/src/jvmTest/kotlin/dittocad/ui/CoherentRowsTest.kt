@@ -8,6 +8,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.pressingOrPulling
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -24,8 +25,9 @@ class CoherentRowsTest {
 
     private fun Session.pullSideOf(name: String) {
         val maker = part.features.single { it.name == name }.id
-        // Pressed or pulled as a face of its own: an extension of it.
-        pressOrPull(listOf(scene.faces.first { makerOf(it) == maker && it.face.name.value.endsWith(".side3") }))
+        // Its size left as it is: an extension of it.
+        val side = scene.faces.first { makerOf(it) == maker && it.face.name.value.endsWith(".side3") }
+        change(part.pressingOrPulling(side.face.name, "5 mm").first)
     }
 
     @Test
