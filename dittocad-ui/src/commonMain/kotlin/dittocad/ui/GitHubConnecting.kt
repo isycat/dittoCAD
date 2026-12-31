@@ -90,7 +90,10 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
         /** The person chooses repositories on GitHub's page, and says here when that is done. */
         data object Choosing : Step
 
-        data class Repositories(val given: List<Given>) : Step
+        data class Repositories(val given: List<Given>) : Step {
+            /** Each by its number, which is what is picked. */
+            val byNumber = given.associateBy { it.id }
+        }
 
         data class Projects(val repository: Repository, val roots: List<String>) : Step
 
@@ -122,13 +125,14 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
     suspend fun list(chosen: Boolean = false) {
         val back = if (chosen) Step.Choosing else Step.Start
         var one = false
-        val listed = trying(back) {
+        val done = trying(back) {
             val given = gitHub.connection.repositories()
+            val listed = Step.Repositories(given)
             one = given.size == 1
-            picked = given.singleOrNull()?.id ?: picked?.takeIf { id -> given.any { it.id == id } }
-            step = Step.Repositories(given)
+            picked = given.singleOrNull()?.id ?: picked?.takeIf { it in listed.byNumber }
+            step = listed
         }
-        if (listed && chosen && one) connect()
+        if (done && chosen && one) connect()
     }
 
     /** Opens GitHub's page where the person chooses which repositories dittoCAD may reach. */
@@ -142,7 +146,7 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
     /** Connects the repository picked, and finds the projects in it. */
     suspend fun connect() {
         val from = step as? Step.Repositories ?: return
-        val given = from.given.firstOrNull { it.id == picked } ?: return
+        val given = from.byNumber[picked] ?: return
         trying(from) {
             val repository = gitHub.connect(given)
             val roots = repository.projects()

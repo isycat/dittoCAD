@@ -104,7 +104,7 @@ class GitHub(
 
     /** The [repository] as GitHub says the person gave it to the app. */
     private fun given(pass: Pass, repository: Long): Repository =
-        reached(pass.access).firstOrNull { it.id == repository } ?: throw Refused(Reason.REPOSITORY)
+        reached(pass.access).associateBy(Repository::id)[repository] ?: throw Refused(Reason.REPOSITORY)
 
     /** A token made of [access] that reads and writes [repository]'s files and reaches nothing else. */
     private fun narrowed(access: String, repository: Repository): String {
