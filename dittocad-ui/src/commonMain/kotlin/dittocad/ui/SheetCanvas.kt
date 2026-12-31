@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextMeasurer
@@ -31,7 +32,6 @@ import dittocad.exchange.sheet.SheetPicture
 import dittocad.exchange.sheet.TextAlign
 import dittocad.kernel.math.Vec2
 import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -92,7 +92,7 @@ interface SheetHand {
 
 /**
  * [picture] on paper in the canvas: the paper white and its marks black as printed, framed by [framing], zoomed with
- * the wheel about the pointer and panned by a drag where [hand] grabs nothing.
+ * the wheel about the pointer and panned by a drag where [hand] grabs nothing; two fingers do both.
  */
 @Composable
 fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, modifier: Modifier = Modifier) {
@@ -106,21 +106,35 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
     val sheetLast = remember { arrayOfNulls<Offset>(1) }
     val sheetMoved = remember { booleanArrayOf(false) }
     val sheetGrabbed = remember { booleanArrayOf(false) }
+    var canvas by remember { mutableStateOf(IntSize.Zero) }
+    val mapNow = { SheetToScreen(shownPicture.width, shownPicture.height, canvas, framing) }
     Canvas(
-        modifier.testTag(DRAWING_SHEET).pointerSteps(framing) { step ->
-            val map = SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
+        modifier.testTag(DRAWING_SHEET).onSizeChanged { canvas = it }.pinchSteps(
+            givesWay = {
+                if (sheetGrabbed[0]) shownHand.release()
+                sheetDown[0] = null
+                sheetGrabbed[0] = false
+            },
+            over = {},
+        ) { pinch ->
+            framing.pan += pinch.moved
+            zoomAbout(framing, pinch.at, pinch.zoom, mapNow)
+        }.pointerSteps(framing) { step ->
+            val map = mapNow()
             when (step.kind) {
-                StepKind.SCROLL -> zoomAbout(framing, map, step.position, ZOOM_STEP.pow(-step.notches) * exp(-step.pinched)) {
-                    SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
-                }
-                StepKind.PRESS -> {
+                StepKind.SCROLL -> zoomAbout(framing, step.position, ZOOM_STEP.pow(-step.notches), mapNow)
+                // A second finger's press is the pinch's.
+                StepKind.PRESS -> if (!step.consumed) {
                     sheetDown[0] = step.position
                     sheetLast[0] = step.position
                     sheetMoved[0] = false
-                    sheetGrabbed[0] = shownHand.grab(map.sheet(step.position))
                 }
                 StepKind.MOVE -> sheetDown[0]?.let { from ->
-                    sheetMoved[0] = sheetMoved[0] || (step.position - from).getDistance() > slop
+                    if (!sheetMoved[0] && (step.position - from).getDistance() > slop) {
+                        sheetMoved[0] = true
+                        // Taken hold of as the drag starts, so a press that turns into a pinch picks nothing.
+                        sheetGrabbed[0] = shownHand.grab(map.sheet(from))
+                    }
                     if (sheetMoved[0]) {
                         val by = step.position - checkNotNull(sheetLast[0])
                         if (sheetGrabbed[0]) shownHand.carry(map.along(by)) else framing.pan += by
@@ -146,9 +160,9 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
     }
 }
 
-/** Makes [framing] [times] as large, keeping the point of the sheet at [at] where it is, as [mapNow] places it after. */
-private fun zoomAbout(framing: SheetFraming, map: SheetToScreen, at: Offset, times: Float, mapNow: () -> SheetToScreen) {
-    val held = map.sheet(at)
+/** Makes [framing] [times] as large, keeping the point of the sheet at [at] where it is, as [mapNow] places it. */
+private fun zoomAbout(framing: SheetFraming, at: Offset, times: Float, mapNow: () -> SheetToScreen) {
+    val held = mapNow().sheet(at)
     framing.zoom = (framing.zoom * times).coerceIn(ZOOM_LEAST, ZOOM_MOST)
     val moved = mapNow().screen(held)
     framing.pan += at - moved

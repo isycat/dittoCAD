@@ -96,6 +96,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -103,14 +104,23 @@ import kotlin.math.sign
  * The model view, filling its place: the part drawn, the face under the pointer lit, the selection highlighted with
  * its sizes. A click picks a face (Shift adds or removes one), a double click [opens] what was clicked, given what was
  * selected before its first click; the right button asks for the [menu] there; dragging with the left button orbits,
- * with the middle or right button pans, and the wheel zooms towards the pointer.
+ * with the middle or right button pans, and the wheel zooms towards the pointer. Two fingers move the view and zoom it.
  */
 @Composable
 fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
     SideEffect { PanelWork.seen(Language.spoken.viewport()) }
     val colors = Ditto.colors
     val grips = remember(session) { HandleGrips() }
-    BoxWithConstraints(modifier.background(colors.surface).clipToBounds().handleGrips(session, grips)) {
+    val pinched = remember(session) { arrayOfNulls<ViewportGestures>(1) }
+    // Over all that stands in the view, so a finger on a handle or a size pinches too.
+    val fingers = Modifier.pinchSteps(
+        givesWay = {
+            grips.giveWay()
+            pinched[0]?.giveWay()
+        },
+        over = { pinched[0]?.fingersLeft() },
+    ) { pinched[0]?.pinched(it) }
+    BoxWithConstraints(modifier.background(colors.surface).clipToBounds().then(fingers).handleGrips(session, grips)) {
         SideEffect { PanelWork.seen("ViewportBody") }
         val density = LocalDensity.current
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -245,6 +255,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 motion?.input?.moving == true
             })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions, colors = { listColors }) }
+        SideEffect { pinched[0] = gestures }
         motion?.let { motion ->
             FlyEachFrame(session, motion) {
                 orbitPivot(session, current.aim, current.pickables, session.view.orbitAbout, session.view.pointer)
@@ -959,14 +970,27 @@ private class ViewportGestures(
     private val movingView get() = dragging && !draggingPoint && !boxing && !sketching && draggingPart == null
 
     private fun released(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
+        if (boxing) {
+            if (dragging) actions.sketch()?.boxed(start, at, adding)
+            boxing = false
+        }
+        endDrag()
+        // A press held still and let go where it went down is a click as any other, to every tool (regression case 394);
+        // the list of what was under it stays open, to pick something else there.
+        // A list that chooses what the press is (regression case 630) waits for its choice: letting go clicks nothing.
+        val choosing = heldStill && session.view.through?.chooses == true
+        heldStill = false
+        if (!dragging && !choosing) clicked(button, at, adding, time, configuration)
+        session.view.held.letGo()
+        held = null
+    }
+
+    /** Ends the drag under way where it stands: a point or a part moved is one edit, a view moved looks at its middle. */
+    private fun endDrag() {
         val movedView = movingView
         if (draggingPoint) {
             actions.sketch()?.drop()
             draggingPoint = false
-        }
-        if (boxing) {
-            if (dragging) actions.sketch()?.boxed(start, at, adding)
-            boxing = false
         }
         // A part dragged is one edit; one only pressed on, a click.
         draggingPart?.let {
@@ -978,15 +1002,53 @@ private class ViewportGestures(
         // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
         if (movedView) session.lookingAtMiddle(picture().aim)
         draggingPart = null
-        // A press held still and let go where it went down is a click as any other, to every tool (regression case 394);
-        // the list of what was under it stays open, to pick something else there.
-        // A list that chooses what the press is (regression case 630) waits for its choice: letting go clicks nothing.
-        val choosing = heldStill && session.view.through?.chooses == true
-        heldStill = false
-        if (!dragging && !choosing) clicked(button, at, adding, time, configuration)
+    }
+
+    /**
+     * A second finger came down: what the first began ends where it stands, and is no click. A box or an arc being drawn
+     * is given up.
+     */
+    fun giveWay() {
+        lastClickAt = null
+        grabbed = null
+        if (held == null) return
+        session.view.sketch.box = null
+        session.view.sketch.arcing = null
+        boxing = false
+        endDrag()
+        session.view.held.close()
         session.view.held.letGo()
+        heldStill = false
         held = null
     }
+
+    /** The last finger of a pinch has left: the view looks at what is at its middle, as after any drag. */
+    fun fingersLeft() {
+        grabbed = null
+        session.lookingAtMiddle(picture().aim)
+    }
+
+    /**
+     * The view pinched: two fingers move and zoom it with what was between them as they came down staying there; a
+     * touchpad zooms it as the wheel does, towards what is under the pointer.
+     */
+    fun pinched(pinch: PinchStep) {
+        // As with the wheel, a cap pushed moves the view already.
+        if (actions.flying()) return
+        val aim = aimNow(picture().aim.size)
+        if (!pinch.fingers) {
+            session.view.camera = wheelZoom.step(aim, 0f, -ln(pinch.zoom), pinch.at)
+            return
+        }
+        session.view.viewSteps++
+        val depth = grabbed ?: depthAt(aim, pinch.at - pinch.moved)
+        session.view.camera = aim.camera.pinched(pinch, aim.size.first, aim.size.second, depth)
+        grabbed = depth / pinch.zoom
+    }
+
+    /** How far along [aim]'s view what is under [at] lies. */
+    private fun depthAt(aim: Aim, at: Offset): Double =
+        session.viewPointAt(aim, at)?.let(aim.camera::depthOf)?.takeIf { it > 0 } ?: aim.camera.distance
 
     private fun clicked(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
         val starting = session.view.startingHold
@@ -1019,10 +1081,7 @@ private class ViewportGestures(
             turned.lockedAbout(about)
         } else {
             val camera = session.view.camera
-            val depth = grabbed ?: run {
-                val aim = picture().aim
-                (session.viewPointAt(aim, start)?.let(camera::depthOf)?.takeIf { it > 0 } ?: camera.distance).also { grabbed = it }
-            }
+            val depth = grabbed ?: depthAt(picture().aim, start).also { grabbed = it }
             camera.panned(by.x.toDouble(), by.y.toDouble(), height, depth)
         }
     }
@@ -1331,11 +1390,14 @@ private class ViewportGestures(
     private fun zoom(step: PointerStep, at: Offset, width: Int, height: Int) {
         // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
         if (actions.flying()) return
+        session.view.camera = wheelZoom.step(aimNow(width to height), step.notches, 0f, at)
+    }
+
+    /** What the pointer is aimed at in a view of [size] as the camera is now, which may be newer than the picture's. */
+    private fun aimNow(size: Pair<Int, Int>): Aim {
         val aim = picture().aim
         val camera = session.view.camera
-        val size = width to height
-        val now = if (aim.camera == camera && aim.size == size) aim else Aim(aim.scene, aim.picking, camera, size, aim.snap, aim.snaps)
-        session.view.camera = wheelZoom.step(now, step.notches, step.pinched, at)
+        return if (aim.camera == camera && aim.size == size) aim else Aim(aim.scene, aim.picking, camera, size, aim.snap, aim.snaps)
     }
 }
 

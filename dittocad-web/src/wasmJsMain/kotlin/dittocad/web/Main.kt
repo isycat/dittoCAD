@@ -15,7 +15,6 @@ import dittocad.ui.Workspace
 import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import dittocad.ui.overPanelsPlaces
-import dittocad.ui.takePinches
 import kotlinx.browser.document
 import kotlinx.browser.window
 import org.w3c.dom.events.KeyboardEvent
@@ -49,8 +48,6 @@ fun main() {
     )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
-    // A touchpad's pinch zooms the view, not the page.
-    takePinches()
     // The mouse's back and forward buttons step through what was picked in the app; the page stays where it is.
     listOf("mousedown", "mouseup", "auxclick").forEach { type ->
         window.addEventListener(type) { event -> if (event.unsafeCast<MouseEvent>().button.toInt() in SIDE_BUTTONS) event.preventDefault() }

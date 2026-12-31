@@ -892,15 +892,19 @@ Already built, each held by its test:
   Geometry always comes before the grid. A pan moves what was grabbed with the pointer and a wheel
   zooms towards what is under it as fast as that is far: a volume, else the pointer's ray at the depth of the view's
   centre, never the far grid: ViewHoweverComeToTest, ViewCentreOverGridTest, FlightTest.
-- **A touchpad's pinch zooms the view as far as the fingers move**, towards what is under the pointer: fingers twice as far
-  apart, twice as near. In the browser the page itself never zooms by a pinch or by the wheel with Ctrl held, over the
-  panels either; Ctrl with plus, minus and 0 stay the browser's. Two fingers scrolling zoom as the wheel does: PinchTest,
-  `tools/cdp/StartCheck.java`.
+- **A pinch zooms the view as far as the fingers move**: fingers twice as far apart, twice as near. On a touch screen two
+  fingers zoom and move the model or a drawing's sheet at once, what was between them staying there, wherever they come
+  down over the view, on a handle or a size too. A second finger ends what the first began where it stands (a turn, a
+  drag, which is one edit to undo) and clicks nothing; a box or an arc being drawn is given up. Until the last finger has
+  left, the one that stays does nothing. One finger is as the primary button. A touchpad's pinch zooms towards what is
+  under the pointer, and two fingers scrolling on it zoom as the wheel does. In the browser the page itself never zooms by
+  a pinch or by the wheel with Ctrl held, over the panels either; Ctrl with plus, minus and 0 stay the browser's. A view
+  takes its pinches through `pinchSteps`, once a frame: PinchTest, `tools/cdp/StartCheck.java`.
 - **The pointer's rate never adds work**. The same motion costs the same
   however often the mouse reports, from 500 to 40,000 times a second: hovering, dragging, panning, turning and the wheel
   each do their work once a frame, the frame's last position (or its wheel turns added up) winning. The exe's pointer
   pace hands the interface one move a frame at most; the interface follows the pointer only through its one input layer
-  (`pointerSteps`, `pointerPresses`, `taps`, `dragEachFrame`), which no other file can bypass: PointerInputRuleTest, PointerRateWorkTest (500 Hz against 40 kHz), and in the
+  (`pointerSteps`, `pointerPresses`, `pinchSteps`, `taps`, `dragEachFrame`), which no other file can bypass: PointerInputRuleTest, PointerRateWorkTest (500 Hz against 40 kHz), and in the
   exe the window check's pointer rate.
 - **The grid lies on the world's ground**, its red and green axes on the world's X and Y, wherever the part the view
   is drawn from stands (Support Wabeco looked sunk into a grid drawn through its first part; the RC buggy's grid turned
