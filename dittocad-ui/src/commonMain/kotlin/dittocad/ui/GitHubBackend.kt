@@ -10,6 +10,7 @@ import dittocad.github.behind
 import dittocad.github.branches
 import dittocad.github.changed
 import dittocad.github.committed
+import dittocad.github.defaultBranch
 import dittocad.github.deleteBranch
 import dittocad.github.deleteTag
 import dittocad.github.makeBranch
@@ -66,6 +67,8 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             onGitHub = copy.link.name,
             historyRead = history != null,
             branchesRead = names != null,
+            reverting = copy.reverting != null,
+            mainBranch = names?.main,
         )
     }
 
@@ -83,7 +86,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
 
     /** The branches and tags, read anew after a fetch or a change of them; null while there is no access to read them. */
     private suspend fun namesOf(repoRoot: String, repository: Repository): Names? = names[repoRoot] ?: try {
-        Names(repository.branches(), repository.tags()).also { names[repoRoot] = it }
+        Names(repository.branches(), repository.tags(), repository.defaultBranch()).also { names[repoRoot] = it }
     } catch (_: GitHubFailure) {
         null
     }
@@ -97,14 +100,14 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
 
     private class History(val base: String?, val count: Int, val commits: List<Commit>, val more: Boolean)
 
-    private class Names(val branches: List<Named>, val tags: List<Named>)
+    private class Names(val branches: List<Named>, val tags: List<Named>, val main: String)
 
     override suspend fun readFile(repoRoot: String, repoRelativePath: String, revision: String?): String? = try {
         repository(repoRoot).run {
             when (revision) {
                 null -> read(repoRelativePath)
                 "HEAD" -> committed(repoRelativePath)
-                THEIRS -> theirs(repoRelativePath)
+                THEIRS_MERGED, THEIRS_REVERTED -> theirs(repoRelativePath)
                 else -> read(repoRelativePath, revision)
             }
         }
@@ -168,7 +171,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             is GitOp.DeleteBranch -> deleteBranch(op.name, op.force)
             is GitOp.RenameBranch -> renameBranch(op.oldName, op.newName)
             is GitOp.MergeBranch -> merge(op.branch)
-            GitOp.AbortMerge -> change(WorkingCopy::undone)
+            GitOp.AbortMerge, GitOp.AbortRevert -> change(WorkingCopy::undone)
             is GitOp.CreateTag -> makeTag(op.name, op.target)
             is GitOp.DeleteTag -> deleteTag(op.name)
             is GitOp.RevertCommit -> revert(op.hash)
@@ -184,7 +187,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
 
 /** Whether this changes the copy here and nothing on GitHub. */
 private fun GitOp.staysHere() = when (this) {
-    is GitOp.Stage, is GitOp.Unstage, is GitOp.Discard, is GitOp.ResolveConflict, GitOp.AbortMerge -> true
+    is GitOp.Stage, is GitOp.Unstage, is GitOp.Discard, is GitOp.ResolveConflict, GitOp.AbortMerge, GitOp.AbortRevert -> true
     else -> false
 }
 

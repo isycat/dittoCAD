@@ -52,3 +52,5 @@ github-delete-branch-detail = GitHub上で全員に対して削除されます�
 github-not-committed = 先に変更をコミットするか破棄してください
 github-not-merged = マージされていないコミットがあるため、このブランチは残ります。
 github-name-taken = GitHubはこの名前を受け付けません。すでに使われている可能性があります。
+github-delete-tag-detail = GitHub上で全員に対して削除されます。タグが指すコミットは残ります。
+github-workflows = .github/workflows のファイルが変更されます。これには { $app } が求めることのない権限がGitHubで必要です。GitHub上かgitで行ってください。

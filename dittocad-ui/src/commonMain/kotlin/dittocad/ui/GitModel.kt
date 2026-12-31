@@ -117,7 +117,14 @@ data class GitRepoSnapshot(
     val historyRead: Boolean = true,
     /** Whether [branches] and [tags] were read, as [historyRead] says of the commits. */
     val branchesRead: Boolean = true,
-)
+    /** Whether a revert waits for a side to be chosen, or for its commit, as [merging] says of a merge. */
+    val reverting: Boolean = false,
+    /** The branch that is neither renamed nor deleted, which GitHub allows its owners alone; null where every one is. */
+    val mainBranch: String? = null,
+) {
+    /** Whether a merge or a revert waits for the commit that finishes it. */
+    val unfinished: Boolean get() = merging || reverting
+}
 
 /** Outcome of a mutating Git operation. */
 sealed interface GitActionResult {

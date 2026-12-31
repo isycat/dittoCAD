@@ -34,6 +34,9 @@ sealed class GitHubFailure(message: String, cause: Throwable? = null) : Exceptio
     /** The branch has commits that the one worked on does not have. */
     class NotMerged : GitHubFailure("the branch is not merged")
 
+    /** The files that GitHub runs as workflows are changed by it, which needs a permission dittoCAD never asks for. */
+    class Workflows : GitHubFailure("GitHub keeps apps from changing workflows")
+
     /** There is a branch or tag of that name already, or GitHub takes no such name. */
     class NameTaken : GitHubFailure("the name is taken")
 
@@ -187,7 +190,7 @@ class GitHubApi(
     ): String? {
         suspend fun answer(token: String): Answer = try {
             val headers = mapOf("Authorization" to "Bearer $token", "Accept" to accept, "X-GitHub-Api-Version" to VERSION)
-            http.send(method, "$api/repos/$name/$path", headers, body?.let { JSON.encodeToString(it) })
+            http.send(method, "$api/repos/$name/$path".trimEnd('/'), headers, body?.let { JSON.encodeToString(it) })
         } catch (away: Unreachable) {
             throw GitHubFailure.Offline(away)
         }
@@ -197,7 +200,7 @@ class GitHubApi(
         return when (answer.status) {
             in OK until REDIRECTED -> answer.body
             in empty -> null
-            else -> throw refused(answer.status) ?: failure(answer)
+            else -> throw if (WORKFLOWS in answer.body) GitHubFailure.Workflows() else refused(answer.status) ?: failure(answer)
         }
     }
 
@@ -255,6 +258,8 @@ class GitHubApi(
         const val BLOB = "blob"
         const val TREE = "tree"
 
+        /** What GitHub names the permission in a refusal. */
+        const val WORKFLOWS = "`workflows` permission"
         const val OK = 200
         const val REDIRECTED = 300
         const val UNAUTHORIZED = 401

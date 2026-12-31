@@ -52,3 +52,5 @@ github-delete-branch-detail = 它会在 GitHub 上为所有人删除。含有未
 github-not-committed = 请先提交或放弃更改
 github-not-merged = 此分支有未合并的提交，因此保留。
 github-name-taken = GitHub 不接受此名称，可能已存在同名项。
+github-delete-tag-detail = 它会在 GitHub 上为所有人删除。它所指的提交会保留。
+github-workflows = 这会更改 .github/workflows 中的文件。GitHub 为此要求 { $app } 从不申请的权限。请在 GitHub 上或用 git 操作。

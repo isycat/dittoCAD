@@ -52,3 +52,5 @@ github-delete-branch-detail = It is deleted on GitHub, for everyone. A branch wi
 github-not-committed = Commit or discard your changes first
 github-not-merged = This branch has commits that are not merged, so it stays.
 github-name-taken = GitHub does not take that name. There may be one like it already.
+github-delete-tag-detail = It is deleted on GitHub, for everyone. The commit it names stays.
+github-workflows = This changes files in .github/workflows. GitHub needs a permission for that which { $app } never asks for. Do it on GitHub or with git.

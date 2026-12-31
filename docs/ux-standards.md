@@ -1671,7 +1671,8 @@ name, numbered where the name is taken, never over one kept there.
 - **Branches are GitHub's own**: made, renamed, merged and deleted there at once, for everyone. Going to another brings
   the changes along, or asks to commit or discard them where a file differs there; there is no stash. A merge or a revert
   that needs no choice is committed at once. Else each file changed on both sides shows its values, theirs to ours, and
-  one side is chosen, and the commit finishes the merge (BranchesTest).
+  one side is chosen, and the commit finishes the merge or revert; until then either is aborted. The main branch is
+  neither renamed nor deleted, as GitHub leaves that to the repository's owners (BranchesTest).
 - **A repository is no element.** Where a project is belongs to the project's place, as a directory does: nothing of it
   is a row, an element or a stored kind.
 - **No address but our own** and GitHub's shows while signing in. Domains are settings, never code (GitHubUiTest,

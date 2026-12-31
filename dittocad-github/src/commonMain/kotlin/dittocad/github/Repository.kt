@@ -95,7 +95,7 @@ class Repository(link: Link, internal val api: GitHubApi, private val kept: Kept
             (contents - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) }
                 ?: first
         }
-        return copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap(), merging = null)
+        return copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap(), merging = null, reverting = null)
     }
 
     /**

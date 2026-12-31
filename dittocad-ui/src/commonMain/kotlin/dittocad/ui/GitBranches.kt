@@ -60,7 +60,7 @@ internal fun ColumnScope.GitBranchesTab(git: GitController, snapshot: GitRepoSna
             local.firstOrNull { it.isCurrent }?.name,
             { name -> if (name != null && !git.busy) git.requestSwitchBranch(name, isRemote = false) },
             Modifier.testTag(GIT_BRANCH_LIST),
-            menu = { name -> if (git.busy) emptyList() else localMenu(git, name, snapshot.branch) },
+            menu = { name -> if (git.busy) emptyList() else localMenu(git, name, snapshot) },
         )
         if (remote.isNotEmpty()) {
             GitHeading(Language.spoken.gitRemoteBranches(remote.size))
@@ -87,16 +87,15 @@ internal fun ColumnScope.GitBranchesTab(git: GitController, snapshot: GitRepoSna
     }
 }
 
-private fun localMenu(git: GitController, branch: String, current: String?): List<MenuEntry> = listOfNotNull(
-    MenuItem(Language.spoken.gitSwitch()) { git.requestSwitchBranch(branch, isRemote = false) }.takeIf { branch != current },
-    mergeItem(git, branch, current),
+private fun localMenu(git: GitController, branch: String, snapshot: GitRepoSnapshot): List<MenuEntry> = listOfNotNull(
+    MenuItem(Language.spoken.gitSwitch()) { git.requestSwitchBranch(branch, isRemote = false) }.takeIf { branch != snapshot.branch },
+    mergeItem(git, branch, snapshot.branch),
     branchHereItem(git, branch, Language.spoken.gitNewBranchHere()),
-    MenuLine,
-    MenuItem(Language.spoken.gitRename()) { git.pendingDialog = GitDialogState.RenameBranch(branch) },
-    MenuItem(Language.spoken.gitDelete(), deletes = true) { git.pendingDialog = GitDialogState.DeleteBranch(branch) }.takeIf {
-        branch !=
-            current
-    },
+    MenuLine.takeIf { branch != snapshot.mainBranch },
+    MenuItem(Language.spoken.gitRename()) { git.pendingDialog = GitDialogState.RenameBranch(branch) }
+        .takeIf { branch != snapshot.mainBranch },
+    MenuItem(Language.spoken.gitDelete(), deletes = true) { git.pendingDialog = GitDialogState.DeleteBranch(branch) }
+        .takeIf { branch != snapshot.branch && branch != snapshot.mainBranch },
 )
 
 private fun remoteMenu(git: GitController, branch: String, current: String?): List<MenuEntry> = listOfNotNull(

@@ -52,3 +52,5 @@ github-delete-branch-detail = Den tas bort på GitHub, för alla. En branch med 
 github-not-committed = Committa eller släng dina ändringar först
 github-not-merged = Branchen har commits som inte är mergade, så den blir kvar.
 github-name-taken = GitHub tar inte emot namnet. Det kanske redan finns.
+github-delete-tag-detail = Den tas bort på GitHub, för alla. Den commit den namnger blir kvar.
+github-workflows = Det här ändrar filer i .github/workflows. För det kräver GitHub en behörighet som { $app } aldrig ber om. Gör det på GitHub eller med git.

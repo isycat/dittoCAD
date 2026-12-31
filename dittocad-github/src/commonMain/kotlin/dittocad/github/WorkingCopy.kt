@@ -32,6 +32,8 @@ data class WorkingCopy(
     /** The files changed on both sides, here and on GitHub or in the branch merged in, each with what it holds there: a side is to be chosen. */
     val conflicts: Map<String, Edit> = emptyMap(),
     val merging: Merging? = null,
+    /** The commit being taken back, while a side is still to be chosen or committed for it. */
+    val reverting: String? = null,
 ) {
     /** The paths of the files there are now. */
     val paths: Set<String>
@@ -42,7 +44,10 @@ data class WorkingCopy(
     val blobs: Set<String>
         get() = files.values.toSet() + (staged.values + edited.values + conflicts.values).mapNotNull(Edit::blob)
 
-    val clean: Boolean get() = staged.isEmpty() && edited.isEmpty() && conflicts.isEmpty() && merging == null
+    val clean: Boolean get() = staged.isEmpty() && edited.isEmpty() && conflicts.isEmpty() && !unfinished
+
+    /** Whether a merge or a revert waits to be finished by a commit. */
+    val unfinished: Boolean get() = merging != null || reverting != null
 
     /** [path] holding [blob] now, null where it goes; one that holds what is staged, or else committed, is no edit. */
     fun write(path: String, blob: String?): WorkingCopy {
@@ -72,7 +77,7 @@ data class WorkingCopy(
 
     /** The copy on [branch], standing at [commit] with [files], the edits brought along; null where one is of a file that differs there. */
     fun movedTo(branch: String, commit: String, files: Map<String, String>): WorkingCopy? {
-        if (conflicts.isNotEmpty() || merging != null) return null
+        if (conflicts.isNotEmpty() || unfinished) return null
         if ((staged.keys + edited.keys).any { files[it] != this.files[it] }) return null
         return copy(link = link.copy(branch = branch), base = commit, files = files)
     }
@@ -87,6 +92,6 @@ data class WorkingCopy(
         return copy(staged = taken.associateWith { Edit(to[it]) }, conflicts = both.associateWith { Edit(to[it]) })
     }
 
-    /** The copy as the commit it stands on has it: every edit is gone, and a merge with them. */
-    fun undone(): WorkingCopy = copy(staged = emptyMap(), edited = emptyMap(), conflicts = emptyMap(), merging = null)
+    /** The copy as the commit it stands on has it: every edit is gone, and a merge or revert with them. */
+    fun undone(): WorkingCopy = copy(staged = emptyMap(), edited = emptyMap(), conflicts = emptyMap(), merging = null, reverting = null)
 }

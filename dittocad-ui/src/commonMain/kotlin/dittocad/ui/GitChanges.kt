@@ -54,14 +54,11 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
         )
     }
     ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-        if (snapshot.merging || conflicts.isNotEmpty()) {
+        if (snapshot.unfinished || conflicts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) { GitHeading(Language.spoken.gitConflictsHeading(conflicts.size)) }
-                if (snapshot.merging) {
-                    Button(Language.spoken.gitAbortMerge(), {
-                        git.performOp(GitOp.AbortMerge, reloadAfter = true)
-                    }, enabled = !git.busy)
-                }
+                if (snapshot.merging) AbortButton(git, Language.spoken.gitAbortMerge(), GitOp.AbortMerge)
+                if (snapshot.reverting) AbortButton(git, Language.spoken.gitAbortRevert(), GitOp.AbortRevert)
             }
             conflicts.forEach { change ->
                 ChangeItems(git, session, listOf(change to itemOf(change)), GIT_CONFLICT_ROW)
@@ -90,7 +87,11 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
             PieceButton(git, Icons.Outlined.Add, Language.spoken.gitStage()) { git.performOp(GitOp.Stage(listOf(change.path))) }
         }
     }
-    CommitBox(git, staged.size, ready = staged.isNotEmpty() || (snapshot.merging && conflicts.isEmpty()))
+    CommitBox(
+        git,
+        if (snapshot.unfinished) Language.spoken.gitCommitButton() else Language.spoken.gitCommitStagedButton(staged.size),
+        ready = conflicts.isEmpty() && (staged.isNotEmpty() || snapshot.merging),
+    )
 }
 
 @Composable
@@ -207,7 +208,12 @@ internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Col
 }
 
 @Composable
-private fun CommitBox(git: GitController, staged: Int, ready: Boolean) =
+private fun AbortButton(git: GitController, text: String, op: GitOp) =
+    Button(text, { git.performOp(op, reloadAfter = true) }, enabled = !git.busy)
+
+/** The message, and the commit under it, its button named [does] and to be pressed once what it commits is [ready]. */
+@Composable
+private fun CommitBox(git: GitController, does: String, ready: Boolean) =
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
         TextArea(
             git.commitDraft,
@@ -219,7 +225,7 @@ private fun CommitBox(git: GitController, staged: Int, ready: Boolean) =
             onDraft = { draft -> draft?.let { git.commitDraft = it } },
         )
         Button(
-            Language.spoken.gitCommitStagedButton(staged),
+            does,
             { git.commitStaged() },
             Modifier.testTag(GIT_COMMIT_BUTTON),
             kind = ButtonKind.Main,

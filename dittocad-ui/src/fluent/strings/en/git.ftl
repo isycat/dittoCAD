@@ -47,6 +47,7 @@ git-conflicts-heading = Conflicts ({ $count })
 git-keep-ours = Keep ours
 git-keep-theirs = Keep theirs
 git-abort-merge = Abort merge
+git-abort-revert = Abort revert
 
 git-staged-heading = Staged ({ $count })
 git-unstaged-heading = Changes ({ $count })
@@ -60,6 +61,7 @@ git-discard-question = Discard changes to { $item }?
 git-discard-detail = Uncommitted edits to this file will be lost.
 git-clean-working-tree = Nothing to commit
 git-commit-placeholder = Commit message…
+git-commit-button = Commit
 git-commit-staged-button = Commit ({ $count })
 git-commit-needs-message = Enter a commit message first
 git-commit-needs-staged = Stage at least one change before committing

@@ -57,9 +57,10 @@ class StandInGitHub : Http {
 
     override suspend fun send(method: String, url: String, headers: Map<String, String>, body: String?): Answer {
         if (away) throw Unreachable()
-        val path = url.substringAfter("/repos/somebody/part/")
+        val path = url.substringAfter("/repos/somebody/part").removePrefix("/")
         asked += "$method $path"
         if (!signedIn) return Answer(401, "")
+        if (path.isEmpty()) return Answer(200, """{"default_branch":"main"}""")
         val said = body?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty()
         val last = path.substringAfterLast('/').substringBefore('?')
         if (path.startsWith("branches") || path.startsWith("tags?") || path.startsWith("git/refs")) return named(method, path, said)
@@ -97,6 +98,8 @@ class StandInGitHub : Http {
         }
     }
 
+    private fun workflows(sha: String) = commits.getValue(sha).tree.filterKeys { it.startsWith(".github/workflows/") }
+
     /** What GitHub does with branches and tags. */
     private fun named(method: String, path: String, said: Map<String, JsonElement>): Answer {
         val name = path.substringAfterLast('/')
@@ -109,6 +112,7 @@ class StandInGitHub : Http {
             )
             method == "DELETE" -> refs.remove(name) ?: return Answer(422, "")
             method == "PATCH" -> {
+                if (workflows(branches.getValue(name)) != workflows(told("sha"))) return Answer(403, """{"message":"$REFUSED"}""")
                 if (branches[name] !in before(told("sha"))) return Answer(422, """{"message":"Update is not a fast forward"}""")
                 branches[name] = told("sha")
             }
@@ -190,3 +194,6 @@ class StandInGitHub : Http {
 
     private fun sha(sha: String) = buildJsonObject { put("sha", JsonPrimitive(sha)) }.toString()
 }
+
+/** What GitHub says to an app that would change a workflow and may not. */
+private const val REFUSED = "refusing to allow a GitHub App to create or update workflow without `workflows` permission"

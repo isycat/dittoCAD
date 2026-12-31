@@ -70,7 +70,10 @@ fun GitDialogHost(workspace: Workspace, dialog: GitDialogState) {
             { git.performOp(GitOp.DeleteTag(dialog.name)) },
             tagged,
             kind = ButtonKind.Danger,
-        ) { Asked(Language.spoken.gitDeleteTagDetail()) }
+        ) {
+            val onGitHub = git.snapshot?.onGitHub != null
+            Asked(if (onGitHub) Language.spoken.githubDeleteTagDetail() else Language.spoken.gitDeleteTagDetail())
+        }
         is GitDialogState.DiscardConfirm -> AnswerDialog(
             Language.spoken.gitDiscardTitle(),
             close,

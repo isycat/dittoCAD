@@ -24,6 +24,8 @@ private suspend fun GitHubApi.named(kind: String) = everyPage { page ->
     JSON.decodeFromString<List<Listed>>(got("$kind?per_page=$PAGE&page=$page")).map { Named(it.name, it.commit.sha) }
 }
 
+internal suspend fun GitHubApi.defaultBranch(): String = JSON.decodeFromString<Told>(got("")).main
+
 /** The commit [name] stands for: a branch, a tag or a commit's own. */
 internal suspend fun GitHubApi.commitAt(name: String): String = JSON.decodeFromString<Sha>(got("commits/${escaped(name)}")).sha
 
@@ -54,6 +56,9 @@ private fun taken(status: Int) = if (status == INVALID) GitHubFailure.NameTaken(
 private suspend fun GitHubApi.got(path: String) = checkNotNull(ask("GET", path))
 
 private val JSON = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private class Told(@SerialName("default_branch") val main: String)
 
 @Serializable
 private class Sha(val sha: String)

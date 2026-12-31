@@ -145,6 +145,24 @@ class BranchesTest {
         repository.revert(changed)
         assertEquals(setOf("a"), repository.copy.conflicts.keys)
         assertEquals("3", gitHub.files()["a"])
+        assertEquals(changed, repository.copy.reverting)
+        repository.change { it.resolve("a", ours = false).stage(listOf("a")) }
+        assertFailsWith<GitHubFailure.NotCommitted> { repository.makeBranch("wide", at = null, switch = true) }
+        assertEquals(setOf("main"), gitHub.branches.keys, "no branch is left behind")
+        repository.commit("Revert")
+        assertEquals("1", gitHub.files()["a"])
+        assertTrue(repository.copy.clean)
+    }
+
+    @Test
+    fun a_merge_that_changes_workflows_says_so_and_changes_nothing() = runTest {
+        val repository = opened("a" to "1")
+        repository.makeBranch("wide", at = null, switch = false)
+        gitHub.commit(mapOf(".github/workflows/build.yml" to "on: push"), "wide")
+        assertFailsWith<GitHubFailure.Workflows> { repository.merge("wide") }
+        repository.commit("a" to "2")
+        assertFailsWith<GitHubFailure.Workflows> { repository.merge("wide") }
+        assertTrue(repository.copy.clean)
     }
 
     @Test
