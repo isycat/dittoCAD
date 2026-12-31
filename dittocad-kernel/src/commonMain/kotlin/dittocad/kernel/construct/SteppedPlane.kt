@@ -55,6 +55,7 @@ internal class SteppedPlane(
         if (invalid) return null
         val delta = normal * distance
         return carriedAligned(distance, delta) ?: TaperedHub(body, face, tolerance, neighbours).moved(distance)
+            ?: outcomeOf { SphericalRim(body, face, tolerance, neighbours).moved(distance) }.orNull()
             ?: liftedRings(delta)?.let { joined(it, delta) }
     }
 
