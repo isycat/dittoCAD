@@ -340,7 +340,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **quick action**: two words; a command the user keeps at the top of the command palette, set on the **Quick actions**
   page of the settings.
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
-- **bug report**: what went wrong, written from inside the app (Report a bug, F12), with a **screenshot** of the
+- **bug report**: what went wrong, written from inside the app (**Report bug / feedback**, F12), with a **screenshot** of the
   window, cropped to what matters and **marked up** (pen, highlighter, arrow, rectangle, ellipse, text, pixelate,
   redact); each drawn thing is a **mark**. **Feedback** is the host's word on the card it is written on, of any kind. Never "annotation" or "drawing" for a mark (a drawing is a document's
   drawing sheet). Never "ticket", "issue", "snapshot" (a snapshot is the off-screen picture

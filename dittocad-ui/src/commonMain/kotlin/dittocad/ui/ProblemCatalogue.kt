@@ -995,7 +995,7 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemRepeatAVolumeThatIs() },
     "repeat an element that makes or acts with a volume" to
         { s, a -> s.problemRepeatAnElementThatMakes() },
-    "report it with Report a bug, so it can be fixed; until then, change it or suppress it" to
+    "report it with Report bug / feedback, so it can be fixed; until then, change it or suppress it" to
         { s, a -> s.problemReportItWithReportA() },
     "restore the sketch" to
         { s, a -> s.problemRestoreTheSketch() },

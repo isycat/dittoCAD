@@ -65,8 +65,8 @@ fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null) 
     val keys = remember(state) { InputRouter(state, TextFocus(), search) }
     // The feedback card, as the window has it: its picture the one the workspace takes.
     val card = remember(workspace) {
-        workspace.reporting?.let { reporting ->
-            BugReporter(scope, { reporting.pixels().asSkiaBitmap().makeClone() }, { checkNotNull(BugFiling.filer) }, { BugFiling.source })
+        workspace.reporting?.kept?.let { reports ->
+            BugReporter(scope, { reports.pixels().asSkiaBitmap().makeClone() }, { checkNotNull(BugFiling.filer) }, { BugFiling.source })
         }
     }
     // The host's theme gives the base; dittoCAD's look goes on top of it, as in its window.

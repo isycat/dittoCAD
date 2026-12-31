@@ -73,7 +73,7 @@ fun dittoPreferencesPages(workspace: Workspace): List<PreferencesPage> = Setting
 }
 
 /** The general settings, each group under its heading. */
-private fun generalSections(workspace: Workspace) = listOfNotNull(
+internal fun generalSections(workspace: Workspace) = listOfNotNull(
     interfaceSection(workspace.interfaceSettings),
     filesSection(workspace),
     settingsUnder(workspace, Language.spoken.view()) { viewSettings(workspace) },
@@ -91,7 +91,7 @@ private fun generalSections(workspace: Workspace) = listOfNotNull(
     },
     settingsUnder(workspace, Language.spoken.meshExport()) { meshSettings(workspace.meshExporting) },
     slicersSection(workspace),
-    workspace.reporting?.let { reportsSection(workspace, it) },
+    workspace.reporting?.kept?.let { reportsSection(workspace, it) },
     mcpSection(workspace),
     settingsUnder(workspace, Language.spoken.panels()) { panelSettings(workspace) },
 )
@@ -115,14 +115,14 @@ private fun slicersSection(workspace: Workspace) = if (!workspace.slicers.possib
     }
 }
 
-private fun reportsSection(workspace: Workspace, reporting: BugReporting) = settingsUnder(
+private fun reportsSection(workspace: Workspace, reports: KeptReports) = settingsUnder(
     workspace,
     Language.spoken.bugReports(),
     listOf(
         Language.spoken.savesAScreenshotOfTheWindow(REPORT_TITLE, ""),
     ),
     keys = workspace.keymap.chordsFor(ReportCommands.REPORT_BUG).firstOrNull()?.let { keyCaps(keysText(it)) }.orEmpty(),
-) { row(FOLDER) { ReportsFolderField(workspace, reporting) } }
+) { row(FOLDER) { ReportsFolderField(workspace, reports) } }
 
 private fun mcpSection(workspace: Workspace) = if (!workspace.mcp.possible) {
     null
@@ -239,12 +239,12 @@ const val ORTHO_LOCK = "ortho-lock"
 
 /** Where bug reports are saved: typed, or chosen; blank gives the default. */
 @Composable
-private fun ReportsFolderField(workspace: Workspace, reporting: BugReporting) {
+private fun ReportsFolderField(workspace: Workspace, reports: KeptReports) {
     val scope = rememberCoroutineScope()
     PathField(
-        reporting.folder,
-        reporting::choose,
-        { scope.launch { (workspace.documentFiles as? PlacedFiles)?.chooseFolder(FOLDER)?.let(reporting::choose) } },
+        reports.folder,
+        reports::choose,
+        { scope.launch { (workspace.documentFiles as? PlacedFiles)?.chooseFolder(FOLDER)?.let(reports::choose) } },
         FOLDER,
         Modifier.width(FOLDER_WIDTH).typingField { it.hasFocus }.testTag(REPORTS_FOLDER),
     )
