@@ -1,14 +1,17 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.branchBetween
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -44,7 +47,7 @@ internal object RingRounds {
 
     private fun removedNetwork(body: Body, fillets: Set<Face>, rounds: List<Round>, tolerance: Tolerance): Body? {
         val network = Network(body, fillets, rounds.associate { it.face to it.sides }, tolerance)
-        val made = network.faces() ?: network.touched() ?: return null
+        val made = network.faces() ?: network.touched() ?: network.endedAcrossTwoFaces() ?: return null
         val taken = carriedBody(body, made + fillets.associateWith { emptyList() }, emptyList())
         return taken.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
     }
@@ -56,11 +59,16 @@ internal object RingRounds {
         val after: Coedge get() = loop.coedges[(loop.coedges.indexOf(uses.last()) + 1) % loop.coedges.size]
     }
 
+    private class Cut(val edge: Edge, val old: Vertex, val now: Vertex, val beside: Face)
+
+    private class End(val face: Face, val wall: Face, val onWall: Vertex, val cuts: List<Cut>)
+
     private class Network(
         private val body: Body,
         private val fillets: Set<Face>,
         private val sides: Map<FaceName, Pair<Set<FaceName>, Set<FaceName>>>,
         private val tolerance: Tolerance,
+        private val ends: List<End> = emptyList(),
     ) {
         private val beside = fillets.flatMap(body::facesBeside).filter { it !in fillets }.distinct()
         private val owners = (fillets + beside).flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
@@ -68,7 +76,34 @@ internal object RingRounds {
 
         // A corner lies within the box the fillets fill, run on as far again: no further than they reach across.
         private val reach = box.size.length
-        private val corners = mutableMapOf<Set<Face>, Vertex?>()
+        private val cuts = ends.flatMap { it.cuts }
+        private val shifted = cuts.associate { it.old to it.now }
+        private val gaps = cuts.associate { it.now to maxOf(tolerance.linear, body.strayBy[it.edge] ?: 0.0) }
+        private val corners = mutableMapOf<Set<Face>, Vertex?>().apply {
+            ends.forEach { end -> end.cuts.forEach { put(setOf(end.face, end.wall, it.beside), it.now) } }
+        }
+        private val crossing = buildMap {
+            ends.forEach { end ->
+                put(end.wall to end.onWall, end.face)
+                end.cuts.forEach { put(end.face to it.old, end.wall) }
+            }
+        }
+        private val trimmed = cuts.map { it.edge }.distinct().associateWith { edge ->
+            val start = shifted[edge.startVertex] ?: edge.startVertex
+            val end = shifted[edge.endVertex] ?: edge.endVertex
+            if (start === end) null else edge.endedAt(start, end)
+        }
+
+        private fun Edge.endedAt(from: Vertex, to: Vertex): Edge {
+            fun at(vertex: Vertex, near: Double): Double {
+                val value = curve.parameter(vertex.position)
+                return curve.period?.let { wrapped(value, near - it / 2, it) } ?: value
+            }
+            val first = if (from === startVertex) start else at(from, start)
+            val last = if (to === endVertex) end else at(to, end)
+            return Edge(curve, first, last, from, to)
+        }
+
         private val edges = mutableMapOf<Pair<Set<Face>, Set<Vertex>>, Edge>()
         private val met = mutableMapOf<Set<Face>, List<Curve>>()
 
@@ -92,9 +127,68 @@ internal object RingRounds {
             }
         }
 
+        // Where a fillet ends on two faces, one side can run across their seam and trim the second face.
+        fun endedAcrossTwoFaces(): Map<Face, List<Face>>? {
+            val singles = runs.filter { it.uses.size == 1 && !isSide(it.face) }
+            val byEdge = singles.associateBy { it.uses.single().edge }
+            val tips = singles.mapNotNull { end(it, byEdge) }
+            if (tips.isEmpty()) return null
+            val network = Network(body, fillets, sides, tolerance, tips)
+            val count = network.cuts.size
+            if (network.shifted.size != count || network.corners.size != count) return null
+            return network.takeUnless { it.trimmed.values.any { edge -> edge != null && edge.start >= edge.end } }?.faces()
+        }
+
+        private fun end(run: Run, byEdge: Map<Edge, Run>): End? {
+            val use = run.uses.single()
+            val rim = listOf(run.before to use.startVertex, run.after to use.endVertex)
+            val neighbours = whole(rim.map { across(it.first, run.face) }) ?: return null
+            val (wall, onWall) = across(use, run.face)?.let { wallAt(it, neighbours, byEdge) } ?: return null
+            val cuts = whole(
+                rim.mapIndexed { i, (along, old) ->
+                    cut(along.edge, old, wall)?.let { Cut(along.edge, old, it, neighbours[i]) }
+                },
+            )
+            return cuts?.let { End(run.face, wall, onWall, it) }
+        }
+
+        private fun wallAt(fillet: Face, neighbours: List<Face>, byEdge: Map<Edge, Run>): Pair<Face, Vertex>? {
+            val (sides, caps) = neighbours.partition(::isSide)
+            val wall = sides.singleOrNull()?.let { opposite(fillet, it) } ?: return null
+            val next = fillet.edges.mapNotNull { byEdge[it] }.singleOrNull { it.face === caps.singleOrNull() } ?: return null
+            return when (wall) {
+                across(next.before, next.face) -> wall to next.uses.single().startVertex
+                across(next.after, next.face) -> wall to next.uses.single().endVertex
+                else -> null
+            }
+        }
+
+        private fun opposite(fillet: Face, side: Face): Face? {
+            val (first, second) = sides[fillet.name] ?: return null
+            val beyond = when (side.name) {
+                in first -> second
+                in second -> first
+                else -> return null
+            }
+            return body.facesBeside(fillet).singleOrNull { it.name in beyond && it !in fillets }
+        }
+
+        private fun cut(edge: Edge, old: Vertex, wall: Face): Vertex? {
+            val far = if (edge.startVertex === old) edge.endVertex else edge.startVertex
+            val curve = edge.curve
+            val hits = curveSurfaceContact(curve, edge.start, edge.end, wall.surface, tolerance).parameters
+            val point = hits.map(curve::point).minByOrNull { it.distanceTo(old.position) }
+                ?: rootNear(curve, old.position, wall) ?: return null
+            return when {
+                point.distanceTo(old.position) <= tolerance.linear -> old
+                point.distanceTo(far.position) <= tolerance.linear -> far
+                else -> Vertex(point)
+            }
+        }
+
         /** Each face beside the fillets with its stretches along them carried to where its neighbours meet. */
         fun faces(): Map<Face, List<Face>>? {
-            if (!plain()) return null
+            if (ends.isEmpty() && !plain()) return null
             return runs.groupBy { it.face }.mapValues { (face, its) ->
                 val paths = its.associateWith { run -> (if (run.whole) ringPath(run) else openPath(run)) ?: return null }
                 val loops = face.loops.map { loop ->
@@ -225,7 +319,14 @@ internal object RingRounds {
             if (first != null) return paths.getValue(first)
             val starts = stretches.associateBy { it.uses.first() }
             val skipped = stretches.flatMapTo(LinkedHashSet()) { it.uses }
-            return loop.coedges.flatMap { use -> starts[use]?.let(paths::getValue) ?: if (use in skipped) emptyList() else listOf(use) }
+            return loop.coedges.flatMap { use ->
+                when {
+                    use in starts -> paths.getValue(starts.getValue(use))
+                    use in skipped -> emptyList()
+                    use.edge in trimmed -> listOfNotNull(trimmed[use.edge]?.let { Coedge(it, use.forward) })
+                    else -> listOf(use)
+                }
+            }
         }
 
         /** The face across [use] from [face]. */
@@ -247,7 +348,9 @@ internal object RingRounds {
         }
 
         /** The faces [run] crosses fillets to, each with where along the run it does. */
-        private fun crossed(run: Run) = run.uses.mapNotNull { use -> otherSide(use, run.face)?.let { it to use.edge.midpoint } }
+        private fun crossed(run: Run) = run.uses.mapNotNull { use ->
+            otherSide(use, run.face)?.let { it to if (ends.isEmpty()) use.edge.midpoint else use.startVertex.position }
+        }
 
         /** A whole loop's run anew: along each face it meets in turn, from corner to corner round the loop. */
         private fun ringPath(run: Run): List<Coedge>? {
@@ -270,11 +373,20 @@ internal object RingRounds {
             val face = run.face
             val crossed = crossed(run)
             val (first, last) = whole(listOf(across(run.before, face), across(run.after, face))) ?: return null
-            val start = run.uses.first().startVertex
-            val end = run.uses.last().endVertex
-            val turn = collapsed(listOf(first to start.position) + crossed + listOf(last to end.position))
-            val inner = whole((0 until turn.size - 1).map { corner(face, turn[it].first, turn[it + 1].first, turn[it + 1].second) })
-                ?: return null
+            val was = run.uses.first().startVertex
+            val lastVertex = run.uses.last().endVertex
+            val start = shifted[was] ?: was
+            val end = shifted[lastVertex] ?: lastVertex
+            val turn = collapsed(
+                buildList {
+                    add(first to start.position)
+                    crossing[face to was]?.let { add(it to start.position) }
+                    addAll(crossed)
+                    crossing[face to lastVertex]?.let { add(it to end.position) }
+                    add(last to end.position)
+                },
+            )
+            val inner = whole(turn.zipWithNext { a, b -> corner(face, a.first, b.first, b.second) }) ?: return null
             val points = listOf(start) + inner + listOf(end)
             return whole(
                 turn.indices.filter { points[it] !== points[it + 1] }.map { index ->
@@ -288,23 +400,44 @@ internal object RingRounds {
 
         /** Where [face], [first] and [second] meet, nearest [near]: the same corner whichever of the three asks. */
         private fun corner(face: Face, first: Face, second: Face, near: Vec3): Vertex? = corners.getOrPut(setOf(face, first, second)) {
-            meeting(face, first).mapNotNull { curve -> rootNear(curve, near, second) }.minByOrNull { it.distanceTo(near) }
+            val shared = if (ends.isEmpty()) null else onSharedEdge(listOf(face, first, second), near)
+            val point = shared ?: meeting(face, first).mapNotNull { rootNear(it, near, second) }.minByOrNull { it.distanceTo(near) }
                 ?.takeIf { point -> meeting(face, second).any { off(it, point) <= tolerance.linear } }
-                ?.let { point -> known.firstOrNull { it.position.distanceTo(point) <= tolerance.linear } ?: Vertex(point) }
+                ?: return@getOrPut null
+            known.firstOrNull { it.position.distanceTo(point) <= tolerance.linear } ?: Vertex(point)
         }
+
+        private fun onSharedEdge(faces: List<Face>, near: Vec3): Vec3? =
+            faces.flatMap { it.edges }.distinct().mapNotNull { edge ->
+                val pair = owners[edge] ?: return@mapNotNull null
+                val other = faces.singleOrNull { it !in pair } ?: return@mapNotNull null
+                rootNear(edge.curve, near, other)
+            }.minByOrNull { it.distanceTo(near) }
 
         /** The edge [face] and [other] share from [from] to [to], the same edge for both. */
         private fun edge(face: Face, other: Face, from: Vertex, to: Vertex): Edge? {
             val key = setOf(face, other) to setOf(from, to)
             edges[key]?.let { return it }
-            val ends = setOf(from, to)
-            val shared = face.edges.firstOrNull { it in other.edges && (it.startVertex in ends || it.endVertex in ends) }
+            val vertices = setOf(from, to)
+            val shared = face.edges.firstOrNull { it in other.edges && (it.startVertex in vertices || it.endVertex in vertices) }
             val curve = shared?.curve?.takeIf { off(it, from.position) <= tolerance.linear && off(it, to.position) <= tolerance.linear }
-                ?: meeting(face, other).filter { off(it, from.position) <= tolerance.linear && off(it, to.position) <= tolerance.linear }
-                    .minByOrNull { off(it, from.position) + off(it, to.position) }
-                ?: return null
-            return piece(curve, from, to).also { edges[key] = it }
+                ?: between(face, other, from, to) ?: return null
+            val via = if (ends.isEmpty() || curve.period == null) null else alongRail(face, other)
+            return piece(curve, from, to, via).also { edges[key] = it }
         }
+
+        private fun between(face: Face, other: Face, from: Vertex, to: Vertex): Curve? {
+            if (ends.isNotEmpty() && (face.surface is BSplineSurface || other.surface is BSplineSurface)) {
+                branchBetween(face.surface, other.surface, tolerance, from.position to to.position)?.let { return it }
+            }
+            return meeting(face, other).filter {
+                off(it, from.position) <= (gaps[from] ?: tolerance.linear) && off(it, to.position) <= (gaps[to] ?: tolerance.linear)
+            }.minByOrNull { off(it, from.position) + off(it, to.position) }
+        }
+
+        private fun alongRail(face: Face, other: Face): Vec3? = face.edges.firstOrNull { edge ->
+            along(edge) && otherSide(Coedge(edge, true), face) === other
+        }?.midpoint
 
         private fun ring(face: Face, other: Face, near: Vec3): List<Coedge>? {
             val key = setOf(face, other) to emptySet<Vertex>()
@@ -339,13 +472,14 @@ internal object RingRounds {
 
     private fun use(edge: Edge, from: Vertex) = Coedge(edge, edge.startVertex === from)
 
-    /** The piece of [curve] between [from] and [to], its parameters rising; on a closed curve the shorter way round. */
-    private fun piece(curve: Curve, from: Vertex, to: Vertex): Edge {
+    /** The piece of [curve] between [from] and [to], through [via] or the shorter way round. */
+    private fun piece(curve: Curve, from: Vertex, to: Vertex, via: Vec3? = null): Edge {
         val s = curve.parameter(from.position)
         val e = curve.parameter(to.position)
         val period = curve.period ?: return if (s <= e) Edge(curve, s, e, from, to) else Edge(curve, e, s, to, from)
         val ahead = ((e - s) % period + period) % period
-        return if (ahead <= period / 2) Edge(curve, s, s + ahead, from, to) else Edge(curve, e, e + period - ahead, to, from)
+        val forward = if (via == null) ahead <= period / 2 else ((curve.parameter(via) - s) % period + period) % period < ahead
+        return if (forward) Edge(curve, s, s + ahead, from, to) else Edge(curve, e, e + period - ahead, to, from)
     }
 
     /** This face with [made] in the place of its outline [loop]. */
