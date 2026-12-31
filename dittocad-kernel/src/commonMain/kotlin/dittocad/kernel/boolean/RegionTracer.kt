@@ -75,6 +75,9 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         }
     }
 
+    fun groupedUses(uses: List<Coedge>): Pair<List<List<Loop>>, List<Loop>>? =
+        outcomeOf { walk(uses) }.orNull()?.let(::grouped)
+
     /**
      * [loops], each round a cell of an arrangement of curves on the surface, grouped into regions as [trace] groups the
      * loops it walks, and apart from them those that bound no region of their own: a hole in none, the lowest ring where
