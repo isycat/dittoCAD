@@ -65,13 +65,21 @@ class RecoveryTest {
             for (run in listOf(own, other)) {
                 Files.createDirectories(store.resolve(run)).resolve("1.dittocad").writeText(run)
             }
-            val next = HostRecovery(store.filePath, runs = Runs.ended("next"))
+            val ending = object : Runs {
+                override val own = "next"
+                override val started: String? = null
+
+                override suspend fun running(name: String, started: String?) = name == restored
+            }
+            val next = HostRecovery(store.filePath, runs = ending)
+            assertEquals(other, next.left().single().copy.parent?.name)
             val claimed = next.claimRestored(restored)
             assertEquals(1, claimed.size)
             assertEquals(other, next.left().single().copy.parent?.name)
             next.release(claimed)
-            assertTrue(next.claimRestored(restored).isEmpty())
-            assertEquals(other, next.left().single().copy.parent?.name)
+            val later = HostRecovery(store.filePath, runs = Runs.ended("later"))
+            assertTrue(later.claimRestored(restored).isEmpty())
+            assertEquals(other, later.left().single().copy.parent?.name)
         }
     }
 

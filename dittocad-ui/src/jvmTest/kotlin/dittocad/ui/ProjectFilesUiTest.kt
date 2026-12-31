@@ -24,6 +24,7 @@ class ProjectFilesUiTest {
         var root: String? = null
         var gitChoice: ProjectGitSetup? = null
         var gitSetUp: Pair<String, ProjectGitSetup>? = null
+        var whileWriting: () -> Unit = {}
 
         override suspend fun pick(): OpenedFile? = null
 
@@ -49,6 +50,7 @@ class ProjectFilesUiTest {
         }
 
         override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) {
+            whileWriting()
             val folder = folderOf(place)
             val existing = stored.keys.filter { it.startsWith(folder) }.map { it.removePrefix(folder) }.toSet()
             (gone ?: ProjectFiles.stale(existing, files.keys)).forEach { stored.remove(folder + it) }
@@ -110,6 +112,26 @@ class ProjectFilesUiTest {
         assertEquals("6 mm", hole.expression)
         assertEquals("kept beside it", files.stored["work/bracket/README.md"], "a file the project does not make is left alone")
         assertEquals(listOf(root), partFiles.recent)
+    }
+
+    @Test
+    fun editsDuringAProjectSaveStayOpenAndUnsaved() = runBlocking {
+        files.root = "work/bracket/${ProjectFiles.ROOT}"
+        val before = sample.document
+        files.whileWriting = { sample.setParameter("hole", "6 mm") }
+        partFiles.perform(FileRequest.Save(sample, ask = true, thenClose = true, asProject = true))
+        assertEquals(before, sample.savedDocument)
+        assertTrue(sample.dirty)
+        assertEquals(sample, workspace.front)
+
+        files.whileWriting = {
+            sample.view.select(Selection.Feature(sample.part.features.first().id))
+            sample.setGroup(1)
+        }
+        partFiles.perform(FileRequest.Save(sample, ask = false, thenClose = true))
+        assertEquals(sample.document, sample.savedDocument)
+        assertTrue(sample.dirty, "the selection group was added after the write started")
+        assertEquals(sample, workspace.front)
     }
 
     @Test

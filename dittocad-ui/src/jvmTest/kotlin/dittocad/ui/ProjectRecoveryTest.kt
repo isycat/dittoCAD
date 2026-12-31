@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.runtime.snapshots.Snapshot
 import com.isycat.editormodule.Log
+import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.DocumentRecovery
 import com.isycat.editormodule.host.HostDialogs
@@ -44,13 +45,24 @@ class ProjectRecoveryTest {
         home.toFile().deleteRecursively()
     }
 
+    private fun storeFor(directory: Path, name: String) = HostRecovery(
+        directory.filePath,
+        runs = object : Runs {
+            override val own = name
+            override val started: String? = null
+
+            override suspend fun running(name: String, started: String?) = name in running
+        },
+    )
+
     /** A window of the program, its run named [name], running until it is [killed]; its files read on [reading]. */
     private inner class Window(
         private val name: String,
         shown: CoroutineDispatcher = Dispatchers.Unconfined,
         reading: CoroutineDispatcher = Dispatchers.Unconfined,
+        files: PlacedFiles = DesktopFiles(),
+        fileRecovery: DocumentRecovery? = null,
     ) {
-        val files = DesktopFiles()
         val workspace = Workspace(documentFiles = files)
         private val job = SupervisorJob()
         val documents = HostDocuments(
@@ -60,16 +72,9 @@ class ProjectRecoveryTest {
             NoDialogs,
             CoroutineScope(shown + job),
             platform = DesktopHost(reading),
+            recovery = fileRecovery,
         )
-        private val store = HostRecovery(
-            copies.filePath,
-            runs = object : Runs {
-                override val own = name
-                override val started: String? = null
-
-                override suspend fun running(name: String, started: String?) = name in running
-            },
-        )
+        private val store = storeFor(copies, name)
 
         /** Ends once a copy is first deleted. */
         val deleted = CompletableDeferred<Unit>()
@@ -137,9 +142,99 @@ class ProjectRecoveryTest {
 
     private val HostedDocument.parts get() = session.document.parts.map { it.name }
 
-    private fun kept(): List<Path> = copies.toFile().walkTopDown().filter {
+    private fun kept(directory: Path = copies): List<Path> = directory.toFile().walkTopDown().filter {
         it.isFile && it.extension == PART_EXTENSION
     }.map { it.toPath() }.toList()
+
+    private class ProjectPicker(private val disk: PlacedFiles = DesktopFiles()) : PlacedFiles by disk {
+        var choice: ProjectChoice? = null
+        var full = false
+        var whileWriting: () -> Unit = {}
+
+        override suspend fun chooseProject(title: String, name: String): ProjectChoice? = choice
+
+        override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) {
+            if (full) throw FileFailure("The disk is full")
+            whileWriting()
+            disk.writeProject(place, files, gone, git)
+        }
+    }
+
+    @Test
+    fun onlyACompletedProjectSaveRetiresTheUntitledCopy() = runBlocking {
+        listOf(10, 1_000).forEach { tabs ->
+            val directory = home.resolve("documents-$tabs")
+            val before = storeFor(directory, "first")
+            val crashed = Window("first", fileRecovery = before)
+            crashed.documents.new(crashed.documents.extensions.files.single())
+            crashed.ended()
+            assertIs<HostedDocument>(crashed.documents.front).adding("Pin")
+            assertTrue(crashed.documents.keepForSystemEnd())
+            crashed.killed()
+
+            val picker = ProjectPicker()
+            val forgotten = mutableListOf<EditorDocument>()
+            val current = storeFor(directory, "next")
+            val recovery = object : DocumentRecovery by current {
+                override fun forget(document: EditorDocument): List<FilePath> {
+                    forgotten += document
+                    return current.forget(document)
+                }
+            }
+            val next = Window("next", files = picker, fileRecovery = recovery)
+            next.ended()
+            next.documents.openLeftUnsaved()
+            next.ended()
+            val opened = assertIs<HostedDocument>(next.documents.front)
+            assertTrue(opened.untitled)
+            val files = checkNotNull(next.workspace.files)
+            val link = HostLink(next.workspace, files, next.documents.documentContext)
+            next.workspace.host = link
+            repeat(tabs) { link.tabOf(HostedReading(next.workspace, Tab.Reading("file-$it"), directory.resolve("$it").filePath)) }
+            link.tabOf(opened)
+            val copy = kept(directory).single()
+            val save = FileRequest.Save(opened.session, ask = true, asProject = true)
+            files.perform(save)
+            assertEquals(copy, kept(directory).single(), "cancelled")
+            val root = Files.createDirectory(home.resolve("hinge-$tabs")).resolve(ProjectFiles.ROOT)
+            picker.choice = ProjectChoice(root.toString())
+            picker.full = true
+            files.perform(save)
+            assertEquals(copy, kept(directory).single(), "failed")
+            assertTrue(forgotten.isEmpty())
+            assertTrue(next.documents.unsaved(opened))
+            picker.full = false
+            files.perform(save)
+            next.ended()
+            assertEquals(opened.parts, partsIn(root))
+            assertFalse(next.documents.unsaved(opened))
+            assertEquals(listOf<EditorDocument>(opened), forgotten)
+            assertTrue(kept(directory).isEmpty(), "gone before the next autosave")
+            next.killed()
+        }
+    }
+
+    @Test
+    fun anEditDuringProjectSaveStaysUnsaved() = runBlocking {
+        val root = Files.createDirectory(home.resolve("hinge")).resolve(ProjectFiles.ROOT)
+        val picker = ProjectPicker().also { it.choice = ProjectChoice(root.toString()) }
+        val window = Window("1", files = picker)
+        window.documents.new(window.documents.extensions.files.single())
+        window.ended()
+        val opened = assertIs<HostedDocument>(window.documents.front)
+        val files = checkNotNull(window.workspace.files)
+        val link = HostLink(window.workspace, files, window.documents.documentContext)
+        window.workspace.host = link
+        link.tabOf(opened)
+        opened.adding("Pin")
+        val written = opened.parts
+        picker.whileWriting = { opened.adding("Leaf") }
+        files.perform(FileRequest.Save(opened.session, ask = true, asProject = true))
+        assertEquals(written, partsIn(root))
+        assertTrue(window.documents.unsaved(opened))
+        window.recovery.keep()
+        assertTrue("Leaf" in kept().single().toFile().readText())
+    }
 
     @Test
     fun anEditedProjectIsCopiedAndItsOwnFilesStayAsTheyWere() = runBlocking {
