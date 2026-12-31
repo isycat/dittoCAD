@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -493,13 +494,10 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         }
     }
 
-    /**
-     * How high a ring lies where it first crosses one path across the surface. A B-spline surface has no plane to cut
-     * such a path: there the path is the line of its parameters where u starts, and the height the ring's v on it.
-     */
+    // A plane through one ruling can also cross the far side of the band. Only its own parameter line counts.
     private fun heights(): (Traced) -> Double {
-        surface.splineBase?.let { spline ->
-            val start = spline.spanU.start
+        val start = if (surface is Ruled) 0.0 else surface.splineBase?.spanU?.start
+        if (start != null) {
             return { ring ->
                 Face(surface, forward, listOf(ring.loop), PROBE_NAME).rim.crossings(start).minOrNull() ?: alongAClosing(ring, start) ?: 0.0
             }
