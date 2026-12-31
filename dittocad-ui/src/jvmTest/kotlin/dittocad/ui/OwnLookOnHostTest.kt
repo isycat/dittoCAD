@@ -56,7 +56,11 @@ class OwnLookOnHostTest {
         val bare = windows.filter { "DittoOnHost {" !in it.readText() } + showing(HOST_RUNNERS)
         assertEquals(emptyList(), bare.map { it.path }, "shows the host's editor without the look on Material's parts")
         val outside = pages.filter { "DittoOnHost" in it.readText() }
-        assertEquals(emptyList(), outside.map { it.path }, "gives Material the look outside the host's theme, where it stays in the browser's font")
+        assertEquals(
+            emptyList(),
+            outside.map { it.path },
+            "gives Material the look outside the host's theme, where it stays in the browser's font",
+        )
         assertTrue(sources.any { it.name == "HostModule.kt" && "DittoLocals(" in it.readText() }, "the editor module draws within the look")
     }
 }
