@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import de.fabmax.kool.KoolConfigWasm
 import de.fabmax.kool.closeContext
 import de.fabmax.kool.createContext
@@ -35,6 +34,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.w3c.dom.HTMLCanvasElement
+import toolkit.ui.windowDensity
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -358,7 +358,7 @@ internal class WebSurface : ModelSurface {
                 NotDrawn(NO_GRAPHICS_TITLE, NO_GRAPHICS_HELP, modifier)
             }
         }
-        val density = LocalDensity.current.density
+        val density = windowDensity().density
         Box(
             modifier
                 .onGloballyPositioned { place(it.boundsInWindow(), density) }
