@@ -143,10 +143,18 @@ internal object FaceMoves {
         body.faceCalled(face)?.let { ArmRunAnew(body, it, tolerance).moved(distance) }
             ?: stroke
             ?: pastTheEdge()
+            ?: trimmed(refused, unsupported)
             ?: steppedPlane(unsupported)
             ?: arranged(move, refused)
             ?: steppedRound(unsupported)
             ?: sector(refused)
+    }
+
+    private fun Move.trimmed(refused: FailureException, unsupported: Boolean): Body? {
+        if (!unsupported || refused.failure.message != OffsetMove.FOLDS || distance >= 0.0) return null
+        val picked = body.faceCalled(face) ?: return null
+        whileWanted(going)
+        return outcomeOf { trimmedOffset(body, picked, distance, tolerance) }.orNull()
     }
 
     private fun Move.pastTheEdge(): Body? {
