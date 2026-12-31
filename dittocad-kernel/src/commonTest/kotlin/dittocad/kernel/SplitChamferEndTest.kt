@@ -72,11 +72,15 @@ class SplitChamferEndTest {
         val edge = picked(stock)
         val curve = edge.curve.asSpline(edge.start, edge.end, 1e-6)
         val rail = Edge(curve, edge.start, edge.end, edge.startVertex, edge.endVertex)
-        return Body(stock.faces.map { face ->
-            face.withLoops(face.loops.map { loop ->
-                Loop(loop.coedges.map { if (it.edge === edge) it.copy(edge = rail) else it })
-            })
-        })
+        return Body(
+            stock.faces.map { face ->
+                face.withLoops(
+                    face.loops.map { loop ->
+                        Loop(loop.coedges.map { if (it.edge === edge) it.copy(edge = rail) else it })
+                    },
+                )
+            },
+        )
     }
 
     @Test

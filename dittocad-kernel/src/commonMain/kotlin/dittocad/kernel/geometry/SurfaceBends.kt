@@ -151,7 +151,8 @@ internal class SurfaceBends private constructor(
      * curvature as offset, rising with it, at an end of its bounds; each piece's points lie within the distance of its box, and its pieces are halved until its bend as offset is near what is found on
      * them as offset.
      */
-    fun offset(by: Double, nearBounds: Boolean = false): SurfaceBends = SurfaceBends(pieces, Offset(pieces.piecing, by, nearBounds), ownClosings, into)
+    fun offset(by: Double, nearBounds: Boolean = false): SurfaceBends =
+        SurfaceBends(pieces, Offset(pieces.piecing, by, nearBounds), ownClosings, into)
 
     /**
      * The bends of the surface moved by [move], read of the same pieces, or null where the move reflects it: moved

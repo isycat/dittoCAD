@@ -25,9 +25,11 @@ class SharedSectionTest {
         val place = Transform.translation(Vec3(5.0, 0.0, 0.0)) after Transform.rotation(Vec3.Z, tilt)
         val tool = box(10.0, 10.0, 10.0, Vec3(0.0, -2.0, -2.0), "tool").transformed(place)
         val cuts = Arrangement(stock, tool, Tolerance.DEFAULT)
-        return Body(stock.faces.flatMap { face ->
-            cuts.split(face).mapIndexed { index, piece -> Face(piece, FaceName("${face.name.value}.$index")) }
-        })
+        return Body(
+            stock.faces.flatMap { face ->
+                cuts.split(face).mapIndexed { index, piece -> Face(piece, FaceName("${face.name.value}.$index")) }
+            },
+        )
     }
 
     private fun selected(body: Body) = body.edges.filter { it.midpoint.z == 0.0 && it.midpoint.y < 1.0 }

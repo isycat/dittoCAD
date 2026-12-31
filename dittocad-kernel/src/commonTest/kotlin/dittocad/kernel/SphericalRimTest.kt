@@ -76,17 +76,23 @@ class SphericalRimTest {
         }
         val front = Coedge(Edge(edge.curve, lo, hi, a, b), true)
         val chain = Loop(listOf(shoulder(edge.startVertex, a), front, shoulder(b, edge.endVertex)))
-        return Body(part.faces.map { face ->
-            face.withLoops(face.loops.map { loop ->
-                Loop(loop.coedges.flatMap { use ->
-                    when {
-                        use.edge !== edge -> listOf(use)
-                        use.forward -> chain.coedges
-                        else -> chain.reversed().coedges
-                    }
-                })
-            })
-        })
+        return Body(
+            part.faces.map { face ->
+                face.withLoops(
+                    face.loops.map { loop ->
+                        Loop(
+                            loop.coedges.flatMap { use ->
+                                when {
+                                    use.edge !== edge -> listOf(use)
+                                    use.forward -> chain.coedges
+                                    else -> chain.reversed().coedges
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
     }
 
     private fun contacts(body: Body, rim: Face, pose: Transform = Transform.IDENTITY) {

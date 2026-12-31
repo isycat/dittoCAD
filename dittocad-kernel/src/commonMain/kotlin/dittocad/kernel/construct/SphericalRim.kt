@@ -98,13 +98,7 @@ internal class SphericalRim(
 
     private class Cut(val steps: List<Step>, val end: Loop, val back: List<Coedge>)
 
-    private inner class Latitude(
-        val origin: Vec3,
-        val normal: Vec3,
-        radius: Double,
-        val height: Double,
-        val distance: Double,
-    ) {
+    private inner class Latitude(val origin: Vec3, val normal: Vec3, radius: Double, val height: Double, val distance: Double) {
         private val square = radius * radius
         private val level = height + distance
         private val outer = sqrt(square - height * height)

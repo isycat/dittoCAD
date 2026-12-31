@@ -231,7 +231,7 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             val ontoB = if (fits) passOver(run.chainB, run.chainA.first, offset, fit) else null
             val ontoA = ontoB?.let { passOver(run.chainA, run.chainB.second, offset, fit) }
             // The ordinary joint shares one arc when the ball crosses both seams at the same place.
-            if (ontoA == null || run.b == null && ontoA.meets(ontoB, minOf(fit.linear, Tolerance.DEFAULT.linear))) return null
+            if (ontoA == null || (run.b == null && ontoA.meets(ontoB, minOf(fit.linear, Tolerance.DEFAULT.linear)))) return null
             val path = middlePath(run, offset, ontoB.centre, ontoA.centre, fit) ?: return null
             val reference = run.chainA.first.surface
             val probe = Pipe(path, radius, reference, -PI)

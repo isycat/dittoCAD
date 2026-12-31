@@ -57,11 +57,10 @@ object Shells {
      * a fillet into the sharp edge it rounded, a hole filled, a pin gone. An offset that would close a flat face up or
      * turn the body inside out is not built yet.
      */
-    fun offset(body: Body, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf {
-            if (!distance.isFinite()) fail(FailureKind.INVALID_INPUT, "an offset needs a finite distance")
-            if (distance == 0.0) body else Resurfacing(body, OffsetMove({ distance }, tolerance, closing = true), tolerance).result()
-        }
+    fun offset(body: Body, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        if (!distance.isFinite()) fail(FailureKind.INVALID_INPUT, "an offset needs a finite distance")
+        if (distance == 0.0) body else Resurfacing(body, OffsetMove({ distance }, tolerance, closing = true), tolerance).result()
+    }
 
     /**
      * [body] with its faces named [faces] drafted by [angle] radians for pulling from a mould along [neutral]'s normal:

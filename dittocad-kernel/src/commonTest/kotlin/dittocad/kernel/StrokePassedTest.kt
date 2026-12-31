@@ -1,7 +1,7 @@
 package dittocad.kernel
 
-import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.CheckWork
 import dittocad.kernel.check.MassProperties

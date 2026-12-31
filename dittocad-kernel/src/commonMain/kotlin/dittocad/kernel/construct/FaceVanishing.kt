@@ -45,6 +45,7 @@ internal object FaceVanishing {
         return healed(body, picked, distance, tolerance, worked)
     }
 
+    @Suppress("ReturnCount")
     fun strip(body: Body, picked: Face, distance: Double, tolerance: Tolerance): Body? {
         val surface = picked.surface as? BSplineSurface ?: return null
         val worked = tolerance.over(body)

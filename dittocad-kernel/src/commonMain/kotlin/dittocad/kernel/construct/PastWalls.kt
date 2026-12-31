@@ -12,6 +12,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
 
+@Suppress("ReturnCount")
 internal fun stripWalls(body: Body, face: Face): List<Face>? {
     val loop = face.loops.singleOrNull() ?: return null
     val around = loop.coedges.map { use -> body.facesOn(use.edge).singleOrNull { it !== face } ?: return null }
@@ -19,8 +20,8 @@ internal fun stripWalls(body: Body, face: Face): List<Face>? {
     val walls = around.distinct().filter { it.forward && it.surface is Cylinder }
     if (walls.size != 2) return null
     val sides = around.indices.filter { around[it] !== around[(it + 1) % around.size] }.map(around::get)
-    if (sides.size != 4 || sides.distinct().size != sides.size) return null
-    val opposite = (sides.indexOf(walls.first()) + 2) % sides.size
+    if (sides.size != 2 * walls.size || sides.distinct().size != sides.size) return null
+    val opposite = (sides.indexOf(walls.first()) + walls.size) % sides.size
     if (sides[opposite] !== walls.last()) return null
     val runs = loop.coedges.indices.groupBy({ around[it] }, { loop.coedges[it] })
     return walls.takeIf { walls.all { wall -> convexSide(face, wall, runs.getValue(wall)) } }
@@ -41,6 +42,7 @@ internal class StripPull(walls: List<Face>, private val distance: Double, privat
     fun clears(patch: BSplineSurface): Boolean =
         patch.ranOnFrom == null && !patch.foldsOffset(distance) && patch.spanPatches().all(::outside)
 
+    @Suppress("ReturnCount")
     private fun outside(piece: SpanPatch): Boolean {
         val net = piece.numerators
         val du = net.atMiddle[1][0]

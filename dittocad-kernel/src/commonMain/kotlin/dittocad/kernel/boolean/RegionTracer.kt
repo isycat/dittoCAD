@@ -75,8 +75,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         }
     }
 
-    fun groupedUses(uses: List<Coedge>): Pair<List<List<Loop>>, List<Loop>>? =
-        outcomeOf { walk(uses) }.orNull()?.let(::grouped)
+    fun groupedUses(uses: List<Coedge>): Pair<List<List<Loop>>, List<Loop>>? = outcomeOf { walk(uses) }.orNull()?.let(::grouped)
 
     /**
      * [loops], each round a cell of an arrangement of curves on the surface, grouped into regions as [trace] groups the

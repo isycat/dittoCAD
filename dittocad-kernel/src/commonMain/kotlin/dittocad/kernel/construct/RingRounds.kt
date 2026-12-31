@@ -408,12 +408,11 @@ internal object RingRounds {
             known.firstOrNull { it.position.distanceTo(point) <= tolerance.linear } ?: Vertex(point)
         }
 
-        private fun onSharedEdge(faces: List<Face>, near: Vec3): Vec3? =
-            faces.flatMap { it.edges }.distinct().mapNotNull { edge ->
-                val pair = owners[edge] ?: return@mapNotNull null
-                val other = faces.singleOrNull { it !in pair } ?: return@mapNotNull null
-                rootNear(edge.curve, near, other)
-            }.minByOrNull { it.distanceTo(near) }
+        private fun onSharedEdge(faces: List<Face>, near: Vec3): Vec3? = faces.flatMap { it.edges }.distinct().mapNotNull { edge ->
+            val pair = owners[edge] ?: return@mapNotNull null
+            val other = faces.singleOrNull { it !in pair } ?: return@mapNotNull null
+            rootNear(edge.curve, near, other)
+        }.minByOrNull { it.distanceTo(near) }
 
         /** The edge [face] and [other] share from [from] to [to], the same edge for both. */
         private fun edge(face: Face, other: Face, from: Vertex, to: Vertex): Edge? {
