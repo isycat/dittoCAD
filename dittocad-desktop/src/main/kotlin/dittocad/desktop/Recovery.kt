@@ -24,8 +24,7 @@ import java.util.Properties
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal suspend fun DocumentRecovery.claimRestored(run: String): List<DocumentRecovery.Kept> =
-    claim(left().filter { it.copy.parent?.name == run })
+internal suspend fun DocumentRecovery.claimRestored(run: String): List<DocumentRecovery.Kept> = claim(leftBy(run))
 
 /**
  * The window made again after a failure that ended it, in its composition, an effect or a scope (Compose keeps no way

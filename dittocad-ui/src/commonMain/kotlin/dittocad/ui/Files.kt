@@ -431,9 +431,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 is FileRequest.OpenRecent -> openRecent(request.place, asked)
                 is FileRequest.OpenAt -> openAt(request.place, asked)
                 is FileRequest.OpenFrom -> show(files.fetch(request.url), asked)
-                is FileRequest.Save -> if (saved(request) &&
-                    request.thenClose
-                ) {
+                is FileRequest.Save -> if (saved(request) && request.thenClose && !request.session.dirty) {
                     workspace.close(Tab.Part(request.session))
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
@@ -519,28 +517,41 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** [session] written as the project [chosen] (report 515, decision 16). */
     private suspend fun saveProject(session: Session, chosen: ProjectChoice): Boolean {
-        val placed = projectFiles
         val root = chosen.place
-        placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)), git = chosen.git)
-        projects += root
-        projectMembershipRevision++
-        session.markSaved(projectTitleOf(root), root)
-        remember(root)
-        workspace.git.onProjectSaved(root)
-        return true
+        return writeProject(session, projectTitleOf(root), root) { saving ->
+            projectFiles.writeProject(root, ProjectFiles.write(saving, fileNameIn(root)), git = chosen.git)
+            projects += root
+        }
     }
 
     /** [session], a piece of a project opened from [place], written back: only its files and the project's own. */
     private suspend fun savePiece(session: Session, place: String): Boolean {
-        val placed = files as PlacedFiles
         val open = pieces.getValue(place)
-        val saved = ProjectPieces.write(session.saving(), open.piece, fileNameIn(open.root))
-        placed.writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
-        pieces[place] = OpenPiece(open.root, saved.piece, open.title)
+        return writeProject(session, open.title, place, open.root) { saving ->
+            val saved = ProjectPieces.write(saving, open.piece, fileNameIn(open.root))
+            projectFiles.writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
+            pieces[place] = OpenPiece(open.root, saved.piece, open.title)
+        }
+    }
+
+    private suspend fun writeProject(
+        session: Session,
+        title: String,
+        place: String,
+        root: String = place,
+        write: suspend (Document) -> Unit,
+    ): Boolean {
+        val taken = session.document
+        val groups = session.view.groups
+        val held = groups.held
+        write(session.saving())
         projectMembershipRevision++
-        session.markSaved(open.title, place)
+        val changed = groups.changed && groups.held !== held
+        session.markSaved(title, place, taken)
+        if (changed) groups.changed = true
+        workspace.host?.saved(session)
         remember(place)
-        workspace.git.onProjectSaved(open.root)
+        workspace.git.onProjectSaved(root)
         return true
     }
 

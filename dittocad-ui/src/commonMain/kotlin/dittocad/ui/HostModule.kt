@@ -327,6 +327,10 @@ internal class HostLink(private val workspace: Workspace, private val files: Par
         closeDrawingsOf(tab)
     }
 
+    override fun saved(session: Session) {
+        documents[Tab.Part(session)]?.let(context::saved)
+    }
+
     /** A part's drawings close with it. */
     private fun closeDrawingsOf(tab: Tab) {
         if (tab !is Tab.Part) return

@@ -437,6 +437,9 @@ interface HostTabs {
     /** [tab]'s document was closed in the host: it is let go of, and a part's drawings close with it there. */
     fun closed(tab: Tab)
 
+    /** A project save has written [session] outside the host's file saver. */
+    fun saved(session: Session)
+
     /** Puts [with]'s document where [tab]'s stands in the host, in front where that was, and closes [tab]'s. */
     fun replace(tab: Tab, with: Tab)
 
