@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.Fact
+import com.isycat.compose.ditto.StatusLine
+import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.BesidePanels
 import com.isycat.compose.ditto.Breadcrumbs
 import com.isycat.compose.ditto.Button
@@ -188,13 +191,13 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         SideEffect { places.eyeRoom = eyeRoom }
         // No status bar (regression case 229): the status floats at the left's foot, the eye at the right's.
         Column(
-            Modifier.align(Alignment.BottomStart).padding(PANEL_EDGE).zIndex(carried),
+            Modifier.align(Alignment.BottomStart).zIndex(carried),
             verticalArrangement = Arrangement.spacedBy(PANEL_GAP),
         ) {
-            anchored(Edge.Left, false)
+            if (cube.at(Edge.Left, false)) Box(Modifier.padding(start = PANEL_EDGE)) { anchored(Edge.Left, false) }
             // Standing over the model, so what is written on it keeps clear of it as of the panels.
             val standing = standingOver(area, STATUS_LINE) { true }
-            FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 + area.barShift - PANEL_EDGE).coerceAtLeast(0.dp)))
+            Status(session, workspace.places.bar, standing.widthIn(max = ((wide - footMiddle) / 2 + area.barShift).coerceAtLeast(0.dp)))
         }
         EyeCorner(
             workspace,
@@ -208,7 +211,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         // In the middle of an edge the cube stands inside the action bar there.
         fun inside(top: Boolean) =
-            PANEL_EDGE + if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp
+            if (barAt == (if (top) BarPlace.At.Top else BarPlace.At.Bottom)) ACTION_BAR_EDGE + ACTION_BAR_HEIGHT + PANEL_GAP else PANEL_EDGE
         listOf(true, false).forEach { top ->
             Box(
                 Modifier.align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
@@ -217,7 +220,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         DockedActionBar(workspace, session, besidePanels(places, area.panels), Modifier.fillMaxSize())
         // A hold menu opened by its key stands over the middle of the bar, or where the bar would be.
-        Box(Modifier.align(Alignment.BottomCenter).offset(x = area.barShift).padding(bottom = PANEL_EDGE).height(ACTION_BAR_HEIGHT)) {
+        Box(Modifier.align(Alignment.BottomCenter).offset(x = area.barShift).padding(bottom = ACTION_BAR_EDGE).height(ACTION_BAR_HEIGHT)) {
             KeyedHoldMenu(workspace)
         }
         CubeLanding(spot) { place ->
@@ -467,62 +470,53 @@ val ADD_ASSEMBLY_TITLE: String get() = Language.spoken.addAssembly()
 
 /**
  * Whether the part evaluated and how long that took, or its first problem, which a click selects, and the selection in
- * words: floating over the model's foot rather than on a bar of its own (regression case 229).
+ * words: the shared status line on the view, flat over the model's foot rather than on a bar of its own (regression case 229).
  */
 @Composable
-private fun FloatingStatus(session: Session, modifier: Modifier) {
-    // No surface behind it (regression case 274): a subtle indicator, read over any model by its halo.
-    Box(
-        modifier.graphicsLayer().height(FLOATING_STATUS).widthIn(max = STATUS_WIDTH).testTag(STATUS_LINE),
-        contentAlignment = Alignment.CenterStart,
-    ) { Status(session, Modifier) }
-}
-
-/** Whether the part evaluated and how long that took, or its first problem, which a click selects; and the selection in words. */
-@Composable
-private fun Status(session: Session, modifier: Modifier) {
-    val colors = Ditto.colors
+private fun Status(session: Session, bar: BarPlace, modifier: Modifier) {
     // A feature only paused is a warning, behind the sign, never a problem (regression case 693).
     val problems = session.failedProblems()
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // The warnings wait here, never written on the model (regression case 573).
-        // Composed only where there are warnings: with none, an edit composes none of it again.
-        if (session.warnings().isNotEmpty()) WarningsSign(session)
-        StatusMark(session)
-        val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
-        val state = when {
-            session.evaluating -> Language.spoken.evaluatingTheLastResultIsShown()
-            first == null -> Language.spoken.evaluatedIn(duration(session.evaluationTime))
-            else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.what}"
-        }
-        // Clicked, the problems open in a list, each its failure card, read in full where they are counted (report 694).
-        var listed by remember { mutableStateOf(false) }
-        Box {
-            Text(
-                state,
-                style = Ditto.type.small.copy(shadow = halo(colors.surface)),
-                color = if (first == null) colors.onSurfaceVariant else colors.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp).testTag(STATUS_PROBLEMS).then(
-                    if (first == null) Modifier else Modifier.pointerTarget().clickable { listed = !listed },
-                ),
-            )
-            if (listed && problems.isNotEmpty()) ProblemsList(session, problems) { listed = false }
-        }
-        StopWorking(session)
-        describe(session, session.view.selection)?.let {
-            Text(
-                " · $it",
-                style = Ditto.type.small.copy(shadow = halo(colors.surface)),
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp),
-            )
-        }
+    val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
+    val state = when {
+        session.evaluating -> Language.spoken.evaluatingTheLastResultIsShown()
+        first == null -> Language.spoken.evaluatedIn(duration(session.evaluationTime))
+        else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.what.clipped()}"
     }
+    // Clicked, the problems open in a list, each its failure card, read in full where they are counted (report 694).
+    var listed by remember { mutableStateOf(false) }
+    val facts = listOfNotNull(
+        Fact(
+            state,
+            tip = state,
+            state = when {
+                session.evaluating -> Tone.Chosen
+                first == null -> Tone.Good
+                else -> Tone.Failed
+            },
+            onClick = if (first == null) null else ({ listed = !listed }),
+        ),
+        describe(session, session.view.selection)?.let { Fact(it) },
+    )
+    StatusLine(
+        facts,
+        emptyList(),
+        modifier.testTag(STATUS_LINE),
+        onView = true,
+        bar = bar,
+        jobs = {
+            // The warnings wait here, never written on the model (regression case 573).
+            // Composed only where there are warnings: with none, an edit composes none of it again.
+            if (session.warnings().isNotEmpty()) WarningsSign(session)
+            StopWorking(session)
+            if (listed && problems.isNotEmpty()) ProblemsList(session, problems) { listed = false }
+        },
+    )
 }
+
+/** [this] cut to what one line of the status holds, with an ellipsis where it was cut. */
+private fun String.clipped(): String = if (length <= STATUS_WORDS) this else take(STATUS_WORDS - 1).trimEnd() + "…"
+
+private const val STATUS_WORDS = 80
 
 /**
  * The part's problems, listed over the status line that counts them: each its failure card, which picks what failed
@@ -544,8 +538,7 @@ private fun ProblemsList(session: Session, problems: List<Problem>, close: () ->
     }
 }
 
-/** Marks the status line's words, which open the list of problems where there are any, and that list. */
-const val STATUS_PROBLEMS = "status-problems"
+/** Marks the list of problems the status line's count opens. */
 const val PROBLEMS_LIST = "problems-list"
 private val PROBLEMS_LIST_WIDTH = 360.dp
 private val PROBLEMS_LIST_HEIGHT = 480.dp
@@ -615,8 +608,7 @@ internal fun paletteCommands(workspace: Workspace): List<Command> {
 }
 
 /** How tall the floating status stands. */
-internal val FLOATING_STATUS = 20.dp
-private val STATUS_WIDTH = 420.dp
+internal val FLOATING_STATUS = 24.dp
 
 // Where the heads-up readout sits: at the top of the viewport, under the bar there.
 private val HEADS_UP_TOP = 56.dp

@@ -184,5 +184,8 @@ val LocalViewRoom = staticCompositionLocalOf { ViewRoom() }
 val LocalPanelPlaces = staticCompositionLocalOf<PanelPlaces?> { null }
 
 /** The space between panels, and between them and the view's edges. */
-val PANEL_GAP = 8.dp
-val PANEL_EDGE = 16.dp
+val PANEL_GAP = 10.dp
+val PANEL_EDGE = 10.dp
+
+/** How far the action bar stands from the view's edge it is docked at, as before the panels moved in to [PANEL_EDGE]. */
+val ACTION_BAR_EDGE = 16.dp

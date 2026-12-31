@@ -53,7 +53,7 @@ internal fun namedAction(name: String): SemanticsMatcher = (hasText(name) or has
 
 /** [title] as the inspector's first panel is titled, by what is picked. */
 internal fun inspectorTitled(title: String): SemanticsMatcher =
-    hasText(title) and SemanticsMatcher("in the heading over what is picked") { node ->
+    hasText(title) and !hasAnyAncestor(hasTestTag(STATUS_LINE)) and SemanticsMatcher("in the heading over what is picked") { node ->
         generateSequence(node.parent) { it.parent }.take(HEADING_DEPTH).any { over -> over.children.any { it.holds(MAIN_PANEL) } }
     }
 

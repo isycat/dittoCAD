@@ -40,23 +40,32 @@ class OwnLookOnHostTest {
         assertEquals(host, within)
     }
 
-    /** The desktop's window, the test screen and the browser's page each show the host's editor ([HOST_SCREENS]) in [DittoOnHost]. */
+    /**
+     * The desktop's window and the test screen each show the host's editor ([HOST_WINDOWS]) in [DittoOnHost]; the browser's page
+     * gives the host its own theme, and dittoCAD's look goes on only inside it, where its editor module is drawn ([DittoLocals]).
+     */
     @Test
-    fun everyHostScreenGivesMaterialTheLook() {
+    fun everyHostScreenGivesMaterialTheLookWithinTheHostsTheme() {
         val roots = listOf("src/jvmMain", "src/commonMain", "../dittocad-desktop/src/main", "../dittocad-web/src/wasmJsMain").map(::File)
         val sources = roots.flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
-        val shown = sources.filter { file -> (HOST_SCREENS + HOST_RUNNERS).any { Regex("\\b$it\\(").containsMatchIn(file.readText()) } }
-        assertTrue(shown.size >= 3, "the desktop window, the test screen and the browser page all show the host's editor: $shown")
-        val bare = shown.filter { file ->
-            val text = file.readText()
-            "DittoOnHost {" !in text || HOST_RUNNERS.any { Regex("\\b$it\\(").containsMatchIn(text) }
-        }
+        fun showing(names: List<String>) = sources.filter { file -> names.any { Regex("\\b$it\\(").containsMatchIn(file.readText()) } }
+        val windows = showing(HOST_WINDOWS)
+        val pages = showing(HOST_PAGES)
+        assertTrue(windows.size >= 2, "the desktop window and the test screen show the host's editor: $windows")
+        assertTrue(pages.isNotEmpty(), "the browser page shows the host's editor")
+        val bare = windows.filter { "DittoOnHost {" !in it.readText() } + showing(HOST_RUNNERS)
         assertEquals(emptyList(), bare.map { it.path }, "shows the host's editor without the look on Material's parts")
+        val outside = pages.filter { "DittoOnHost" in it.readText() }
+        assertEquals(emptyList(), outside.map { it.path }, "gives Material the look outside the host's theme, where it stays in the browser's font")
+        assertTrue(sources.any { it.name == "HostModule.kt" && "DittoLocals(" in it.readText() }, "the editor module draws within the look")
     }
 }
 
-/** The host's composables that draw its editor: each place dittoCAD uses one wraps it in [DittoOnHost]. */
-private val HOST_SCREENS = listOf("EditorWindow", "BrowserEditor")
+/** The host's window: each place dittoCAD uses one wraps it in [DittoOnHost]. */
+private val HOST_WINDOWS = listOf("EditorWindow")
+
+/** The host's page for the browser, which gives Material the look only inside its own theme. */
+private val HOST_PAGES = listOf("BrowserEditor")
 
 /** The host's own runners, which leave Material's parts as they come: dittoCAD runs its own instead. */
 private val HOST_RUNNERS = listOf("runEditor", "runBrowserEditor")

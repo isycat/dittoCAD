@@ -75,8 +75,6 @@ class EditStepComposesWhatChangedTest {
             },
             "more than the size's field composed again: ${bodies.filterKeys { it in VALUE_BOX }}",
         )
-        // The mark beside the status is drawn again, never composed.
-        assertEquals(null, bodies[MARK], "the status mark composed again")
     }
 
     @Test
@@ -158,7 +156,6 @@ class EditStepComposesWhatChangedTest {
         // The size's text on the model, composed as its box is measured.
         const val SIZE_ON_MODEL =
             "androidx.compose.ui.layout.LayoutNodeSubcompositionsState.subcompose.<anonymous>.<anonymous>.<anonymous>"
-        const val MARK = "dittocad.ui.StatusMark"
         val VALUE_BOX = setOf("dittocad.ui.ValueField", "androidx.compose.foundation.text.BasicTextField")
     }
 }

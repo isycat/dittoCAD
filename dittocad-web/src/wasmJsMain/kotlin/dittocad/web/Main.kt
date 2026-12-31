@@ -5,7 +5,6 @@ import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
-import dittocad.ui.DittoOnHost
 import dittocad.ui.FileRequest
 import dittocad.ui.LICENCE_LIST
 import dittocad.ui.LoadLink
@@ -73,9 +72,9 @@ fun main() {
     window.addEventListener("hashchange") { loadFromHash() }
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
-    // The host's look is the base; dittoCAD's own colours sit on top of it, in every popup, menu and dialog too.
+    // The host's theme is the base; dittoCAD's own colours go on it inside the host's theme, where its editor module is drawn ([DittoLocals]).
     val modules = listOf(DittoCadModule(workspace))
-    PageInterface(workspace) { DittoOnHost { BrowserEditor(program, modules, settings) } }.show()
+    PageInterface(workspace) { BrowserEditor(program, modules, settings) }.show()
 }
 
 /** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */
