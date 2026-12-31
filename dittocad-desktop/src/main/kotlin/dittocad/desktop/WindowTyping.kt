@@ -55,7 +55,7 @@ internal fun dialogTyping(workspace: Workspace, window: Window, target: Componen
     val card = checkNotNull(reporting.card) { "the window has no feedback card" }
     steps.onWindow { card.style.tool = MarkupTool.TEXT }
     typing.into(
-        "Report a bug",
+        "Report bug / feedback",
         open = { target.press(KeyEvent.VK_F12) },
         opened = { card.draft != null },
         reach = { typing.textOnPicture() },

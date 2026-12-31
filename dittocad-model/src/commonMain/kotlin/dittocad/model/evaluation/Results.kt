@@ -125,7 +125,7 @@ data class Problem(
         /** A fault of dittoCAD's own stopped the work, as [thrown] says: no cause in what the user made is known. */
         fun ofFault(thrown: Throwable, what: String = "it could not be computed"): Problem = Problem(
             "$what: dittoCAD stopped on a fault of its own, not on anything known to be wrong in what you made",
-            remedy = "report it with Report a bug, so it can be fixed; until then, change it or suppress it",
+            remedy = "report it with Report bug / feedback, so it can be fixed; until then, change it or suppress it",
         ).copy(fault = thrown.message ?: thrown::class.simpleName)
     }
 }

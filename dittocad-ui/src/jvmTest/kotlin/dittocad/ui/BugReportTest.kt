@@ -26,6 +26,7 @@ import androidx.compose.ui.test.swipe
 import dittocad.model.document.DocumentFormat
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import toolkit.bugs.BugFiling
 import toolkit.bugs.BugMark
 import toolkit.bugs.BugSource
 import toolkit.bugs.Feedback
@@ -247,12 +248,34 @@ class BugReportTest {
     @Test
     fun theFolderIsChosenInSettingsAndBlankGoesBackToTheDefault() {
         val workspace = workspace()
-        val reporting = assertNotNull(workspace.reporting)
-        assertEquals(folder.toString(), reporting.folder)
-        reporting.choose(root.resolve("elsewhere").toString())
-        assertEquals(root.resolve("elsewhere").toString(), reporting.folder)
-        reporting.choose(" ")
-        assertEquals(folder.toString(), reporting.folder)
+        val reports = assertNotNull(workspace.reporting?.kept)
+        assertEquals(folder.toString(), reports.folder)
+        reports.choose(root.resolve("elsewhere").toString())
+        assertEquals(root.resolve("elsewhere").toString(), reports.folder)
+        reports.choose(" ")
+        assertEquals(folder.toString(), reports.folder)
+    }
+
+    /** Where a page keeps nothing, a report still carries the build, what the app held and, ticked, the document. */
+    @Test
+    fun whereReportsAreSentAloneNothingIsKeptAndSettingsOfferNoFolder() = uiTest {
+        val workspace = Workspace(session, bugReports = SentReportPlace(BUILD))
+        assertTrue(workspace.available(ReportCommands.REPORT_BUG))
+        assertNull(workspace.reporting?.kept)
+        val own = Language.spoken.bugReports()
+        fun offered(of: Workspace) = generalSections(of).any { it.name == own }
+        assertTrue(offered(workspace()))
+        assertFalse(offered(workspace), "no folder to choose")
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        val source = assertNotNull(BugFiling.source)
+        assertNull(BugFiling.filer, "nothing to save it with")
+        assertEquals(BUILD, source.version)
+        val held = source.attachments()
+        assertEquals(setOf(BugReporting.STATE_NAME), held.keys)
+        assertTrue(SampleModel.TITLE in held.getValue(BugReporting.STATE_NAME).decodeToString())
+        val sent = assertNotNull(source.document()).take()()
+        assertEquals(session.saving(), DocumentFormat.decode(sent.getValue(BugReporting.DOCUMENT_NAME).decodeToString()))
     }
 
     private fun pngOf(image: ImageBitmap) =

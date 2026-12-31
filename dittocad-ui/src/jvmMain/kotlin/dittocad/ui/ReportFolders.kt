@@ -49,7 +49,7 @@ class ReportFolders(
     private val io: CoroutineContext = offWindowFiles,
     private val limit: OwnReportLimit = OwnReportLimit(),
     private val take: () -> Result<ImageBitmap>,
-) : BugReportPlace {
+) : KeptReportPlace {
     override suspend fun capture(): Result<ImageBitmap> = withContext(io) { take() }
 
     override suspend fun logged(): String? = withContext(io) {

@@ -115,13 +115,19 @@ class ReportContext(
 /** A failure the app reports itself: what it [description] says, and what the app held ([context]). */
 class FailureReport(val description: String, val context: ReportContext)
 
-/** What the platform does for bug reports: takes the window's own pixels, and writes reports where it keeps them. */
+/** Where the platform has bug reports go: opened to be sent alone, as a web page does, or kept too ([KeptReportPlace]). */
 interface BugReportPlace {
-    /** Where reports go unless the user chose elsewhere in Settings. */
-    val defaultFolder: String
-
     /** Which build is running. */
     val version: String
+}
+
+/** A place whose reports are sent alone, with nothing kept: a web page, whose picture the host takes itself. */
+class SentReportPlace(override val version: String) : BugReportPlace
+
+/** A place that keeps reports in folders of its own: it takes the window's own pixels, and writes the reports there. */
+interface KeptReportPlace : BugReportPlace {
+    /** Where reports go unless the user chose elsewhere in Settings. */
+    val defaultFolder: String
 
     /** The window's own pixels as they are now, never the screen's; a failure saying why where it cannot take them. */
     suspend fun capture(): Result<ImageBitmap>
@@ -138,7 +144,8 @@ interface BugReportPlace {
 
 /**
  * Bug reports, filed from inside the app (F12 unless rebound) on the host's feedback card ([card]): what the app held and
- * logged goes with each, the document where the user ticks it, and one saved is kept, numbered, in [folder].
+ * logged goes with each, the document where the user ticks it, and one saved is kept, numbered, where the platform
+ * keeps them ([kept]).
  */
 class BugReporting(private val place: BugReportPlace, private val preferences: Preferences) {
     /** The feedback card of the window dittoCAD is in, while it is open. */
@@ -148,16 +155,8 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
     /** What the error log held as the card was last asked for. */
     private var logged: String? = null
 
-    private var folderChosen: String? by mutableStateOf(preferences[FOLDER])
-
-    /** Where reports are written. */
-    val folder: String get() = folderChosen?.takeIf { it.isNotBlank() } ?: place.defaultFolder
-
-    /** Writes reports in [chosen] from now on; blank goes back to the default. */
-    fun choose(chosen: String) {
-        folderChosen = chosen.trim().takeIf { it.isNotEmpty() && it != place.defaultFolder }
-        preferences[FOLDER] = folderChosen
-    }
+    /** The reports kept on this machine, where the platform keeps any; null where they are sent alone. */
+    val kept: KeptReports? = (place as? KeptReportPlace)?.let { KeptReports(it, preferences) }
 
     private val asks = Channel<Ask>(Channel.UNLIMITED)
 
@@ -167,15 +166,12 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         class Failure(val report: FailureReport) : Ask
     }
 
-    /** The window's own pixels as they are now; fails saying why where it cannot take them. */
-    suspend fun pixels(): ImageBitmap = place.capture().getOrThrow()
-
     /** Opens the feedback card on the window as it is; nothing while it is open. */
     fun start() {
         if (card?.takesKeys == false) asks.trySend(Ask.Card)
     }
 
-    /** Has the card's reports come from [workspace] and be kept in [folder], until [release]. */
+    /** Has the card's reports come from [workspace] and be kept in their folder, until [release]. */
     internal fun serveCard(workspace: Workspace) {
         BugFiling.source = BugSource(
             app = PROGRAM,
@@ -189,7 +185,7 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
             document = { workspace.document?.let(::documentOf) },
             project = { workspace.document?.title },
         )
-        BugFiling.filer = place.filer { folder }
+        BugFiling.filer = kept?.filer()
         MarkupKeys.installed = MarkupKeyBindings.of(workspace.keymap.keymap)
     }
 
@@ -209,8 +205,10 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
     /**
      * Keeps a report of the edit from [before] to [after] in [session], which made [problems] newly fail, with no dialog:
      * the window as it is, both documents and the history, so the failure can be replayed without asking anyone for it.
+     * Nothing where reports are sent alone, as only the user sends one.
      */
     fun fileFailure(session: Session, before: Document, after: Document, problems: List<Pair<PartId, Problem>>) {
+        if (kept == null) return
         val said = problems.joinToString("\n") { (part, problem) ->
             // Named in the part that failed, by its path through its assemblies, never in the part on screen (reports 95, 106).
             val failed = after.partsById[part]
@@ -228,21 +226,21 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         for (ask in asks) {
             when (ask) {
                 Ask.Card -> {
-                    logged = place.logged()
+                    logged = kept?.logged()
                     card?.start()
                 }
                 // Kept quietly, the failure itself being shown already; said only where it could not be kept.
-                is Ask.Failure -> runCatching { place.write(ask.report, folder) }.onFailure {
-                    val why = it.message ?: it::class.simpleName
-                    told(Notice(Language.spoken.theFailureReportCouldNotBe(folder, why.toString()), failed = true))
+                is Ask.Failure -> kept?.let { reports ->
+                    runCatching { reports.write(ask.report) }.onFailure {
+                        val why = it.message ?: it::class.simpleName
+                        told(Notice(Language.spoken.theFailureReportCouldNotBe(reports.folder, why.toString()), failed = true))
+                    }
                 }
             }
         }
     }
 
     companion object {
-        const val FOLDER = "reports.folder"
-
         /** The file a report keeps the document before a failing edit in. */
         const val BEFORE_NAME = "before.dittocad"
 
@@ -257,6 +255,33 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
 
         /** dittoCAD as its reports name it. */
         private const val PROGRAM = "dittocad"
+    }
+}
+
+/** The bug reports [place] keeps, numbered, in [folder], which the user chooses in Settings and [preferences] remember. */
+class KeptReports(private val place: KeptReportPlace, private val preferences: Preferences) {
+    private var chosen: String? by mutableStateOf(preferences[FOLDER])
+
+    /** Where reports are written. */
+    val folder: String get() = chosen?.takeIf { it.isNotBlank() } ?: place.defaultFolder
+
+    /** Writes reports in [folder] from now on; blank goes back to the default. */
+    fun choose(folder: String) {
+        chosen = folder.trim().takeIf { it.isNotEmpty() && it != place.defaultFolder }
+        preferences[FOLDER] = chosen
+    }
+
+    /** The window's own pixels as they are now; fails saying why where it cannot take them. */
+    suspend fun pixels(): ImageBitmap = place.capture().getOrThrow()
+
+    internal suspend fun logged(): String? = place.logged()
+
+    internal suspend fun write(report: FailureReport) = place.write(report, folder)
+
+    internal fun filer(): BugFiler = place.filer { folder }
+
+    private companion object {
+        const val FOLDER = "reports.folder"
     }
 }
 
@@ -303,7 +328,7 @@ class DittoWindows(private val workspace: Workspace, private val shown: FrameWin
 }
 
 /** The words of the command that files a bug report. */
-val REPORT_TITLE: String get() = Language.spoken.reportABug()
+val REPORT_TITLE: String get() = Language.spoken.reportBugFeedback()
 
 /** The command that files a bug report: F12 unless rebound, in the menu and the palette. */
 object ReportCommands {
@@ -311,7 +336,7 @@ object ReportCommands {
     private val FILE: String get() = Language.spoken.file()
 
     val ALL: List<Command> get() = listOf(
-        // A screenshot of the window and what it held, described and cropped, kept where the user chose.
+        // A screenshot of the window and what it held, described and cropped, sent or kept where the user chose.
         Command(REPORT_BUG, "$REPORT_TITLE…", FILE, Icons.Outlined.BugReport, available = { it.reporting != null }) { workspace ->
             workspace.reporting?.start()
         },
