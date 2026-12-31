@@ -17,9 +17,10 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
+
+from google_cloud import add_site, gcloud, settings
 
 ROLES = ("roles/firebasehosting.admin", "roles/serviceusage.serviceUsageConsumer")
 PREVIEW = "--preview" in sys.argv[1:]
@@ -41,41 +42,6 @@ def repository():
         return name, str(json.load(answer)["id"])
 
 
-def settings():
-    file = Path(__file__).resolve().parents[2] / "hosting.local.properties"
-    lines = (line.split("=", 1) for line in file.read_text().splitlines() if "=" in line and not line.startswith("#"))
-    return {name.strip(): value.strip() for name, value in lines}
-
-
-def gcloud(*arguments, check=True):
-    ran = subprocess.run([shutil.which("gcloud") or "gcloud", *arguments, "--quiet"], capture_output=True, text=True)
-    if check and ran.returncode:
-        raise SystemExit(f"gcloud {' '.join(arguments[:3])}: {ran.stderr}")
-    return ran.stdout.strip() if not ran.returncode else None
-
-
-def add_site(project, site):
-    """Adds the Hosting site to the project; one that is there already is fine."""
-    request = urllib.request.Request(
-        f"https://firebasehosting.googleapis.com/v1beta1/projects/{project}/sites?siteId={site}", b"{}", method="POST",
-        headers={"Authorization": f"Bearer {gcloud('auth', 'print-access-token')}", "x-goog-user-project": project,
-                 "Content-Type": "application/json"})
-    try:
-        urllib.request.urlopen(request).close()
-        return
-    except urllib.error.HTTPError as refused:
-        said = refused.read().decode()
-        request.method, request.data = "GET", None
-        request.full_url = f"https://firebasehosting.googleapis.com/v1beta1/projects/{project}/sites/{site}"
-        if refused.code != 409:
-            raise SystemExit(f"Hosting did not add the site: {said}")
-    try:
-        with urllib.request.urlopen(request) as answer:
-            json.load(answer)
-    except urllib.error.HTTPError as refused:
-        raise SystemExit("The preview site's name is taken by another project: say previewSite= in hosting.local.properties") from refused
-
-
 def main():
     kept = settings()
     name_on_github, number_on_github = repository()
@@ -86,7 +52,7 @@ def main():
     project, site = kept["googleProject"], kept["hostingSite"]
     if PREVIEW:
         site = kept.get("previewSite") or f"{site}-preview"
-        add_site(project, site)
+        add_site(project, site, "previewSite")
     here = f"--project={project}"
     gcloud("services", "enable", "iam.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com", here)
     member = f"{ACCOUNT}@{project}.iam.gserviceaccount.com"

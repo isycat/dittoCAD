@@ -191,3 +191,9 @@ the Hosting site) is kept out of git, in `hosting.local.properties` (`googleProj
 
 The page and the modules are asked about on every load; each .wasm is named by its content in the hosted copy and kept
 by browsers for good. The page, its headers and robots.txt ask search engines to leave it be.
+
+Projects on GitHub need the sign-in endpoint (`dittocad-github-signin`), a small server on a domain of its own that holds
+the GitHub App's secret and keeps nothing. `tools/deploy/github-sign-in-setup.py` sets it up and says what goes in
+`hosting.local.properties`. Its address, `githubSignIn=` there or the repository variable `SIGN_IN_ADDRESS` for a release,
+is what puts GitHub in the app: without it, the app offers no GitHub. No hosting address may be in a built site;
+`deployApp` fails where one is.
