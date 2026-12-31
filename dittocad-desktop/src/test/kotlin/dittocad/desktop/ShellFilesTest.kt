@@ -3,7 +3,11 @@ package dittocad.desktop
 import toolkit.shell.Registry
 import toolkit.shell.RegistryValue
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,12 +15,16 @@ import kotlin.test.assertTrue
 
 /** The registry names a document icon and a thumbnailer that stand, whatever an earlier dittoCAD or a check left in it. */
 class ShellFilesTest {
-    private val old = "\"C:\\Users\\u\\AppData\\Local\\ditto\\icons\\dittoCAD-doc.ico\",0"
+    private val oldIcon = "C:\\Users\\USER\\AppData\\Local\\ditto\\icons\\dittoCAD-doc.ico"
+    private val old = "\"$oldIcon\",0"
     private val icon = File("own/dittoCAD-doc.ico")
     private val right = "\"${icon.absolutePath}\",0"
     private val thumbnailer = "CLSID\\${WindowsFileOpeners.THUMBNAIL_CLSID}\\InprocServer32"
-    private val classes = listOf("Isycat.dittoCAD.Document", "Isycat.dittoCAD.Step", "Isycat.dittoCAD.Stepx") +
-        listOf("dittocad", "step", "stp", "stepx").map { "dittoCAD.$it" }
+
+    /** Each class as it was found in a user's registry: today's with quotes round the path, the earlier ones without. */
+    private val found = listOf("Isycat.dittoCAD.Document", "Isycat.dittoCAD.Step", "Isycat.dittoCAD.Stepx")
+        .associate { "$it\\DefaultIcon" to old } +
+        listOf("dittocad", "step", "stp", "stepx").associate { "dittoCAD.$it\\DefaultIcon" to "$oldIcon,0" }
 
     private class Kept(val values: MutableMap<String, String>, private val writes: Boolean = true) : Registry {
         var written = 0
@@ -36,10 +44,10 @@ class ShellFilesTest {
 
     @Test
     fun everyClassNamesTheIconInTheAppsOwnFolderWhetherTheOldOneStandsOrIsGone() {
-        for (standing in listOf(emptySet(), setOf("C:\\Users\\u\\AppData\\Local\\ditto\\icons\\dittoCAD-doc.ico"))) {
-            val registry = Kept(classes.associate { "$it\\DefaultIcon" to old }.toMutableMap())
+        for (standing in listOf(emptySet(), setOf(oldIcon))) {
+            val registry = Kept(found.toMutableMap())
             assertTrue(putRight(registry, standing))
-            assertEquals(classes.associate { "$it\\DefaultIcon" to right }, registry.values)
+            assertEquals(found.mapValues { right }, registry.values.toMap())
             assertTrue(putRight(registry, standing))
             assertEquals(1, registry.written, "nothing is written again once it is right")
         }
@@ -77,6 +85,27 @@ class ShellFilesTest {
         val registry = Kept(mutableMapOf("dittoCAD.step\\DefaultIcon" to old))
         assertFalse(ShellFiles(registry, { null }, { false }).putRight(), "no icon to name instead")
         assertEquals(old, registry.values.values.single())
+    }
+
+    @Test
+    fun theOldIconGoesOnlyWhereTheRegistryIsRightNeverWhereTheWriteFailedOrWasSkipped() {
+        val local = Files.createTempDirectory("shell-files")
+        val file = local.resolve("ditto/icons").createDirectories().resolve(DOC_ICON_ICO).apply { writeText("x") }
+        try {
+            val lost = Kept(found.toMutableMap(), writes = false)
+            AppDataLeftovers.clearOnceRight(local) { putRight(lost, setOf(oldIcon)) }
+            assertTrue(file.exists(), "a write that did not hold")
+            AppDataLeftovers.clearOnceRight(local) { error("reg import failed") }
+            assertTrue(file.exists(), "a write that failed")
+            AppDataLeftovers.clearOnceRight(local) { false }
+            assertTrue(file.exists(), "a run with a home of its own")
+            val registry = Kept(found.toMutableMap())
+            AppDataLeftovers.clearOnceRight(local) { putRight(registry, setOf(oldIcon)) }
+            assertFalse(file.exists())
+            assertEquals(found.mapValues { right }, registry.values.toMap())
+        } finally {
+            local.toFile().deleteRecursively()
+        }
     }
 
     @Test
