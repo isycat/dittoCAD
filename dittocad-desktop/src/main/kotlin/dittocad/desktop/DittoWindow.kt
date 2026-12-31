@@ -165,7 +165,7 @@ private class RunningEditor(
     private val taken: List<Pair<DocumentRecovery, List<DocumentRecovery.Kept>>> = ditto.restored?.let { restored ->
         listOfNotNull(kept.recovery, projectCopies).map { copies ->
             // Not taken, they are only offered back too: no reason not to start.
-            copies to runCatching { runBlocking { copies.claim(copies.left().filter { it.copy.parent?.name == restored }) } }
+            copies to runCatching { runBlocking { copies.claimRestored(restored) } }
                 .onFailure { log.warning("Could not take the copies of what was restored: ${it.message}") }.getOrDefault(emptyList())
         }
     }.orEmpty()

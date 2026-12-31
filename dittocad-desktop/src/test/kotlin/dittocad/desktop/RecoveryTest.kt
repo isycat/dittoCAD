@@ -1,5 +1,8 @@
 package dittocad.desktop
 
+import com.isycat.editormodule.host.HostRecovery
+import com.isycat.editormodule.host.Runs
+import com.isycat.editormodule.host.systemRuns
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
@@ -20,12 +23,14 @@ import dittocad.ui.picked
 import dittocad.ui.picks
 import dittocad.viewport.Camera
 import kotlinx.coroutines.runBlocking
+import toolkit.files.filePath
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,6 +55,27 @@ class RecoveryTest {
     }
 
     @Test
+    fun relaunchClaimsOnlyTheRestoredRunsFileAndProjectCopies() = runBlocking {
+        val manifest = Recovery(folder).write(workspace(Session(Part(), "part", null)), IllegalStateException("window"))
+        val restored = checkNotNull(Recovery.runOf(manifest))
+        for (name in listOf("files", "projects")) {
+            val store = folder.resolve(name)
+            val own = HostRecovery(store.filePath).own.name
+            val other = "$own-other"
+            for (run in listOf(own, other)) {
+                Files.createDirectories(store.resolve(run)).resolve("1.dittocad").writeText(run)
+            }
+            val next = HostRecovery(store.filePath, runs = Runs.ended("next"))
+            val claimed = next.claimRestored(restored)
+            assertEquals(1, claimed.size)
+            assertEquals(other, next.left().single().copy.parent?.name)
+            next.release(claimed)
+            assertTrue(next.claimRestored(restored).isEmpty())
+            assertEquals(other, next.left().single().copy.parent?.name)
+        }
+    }
+
+    @Test
     fun theDocumentsReopenAsTheyWereWithTheirUndoRedoViewAndPicks() {
         val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
         val session = Session(block, "block", "C:/models/block.dittocad")
@@ -70,7 +96,7 @@ class RecoveryTest {
         val recovery = Recovery(folder) { 1_000L }
         assertTrue(recovery.recover(workspace(session), IllegalStateException("broken")) { started++ }, "started again")
         val manifest = folder.resolve("recovery.properties")
-        assertEquals(ProcessHandle.current().pid().toString(), Recovery.runOf(manifest), "the run whose copies are not offered as well")
+        assertEquals(systemRuns.own, Recovery.runOf(manifest), "the run whose copies are not offered as well")
         val reopened = workspace()
         Recovery.restore(reopened, folder.resolve("recovery.properties"), EvaluateNow)
         val again = reopened.documents.single()

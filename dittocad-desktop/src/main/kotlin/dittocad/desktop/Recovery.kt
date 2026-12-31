@@ -1,5 +1,7 @@
 package dittocad.desktop
 
+import com.isycat.editormodule.host.DocumentRecovery
+import com.isycat.editormodule.host.systemRuns
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.DocumentFormat
 import dittocad.ui.Evaluations
@@ -21,6 +23,9 @@ import java.nio.file.Path
 import java.util.Properties
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+
+internal suspend fun DocumentRecovery.claimRestored(run: String): List<DocumentRecovery.Kept> =
+    claim(left().filter { it.copy.parent?.name == run })
 
 /**
  * The window made again after a failure that ended it, in its composition, an effect or a scope (Compose keeps no way
@@ -72,7 +77,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
     fun write(workspace: Workspace, fault: Throwable): Path {
         val kept = Properties()
         kept[FAULT] = faultWords(fault)
-        kept[RUN] = ProcessHandle.current().pid().toString()
+        kept[RUN] = systemRuns.own
         workspace.documents.forEachIndexed { index, session ->
             val now = folder.resolve("$index-now.dittocad").also { it.writeText(DocumentFormat.encode(session.document)) }
             val saved = folder.resolve("$index-saved.dittocad").also { it.writeText(DocumentFormat.encode(session.savedDocument)) }
@@ -91,7 +96,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
     }
 
     companion object {
-        /** The run that wrote [manifest], by its process, as the host names what it keeps for a run; null where unknown. */
+        /** The exact name the host gives the run that wrote [manifest]. */
         fun runOf(manifest: Path): String? = Properties().apply { Files.newInputStream(manifest).use(::load) }.getProperty(RUN)
 
         /**
