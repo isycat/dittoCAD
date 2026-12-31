@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import de.fabmax.kool.KoolConfigWasm
 import de.fabmax.kool.closeContext
 import de.fabmax.kool.createContext
@@ -38,6 +37,7 @@ import org.w3c.dom.HTMLCanvasElement
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import toolkit.ui.windowDensity
 
 /** The id of the canvas the GPU draws the model on. */
 private const val CANVAS = "dittocad-model"
@@ -358,7 +358,7 @@ internal class WebSurface : ModelSurface {
                 NotDrawn(NO_GRAPHICS_TITLE, NO_GRAPHICS_HELP, modifier)
             }
         }
-        val density = LocalDensity.current.density
+        val density = windowDensity().density
         Box(
             modifier
                 .onGloballyPositioned { place(it.boundsInWindow(), density) }
