@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.github.Answer
 import dittocad.github.Connection
@@ -317,6 +318,37 @@ class GitHubUiTest {
         assertTrue(checkNotNull(workspace.files).recent.isEmpty())
         assertTrue(workspace.commandsById.getValue(GitHubCommands.CONNECT).available(workspace))
         assertFalse(workspace.commandsById.getValue(GitHubCommands.DISCONNECT).available(workspace))
+    }
+
+    @Test
+    fun savesTypeMenuPutsTheDocumentIntoARepositoryWithoutASave() = uiTest {
+        gitHub.commit(mapOf("README.md" to "mine"))
+        val files = DesktopFiles()
+        val workspace = Workspace(
+            documentFiles = files,
+            gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) { FolderCopy(kept, it) },
+        )
+        shows(workspace)
+        workspace.open(Session(plate("10 mm"), "Bracket"))
+        checkNotNull(workspace.files).request(FileRequest.Save(checkNotNull(workspace.front), ask = false))
+        waitUntil { files.dialog.state != null }
+        onNode(hasText(checkNotNull(FileForm.PART.kind)) and hasAnyAncestor(hasTestTag(FILE_DIALOG))).performClick()
+        waitForIdle()
+        onNodeWithText(Language.spoken.githubProjectOnGithub()).performClick()
+        waitUntil { workspace.gitHubConnecting != null }
+        assertNull(files.dialog.state)
+        assertEquals(workspace.front, workspace.gitHubConnecting?.saving)
+    }
+
+    @Test
+    fun theCommitMessageKeepsTheKeyboard() = uiTest {
+        gitHub.commit(ProjectFiles.write(plate("10 mm")))
+        val workspace = started()
+        shows(workspace)
+        connect(workspace, GitHubCommands.OPEN)
+        onNodeWithTag(GIT_COMMIT_FIELD).performClick()
+        waitForIdle()
+        assertTrue(workspace.typing, "the window hears that a field has the keyboard, and leaves it there")
     }
 
     @Test

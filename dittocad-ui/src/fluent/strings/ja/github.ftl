@@ -44,3 +44,5 @@ github-disconnect-uncommitted = コミットされていない変更: { $count }
 github-disconnect-untold = { $repository } との接続をここで解除しました。GitHub に接続できなかったため、GitHub には伝わっていません。
 github-permissions = GitHubでの権限
 github-history-detail = 履歴はGitHubから読み込まれます。
+github-project-on-github = GitHub 上のプロジェクト…
+github-save-type = 種類

@@ -44,3 +44,5 @@ github-disconnect-uncommitted = 未提交的更改：{ $count }。它们不会�
 github-disconnect-untold = { $repository } 已在这里断开连接。无法连接 GitHub，因此尚未通知它。
 github-permissions = GitHub 上的权限
 github-history-detail = 历史记录从 GitHub 读取。
+github-project-on-github = GitHub 上的项目…
+github-save-type = 类型

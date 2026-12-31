@@ -43,9 +43,9 @@ import kotlin.time.TimeSource
 /**
  * Where a save goes, [place], in the [form] its extension says; a .step or .stp the document is carried in where the
  * user chose STEP with the dittoCAD document for it ([withDocument]), as a .stepx always carries it. Where a [project] was
- * chosen instead of one file, it goes there.
+ * chosen instead of one file, it goes there; [onGitHub], it goes into a repository the user names next.
  */
-class SaveChoice(val place: String, val withDocument: Boolean = false, val project: ProjectChoice? = null) {
+class SaveChoice(val place: String, val withDocument: Boolean = false, val project: ProjectChoice? = null, val onGitHub: Boolean = false) {
     val form: FileForm get() = FileForm.of(place)
 }
 
@@ -209,9 +209,9 @@ interface PlacedFiles :
 
     /**
      * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
-     * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
+     * "Save as type" does, and a project [onGitHub] where that is offered; the place chosen, its form read from its extension, or null when the user cancels.
      */
-    suspend fun choose(name: String, forms: List<FileForm>): SaveChoice?
+    suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice?
 
     /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
     suspend fun chooseFolder(title: String): String?
@@ -581,10 +581,34 @@ class PartFiles(
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
         val choosing = place == null && form == null && writing in SAVED_AS
+        if (choosing && files !is PlacedFiles) return downloadedOrOnGitHub(session, ask)?.let { SaveTo(place, writing, false) }
         if (!choosing || files !is PlacedFiles) return SaveTo(place, writing, false)
-        return files.choose(session.title, listOf(writing) + (SAVED_AS - writing))?.let {
-            SaveTo(it.place, it.project?.let { writing } ?: it.form, it.withDocument, it.project)
+        val chosen = files.choose(session.title, listOf(writing) + (SAVED_AS - writing), workspace.gitHubOffered) ?: return null
+        if (chosen.onGitHub) {
+            workspace.connectGitHub(session)
+            return null
         }
+        return SaveTo(chosen.place, chosen.project?.let { writing } ?: chosen.form, chosen.withDocument, chosen.project)
+    }
+
+    /** The documents saved as a file here, which are saved as one again without a question. */
+    private val downloaded = mutableSetOf<Session>()
+
+    /**
+     * Whether [session] is saved as a file where the platform keeps no places, asked the first time and where [ask]ed;
+     * null where it is not, as it goes into a repository on GitHub or the user cancels.
+     */
+    private suspend fun downloadedOrOnGitHub(session: Session, ask: Boolean): Unit? {
+        if (workspace.gitHubOffered && (ask || session !in downloaded)) {
+            when (workspace.asksWhereToSave()) {
+                SaveAnswer.FILE -> Unit
+                SaveAnswer.GITHUB -> return workspace.connectGitHub(session).let { null }
+                null -> return null
+            }
+        }
+        downloaded.retainAll(workspace.documents.toSet())
+        downloaded += session
+        return Unit
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */

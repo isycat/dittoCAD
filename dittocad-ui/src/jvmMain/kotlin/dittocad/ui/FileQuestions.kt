@@ -32,9 +32,16 @@ import com.isycat.compose.ditto.Field as SharedField
 /**
  * A type of file the file dialog offers, by its [name] and the [extensions] (no dot) its files end in; with none it is a
  * project's directory, a new one or one there that is empty or as git just cloned it. [about] says what it is for, and
- * one that saves a [project] can be set up for git.
+ * one that saves a [project] can be set up for git. One that goes [elsewhere] than this computer is the answer as soon as
+ * it is chosen: no place here is asked for.
  */
-data class FileType(val name: String, val extensions: List<String>, val about: String = "", val project: Boolean = false) {
+data class FileType(
+    val name: String,
+    val extensions: List<String>,
+    val about: String = "",
+    val project: Boolean = false,
+    val elsewhere: Boolean = false,
+) {
     internal val kind get() = FileKind(name, extensions.map { ".$it" }, about, intoEmpty = extensions.isEmpty())
 }
 
@@ -115,6 +122,7 @@ class FileQuestions(
         asking = now
         try {
             now.answer.await()?.let { chosen ->
+                if (now.type?.elsewhere == true) return@let ChosenFile(chosen, now.type, null)
                 last = if (request.work == FileWork.Directory) chosen else chosen.parent
                 val type = now.type
                 val directory = if (type?.extensions?.isEmpty() == true) chosen else chosen.parent
@@ -160,6 +168,7 @@ class FileQuestions(
     fun Shown() {
         val now = asking ?: return
         val request = now.request
+        LaunchedEffect(now, now.type) { if (now.type?.elsewhere == true) now.answer.complete(Path.of("")) }
         WindowDialog(::cancel) {
             FilePicker(
                 request.title,

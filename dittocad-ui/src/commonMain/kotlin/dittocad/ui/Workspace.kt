@@ -285,6 +285,9 @@ class Workspace(
     /** The repository being connected, while its dialog asks for it. */
     internal var gitHubConnecting: GitHubConnecting? by mutableStateOf(null)
 
+    /** The question where a document is saved, while it waits: as a file, or into a repository on GitHub. */
+    internal var saveQuestion: CompletableDeferred<SaveAnswer?>? by mutableStateOf(null)
+
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session
 

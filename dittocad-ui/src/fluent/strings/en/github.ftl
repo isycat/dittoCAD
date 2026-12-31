@@ -44,3 +44,5 @@ github-disconnect-uncommitted = Changes not committed: { $count }. They will not
 github-disconnect-untold = { $repository } is disconnected here. GitHub could not be reached, so it was not told.
 github-permissions = Permissions on GitHub
 github-history-detail = The history is read from GitHub.
+github-project-on-github = Project on GitHub…
+github-save-type = Type

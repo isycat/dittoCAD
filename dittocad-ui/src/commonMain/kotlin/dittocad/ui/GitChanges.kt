@@ -209,7 +209,7 @@ private fun CommitBox(git: GitController, staged: Int) =
             git.commitDraft,
             { git.commitDraft = it },
             Language.spoken.gitCommitPlaceholder(),
-            Modifier.fillMaxWidth().testTag(GIT_COMMIT_FIELD),
+            Modifier.fillMaxWidth().typingField { it.hasFocus }.testTag(GIT_COMMIT_FIELD),
             placeholder = Language.spoken.gitCommitPlaceholder(),
             least = 2,
             onDraft = { draft -> draft?.let { git.commitDraft = it } },

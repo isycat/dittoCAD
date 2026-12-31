@@ -41,7 +41,7 @@ class PartFilesTest {
         /** The forms the save dialog offered last, the first suggested. */
         var offered: List<FileForm> = emptyList()
 
-        override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
+        override suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice? {
             offered = forms
             return chosen?.let { SaveChoice(it, withDocument = carrying) }
         }

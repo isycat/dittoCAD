@@ -44,3 +44,5 @@ github-disconnect-uncommitted = Nicht committete Änderungen: { $count }. Sie we
 github-disconnect-untold = { $repository } ist hier getrennt. GitHub war nicht erreichbar und weiß noch nichts davon.
 github-permissions = Berechtigungen auf GitHub
 github-history-detail = Der Verlauf wird von GitHub gelesen.
+github-project-on-github = Projekt auf GitHub…
+github-save-type = Typ

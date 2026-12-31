@@ -44,3 +44,5 @@ github-disconnect-uncommitted = 커밋되지 않은 변경: { $count }. GitHub�
 github-disconnect-untold = { $repository } 연결을 여기서 해제했습니다. GitHub에 연결할 수 없어 GitHub에는 알리지 못했습니다.
 github-permissions = GitHub 권한
 github-history-detail = 기록은 GitHub에서 읽습니다.
+github-project-on-github = GitHub의 프로젝트…
+github-save-type = 유형
