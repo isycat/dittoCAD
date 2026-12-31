@@ -162,6 +162,14 @@ jobs:
             build/native
           key: wgpu-native-${{ runner.os }}-${{ hashFiles('tools/wgpu-native/**', 'tools/wgpu/**', 'gradle/libs.versions.toml') }}
 
+      # GitHub's machine has 16 GB: the compilers and the tests don't fit in it together, so the compilers go first and stop.
+      - name: Compile, and give the compilers' memory back
+        run: |
+          chmod +x gradlew
+          ./gradlew :dittocad-render:jvmTestClasses :dittocad-ui:jvmTestClasses :dittocad-desktop:testClasses --max-workers="$WORKERS" -Dorg.gradle.priority=normal
+          ./gradlew --stop
+          pkill -f org.jetbrains.kotlin.daemon.KotlinCompileDaemon || true
+
       - name: Run headless UI, render, and desktop JVM tests
         env:
           XDG_RUNTIME_DIR: /tmp/xdg-runtime
@@ -176,4 +184,4 @@ jobs:
             :dittocad-render:jvmTest \
             :dittocad-ui:jvmTest \
             :dittocad-desktop:test \
-            $EXTRA --max-workers="$WORKERS" -Dorg.gradle.priority=normal
+            $EXTRA --continue --max-workers="$WORKERS" -Dorg.gradle.priority=normal
