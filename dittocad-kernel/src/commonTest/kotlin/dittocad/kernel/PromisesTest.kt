@@ -10,6 +10,7 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.SmoothFill
+import dittocad.kernel.construct.rimOffsets
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
@@ -29,13 +30,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.test.assertNotNull
 
-/**
- * Shapes that were made up where the operation defines an exact one, each held to what the operation promises
- * ([Promises]). A fault still open is in [OPEN] by its number: its test then asks that the promise is still broken, so
- * the one that mends it takes the number off, and it can't come back unseen.
- */
 class PromisesTest {
     private val block = box(40.0, 30.0, 20.0)
     private val lowStep = Booleans.subtract(block, box(25.0, 50.0, 12.0, Vec3(20.0, -10.0, 18.0), "cut")).orThrow()
@@ -111,8 +107,15 @@ class PromisesTest {
         val loft = Lofts.loft(listOf(foot, circle(8.0, 20.0)), "l").orThrow()
         val open = loft.faces.single { it.name.value.endsWith("end") }
         val made = Shells.shell(loft, 2.5, setOf(open.name), "hollow").orThrow()
+        val walls = assertNotNull(rimOffsets(loft, listOf(open), 2.5, Tolerance.DEFAULT))
         val outer = loft.faces.filter { it !== open }
-        Promises.ofWall(made, outer, 2.5) { it.name.value.contains("hollow") }
+        val surfaces = outer.associate { "hollow.${it.name.value}" to (walls.wall(it) ?: it.surface) }
+        val inside = made.faces.filter { it.name.value.startsWith("hollow.") }
+        assertEquals(surfaces.keys, inside.map { it.name.value }.toSet())
+        val cap = made.facesCalled(open.name).single()
+        assertEquals(2, cap.loops.size)
+        assertEquals(open.surface, cap.surface)
+        Promises.ofWall(made, outer, 2.5) { surfaces[it.name.value] }
     }
 
     @Test
@@ -146,12 +149,7 @@ class PromisesTest {
     }
 
     private fun holds(fault: Int, broken: () -> List<String>) {
-        val found = broken()
-        if (fault in OPEN) {
-            assertTrue(found.isNotEmpty(), "fault $fault is mended: take it off OPEN")
-        } else {
-            assertEquals(emptyList(), found, "fault $fault")
-        }
+        assertEquals(emptyList(), broken(), "fault $fault")
     }
 
     private fun fillets(body: Body, radii: Map<Edge, Double>): List<String> =
@@ -178,10 +176,5 @@ class PromisesTest {
         }
         val surface = checkNotNull(SmoothFill(rims, Tolerance.DEFAULT.linear).surface)
         return carriedBody(body, mapOf(face to listOf(Face(surface, true, face.loops, face.name, face.origins))), emptyList())
-    }
-
-    private companion object {
-        /** The faults still open. */
-        val OPEN = setOf(7)
     }
 }

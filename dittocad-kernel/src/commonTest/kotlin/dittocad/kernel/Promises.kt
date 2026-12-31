@@ -97,12 +97,16 @@ internal object Promises {
         return added + gone + other
     }
 
-    /** Every point of [made]'s faces that [inner] picks lies [thickness] from the nearest of [outer]. */
-    fun ofWall(made: Body, outer: List<Face>, thickness: Double, inner: (Face) -> Boolean): List<String> =
-        points(made, COARSE, inner).mapNotNull { (face, points) ->
-            points.map { p -> p to outer.minOf { distance(it, p) } }.maxBy { abs(it.second - thickness) }.let { (p, wall) ->
-                if (abs(wall - thickness) > EXACT) "the wall is $wall mm at $p on ${face.name.value}, not $thickness" else null
-            }
+    // A normal can meet the continued wall above the rim, but no trimmed face may be closer.
+    fun ofWall(made: Body, outer: List<Face>, thickness: Double, wall: (Face) -> Surface?): List<String> =
+        points(made, COARSE) { wall(it) != null }.mapNotNull { (face, points) ->
+            val surface = checkNotNull(wall(face))
+            val (p, width) = points.map { p ->
+                val normal = p.distanceTo(surface.point(surface.parameters(p)))
+                val clearance = outer.minOf { distance(it, p) }
+                p to if (clearance < thickness - EXACT) clearance else normal
+            }.maxBy { abs(it.second - thickness) }
+            if (abs(width - thickness) > EXACT) "the wall is $width mm at $p on ${face.name.value}" else null
         }
 
     /**
