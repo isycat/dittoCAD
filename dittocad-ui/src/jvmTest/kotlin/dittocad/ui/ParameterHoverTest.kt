@@ -9,8 +9,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * docs/ux-standards.md §10: nothing moves or resizes on hover. A parameter's Remove button shows only under the pointer,
- * and its room is kept while it is hidden, so the value box keeps its size and place as the pointer comes and goes.
+ * docs/ux-standards.md §10: nothing moves or resizes on hover. A parameter's Resolve button shows only under the pointer,
+ * and the value box keeps its size and place as the pointer comes and goes.
  */
 @OptIn(ExperimentalTestApi::class)
 class ParameterHoverTest {

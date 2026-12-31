@@ -110,7 +110,7 @@ class GestureKeepsValueTest {
             up()
         }
         waitForIdle()
-        assertEquals("71 mm", written(), "a finger going across slides it to where it is")
+        assertEquals("70 mm", written(), "a finger going across slides it to where it is, held at the mark there")
     }
 
     private fun androidx.compose.ui.test.TouchInjectionScope.swipeAlong(from: Offset, step: Offset) {

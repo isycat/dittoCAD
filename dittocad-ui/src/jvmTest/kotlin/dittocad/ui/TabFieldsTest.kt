@@ -36,7 +36,7 @@ class TabFieldsTest {
         typedIn(hasTestTag(first)).performTextReplacement("25 mm")
         typedIn(hasTestTag(first)).performKeyInput { pressKey(Key.Tab) }
         waitForIdle()
-        // Past the button that takes the first out of the list and the lock.
+        // Past the button of its range, its lock and its cross.
         repeat(STOPS) {
             onNode(isFocused(), useUnmergedTree = true).performKeyInput { pressKey(Key.Tab) }
             waitForIdle()
@@ -53,6 +53,6 @@ class TabFieldsTest {
     }
 
     private companion object {
-        const val STOPS = 2
+        const val STOPS = 3
     }
 }

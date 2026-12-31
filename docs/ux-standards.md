@@ -1228,7 +1228,7 @@ name, keeping its number. The palette is the shared `QuickSearch`, its box and r
   squares, rings and point alike, lights white (`HANDLE_LIT`), never yellow (HandlePickingTest).
 - **Nothing moves or resizes on hover, focus or click.** A control's size and place never depend on whether the
   pointer is over it, it has the keyboard or it is pressed: a button shown only under the pointer (a parameter's
-  Remove and Resolve) keeps its room while hidden, and a field's frame is always drawn, only its colour changing
+  Resolve) keeps its room while hidden, and a field's frame is always drawn, only its colour changing
   (ParameterHoverTest).
 - **The pointer says what is under it.** Text to type shows the caret; a button, in a field or anywhere, shows the hand,
   never the caret (ParameterHoverTest).
@@ -1377,10 +1377,12 @@ has a test:
 - **A section is a panel of its own.** What an inspector shows stands in panels one under another, each headed in the
   accent, folded by one press on its heading. A heading's buttons (Parameters' +) stand at its end, before the arrow;
   an empty panel shows its heading alone (InspectorLooksTest).
-- **A list in a panel is the shared one.** Parameters, links, constraints, face rotations and locations, joints, the volumes
+- **A list in a panel is the shared one.** Links, constraints, face rotations and locations, joints, the volumes
   a cut acts on, a drawing's dimensions, changed files and commits are `ItemList`s of `ListItem`s, never pieces drawn here: a
   name that goes somewhere is `onFollow`, what is wrong with one `wrong`, its rows `settings`, a button at its end `trail`.
-  A click on a parameter's name opens its least and most values, a double click, F2 or its menu renames it (RenameTest,
+  A parameter's row is the shared `RangeRow`: no card, and only its controls take a press. The sliders button opens its
+  least and most values under its value, coloured once one is set and yellow while the value is past one; a drag stops
+  at either, typing goes past; the cross removes it. A double click on its name, F2 or its menu renames it (RenameTest,
   ParameterRangeTest). A failure said in a panel is the shared `NoticeBar` (ProblemsReadableTest).
 - **An element's constraints come after its fields** (report 191). The constraints an element holds, a prism's
   Regular among them, stand under one Constraints heading after every field of its own, so no field reads as a
