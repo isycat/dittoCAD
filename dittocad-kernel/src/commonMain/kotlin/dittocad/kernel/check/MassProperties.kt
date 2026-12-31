@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Recent
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Run
+import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
@@ -1499,6 +1500,7 @@ private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean):
  */
 private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when (curve) {
     is NormalFoot -> breaks(curve.edge, from, to)
+    is SectionAcross -> curve.pieces(from, to)
     is ChordSide -> breaks(curve.contact, from, to)
     is IntersectionCurve -> {
         val (low, high) = minOf(from, to) to maxOf(from, to)
