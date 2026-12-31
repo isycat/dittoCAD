@@ -1748,6 +1748,8 @@ internal class Swept(
             val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null || pipe != null }
                 ?: return pipe?.takeIf { face.edges.isNotEmpty() }?.let { piped(face, it, face.edges.first().midpoint) }
             val arcs = loop.coedges.map { it.edge }.mapNotNull { edge ->
+                // A section joins the two rails. A closed rail can also be normal to the surface all the way round.
+                if (edge.isClosed) return@mapNotNull null
                 val circle = arcOf(edge, within(edge)) ?: return@mapNotNull null
                 val out = (edge.midpoint - circle.frame.origin).normalized()
                 (edge to circle).takeIf { (face.normalAtMiddleOf(edge) cross out).length <= SQUARE }
