@@ -56,8 +56,8 @@ internal object AppDataLeftovers {
     fun clearAside() {
         val local = folder() ?: return
         Thread({
-            // The icon goes only once nothing in the registry names it.
-            if (runCatching { WindowsFileOpeners.leaveAppData() }.isSuccess) clear(local)
+            // Only in the user's own run, and only once nothing in the registry names what goes.
+            if (runCatching { ShellFiles.putRight() }.getOrDefault(false)) clear(local)
         }, "dittocad-appdata-leftovers").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
