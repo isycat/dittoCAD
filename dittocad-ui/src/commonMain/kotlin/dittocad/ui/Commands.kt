@@ -789,11 +789,10 @@ object Commands {
      */
     val MENU: List<List<String>> = listOf(
         // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
-        // the model is. New, Open, Save, Save as, Close and Preferences are the host's menu's own,
-        // and Open from GitHub… goes under its Open ([dittoMenu]).
+        // the model is. New, Open, Save, Save as, Close, Preferences and the feedback card are the host's
+        // menu's own, and Open from GitHub… goes under its Open ([dittoMenu]).
         listOf(ProjectCommands.SAVE_AS_PROJECT, GitHubCommands.CONNECT, GitHubCommands.DISCONNECT, EXPORT, SEND_TO_SLICER),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
-        listOf(ReportCommands.REPORT_BUG),
     )
 }
 

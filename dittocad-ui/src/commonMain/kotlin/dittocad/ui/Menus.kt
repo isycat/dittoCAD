@@ -85,8 +85,8 @@ private fun hostRowOf(workspace: Workspace, command: Command): toolkit.ui.MenuIt
     }
 }
 
-/** The menu's rows as the host orders them, with [openElsewhere] under its Open. */
-internal fun dittoMenu(rows: HostMenu, openElsewhere: toolkit.ui.MenuItem?): List<toolkit.ui.MenuItem> {
+/** The menu's rows as the host orders them, with [openElsewhere] under its Open, and [reportKeys] beside its feedback row. */
+internal fun dittoMenu(rows: HostMenu, openElsewhere: toolkit.ui.MenuItem?, reportKeys: String?): List<toolkit.ui.MenuItem> {
     val line = toolkit.ui.MenuItem.SEPARATOR
     return buildList {
         add(rows.new)
@@ -112,6 +112,8 @@ internal fun dittoMenu(rows: HostMenu, openElsewhere: toolkit.ui.MenuItem?): Lis
         add(rows.quickSearch)
         add(rows.preferences)
         add(rows.shortcuts)
+        // The host knows its row by what it does, so it adds no second one.
+        rows.feedback?.let { add(toolkit.ui.MenuItem(checkNotNull(it.label), reportKeys, it.icon, action = it.action)) }
         addAll(listOfNotNull(rows.about, rows.quit))
     }
 }

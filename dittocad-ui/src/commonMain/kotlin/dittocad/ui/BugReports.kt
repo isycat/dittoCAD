@@ -4,9 +4,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -16,6 +18,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import com.isycat.editormodule.frame.FrameWindows
 import com.isycat.editormodule.frame.LayerWindows
+import com.isycat.editormodule.host.HostDocuments
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.PartId
@@ -32,6 +35,7 @@ import toolkit.bugs.FeedbackDocument
 import toolkit.ui.BugReporter
 import toolkit.ui.LocalBugReporter
 import toolkit.ui.MarkupKeys
+import toolkit.ui.feedbackKey
 
 /** What a report says of the app as it was: what was in front and what was open, picked and showing. */
 class ReportContext(
@@ -143,7 +147,7 @@ interface KeptReportPlace : BugReportPlace {
 }
 
 /**
- * Bug reports, filed from inside the app (F12 unless rebound) on the host's feedback card ([card]): what the app held and
+ * Bug reports, filed from inside the app (F12, in a page F8, unless rebound) on the host's feedback card ([card]): what the app held and
  * logged goes with each, the document where the user ticks it, and one saved is kept, numbered, where the platform
  * keeps them ([kept]).
  */
@@ -299,6 +303,17 @@ internal fun ServesCard(workspace: Workspace, reporting: BugReporting) {
     }
 }
 
+/** Has the host's menu row for feedback in [state] run [workspace]'s command, so that what the app logged goes with the report. */
+@Composable
+fun FeedbackRowReports(workspace: Workspace, state: HostDocuments) {
+    val reporting = workspace.reporting ?: return
+    LaunchedEffect(state, reporting) {
+        val open = { reporting.start() }
+        // The host's window sets its own too, before or after this.
+        snapshotFlow { state.feedback }.collect { if (it !== open) state.feedback = open }
+    }
+}
+
 /**
  * Files a bug report where [event] presses the report command's keys, from anywhere in any window: whatever has the
  * keyboard, a field being typed in too, and over any dialog, since the report is of what is on screen and changes
@@ -330,7 +345,7 @@ class DittoWindows(private val workspace: Workspace, private val shown: FrameWin
 /** The words of the command that files a bug report. */
 val REPORT_TITLE: String get() = Language.spoken.reportBugFeedback()
 
-/** The command that files a bug report: F12 unless rebound, in the menu and the palette. */
+/** The command that files a bug report: the host's key for it unless rebound ([feedbackKey]), and in the palette. The menu's row is the host's. */
 object ReportCommands {
     const val REPORT_BUG = "app.report-bug"
     private val FILE: String get() = Language.spoken.file()

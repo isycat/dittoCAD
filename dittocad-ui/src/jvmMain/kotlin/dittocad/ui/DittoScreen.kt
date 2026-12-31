@@ -72,6 +72,7 @@ fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null) 
     // The host's theme gives the base; dittoCAD's look goes on top of it, as in its window.
     EditorTheme {
         DittoOnHost {
+            FeedbackRowReports(workspace, state)
             CompositionLocalProvider(LocalBugReporter provides card) {
                 EditorWindow(
                     state,

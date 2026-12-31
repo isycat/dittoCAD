@@ -278,6 +278,7 @@ private fun AppWindowScope.DittoFrame(
     remember(window) {
         for (behind in listOf(window, window.rootPane, window.layeredPane, window.contentPane)) behind.background = SwingPainting.BEHIND
     }
+    dittocad.ui.FeedbackRowReports(workspace, state)
     // Every key pressed in the window reaches the program, whatever has the keyboard.
     DisposableEffect(window) {
         val window = window

@@ -10,12 +10,17 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -112,8 +117,28 @@ class BugReportTest {
         val workspace = workspace()
         assertEquals("F12", workspace.keymap.keysFor(ReportCommands.REPORT_BUG))
         assertEquals(ReportCommands.REPORT_BUG, workspace.keymap.commandFor("F12"))
-        assertTrue(ReportCommands.REPORT_BUG in Commands.MENU.flatten(), "in the menu")
         assertFalse(Workspace(session).available(ReportCommands.REPORT_BUG), "only where the platform keeps reports")
+    }
+
+    @Test
+    fun theMenuHasItOnceWithItsKeysAlsoOnTheStartTabAndItOpensTheCard() = uiTest {
+        val workspace = workspace()
+        workspace.keymap.bind(ReportCommands.REPORT_BUG, "F9")
+        setContent { DittoScreen(workspace) }
+        listOf({}, { workspace.openStart() }).forEach { shown ->
+            shown()
+            waitForIdle()
+            onNodeWithContentDescription("The menu", substring = true).performClick()
+            waitForIdle()
+            onAllNodesWithText("$REPORT_TITLE…").assertCountEquals(1)
+            onAllNodesWithText("F9", useUnmergedTree = true).onFirst().assertExists()
+            onNodeWithText("$REPORT_TITLE…").performClick()
+            waitForIdle()
+            val card = checkNotNull(workspace.reporting?.card)
+            assertTrue(card.draft != null, "the card is open")
+            card.cancel()
+            waitForIdle()
+        }
     }
 
     @Test
