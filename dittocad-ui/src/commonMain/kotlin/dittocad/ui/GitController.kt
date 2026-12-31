@@ -256,10 +256,7 @@ class GitController(internal val workspace: Workspace, internal val backend: Git
             expandedDiffPath = null
             return
         }
-        val headPath = change.oldPath ?: change.path
-        val before = if (change.kind == ChangeKind.UNTRACKED) null else backend?.readFile(repo.repoRoot, headPath, "HEAD")
-        val after = if (change.kind == ChangeKind.DELETED) null else backend?.readFile(repo.repoRoot, change.path, null)
-        cacheDiff(worktreeDiffKey(openPath), CadGitMapper.diffCadYaml(before, after))
+        cacheDiff(worktreeDiffKey(openPath), changedIn(repo, change))
     }
 
     companion object {

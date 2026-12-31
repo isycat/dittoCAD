@@ -55,10 +55,7 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     val git = workspace.git
     val rows = remember(snapshot.commits) { CadGitMapper.computeGraphLanes(snapshot.commits) }
     if (!snapshot.historyRead) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
-            Caption(Language.spoken.githubHistoryDetail())
-            Button(Language.spoken.githubContinue(), { git.pendingDialog = GitDialogState.SignIn(snapshot.repoRoot, git::requestRefresh) })
-        }
+        ReadFromGitHub(git, snapshot, Language.spoken.githubHistoryDetail())
         return
     }
     if (rows.isEmpty()) {
@@ -117,13 +114,20 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
                 session,
                 commit,
                 CommitAge.of(commit.dateIso, now).toldWithTime(),
-                changes = snapshot.onGitHub == null,
             ) { path ->
                 CadGitMapper.mapPath(path, snapshot.projectSubdir, active.rootFileName, session.document)
             }
         }
     }
 }
+
+/** In place of what is read from GitHub, while there is no access to read it: what it is ([detail]), and the way there. */
+@Composable
+internal fun ReadFromGitHub(git: GitController, snapshot: GitRepoSnapshot, detail: String) =
+    Column(Modifier.fillMaxWidth().padding(18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+        Caption(detail)
+        Button(Language.spoken.githubContinue(), { git.pendingDialog = GitDialogState.SignIn(snapshot.repoRoot, git::requestRefresh) })
+    }
 
 /** The branches and tags at a commit that the history shows; HEAD only where it is all there is. */
 private fun GitCommit.namesShown() = refs.filter { it.kind != GitRefKind.HEAD }.ifEmpty { refs }.take(REFS_SHOWN)
@@ -178,17 +182,10 @@ private fun CommitLanes(row: GraphRow, apart: Dp, ends: Boolean, last: Boolean, 
     }
 }
 
-/** The picked commit: what can be done from it, the repository changed only where [changes] says so, and what it changed. */
+/** The picked commit: what can be done from it, and what it changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CommitDetail(
-    workspace: Workspace,
-    session: Session,
-    commit: GitCommit,
-    age: String,
-    changes: Boolean,
-    itemOf: (String) -> CadGitItem,
-) {
+private fun CommitDetail(workspace: Workspace, session: Session, commit: GitCommit, age: String, itemOf: (String) -> CadGitItem) {
     val git = workspace.git
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -206,11 +203,9 @@ private fun CommitDetail(
             color = Ditto.colors.onSurfaceVariant,
         )
         FlowRow(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-            if (changes) {
-                Button(Language.spoken.gitBranchHere(), { ask(GitDialogState.NewBranch(startPoint = commit.hash)) }, enabled = !git.busy)
-                Button(Language.spoken.gitTagCommit(), { ask(GitDialogState.NewTag(target = commit.hash)) }, enabled = !git.busy)
-                Button(Language.spoken.gitRevert(), { ask(GitDialogState.RevertConfirm(commit)) }, enabled = !git.busy)
-            }
+            Button(Language.spoken.gitBranchHere(), { ask(GitDialogState.NewBranch(startPoint = commit.hash)) }, enabled = !git.busy)
+            Button(Language.spoken.gitTagCommit(), { ask(GitDialogState.NewTag(target = commit.hash)) }, enabled = !git.busy)
+            Button(Language.spoken.gitRevert(), { ask(GitDialogState.RevertConfirm(commit)) }, enabled = !git.busy)
             Button(
                 Language.spoken.gitCopyHash(),
                 {

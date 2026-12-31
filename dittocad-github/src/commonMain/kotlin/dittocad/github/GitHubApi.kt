@@ -28,6 +28,15 @@ sealed class GitHubFailure(message: String, cause: Throwable? = null) : Exceptio
     /** The branch has commits this working copy does not have yet. */
     class Moved : GitHubFailure("the branch has newer commits")
 
+    /** Edits here, or a merge not finished, stand in the way: they are committed or discarded first. */
+    class NotCommitted : GitHubFailure("there are changes not committed")
+
+    /** The branch has commits that the one worked on does not have. */
+    class NotMerged : GitHubFailure("the branch is not merged")
+
+    /** There is a branch or tag of that name already, or GitHub takes no such name. */
+    class NameTaken : GitHubFailure("the name is taken")
+
     /** GitHub answered [status] where none of the above says why. */
     class Unexpected(val status: Int) : GitHubFailure("GitHub answered $status")
 }
@@ -73,30 +82,29 @@ class GitHubApi(
     /** What [blob] names. */
     suspend fun content(blob: String): ByteArray = BROKEN_LINES.decode(read<Blob>("git/blobs/$blob").content)
 
-    /** The text of [path] in the commit or branch [at]; null where it has no such file. */
-    suspend fun text(path: String, at: String): String? =
-        ask("GET", "contents/${escaped(path)}?ref=${escaped(at)}", accept = RAW, empty = setOf(MISSING))
-
     /** The commits before and with [from], the newest first: [count] of them on [page], counted from 1. */
     suspend fun commits(from: String, count: Int, page: Int): List<Commit> =
         read<List<ListedCommit>>("commits?sha=${escaped(from)}&per_page=$count&page=$page").map(ListedCommit::commit)
 
-    /** How many commits [head] has that [base] does not have; null where they share none. */
-    suspend fun newer(base: String, head: String): Int? =
-        ask("GET", "compare/$base...$head?per_page=1", empty = setOf(MISSING))?.let { JSON.decodeFromString<Compared>(it).ahead }
+    /** Has [branch] stand at [sha], which is to have all its commits: else [GitHubFailure.Moved]. */
+    suspend fun move(branch: String, sha: String) {
+        val move = buildJsonObject {
+            put("sha", JsonPrimitive(sha))
+            put("force", JsonPrimitive(false))
+        }
+        ask("PATCH", "git/refs/heads/${escaped(branch)}", move, refused = { if (it == INVALID) GitHubFailure.Moved() else null })
+    }
 
     /** The files the commit [sha] changed from its first parent. */
-    suspend fun changed(sha: String): List<Changed> = buildList {
-        var page = 1
-        do {
-            val files = read<ListedCommit>("commits/$sha?per_page=$PAGE&page=${page++}").files
-            files.mapTo(this) { Changed(it.path, HOW[it.status] ?: Changed.How.MODIFIED, it.from) }
-        } while (files.size == PAGE)
+    suspend fun changed(sha: String): List<Changed> = everyPage { page ->
+        read<ListedCommit>("commits/$sha?per_page=$PAGE&page=$page").files.map {
+            Changed(it.path, HOW[it.status] ?: Changed.How.MODIFIED, it.from)
+        }
     }
 
     /**
      * Writes a commit of [changes], each file's new content or null where it goes, on the commit [on], and has [branch]
-     * stand at it. Where the branch has moved on from [on], nothing changes and [GitHubFailure.Moved] says so.
+     * stand at it. The blobs [there] names, by path, GitHub has already. Where the branch has moved on from [on], nothing changes and [GitHubFailure.Moved] says so.
      */
     suspend fun commit(
         branch: String,
@@ -104,26 +112,29 @@ class GitHubApi(
         changes: Map<String, ByteArray?>,
         message: String,
         alsoOn: List<String> = emptyList(),
+        there: Map<String, String> = emptyMap(),
     ): Commit {
         // Where the branch has moved already, nothing is sent; where it moves meanwhile, GitHub refuses the last step.
         if (head(branch) != on) throw GitHubFailure.Moved()
-        val entries = changes.map { (path, content) -> entry(path, content) }
-        val tree = buildJsonObject {
-            put("base_tree", JsonPrimitive(commit(on).tree))
-            put("tree", buildJsonArray { entries.forEach(::add) })
+        val entries = changes.map { (path, content) -> entry(path, content) } + there.map { (path, blob) -> entryOf(path, blob) }
+        val before = commit(on).tree
+        // A merge that keeps every file as it is here has the same files as before.
+        val made = if (entries.isEmpty()) {
+            before
+        } else {
+            val tree = buildJsonObject {
+                put("base_tree", JsonPrimitive(before))
+                put("tree", buildJsonArray { entries.forEach(::add) })
+            }
+            JSON.decodeFromString<Sha>(post("git/trees", tree)).sha
         }
-        val made = JSON.decodeFromString<Sha>(post("git/trees", tree)).sha
         val commit = buildJsonObject {
             put("message", JsonPrimitive(message))
             put("tree", JsonPrimitive(made))
             put("parents", buildJsonArray { (listOf(on) + alsoOn).forEach { add(JsonPrimitive(it)) } })
         }
         val written = JSON.decodeFromString<Sha>(post("git/commits", commit)).sha
-        val move = buildJsonObject {
-            put("sha", JsonPrimitive(written))
-            put("force", JsonPrimitive(false))
-        }
-        ask("PATCH", "git/refs/heads/${escaped(branch)}", move, refused = { if (it == INVALID) GitHubFailure.Moved() else null })
+        move(branch, written)
         return commit(written)
     }
 
@@ -142,12 +153,14 @@ class GitHubApi(
     private suspend fun entry(path: String, content: ByteArray?): JsonElement {
         val text = content?.let(::textIn)
         val blob = if (content == null || text != null) null else JSON.decodeFromString<Sha>(post("git/blobs", encoded(content))).sha
-        return buildJsonObject {
-            put("path", JsonPrimitive(path))
-            put("mode", JsonPrimitive("100644"))
-            put("type", JsonPrimitive(BLOB))
-            if (text != null) put("content", JsonPrimitive(text)) else put("sha", JsonPrimitive(blob))
-        }
+        return entryOf(path, blob, text)
+    }
+
+    private fun entryOf(path: String, blob: String?, text: String? = null) = buildJsonObject {
+        put("path", JsonPrimitive(path))
+        put("mode", JsonPrimitive("100644"))
+        put("type", JsonPrimitive(BLOB))
+        if (text != null) put("content", JsonPrimitive(text)) else put("sha", JsonPrimitive(blob))
     }
 
     private fun encoded(content: ByteArray) = buildJsonObject {
@@ -163,7 +176,8 @@ class GitHubApi(
 
     private suspend fun post(path: String, body: JsonElement): String = checkNotNull(ask("POST", path, body))
 
-    private suspend fun ask(
+    /** GitHub's answer to a request on the repository; null where it is one of [empty], a failure [refused] or else its status names. */
+    internal suspend fun ask(
         method: String,
         path: String,
         body: JsonElement? = null,
@@ -226,9 +240,6 @@ class GitHubApi(
     }
 
     @Serializable
-    private class Compared(@SerialName("ahead_by") val ahead: Int)
-
-    @Serializable
     private class Entry(val path: String, val type: String, val sha: String)
 
     @Serializable
@@ -241,19 +252,14 @@ class GitHubApi(
         /** GitHub breaks what it encodes into lines. */
         val BROKEN_LINES = Base64.Mime
         const val VERSION = "2022-11-28"
-        const val RAW = "application/vnd.github.raw+json"
         const val BLOB = "blob"
         const val TREE = "tree"
 
-        /** GitHub's own most for a page of a list. */
-        const val PAGE = 100
         const val OK = 200
         const val REDIRECTED = 300
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
-        const val MISSING = 404
         const val EMPTY = 409
-        const val INVALID = 422
         const val TOO_MANY = 429
     }
 }
@@ -272,3 +278,29 @@ internal fun escaped(text: String): String = buildString {
         }
     }
 }
+
+/** What [read] gives of each page of a list, from the first on, until one is not full. */
+internal inline fun <T> everyPage(read: (Int) -> List<T>): List<T> = buildList {
+    var page = 1
+    do {
+        val some = read(page++)
+        addAll(some)
+    } while (some.size == PAGE)
+}
+
+/** GitHub's own most for a page of a list. */
+internal const val PAGE = 100
+
+/** GitHub's status for what it is asked to make or change and will not. */
+internal const val INVALID = 422
+
+/** GitHub's status for what is not there, or is not told to be. */
+private const val MISSING = 404
+
+/** The text of [path] in the commit or branch [at]; null where it has no such file. */
+internal suspend fun GitHubApi.text(path: String, at: String): String? = ask(
+    "GET",
+    "contents/${escaped(path)}?ref=${escaped(at)}",
+    accept = "application/vnd.github.raw+json",
+    empty = setOf(MISSING),
+)

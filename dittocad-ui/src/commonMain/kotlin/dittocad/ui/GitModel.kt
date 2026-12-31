@@ -115,6 +115,8 @@ data class GitRepoSnapshot(
     val onGitHub: String? = null,
     /** Whether [commits] were read; on GitHub that needs access. */
     val historyRead: Boolean = true,
+    /** Whether [branches] and [tags] were read, as [historyRead] says of the commits. */
+    val branchesRead: Boolean = true,
 )
 
 /** Outcome of a mutating Git operation. */

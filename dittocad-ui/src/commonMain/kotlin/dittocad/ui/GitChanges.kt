@@ -90,7 +90,7 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
             PieceButton(git, Icons.Outlined.Add, Language.spoken.gitStage()) { git.performOp(GitOp.Stage(listOf(change.path))) }
         }
     }
-    CommitBox(git, staged.size)
+    CommitBox(git, staged.size, ready = staged.isNotEmpty() || (snapshot.merging && conflicts.isEmpty()))
 }
 
 @Composable
@@ -207,7 +207,7 @@ internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Col
 }
 
 @Composable
-private fun CommitBox(git: GitController, staged: Int) =
+private fun CommitBox(git: GitController, staged: Int, ready: Boolean) =
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
         TextArea(
             git.commitDraft,
@@ -223,7 +223,7 @@ private fun CommitBox(git: GitController, staged: Int) =
             { git.commitStaged() },
             Modifier.testTag(GIT_COMMIT_BUTTON),
             kind = ButtonKind.Main,
-            enabled = !git.busy && git.commitDraft.isNotBlank() && staged > 0,
+            enabled = !git.busy && git.commitDraft.isNotBlank() && ready,
         )
     }
 

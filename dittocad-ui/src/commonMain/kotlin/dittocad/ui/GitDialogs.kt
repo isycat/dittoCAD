@@ -39,7 +39,10 @@ fun GitDialogHost(workspace: Workspace, dialog: GitDialogState) {
                     Button(Language.spoken.gitDiscardAndSwitch(), {
                         switch(DirtySwitchChoice.DISCARD_AND_SWITCH)
                     }, kind = ButtonKind.Danger)
-                    Button(Language.spoken.gitStashAndSwitch(), { switch(DirtySwitchChoice.STASH_AND_SWITCH) })
+                    // GitHub has no place to put changes aside.
+                    if (git.snapshot?.onGitHub == null) {
+                        Button(Language.spoken.gitStashAndSwitch(), { switch(DirtySwitchChoice.STASH_AND_SWITCH) })
+                    }
                 },
             ) { Asked(Language.spoken.gitDirtySwitchDetail(), Language.spoken.gitDirtySwitchQuestion(dialog.branch)) }
         }
@@ -56,7 +59,10 @@ fun GitDialogHost(workspace: Workspace, dialog: GitDialogState) {
             { git.performOp(GitOp.DeleteBranch(dialog.name)) },
             tagged,
             kind = ButtonKind.Danger,
-        ) { Asked(Language.spoken.gitDeleteBranchDetail()) }
+        ) {
+            val onGitHub = git.snapshot?.onGitHub != null
+            Asked(if (onGitHub) Language.spoken.githubDeleteBranchDetail() else Language.spoken.gitDeleteBranchDetail())
+        }
         is GitDialogState.DeleteTag -> AnswerDialog(
             Language.spoken.gitDeleteTagQuestion(dialog.name),
             close,

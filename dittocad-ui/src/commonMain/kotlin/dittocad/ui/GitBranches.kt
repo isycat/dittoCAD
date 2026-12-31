@@ -31,6 +31,10 @@ import com.isycat.compose.ditto.SearchField
 /** The repository's branches, here and on its remote, and its tags. A press on a branch switches to it. */
 @Composable
 internal fun ColumnScope.GitBranchesTab(git: GitController, snapshot: GitRepoSnapshot) {
+    if (!snapshot.branchesRead) {
+        ReadFromGitHub(git, snapshot, Language.spoken.githubBranchesDetail())
+        return
+    }
     var filter by remember { mutableStateOf("") }
     val (remote, local) = snapshot.branches.filter { it.name.contains(filter.trim(), ignoreCase = true) }.partition { it.isRemote }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
@@ -40,7 +44,10 @@ internal fun ColumnScope.GitBranchesTab(git: GitController, snapshot: GitRepoSna
         }, enabled = !git.busy)
     }
     ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-        GitHeading(Language.spoken.gitLocalBranches(local.size))
+        // On GitHub a branch is there and nowhere else.
+        GitHeading(
+            if (snapshot.onGitHub == null) Language.spoken.gitLocalBranches(local.size) else Language.spoken.githubBranches(local.size),
+        )
         ItemList(
             local.map { branch ->
                 ListItem(

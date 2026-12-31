@@ -96,18 +96,15 @@ internal fun ColumnScope.GitPanelContent(workspace: Workspace, session: Session,
         }
         snapshot.onGitHub?.let { RepositoryLine(it) }
         BranchLine(git, snapshot)
-        // Without git, a repository on GitHub is worked on in one branch.
-        val tabs = if (snapshot.onGitHub == null) GitTab.entries else GitTab.entries - GitTab.BRANCHES
-        val tab = git.selectedTab.takeIf { it in tabs } ?: GitTab.CHANGES
         SegmentedChoice(
-            tabs.map { Choice(it, it.title()) },
-            tab,
+            GitTab.entries.map { Choice(it, it.title()) },
+            git.selectedTab,
             { git.selectedTab = it },
             Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp).testTag(GIT_TABS),
             fill = true,
         )
         git.problem?.let { NoticeBar(it, tone = Tone.Failed, onClose = { git.problem = null }, inPanel = true) }
-        when (tab) {
+        when (git.selectedTab) {
             GitTab.CHANGES -> GitChangesTab(workspace, session, active, snapshot)
             GitTab.BRANCHES -> GitBranchesTab(git, snapshot)
             GitTab.HISTORY -> GitHistoryTab(workspace, session, active, snapshot)
