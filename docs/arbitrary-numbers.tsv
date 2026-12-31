@@ -1384,7 +1384,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	156
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	157
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71
