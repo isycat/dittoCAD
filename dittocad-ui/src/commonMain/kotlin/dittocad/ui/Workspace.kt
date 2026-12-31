@@ -10,6 +10,7 @@ import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
 import kotlinx.coroutines.CompletableDeferred
 import toolkit.appshell.InterfaceSettings
+import toolkit.files.FilePath
 
 /** What a title-bar tab shows: a part, a drawing of one, the start page, or the settings. */
 sealed interface Tab {
@@ -247,6 +248,9 @@ class Workspace(
     /** What the host asks which file to open and where to save with; null where the platform has its own. */
     val fileDialogs: HostDialogs? get() = documentFiles?.dialogs
 
+    /** The files held over the start page, and what letting them go would do; null while none are. */
+    internal var carried: CarriedFiles? by mutableStateOf(null)
+
     /** Whether the file picker is open, asking for a file or a folder: its keys act, and nothing else in the window does. */
     val picking: Boolean get() = documentFiles?.picking == true
     val commands: List<Command>
@@ -453,6 +457,12 @@ interface HostTabs {
 
     /** Puts [with]'s document where [tab]'s stands in the host, in front where that was, and closes [tab]'s. */
     fun replace(tab: Tab, with: Tab)
+
+    /** Reads [file], which the host's files hold, one let go of over a browser's page too. */
+    suspend fun read(file: FilePath): ByteArray
+
+    /** Opens [file] in a tab of the host's. */
+    fun open(file: FilePath)
 
     /** Opens the host's quick search, which is dittoCAD's palette ([dittoProgram]). */
     fun quickSearch()

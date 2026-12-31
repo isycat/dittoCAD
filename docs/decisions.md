@@ -4,6 +4,19 @@ Decisions taken on open questions while the maintainer was away, each a plain ru
 any of them; each is built so that it can be undone. A decision here is not approval of a new element kind or stored
 feature type: those are listed last as recommendations and wait for the maintainer.
 
+## 2026-12-31
+
+### Decided by the maintainer, 2026-12-31
+
+- **An image is an element of its own kind.** It is a thing with a size, a location and a rotation, and lies on a plane or
+  face through the ordinary link. Model rules it complies with: things, attributes, links, and closed kinds, to which it
+  is added. Scaling an image is an operation: it sets the image's size and leaves nothing else behind.
+
+### Default; open to reversal
+
+- **A sketch started on an image is drawn on what the image lies on**, and linked to that, so deleting the image leaves the
+  sketch as it is. Only an image that lies on nothing carries the sketch itself.
+
 ## 2026-12-24
 
 ### Decided by the maintainer, 2026-12-24

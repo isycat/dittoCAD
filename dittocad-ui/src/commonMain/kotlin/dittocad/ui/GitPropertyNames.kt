@@ -77,6 +77,7 @@ private val SAID: Map<String, () -> String> = mapOf(
     "parameters" to { Language.spoken.parameters() },
     "part" to { Language.spoken.part() },
     "path" to { Language.spoken.path() },
+    "picture" to { Language.spoken.image() },
     "plane" to { Language.spoken.plane() },
     "point" to { Language.spoken.point() },
     "profile" to { Language.spoken.profile() },

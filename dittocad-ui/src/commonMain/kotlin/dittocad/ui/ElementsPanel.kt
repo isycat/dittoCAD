@@ -29,6 +29,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -118,6 +119,7 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
     // What it does to the bodies is its icon's to say, as an extrusion's is.
     is CodeFeature -> "code"
     is SketchFeature -> "sketch"
+    is ImageFeature -> "image"
     is FaceMoveFeature -> way?.word ?: definition.word
     is BlendFeature -> definition.shape.word
     is RevolveFeature -> "revolve"

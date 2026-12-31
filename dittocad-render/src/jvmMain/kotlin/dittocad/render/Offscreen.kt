@@ -211,6 +211,9 @@ class OffscreenView(
     /** How many times the view has written its bodies' slots. */
     val slotWrites: Int get() = view.slotWrites
 
+    /** How many pictures were taken to the GPU. */
+    val rastersTaken: Int get() = view.rastersTaken
+
     /** How many lines the batches hold, and how many the frame drawn last drew of them (read back from the GPU). */
     val linesHeld: Int get() = view.linesHeld
     val linesDrawn: Int get() = Offscreen.on {

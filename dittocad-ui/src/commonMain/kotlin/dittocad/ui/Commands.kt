@@ -155,6 +155,7 @@ object Commands {
     const val CLOSE_TAB = "document.close"
     const val OPEN = "document.open"
     const val IMPORT_DOCUMENT = "document.import-document"
+    const val IMPORT_IMAGE = "document.import-image"
     const val REFRESH_IMPORTS = "document.refresh-imports"
     const val OPEN_IMPORTED = "document.open-imported"
     const val SAVE = "document.save"
@@ -792,7 +793,7 @@ object Commands {
         // the model is. New, Open, Save, Save as, Close, Preferences and the feedback card are the host's
         // menu's own, and Open from GitHub… goes under its Open ([dittoMenu]).
         listOf(ProjectCommands.SAVE_AS_PROJECT, GitHubCommands.CONNECT, GitHubCommands.DISCONNECT, EXPORT, SEND_TO_SLICER),
-        listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
+        listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF, IMPORT_IMAGE),
     )
 }
 

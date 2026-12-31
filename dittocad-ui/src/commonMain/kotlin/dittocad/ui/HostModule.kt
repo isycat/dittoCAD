@@ -18,6 +18,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import com.isycat.compose.ditto.DarkColors
+import com.isycat.editormodule.CarryTarget
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
@@ -156,6 +157,7 @@ class HostedDocument(
     override val title: String get() = titled.value
     override val dirty: Boolean get() = changed.value
     override val undo: DocumentHistory = SessionHistory(session)
+    override val carryTarget: CarryTarget = FileCarry(workspace, session, context.files::read, context.scope) { session.view.carried = it }
 
     override suspend fun saveAndWait(): SaveOutcome = try {
         if (files?.saveNow(session) == true) SaveOutcome.Saved else SaveOutcome.NotSaved(Language.spoken.nameWasNotSaved(session.title))
@@ -297,6 +299,12 @@ internal class HostLink(private val workspace: Workspace, private val files: Par
         is HostedDrawing -> document.tab.also { documents[it] = document }
         is HostedReading -> document.tab.also { documents[it] = document }
         else -> Tab.Start
+    }
+
+    override suspend fun read(file: FilePath): ByteArray = context.files.read(file)
+
+    override fun open(file: FilePath) {
+        context.open(file)
     }
 
     override fun quickSearch() = context.quickSearch()
@@ -443,7 +451,12 @@ fun dittoProgram(
     titleBar = { DittoTitleBarText },
     actionBar = actionBarPiece(),
     updates = DITTOCAD_UPDATES,
+    startCarryTarget = { startCarry(workspace()) },
 ) { DittoStart(workspace(), icon()) }
+
+/** What takes files carried over the start page, read by the host's files. */
+private fun startCarry(workspace: Workspace): CarryTarget =
+    FileCarry(workspace, null, { checkNotNull(workspace.host).read(it) }, scope = null) { workspace.carried = it }
 
 /**
  * The host's settings for [program], kept in [store] (none where nothing is kept): its keymap, bound as [program]'s
@@ -474,4 +487,5 @@ fun DittoStart(workspace: Workspace, icon: Painter?) = DittoKeyed(workspace, Mod
     Column(Modifier.fillMaxSize()) {
         StartPage(workspace, icon, Modifier.weight(1f))
     }
+    CarriedOverStart(workspace)
 }

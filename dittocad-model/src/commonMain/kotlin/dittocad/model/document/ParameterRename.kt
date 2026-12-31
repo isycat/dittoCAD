@@ -176,6 +176,7 @@ private class Rename(private val from: String, private val to: String, private v
         )
         is PlaneCutFeature -> definition.copy(plane = plane(definition.plane))
         is ConstructionFeature -> definition.copy(datum = datum(definition.datum))
+        is ImageFeature -> definition.sized(maths(definition.size)).copy(origin = all(definition.origin))
         is SketchFeature -> definition.copy(sketch = sketch(definition.sketch))
         is ImportedFeature -> definition.copy(
             origin = all(definition.origin),

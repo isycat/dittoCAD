@@ -549,6 +549,9 @@ sealed interface FeatureDefinition {
     /** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
     fun withTargets(scope: TargetScope): FeatureDefinition = operation?.let { withOperation(it.withTargets(scope)) } ?: this
 
+    /** The plane, line or point it is or lies in, making no volume: construction geometry's own, and an image's plane; else null. */
+    val datum: Datum? get() = null
+
     /** Parameter names the feature's expressions read; a code feature's source is read by [scripts]. */
     fun namesRead(scripts: Frontend?): Set<String>
 
@@ -1556,7 +1559,8 @@ data class Document(
         // Version 154 keeps the material name and density of an imported part.
         // Version 156 holds a plane halfway between two others by one link place.
         // Version 157 an element's contents locked, an attribute of it; absent, not locked.
-        const val VERSION = 157
+        // Version 158 an image, a picture lying in the model: a new kind (docs/decisions.md, 2026-12-31).
+        const val VERSION = 158
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

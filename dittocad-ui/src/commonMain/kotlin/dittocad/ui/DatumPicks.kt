@@ -1,11 +1,14 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import dittocad.exchange.picture.Picture
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.viewport.Raster
 import dittocad.viewport.Sheet
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -18,17 +21,30 @@ import kotlin.math.round
  * point nearest the middle, a line [REACH] times that each way.
  */
 data class DatumReach(val middle: Vec3, val half: Double) {
-    /** The point of [plane] the view draws it about: the one nearest the model's middle. */
+    /** The point of [plane] the view draws it about: an image's middle, else the one nearest the model's middle. */
     fun centreOf(plane: DatumGeometry.Plane): Vec3 {
+        if (plane.image != null) return plane.frame.origin
         val normal = plane.frame.z
         return middle - normal * ((middle - plane.frame.origin) dot normal)
     }
 
-    /** [plane] as the model view paints it in depth with the model: a flat square sheet about [centreOf], with no outline. */
-    fun sheetOf(plane: DatumGeometry.Plane): Sheet = Sheet.square(centreOf(plane), plane.frame.x, plane.frame.y, half)
+    /**
+     * [plane] as the model view paints it in depth with the model: a flat square sheet about [centreOf], with no outline;
+     * an image's as large as the image, where the image lies, showing the pixels [rasterOf] gives, over the faded model
+     * where a sketch open in the plane [sketched] is drawn over it.
+     */
+    fun sheetOf(plane: DatumGeometry.Plane, rasterOf: (Picture) -> Raster? = { null }, sketched: Frame? = null): Sheet {
+        val image = plane.image ?: return Sheet.square(centreOf(plane), plane.frame.x, plane.frame.y, half)
+        val (right, up) = plane.frame.x * (image.width / 2) to plane.frame.y * (image.height / 2)
+        return Sheet.rectangle(plane.frame.origin, right, up, rasterOf(image.picture), sketched?.sharesPlane(plane.frame) == true)
+    }
 
-    /** Whether [point], on [plane], is where its sheet shows: within its square, out to its edges. */
+    /** Whether [point], on [plane], is where its sheet shows: within its square or its image, out to its edges. */
     fun shows(plane: DatumGeometry.Plane, point: Vec3): Boolean {
+        plane.image?.let { image ->
+            val at = plane.frame.toLocal(point)
+            return abs(at.x) <= image.width / 2 && abs(at.y) <= image.height / 2
+        }
         val out = point - centreOf(plane)
         return abs(out dot plane.frame.x) <= half && abs(out dot plane.frame.y) <= half
     }
@@ -68,8 +84,19 @@ data class DatumReach(val middle: Vec3, val half: Double) {
     }
 }
 
-/** A construction plane, line, ray or point the pointer is on: the [feature] that places it, how far along the pointer's ray. */
-class DatumHit(val feature: FeatureId, val depth: Double, val sheet: Boolean)
+/**
+ * A construction plane, line, ray or point the pointer is on, or an [image]: the [feature] that places it, how far along the
+ * pointer's ray.
+ */
+class DatumHit(val feature: FeatureId, val depth: Double, val sheet: Boolean, val image: Boolean = false) {
+    /** Whether it is met before a face [depth] along the ray: an image lying on the face covers it. */
+    fun covers(depth: Double): Boolean = if (image) this.depth <= depth * (1 + ON_FACE) else this.depth < depth
+
+    private companion object {
+        // How far into a face, as a share of the way to it, an image is still on it.
+        const val ON_FACE = 1e-6
+    }
+}
 
 internal class DatumIndex(val shown: Map<FeatureId, DatumGeometry>, val reach: DatumReach) {
     private val ids = shown.keys.toList()
@@ -144,9 +171,15 @@ fun datumsAt(
         if (abs(towards) < GRAZING) return@mapNotNull null
         val depth = ((plane.frame.origin - ray.origin) dot normal) / towards
         val point = ray.origin + ray.direction * depth
-        DatumHit(id, depth, sheet = true).takeIf { depth >= ray.from && reach.shows(plane, point) }
+        DatumHit(id, depth, sheet = true, image = plane.image != null).takeIf { depth >= ray.from && reach.shows(plane, point) }
     }.sortedBy { it.depth }
 }
 
 // A ray this nearly along a plane meets it nowhere.
 private const val GRAZING = 1e-6
+
+/** Whether [other] lies in the plane of this, whichever way it faces, to within rounding. */
+private fun Frame.sharesPlane(other: Frame): Boolean =
+    (z cross other.z).length < IN_PLANE_NEAR && abs((other.origin - origin) dot z) < IN_PLANE_NEAR
+
+private const val IN_PLANE_NEAR = 1e-6

@@ -19,6 +19,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
@@ -88,6 +89,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         choice(Language.spoken.keeps(), listOf(false, true), flipped, { if (it) IN_FRONT else BEHIND }) { copy(flipped = it) } +
         listOfNotNull(targetsValue())
     is ConstructionFeature -> constructionValues(session, feature)
+    is ImageFeature -> imageValues(session)
     is ImportedFeature -> importedValues()
     is CodeFeature -> codeValues(session, feature)
     is SketchFeature -> sketchValues(session, feature)

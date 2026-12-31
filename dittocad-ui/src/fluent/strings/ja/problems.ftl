@@ -776,3 +776,5 @@ problem-the-bevel-gear-needs-a = かさ歯車の穴の半径は正の値にし�
 problem-the-bore-reaches-the-tooth = 小さい側の端で穴が歯底に達します
 problem-the-bevel-teeth-close-up = かさ歯車の歯が歯先で閉じるか、歯底で重なります
 problem-the-curve-has-no-finite = 曲線には接点からの有限な範囲がありません
+problem-the-image-has-no-size = 画像に大きさがありません
+problem-give-it-a-width-or-a-height = 0 より大きい幅か高さを指定してください

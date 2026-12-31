@@ -199,11 +199,8 @@ fun DittoKeyed(
             val placed = Modifier.onGloballyPositioned { origin[0] = it.positionInWindow() }
             val sideButtons = Modifier.stepOnSideButtons(workspace).confirmOnPressOff(typingPlace, home) { origin[0] }
                 .keyboardStaysHome(workspace, home)
-            // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab; the open file
-            // picker takes them instead.
-            val drops = workspace.files?.takeIf { !workspace.picking }?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
             Box(
-                modifier.testTag(APP_ROOT).then(placed).then(keys).then(sideButtons).then(drops).followsDrags(checkNotNull(drag)) {
+                modifier.testTag(APP_ROOT).then(placed).then(keys).then(sideButtons).followsDrags(checkNotNull(drag)) {
                     origin[0]
                 }.clipToBounds().background(Ditto.colors.surface),
                 content = content,

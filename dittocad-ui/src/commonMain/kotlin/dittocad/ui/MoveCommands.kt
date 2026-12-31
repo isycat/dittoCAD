@@ -10,7 +10,6 @@ import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.UnfoldMore
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.viewport.VertexKey
 
@@ -130,7 +129,7 @@ object MoveCommands {
  * never turn.
  */
 internal fun Session.canRotate(): Boolean = view.tool != null ||
-    (!inTool && view.sketch.feature == null && (volumesPicked() || constructionPicked().let { it != null && it.datum !is Datum.Point })) ||
+    (!inTool && view.sketch.feature == null && (volumesPicked() || constructionPicked().let { it != null && it !is Datum.Point })) ||
     faceToTurn() != null
 
 /** Whether one thing with an origin of its own is picked, an element or a volume, and no tool is open. */
@@ -159,9 +158,9 @@ internal fun Session.volumesPicked(): Boolean = view.selection.picks.each().isEm
     // Each row picked moves, so none is left behind: construction geometry beside a volume is not carried.
     view.selection.rows.all { movableBodies(it).isNotEmpty() }
 
-/** The construction plane, line or point picked alone, where a move can carry it; null for any other pick. */
-private fun Session.constructionPicked(): ConstructionFeature? = (view.selection as? Selection.Feature)
-    ?.takeIf { moversOf(it).isNotEmpty() }?.let { part.featureOrNull(it.id)?.definition as? ConstructionFeature }
+/** The construction plane, line or point, or the image, picked alone, where a move can carry it; null for any other pick. */
+private fun Session.constructionPicked(): Datum? = (view.selection as? Selection.Feature)
+    ?.takeIf { moversOf(it).isNotEmpty() }?.let { part.featureOrNull(it.id)?.definition?.datum }
 
 /** Whether Move moves what is picked: the move tool's volumes or points ([canMove]), or faces along their normals. */
 internal fun Session.movesPicked(): Boolean = canMove() || movesFaces()

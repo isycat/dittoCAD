@@ -15,6 +15,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import com.isycat.compose.ditto.GridLook
 import com.isycat.compose.ditto.HeldPress
+import dittocad.exchange.picture.Picture
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -35,6 +36,7 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SnapLink
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.MakersRead
 import dittocad.model.evaluation.Problem
@@ -723,6 +725,9 @@ class PartView(internal val session: Session) {
     /** A tool chosen before its picks, while it waits for them. */
     var waiting: WaitingTool? by mutableStateOf(null)
 
+    /** The document's images as it is looked at whole, and the scene they were found with ([assemblyImages]). */
+    internal var imagesAround: Pair<Scene, Map<FeatureId, DatumGeometry>>? = null
+
     // Where construction geometry showed when the handle held now was pressed.
     private var reachHeld: DatumReach? = null
 
@@ -853,6 +858,15 @@ class PartView(internal val session: Session) {
 
     /** How many joint offers were asked for: one worked out aside is shown only if none was asked since. */
     internal var jointAsked = 0
+
+    /** The files held over the document, and what letting them go would do; null while none are. */
+    internal var carried: CarriedFiles? by mutableStateOf(null)
+
+    /** Where the model's view stands in the window, as a place files are let go of at is told. */
+    internal var modelAt: Offset = Offset.Zero
+
+    /** Where a picture let go of at a place in the view, or put there without one, would lie ([imagePlaceAt]), while the view shows. */
+    internal var placesImage: ((Picture, Offset?) -> ImagePlace?)? = null
 
     /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
     var partDragSays: Pair<String, String>? by mutableStateOf(null)

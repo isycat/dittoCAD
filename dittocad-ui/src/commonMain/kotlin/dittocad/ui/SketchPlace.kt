@@ -94,7 +94,7 @@ fun placingSize(camera: Camera): Double {
 fun Session.newSketchAt(place: SketchPlace) {
     when (place) {
         is SketchPlace.OnPlane -> newSketch(plane = place.plane.sketchPlane)
-        is SketchPlace.OnDatum -> newSketch(on = place.plane)
+        is SketchPlace.OnDatum -> newSketchOnPlane(place.plane)
         // On a face, the sketch keeps a lasting link to it, which finds the face again however the part changes.
         is SketchPlace.OnFace -> newSketch(faceLink = linkTo(BodyId(place.face.body), place.face.name))
     }

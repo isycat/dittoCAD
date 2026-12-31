@@ -5,7 +5,6 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
@@ -64,7 +63,7 @@ private fun Anchor.direction(reached: RunSoFar): Vec3? = carrier(reached.bodies,
 private fun Feature.whole(reached: RunSoFar): Transform = reached.place after Locating.transformOf(this, reached.parameters)
 
 /** How far, in radians, this may miss what it is turned to and stay: construction is written as finely as a place on the model. */
-private val Feature.aimed: Double get() = if (definition is ConstructionFeature) SAME else AIMED
+private val Feature.aimed: Double get() = if (definition.datum != null) SAME else AIMED
 
 /** The least turn, in the model, that takes this feature's own Z to run along [way], either way along it. */
 private fun Feature.facing(way: Vec3, reached: RunSoFar): Transform {
@@ -100,7 +99,7 @@ private fun Feature.rotatedBy(turn: Transform, reached: RunSoFar, writes: Notati
     val own = Locating.turnOf(Vec3(written[0], written[1], written[2]))
     val scope = reached.place.let { Transform(it.row0, it.row1, it.row2, Vec3.ZERO) }
     val angles = Locating.rotationNear(scope.inverse() after turn after scope after own, Vec3(written[0], written[1], written[2]))
-    val fine = Locating.anglesWritten(angles).takeIf { definition is ConstructionFeature }
+    val fine = Locating.anglesWritten(angles).takeIf { definition.datum != null }
     val turned = listOf(angles.x, angles.y, angles.z).mapIndexed { axis, angle ->
         if (abs(angle - written[axis]) <= SAME) rotation[axis] else fine?.get(axis) ?: writes.angle(angle)
     }

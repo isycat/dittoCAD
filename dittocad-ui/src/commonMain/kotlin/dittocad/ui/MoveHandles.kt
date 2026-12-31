@@ -15,6 +15,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -50,7 +51,7 @@ internal fun Session.locationHandlesOf(movers: List<Mover>): List<Handle> {
     val at = place.point(originOf(first))
     // Construction alone moves only the ways that move it, as by its own numbers: a plane along its normal.
     val construction = (movers.singleOrNull() as? Mover.Volume)?.let { part.featureOrNull(it.feature)?.definition as? ConstructionFeature }
-    val axes = construction?.let(::movingAxesOf) ?: (0 until AXIS_COUNT).toList()
+    val axes = construction?.let(::movingAxesOf) ?: if (slides(movers)) SLIDES_ALONG else (0 until AXIS_COUNT).toList()
     return axes.map { axis ->
         val own = AXIS_DIRECTIONS[axis]
         // A place squashed flat along an axis, as a part placed with no axis there, keeps the arrow along its own axis.
@@ -137,6 +138,6 @@ fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     is MirrorFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is PlaneCutFeature -> (definition.plane as? PlaneReference.Principal)?.origin
     is FaceMoveFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
-    is SweepFeature, is LoftFeature, is FaceDeleteFeature,
+    is SweepFeature, is LoftFeature, is FaceDeleteFeature, is ImageFeature,
     -> null
 }

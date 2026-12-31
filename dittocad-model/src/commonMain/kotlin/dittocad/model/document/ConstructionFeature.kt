@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 @SerialName("construction")
-data class ConstructionFeature(val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition {
+data class ConstructionFeature(override val datum: Datum, val cutting: Cutting? = null) : FeatureDefinition {
 
     override val targets: TargetScope? get() = cutting?.targets
 

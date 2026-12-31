@@ -31,6 +31,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -319,5 +320,6 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
     is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature, is LoftFeature,
+    is ImageFeature,
     -> emptySet()
 }

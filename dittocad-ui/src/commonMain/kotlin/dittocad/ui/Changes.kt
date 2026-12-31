@@ -9,6 +9,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
@@ -23,10 +24,18 @@ import dittocad.model.evaluation.cuts
  * "Add part Part 2", "Delete through hole". Read from the two documents, so every edit is named the same way wherever
  * it was made; an edit of several things at once is named for what it changed.
  */
-fun changeBetween(before: Document, after: Document): String = partsChange(before, after)
+fun changeBetween(before: Document, after: Document): String = imagePut(before, after)
+    ?: partsChange(before, after)
     ?: parametersChange(before.parameters, after.parameters, Language.spoken.documentParameter())
     ?: settingsChange(before, after)
     ?: CHANGE
+
+/** An image put in a part, where that is the one change: what it lies on. */
+private fun imagePut(before: Document, after: Document): String? {
+    val (old, new) = before.parts.zip(after.parts).singleOrNull { (old, new) -> old !== new && old != new } ?: return null
+    val put = new.features.filter { before.partsById[new.id]?.featureOrNull(it.id) == null }.singleOrNull { it.definition is ImageFeature }
+    return put?.takeIf { new.features.size == old.features.size + 1 }?.let { imageLaid(after, new.id, it) }
+}
 
 /** A change to the document's own settings: its overlap warning threshold, an assembly's overlaps ignored. */
 private fun settingsChange(before: Document, after: Document): String? {

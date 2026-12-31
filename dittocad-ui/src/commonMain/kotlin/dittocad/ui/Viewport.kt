@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.SnapshotMutationPolicy
@@ -134,7 +135,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val datumReach = DatumReach.of(session)
         val datumsShown = shownDatums(session)
         val planes = datumsShown.filterValues { it is DatumGeometry.Plane }
-        val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
+        val rasters = rememberRasters(planes.values.mapNotNullTo(LinkedHashSet()) { (it as DatumGeometry.Plane).image?.picture })
+        val sketched = session.view.sketch.feature?.let { session.evaluation.sketches[it]?.frame }
+        val sheets = remember(planes, datumReach, rasters, sketched) {
+            planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane, rasters::get, sketched) }
+        }
         // The GPU draws the scene as it is shown: where the platform has none, nothing of the model is drawn.
         val gpu = LocalModelDrawing.current
         SideEffect { session.view.painting = shown }
@@ -180,9 +185,12 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
-        val sheetColours = planes.keys.map {
+        val sheetColours = planes.map { (it, plane) ->
+            val lit = it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature
+            val image = (plane as DatumGeometry.Plane).image
+            if (image != null && image.picture in rasters) return@map imageTint(lit, colors)
             sheetColour(
-                it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature,
+                lit,
                 colors,
                 session.cuts(it),
                 it in session.view.hiddenDatums,
@@ -231,6 +239,13 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val current by rememberUpdatedState(
             Picture(aimNow, reach, pickables, reaches, datumIndex) { at, ray -> coldHover.trySend(at to ray) },
         )
+        DisposableEffect(session, width, height) {
+            val places = { picture: dittocad.exchange.picture.Picture, at: Offset? ->
+                session.imagePlaceAt(session.view.camera, width to height, picture, at, at?.let(current::laysImageAt))
+            }
+            session.view.placesImage = places
+            onDispose { if (session.view.placesImage === places) session.view.placesImage = null }
+        }
         LaunchedEffect(picking) {
             for ((at, ray) in coldHover) {
                 if (withContext(offWindow) { picking.warmAlong(ray) } && session.view.pointer == at) {
@@ -342,6 +357,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 }
             }
         }
+        CarriedImage(session, shownCameraNow, width, height)
         // Each overlay composed only while it shows something: one left out is not composed again as the model changes
         // under it, as each step of a drag changes it (PERF-72).
         if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, shownAimNow, hovered)
@@ -370,7 +386,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         if (session.view.through != null) ClosesOnEscape(session.view.held::close)
         HeldList(session.view.held)
         if (session.failing.isNotEmpty()) FailureOverlay(session, shownCameraNow, width, height)
-        if (shown.bodies.isEmpty() && sketching == null && !session.offersAStart()) {
+        if (shown.bodies.isEmpty() && rasters.isEmpty() && sketching == null && !session.offersAStart()) {
             Caption(
                 if (session.scene.bodies.isEmpty()) Language.spoken.emptyPart() else Language.spoken.everyVolumeIsHidden(),
                 Modifier.align(Alignment.Center),
@@ -592,7 +608,7 @@ internal class Picture(
             datum == null -> model
             point -> Pick.OnDatum(datum.feature)
             model is Pick.OnVertex || model is Pick.OnEdge -> model
-            !datum.sheet || model == null || datum.depth < faceDepthAt(at, hovering) -> Pick.OnDatum(datum.feature)
+            !datum.sheet || model == null || datum.covers(faceDepthAt(at, hovering)) -> Pick.OnDatum(datum.feature)
             else -> model
         }
         if (hovering && aim.picking.coldHits > coldBefore) warmFace(at, aim.rayAt(at))
@@ -607,6 +623,12 @@ internal class Picture(
     fun planesAt(at: Offset) = Datums(datums.near(aim, at, 0f), datums.reach)
 
     fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, planesAt(at), reach)
+
+    /** The flat face or construction plane an image let go of at [at] lies on: never another image, nor a principal plane. */
+    fun laysImageAt(at: Offset): SketchPlace? {
+        val near = datums.near(aim, at, 0f).filterValues { (it as? DatumGeometry.Plane)?.image == null }
+        return placeAt(aim, at, Datums(near, datums.reach), reach).takeIf { it !is SketchPlace.OnPlane }
+    }
 
     fun faceAt(at: Offset): FaceKey? {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)

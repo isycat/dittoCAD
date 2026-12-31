@@ -14,6 +14,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -51,6 +52,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
     is ConstructionFeature -> definition.datum.leading()?.first
+    is ImageFeature -> if (definition.width.isBlank()) SizeField.HEIGHT else SizeField.WIDTH
     is SweepFeature -> SizeField.PORTION
     is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature, is LoftFeature, is FaceDeleteFeature,
     is FaceConstraintFeature,
@@ -142,6 +144,7 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
     is ConstructionFeature -> definition.datum.leading()?.second
+    is ImageFeature -> definition.size
     is SweepFeature -> definition.portion
     else -> null
 }.takeIf { leadingSize(definition) != null }
@@ -159,6 +162,7 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is ConstructionFeature -> definition.datum.leading()?.first?.let { field ->
         definition.copy(datum = definition.datum.withLeading(field, value))
     } ?: definition
+    is ImageFeature -> definition.sized(value)
     is SweepFeature -> definition.copy(portion = value)
     else -> definition
 }

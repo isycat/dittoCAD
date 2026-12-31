@@ -121,6 +121,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   drawn off its plane in 3D. A sketch may hold sketches. Only to tell the two apart: a **2D sketch** is flat, all on
   its plane; a **3D sketch** has lines off it. Both are the one sketch element, and drawing on the plane or in 3D is
   the sketch's mode at the time, never mixed up.
+- **image**: an image file placed flat in a part, an element with a width, a location and a rotation.
 - **3D** (in a sketch): drawing the sketch's lines off its plane, about the model: **3D** on the sketch's bar. Never
   "space sketch", "3D mode"; never a "3D sketch" tool or element of its own.
 - **drawing**: a sheet of views of a part, with dimensions, kept in the document and made again from the part as it

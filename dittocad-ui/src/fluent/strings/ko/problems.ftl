@@ -776,3 +776,5 @@ problem-the-bevel-gear-needs-a = 베벨 기어의 구멍 반지름은 양수여�
 problem-the-bore-reaches-the-tooth = 작은 쪽 끝에서 구멍이 이뿌리에 닿습니다
 problem-the-bevel-teeth-close-up = 베벨 기어의 이가 이끝에서 맞닿거나 이뿌리에서 겹칩니다
 problem-the-curve-has-no-finite = 곡선에 접점에서 시작하는 유한한 구간이 없습니다
+problem-the-image-has-no-size = 이미지에 크기가 없습니다
+problem-give-it-a-width-or-a-height = 0보다 큰 너비나 높이를 지정하세요

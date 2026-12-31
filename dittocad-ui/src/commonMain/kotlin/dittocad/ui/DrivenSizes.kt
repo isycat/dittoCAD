@@ -25,6 +25,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -220,6 +221,8 @@ internal fun drivenSlots(
         is ConstructionFeature, is SweepFeature, is LoftFeature, is FaceDeleteFeature,
         // A face constraint is only read from an older file, and made a link as it opens.
         is FaceConstraintFeature,
+        // An image is sized in the inspector, or by a line drawn on it.
+        is ImageFeature,
         -> unturned(emptyList())
     }
     val magnitudes = Magnitudes(parameters)

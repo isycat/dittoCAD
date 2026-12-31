@@ -20,5 +20,23 @@ internal fun Session.assemblyDatums(): Map<FeatureId, DatumGeometry> = document.
         .map { (id, geometry) -> assemblyDatumKey(part.id, id) to geometry.transformedBy(placed) }
 }.toMap()
 
+/**
+ * Every part's images as the document looked at whole shows them, each where its part stands: found once a scene, by the
+ * parts that hold any, however often the window draws it.
+ */
+internal fun Session.assemblyImages(): Map<FeatureId, DatumGeometry> {
+    val scene = scene
+    view.imagesAround?.takeIf { it.first === scene }?.let { return it.second }
+    val found = document.parts.flatMap { part ->
+        val images = resultOf(part.id).evaluation.datums.filterValues { (it as? DatumGeometry.Plane)?.image != null }
+        if (images.isEmpty()) return@flatMap emptyList()
+        val made = document.part(document.sourceOf(part.id))
+        val placed = Joining.placementOf(document, part.id)
+        images.filterKeys { made.featureOrNull(it)?.suppressed == false }
+            .map { (id, geometry) -> assemblyDatumKey(part.id, id) to geometry.transformedBy(placed) }
+    }.toMap()
+    return found.also { view.imagesAround = scene to it }
+}
+
 /** The key [assemblyDatums] gives feature [feature] of part [part]. */
 internal fun assemblyDatumKey(part: PartId, feature: FeatureId) = FeatureId("${part.value}/${feature.value}")

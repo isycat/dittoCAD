@@ -14,6 +14,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -58,6 +59,7 @@ private fun FeatureDefinition.placedBy(by: List<String>): FeatureDefinition = wh
     }
     is CodeFeature -> copy(origin = plus(origin, by))
     is ConstructionFeature -> copy(datum = datum.movedBy(by))
+    is ImageFeature -> copy(origin = plus(origin, by))
     is SketchFeature -> sketch.takeIf { listOf(it.on, it.face, it.faceLink, it.parent, it.fixed).all { place -> place == null } }
         ?.let { copy(sketch = it.copy(origin = plus(it.origin, by))) } ?: this
     is MirrorFeature -> copy(plane = plane.movedBy(by))

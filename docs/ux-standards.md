@@ -92,13 +92,14 @@ A tool is not built until each answer is right, written in its change's descript
 
 ### Element kinds
 
-The closed set, as of 2026-11-15. Each is a way of defining an element (the code's "feature"), not a separate thing
+The closed set, as of 2026-12-31. Each is a way of defining an element (the code's "feature"), not a separate thing
 for the user to learn: what a person sees is volumes, sketches and construction geometry.
 
 | Kind | Why it is a thing |
 | --- | --- |
 | sketch | curves on a plane that volumes are made from |
 | construction | a construction plane, line or point that others are placed on |
+| image | a picture's file lying flat in a part, to draw and measure over |
 | extrude, revolve, sweep, loft, blend | a volume, or the material its tool volume adds or takes away |
 | imported, code | a solid read from a file, or a volume a script declares |
 | pattern, mirror | the copies, which are volumes of their own |
@@ -1441,6 +1442,10 @@ in its right-click menu: the bar offers what a design is built with, and a scale
 geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
 axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
+**An image is not material**: it offers neither Cut nor Scale by a factor, and nothing is built from it but a sketch.
+**Sketch on it** draws on what the image lies on and links to that, so deleting the image leaves the sketch as it is;
+only an image that lies on nothing carries the sketch itself.
+
 **Profiles picked together offer every sweep that takes them**. Sketches whole, regions of them and
 flat faces of the model are profiles however each was picked: a face or an edge clicked with Ctrl beside a sketch, or a
 sketch's row or region clicked with Ctrl beside faces, is kept with the rest. Several of them offer Extrude, Revolve
@@ -1538,6 +1543,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | flat and cylindrical face | Edit, Dissolve, Fillet or chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Plane parallel through point, Point at centroid, Line normal to plane at point, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | construction plane | Suppress, Lock, Combine, Move, Rotate, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
+| image | Suppress, Lock, Combine, Move, Rotate, Sketch on it |
 | 2 construction planes meeting | Line where 2 planes meet, Plane midway between 2 planes, Create point from ... |
 | 2 parallel construction planes | Plane midway between 2 planes, Create line from ..., Create point from ... |
 | 3 construction planes meeting | Point where 3 planes meet |
@@ -1655,6 +1661,23 @@ none kept, that list is left out rather than said to be empty. A file dropped an
 one of another type is refused under the area saying why. Dropped while nothing asks, files open as Open opens them, a
 hint over the page saying so while they are dragged. A file from the computer is kept in the browser under its own
 name, numbered where the name is taken, never over one kept there.
+
+**An image is placed by dropping its file on the model**, or by **Import image…**, in the desktop app and the browser
+alike (PNG, JPEG, WebP, GIF, BMP):
+
+- **The place shows before the drop.** While the file is held over the model, an empty dashed frame shows where it will
+  lie and how large, with what it will lie on: "Place image on face", "Place image on XY plane". It lies on the flat
+  face under the pointer, else on the principal plane turned most to the eye. Over the start page it makes a new
+  document. A browser that does not say which file is held shows no frame, only "Place in the document"; a file
+  dittoCAD cannot read shows none either, and says which.
+- **The command needs no pointer**: the image lies on the selected flat face or plane, else at the middle of the view.
+- **It is linked to the plane it lies on** as anything placed on one is, and moves and turns within it. Its name is the
+  file's, without the ending; a photo stands the way its file says is up.
+- **Width and Height keep the proportions**: typing either sets the other, and the one typed is kept as typed.
+- **A sketch open on its plane is drawn over it**: the image shows at full strength, before the faded part, and clicks go
+  to the sketch.
+- **Large images cost nothing while the view turns**: the pixels go to the GPU once (ImagePictureTest), and reading and
+  saving them never holds the window (ImagesTest).
 
 **A project in a repository on GitHub** is worked on without git, in the browser and on every desktop alike:
 
