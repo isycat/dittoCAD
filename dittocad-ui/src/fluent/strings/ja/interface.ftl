@@ -777,6 +777,7 @@ outline = アウトライン
 over = 上
 over-constrained-constraints-cannot-all-hold = 過剰拘束: { $size } 個の拘束をすべて満たすことはできません
 overlap = 重なり
+overlap-limit = 重なり警告
 overlap-warning-threshold = 重なり警告のしきい値
 overlaps = 重なり
 pairs-of-parts-still-being-compared = { $it } 組の部品をまだ比較中です

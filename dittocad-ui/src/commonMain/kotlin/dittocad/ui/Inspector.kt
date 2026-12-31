@@ -502,6 +502,7 @@ private fun OverlapThresholdRow(session: Session) = NumberField(
         }
     },
     session::setOverlapThreshold,
+    tip = OVERLAP_THRESHOLD_FULL,
 )
 
 /**
@@ -531,8 +532,11 @@ val OVERLAPS_OFF_IN_SETTINGS: String get() = Language.spoken.offInSettingsModell
 /** The document's switch, and the settings', that has its parts' overlaps looked for, and its tag. */
 val CHECK_OVERLAPS: String get() = Language.spoken.checkForOverlaps()
 
-/** What the document's overlap warning threshold is called, and what it must be. */
-val OVERLAP_THRESHOLD: String get() = Language.spoken.overlapWarningThreshold()
+/** What the document's overlap warning threshold is called in its row: short, as the column's width keeps a name whole. */
+val OVERLAP_THRESHOLD: String get() = Language.spoken.overlapLimit()
+
+/** The threshold's whole name, in the row's tooltip and where a sentence names it. */
+val OVERLAP_THRESHOLD_FULL: String get() = Language.spoken.overlapWarningThreshold()
 private val THRESHOLD_WANTED: String get() = Language.spoken.aLengthOfNothingOrMore()
 
 /** The switch that holds a hinge, a slider or stops at one size, set at At, and what it does. */

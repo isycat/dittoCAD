@@ -777,6 +777,7 @@ outline = Kontur
 over = Över
 over-constrained-constraints-cannot-all-hold = Överbestämd: { $size } villkor kan inte alla gälla
 overlap = Överlappning
+overlap-limit = Överlappgräns
 overlap-warning-threshold = Tröskel för överlappningsvarning
 overlaps = Överlappningar
 pairs-of-parts-still-being-compared = { $it } delpar jämförs fortfarande

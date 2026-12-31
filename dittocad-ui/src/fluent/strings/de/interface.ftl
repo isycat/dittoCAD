@@ -777,6 +777,7 @@ outline = Umriss
 over = Über
 over-constrained-constraints-cannot-all-hold = Überbestimmt: { $size } Bedingungen können nicht alle gelten
 overlap = Überlappung
+overlap-limit = Überlapp-Limit
 overlap-warning-threshold = Schwelle für Überlappungswarnung
 overlaps = Überlappungen
 pairs-of-parts-still-being-compared = { $it } Teilepaare werden noch verglichen
