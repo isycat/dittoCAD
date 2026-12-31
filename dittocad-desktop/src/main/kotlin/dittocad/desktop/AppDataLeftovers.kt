@@ -52,12 +52,19 @@ internal object AppDataLeftovers {
         listOf(builds, builds.parent, icons).forEach { runCatching { it.deleteIfExists() } }
     }
 
+    /**
+     * Clears [local] only once [putRight] has read the registry back and found nothing in it that names what goes: never
+     * where it says no, as in a run with a home of its own, nor where it failed.
+     */
+    fun clearOnceRight(local: Path, putRight: () -> Boolean) {
+        if (runCatching(putRight).getOrDefault(false)) clear(local)
+    }
+
     /** Clears them away from the app's start, on a thread of its own; the file types let go of them first. */
     fun clearAside() {
         val local = folder() ?: return
         Thread({
-            // Only in the user's own run, and only once nothing in the registry names what goes.
-            if (runCatching { ShellFiles.putRight() }.getOrDefault(false)) clear(local)
+            clearOnceRight(local, ShellFiles::putRight)
         }, "dittocad-appdata-leftovers").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
