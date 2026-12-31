@@ -1,0 +1,57 @@
+name: Web
+
+# Hands on the web app as it is hosted, for release.yml and preview.yml, as the artifact web. A commit is built once: a
+# release takes what the push to main built, and builds only if that is gone. So main's build already carries the version
+# of the release that it can become, the one in gradle.properties.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # A release waits for main's build of the same commit, to use it.
+    concurrency:
+      group: web-${{ github.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # finds main's build
+    steps:
+      - name: What main has built already
+        id: main
+        uses: isycat/ditto-ci/main-build@2f95f99e72282dbbc3d5c47c74e7f76114115d72
+        with:
+          workflow: preview.yml
+          artifact: web
+          path: build/hosted
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ !steps.main.outputs.found }}
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: ${{ !steps.main.outputs.found }}
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        if: ${{ !steps.main.outputs.found }}
+        with:
+          cache-read-only: true
+      - uses: ./.github/actions/chrome
+        if: ${{ !steps.main.outputs.found }}
+      - name: Build the web app and open it in a headless browser
+        if: ${{ !steps.main.outputs.found }}
+        run: |
+          version=$(sed -n 's/^dittocad\.version=//p' gradle.properties)
+          ./gradlew hostedStartCheck "-PreleaseVersion=$version" -Dorg.gradle.priority=normal
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web
+          path: build/hosted
+          if-no-files-found: error
+          retention-days: 7
