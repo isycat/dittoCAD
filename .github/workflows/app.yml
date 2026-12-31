@@ -1,7 +1,7 @@
 name: App
 
-# Builds the desktop app for Windows and Linux, and for macOS once the repository is public, starts the macOS and Linux
-# ones as packed, and keeps the files for a day. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
+# Builds the desktop app for Windows and Linux, and for macOS once the repository is public, starts each as packed on its
+# own system, and keeps the files for a day. release.yml runs it for a release tag and attaches the files to the GitHub Release. Started by hand it
 # publishes nothing.
 #
 # Windows' exe is made on Linux by tools/deploy/cloud-exe.sh, as every exe installed so far was. Every job runs
@@ -14,6 +14,11 @@ on:
         required: true
         type: string
   workflow_dispatch:
+    inputs:
+      version:
+        description: Build it as this release, x.y.z, to try one before its tag (empty for a development build)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -38,7 +43,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: ./.github/actions/rust
       - name: Install the Windows cross compilers
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mingw-w64 mono-mcs mono-devel unzip
+        timeout-minutes: 10
+        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q && sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -q --no-install-recommends mingw-w64 mono-mcs mono-devel unzip
       - name: Build the exe
         run: |
           tools/deploy/cloud-exe.sh --version "$VERSION"
@@ -51,6 +57,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+  # The exe is built on Linux, so it runs for the first time here: as a person downloads it, on a model, in its own window.
+  windows-start:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-windows
+          path: app
+      - name: Start the exe
+        timeout-minutes: 5
+        shell: bash
+        run: python tools/deploy/windows-start.py app/dittoCAD-windows-x64.exe samples/sample-model.dittocad pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-windows
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 1
 
   desktop:
     name: ${{ matrix.system }}
