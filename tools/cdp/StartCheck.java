@@ -24,7 +24,8 @@ import javax.imageio.ImageIO;
 /**
  * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK DOCUMENT.
  * The app has started once it has drawn on the page; an uncaught error before that, such as a Wasm module whose imports
- * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser. It is opened
+ * are missing, fails it with the browser's own message; so does a touchpad's pinch left to the browser; so does a page that does not fetch its own font (ditto-fonts/roboto-flex.ttf) or a console that
+ * says a font is missing. It is opened
  * as in a browser without WebGPU, so the outcome is the same on a machine with no GPU. It is then opened with DOCUMENT,
  * a .dittocad file, as in a browser that has WebGPU and finds no graphics adapter for it: the viewport must say so, and
  * nothing may fail uncaught. Last it is opened with DOCUMENT and the browser's own software WebGPU, and the graphics of
@@ -72,9 +73,13 @@ public class StartCheck {
                 Thread.sleep(50);
             }
             CompletableFuture<String> error = new CompletableFuture<>();
-            Drive.events = msg -> { if (msg.contains("\"Runtime.exceptionThrown\"")) error.complete(message(msg)); };
+            Drive.events = msg -> {
+                if (msg.contains("\"Runtime.exceptionThrown\"")) error.complete(message(msg));
+                else if (MISSING_FONT.matcher(msg).find()) missingFont.add(msg);
+            };
             Drive.connect(Integer.parseInt(Files.readAllLines(portFile).getFirst()));
             Drive.send("Runtime.enable", "{}");
+            Drive.send("Log.enable", "{}");
             // Without it the browser takes the scripts a page is to begin with, and runs none of them.
             Drive.send("Page.enable", "{}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html?no-webgpu\"}");
@@ -86,6 +91,8 @@ public class StartCheck {
                 started = picture != null && drawn(ImageIO.read(new ByteArrayInputStream(picture)));
             }
             if (error.isDone()) return error.join();
+            String fonts = fonts(work);
+            if (fonts != null) return fonts;
             String pinched = pinched();
             if (pinched != null) return pinched;
             // Through a blank page, so the app's page is loaded anew.
@@ -126,6 +133,27 @@ public class StartCheck {
         } catch (Exception e) {
             return "the check could not run: " + e;
         }
+    }
+
+    /** The paths the site served, as the browser asked for them. */
+    static final java.util.Set<String> served = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** What the console said about a font that could not be had: an error, or a warning, naming a font. */
+    static final java.util.List<String> missingFont = new java.util.concurrent.CopyOnWriteArrayList<>();
+    static final Pattern MISSING_FONT = Pattern.compile("\"(?:Runtime.consoleAPICalled|Log.entryAdded)\".*(?:error|warning).*(?:[Ff]ont|\\.ttf)");
+
+    /** The font the page loads by itself, which it must ask for once it has started. */
+    static final String FONT = "/ditto-fonts/roboto-flex.ttf";
+
+    /** The failure where the page has not fetched its own font, or the console complains of a missing one. */
+    static String fonts(Path work) throws Exception {
+        awaited = "fetch " + FONT;
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(STEP_SECONDS);
+        while (!served.contains(FONT)) {
+            if (System.nanoTime() > until) return kept(work, "the page did not fetch " + FONT + "; it fetched " + served);
+            Thread.sleep(200);
+        }
+        return missingFont.isEmpty() ? null : "the console says a font is missing: " + missingFont.getFirst();
     }
 
     /** Pinches a touchpad over the app, as the browser reports it; the failure where the page itself would zoom by it. */
@@ -330,6 +358,7 @@ public class StartCheck {
         server.createContext("/", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
+                served.add(path);
                 Path file = path.equals(DOCUMENT) ? document : site.resolve(path.substring(1)).normalize();
                 if (!(file.equals(document) || file.startsWith(site)) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
                 String name = file.getFileName().toString();

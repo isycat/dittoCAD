@@ -22,7 +22,7 @@ private const val BLOCK_Z = 20.0
 private const val CUTTER = 6.0
 
 /** How far into the model view, from its top left corner, the click on nothing goes. */
-private const val INTO_VOID = 12f
+private const val INTO_VOID = 5f
 
 /** Volumes alike to this, in mm³. */
 private const val VOLUME_NEAR = 1e-3

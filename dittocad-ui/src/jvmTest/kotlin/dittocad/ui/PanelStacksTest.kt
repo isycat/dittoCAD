@@ -99,8 +99,8 @@ class PanelStacksTest {
         assertEquals(was.width, workspace.at(Panel.ELEMENTS).width)
         carry(workspace, Panel.ELEMENTS, Offset(view.right - 10f, view.center.y))
         assertTrue(docked(Panel.ELEMENTS, Edge.Right))
-        assertEquals(view.right - 16f, workspace.at(Panel.ELEMENTS).right, 1f)
-        assertEquals(view.top + 16f, workspace.at(Panel.ELEMENTS).top, 1f)
+        assertEquals(view.right - 10f, workspace.at(Panel.ELEMENTS).right, 1f)
+        assertEquals(view.top + 10f, workspace.at(Panel.ELEMENTS).top, 1f)
         val next = nextRun().panels
         assertTrue(next.docked(Edge.Right, listOf(Panel.ELEMENTS.key)), "kept")
         val cube = onNodeWithTag(VIEW_CUBE).fetchSemanticsNode().boundsInRoot
@@ -359,8 +359,8 @@ class PanelStacksTest {
         workspace = Workspace(session, preferences, panelsBefore = overPanelsPlaces(store))
         val view = opened()
         val elements = workspace.at(Panel.ELEMENTS)
-        assertEquals(view.left + 16f to 316f, elements.left to elements.width)
-        assertEquals(view.right - 16f to 318f, workspace.at(Panel.INSPECTOR).let { it.right to it.width })
+        assertEquals(view.left + 10f to 316f, elements.left to elements.width)
+        assertEquals(view.right - 10f to 318f, workspace.at(Panel.INSPECTOR).let { it.right to it.width })
         assertFalse(workspace.panels.folded(Panel.ELEMENTS) || workspace.panels.folded(Panel.INSPECTOR))
         assertEquals(BarPlace.At.Bottom, workspace.places.bar.at)
         // Moved since, the new place is the one kept, and the old one never comes back.

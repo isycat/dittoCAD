@@ -109,7 +109,8 @@ private fun ElementsTree(session: Session, listed: State<List<ListRow>>, openDra
     acts.menu = LocalRowMenu.current
     val rows = listed.value
     val tree = remember(rows, looks) {
-        TreeRows(rows.map { it.key }, { looks.at(it)?.depth ?: 0 }, { key -> looks.at(key)?.let(session::nameOf).orEmpty() }, looks::item)
+        // Room for an arrow stays in every row, as before: an elements list holds folds as soon as it holds a part.
+        TreeRows(rows.map { it.key }, { looks.at(it)?.depth ?: 0 }, { key -> looks.at(key)?.let(session::nameOf).orEmpty() }, unfolds = true, item = looks::item)
     }
     val chosen = remember(session, listed) { derivedStateOf(structuralEqualityPolicy()) { session.chosenOf(listed.value) } }.value
     val naming = remember(session, listed) {

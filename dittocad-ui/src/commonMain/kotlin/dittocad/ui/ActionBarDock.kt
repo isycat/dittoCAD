@@ -101,8 +101,8 @@ fun DockedActionBar(workspace: Workspace, session: Session, keepsClear: PaddingV
         ),
         when {
             sideways -> keepsClear
-            place.at == BarPlace.At.Bottom -> PaddingValues(foot.start, PANEL_EDGE, foot.end, PANEL_EDGE)
-            else -> PaddingValues(PANEL_EDGE)
+            place.at == BarPlace.At.Bottom -> PaddingValues(foot.start, ACTION_BAR_EDGE, foot.end, ACTION_BAR_EDGE)
+            else -> PaddingValues(ACTION_BAR_EDGE)
         },
     )
 }
@@ -123,7 +123,7 @@ private fun footRoom(long: Dp, least: Dp): FootRoom {
     return remember(area, places, density, long, least) {
         derivedStateOf {
             with(density) {
-                val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx()
+                val high = area.origin.y + area.size.height - (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE).toPx()
                 val low = area.panels.filter { places?.docked(Edge.Left, listOf(it)) == true }.mapNotNull { places?.bounds(it) }.filter {
                     it.bottom >
                         high
@@ -149,7 +149,7 @@ private fun StandsAlongItsEdge(place: BarPlace, long: Dp, foot: FootRoom) {
     val shift = if (at == BarPlace.At.Bottom) (foot.start - foot.end) / 2 else 0.dp
     val room = remember(area.origin, area.size, at, long, shift, density) {
         val view = Rect(area.origin, Size(area.size.width.toFloat(), area.size.height.toFloat()))
-        val (along, across) = with(density) { long.toPx() to (ACTION_BAR_HEIGHT + PANEL_EDGE).toPx() }
+        val (along, across) = with(density) { long.toPx() to (ACTION_BAR_HEIGHT + ACTION_BAR_EDGE).toPx() }
         when (at) {
             BarPlace.At.Bottom -> {
                 val middle = view.center.x + with(density) { shift.toPx() }
