@@ -9,7 +9,6 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import kotlin.math.atan2
-import kotlin.math.sqrt
 
 /**
  * The ends of an inside edge's chamfer where a side rounds off into a flat nose, as a rib's does, and the edge goes on
@@ -57,7 +56,7 @@ internal class RibNoses(private val ctx: CarriedChamferContext) {
         val depth = { edges: List<Edge> -> edges.flatMap(Edge::sampled).maxOf { (it - end.position) dot into } }
         val (begins, ends) = depth(listOf(along)) to depth(wall.edges)
         if (facing <= fit.angular || minOf(behind, begins, ends - begins) <= fit.linear) return null
-        val straight = ctx.size + (behind + (ctx.size + begins) * sqrt(1.0 - facing * facing)) / facing
+        val straight = ctx.size + (behind + (ctx.size + begins) * (normal cross out).length) / facing
         val reach = minOf(straight, furthestOut(end, normal, out))
         return Nose(wall, side, end, reach, begins to ends)
     }
