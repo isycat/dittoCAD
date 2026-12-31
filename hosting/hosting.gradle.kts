@@ -146,13 +146,7 @@ val hostedStartCheck by tasks.registering(Exec::class) {
 }
 
 /** How the site is served: the page and modules asked about on every load, each content-named .wasm kept for good. */
-val servedAs = mapOf(
-    "headers" to listOf(
-        mapOf("glob" to "**", "headers" to mapOf("Cache-Control" to "no-cache", "X-Robots-Tag" to "noindex, nofollow")),
-        mapOf("glob" to "**/*.mjs", "headers" to mapOf("Content-Type" to "text/javascript")),
-        mapOf("glob" to "**/*.wasm", "headers" to mapOf("Cache-Control" to "public, max-age=31536000, immutable", "Content-Type" to "application/wasm")),
-    ),
-)
+val servedAs = file("hosting/hosting.json")
 
 fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
 
@@ -171,7 +165,7 @@ tasks.register("deployApp") {
             val zipped = gzip(file.readBytes())
             "/" + file.relativeTo(root).invariantSeparatorsPath to (sha256(zipped) to zipped)
         }
-        val version = google.call("POST", "$hostingApi/sites/$site/versions", mapOf("config" to servedAs))["name"] as String
+        val version = google.call("POST", "$hostingApi/sites/$site/versions", mapOf("config" to JsonSlurper().parse(servedAs)))["name"] as String
         val populated = google.call("POST", "$hostingApi/$version:populateFiles", mapOf("files" to files.mapValues { it.value.first }))
         val wanted = (populated["uploadRequiredHashes"] as? List<*>).orEmpty().toSet()
         val byHash = files.values.toMap()
