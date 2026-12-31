@@ -53,7 +53,7 @@ class ProblemsReadableTest {
         session.view.select(Selection.Empty)
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNode(hasTestTag(STATUS_PROBLEMS), useUnmergedTree = true).performClick()
+        onNode(hasText("problem", substring = true) and hasAnyAncestor(hasTestTag(STATUS_LINE)), useUnmergedTree = true).performClick()
         waitForIdle()
         onNode(hasTestTag(PROBLEMS_LIST)).assertExists()
         val inList = hasAnyAncestor(hasTestTag(PROBLEMS_LIST))
@@ -67,7 +67,7 @@ class ProblemsReadableTest {
         session.view.select(Selection.Empty)
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
-        onNode(hasTestTag(STATUS_PROBLEMS), useUnmergedTree = true).performClick()
+        onNode(hasText("problem", substring = true) and hasAnyAncestor(hasTestTag(STATUS_LINE)), useUnmergedTree = true).performClick()
         waitForIdle()
         onNode(hasTestTag(FAILURE_CARD) and hasAnyAncestor(hasTestTag(PROBLEMS_LIST)), useUnmergedTree = true).performClick()
         waitForIdle()

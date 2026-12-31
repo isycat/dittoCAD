@@ -98,7 +98,7 @@ class EdgesAndVerticesTest {
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // Once, as the title, with the volume they are of linked.
-        onAllNodesWithText("3 edges").assertCountEquals(1)
+        onAllNodes(inTheTitle("3 edges")).assertCountEquals(1)
         onNodeWithText("Total length").assertExists()
     }
 
@@ -169,7 +169,7 @@ class EdgesAndVerticesTest {
         waitForIdle()
         assertEquals(Selection.Edges(listOf(topFront)), sample.view.selection)
         // Titled without an article, wrapping, its volume a link; where it runs and its faces below.
-        onNodeWithText("Edge between top and front faces of plate").assertExists()
+        onAllNodes(inTheTitle("Edge between top and front faces of plate")).assertCountEquals(1)
         onNodeWithTag(MADE_BY).assertTextEquals("plate")
         listOf("Direction", "Start", "End", "Faces").forEach { onNodeWithText(it).assertExists() }
         assertEquals(2, onAllNodes(hasTestTag(FACE_LINK)).fetchSemanticsNodes().size, "the two faces it lies between")
