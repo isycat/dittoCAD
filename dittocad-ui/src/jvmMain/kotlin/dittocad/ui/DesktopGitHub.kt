@@ -5,6 +5,7 @@ import dittocad.github.DesktopHttp
 import dittocad.github.DesktopPages
 import dittocad.github.DesktopRandomness
 import dittocad.github.KeptCopy
+import dittocad.github.SystemCredentials
 import dittocad.github.WorkingCopy
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -16,10 +17,11 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readBytes
 
-/** GitHub on the desktop, signed in to through [signIn]: its pages open in the system's browser, as [browse] does. */
+/** GitHub on the desktop, signed in to through [signIn]: its pages open in the system's browser, as
+ * [browse] does, and the system keeps who is signed in. */
 fun desktopGitHub(signIn: String, kept: Path, browse: (URI) -> Unit): GitHub {
     val http = DesktopHttp()
-    return GitHub(http, Connection(http, signIn, DesktopPages(browse), DesktopRandomness)) { FolderCopy(kept.resolve("github"), it) }
+    return GitHub(http, Connection(http, signIn, DesktopPages(browse), DesktopRandomness, SystemCredentials("$APP_NAME GitHub", signIn))) { FolderCopy(kept.resolve("github"), it) }
 }
 
 /** The working copy of the repository [name] in a directory of its own in [folder], and the files read of it, each by its content's name. */

@@ -21,6 +21,9 @@ kotlin {
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.kotlinx.coroutines.get()}")
             implementation(libs.kotlinx.serialization.json)
         }
+        jvmMain.dependencies {
+            implementation(libs.jna.platform)
+        }
         // The stand-in for GitHub, which the interface's tests use as well.
         commonTest { kotlin.srcDir("src/standIn/kotlin") }
         commonTest.dependencies {

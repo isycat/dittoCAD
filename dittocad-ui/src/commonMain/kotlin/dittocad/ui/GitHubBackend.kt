@@ -89,7 +89,6 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             repository.does(repoRoot, op)
             GitActionResult.Ok()
         } catch (failed: GitHubFailure) {
-            if (failed is GitHubFailure.SignedOut) gitHub.connection.ended(repository.copy.link.number)
             if (failed is GitHubFailure.Moved) behind[repoRoot] = maxOf(1, behind[repoRoot] ?: 0)
             GitActionResult.Failed(checkNotNull(whyNotOnGitHub(failed)), signedOut = failed is GitHubFailure.SignedOut)
         }

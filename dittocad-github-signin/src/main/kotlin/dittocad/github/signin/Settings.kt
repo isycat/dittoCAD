@@ -28,6 +28,18 @@ class Settings(val address: String, val clientId: String, val secret: String, va
     /** Whether GitHub may have returned to [redirect]: the endpoint, or a desktop's own computer, on any port. */
     fun returnsTo(redirect: String): Boolean = redirect == callback || LOOPBACK.matches(redirect)
 
+    /**
+     * Whether a page from [origin] can stay signed in by a cookie of the endpoint's: one on the domain the endpoint is
+     * under. Browsers keep no cookie of another site's.
+     */
+    fun keepsCookie(origin: String?): Boolean {
+        val under = URI(address).host.substringAfter('.')
+        return origin != null && origin in origins && URI(origin).host.let { it == under || it.endsWith(".$under") }
+    }
+
+    /** The path the app's cookie is sent to, and no other app's requests. */
+    val path: String = URI(address).path
+
     /** Whether a page from [origin] may ask; a desktop, which is no page, names none. */
     fun asksFrom(origin: String?): Boolean = origin == null || origin in origins
 
@@ -65,6 +77,10 @@ class Settings(val address: String, val clientId: String, val secret: String, va
                 )
             }
         }
+
+        /** What seals passes: the keys in `PASS_KEYS`, in base64 with a comma between, the one in use first. */
+        fun passes(environment: Map<String, String>) =
+            Passes((environment["PASS_KEYS"] ?: error("PASS_KEYS is not set")).split(',').map { Base64.getDecoder().decode(it.trim()) })
 
         private fun originOf(uri: URI) = "${uri.scheme}://${uri.authority}"
     }

@@ -118,12 +118,12 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
         val back = if (chosen) Step.Choosing else Step.Start
         var one = false
         val listed = trying(back) {
-            val given = gitHub.connection.repositories(stays = chosen)
+            val given = gitHub.connection.repositories()
             one = given.size == 1
             picked = given.singleOrNull()?.id ?: picked?.takeIf { id -> given.any { it.id == id } }
             step = Step.Repositories(given)
         }
-        if (listed && chosen && one) connect() else gitHub.connection.cancel()
+        if (listed && chosen && one) connect()
     }
 
     /** Opens GitHub's page where the person chooses which repositories dittoCAD may reach. */
@@ -288,7 +288,7 @@ private fun Waiting() = Row(Modifier.padding(vertical = 12.dp), Arrangement.spac
     Text(Language.spoken.githubWaiting(), style = Ditto.type.body)
 }
 
-/** Asks GitHub again for access to the project's repository, which no session keeps, then goes on with what needed it. */
+/** Asks GitHub again for access to the project's repository, where signing in has ended, then goes on with what needed it. */
 @Composable
 internal fun GitHubSignInDialog(gitHub: GitHub, dialog: GitDialogState.SignIn, close: () -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
@@ -307,7 +307,7 @@ internal fun GitHubSignInDialog(gitHub: GitHub, dialog: GitDialogState.SignIn, c
             problem = null
             scope.launch {
                 try {
-                    gitHub.connection.connect(checkNotNull(gitHub.repository(name)).copy.link.number)
+                    gitHub.connection.signIn(checkNotNull(gitHub.repository(name)).copy.link.number)
                     dialog.again()
                 } catch (failed: Exception) {
                     problem = whyNotOnGitHub(failed) ?: throw failed
@@ -354,7 +354,9 @@ internal suspend fun Workspace.disconnect(name: String) {
         files?.letGo(checkNotNull(session.place))
         session.unplaced()
     }
-    checkNotNull(gitHub).disconnect(name)
+    if (!checkNotNull(gitHub).disconnect(name)) {
+        notices.notify(shown, Notice(Language.spoken.githubDisconnectUntold(name), failed = false))
+    }
 }
 
 /** Finds out whether signing in to GitHub is offered where this dittoCAD runs. */

@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import java.net.URI
 import java.net.URLEncoder
@@ -22,6 +23,12 @@ enum class Reason {
     /** The code is used, old or not for this request: the person connects again. */
     CODE,
 
+    /** The pass opens nothing any more: the person passes GitHub again. */
+    SIGN_IN,
+
+    /** The person signed in too long ago to connect another repository: they pass GitHub again, and what is connected stays. */
+    SIGN_IN_FOR_THIS,
+
     /** The app is not allowed to reach the chosen repository, or the person is not. */
     REPOSITORY,
 
@@ -35,65 +42,105 @@ data class Repository(
     @SerialName("full_name") val name: String,
     @SerialName("default_branch") val branch: String = "",
     val private: Boolean = false,
+    val owner: Owner = Owner(),
 )
+
+/** Whose repository it is. */
+@Serializable
+data class Owner(val id: Long = 0)
 
 /** A token that reaches one repository, and how many seconds it lasts. */
 @Serializable
 data class Access(val token: String, val seconds: Long)
 
-/** GitHub's side of signing in: codes made tokens, what a token reaches, and tokens taken back. */
-class GitHub(private val settings: Settings, private val site: String = "https://github.com", private val api: String = "https://api.github.com") {
+/**
+ * GitHub's side of signing in: codes made passes, passes renewed, and one repository's access made from a pass.
+ * [now] is the time in seconds.
+ */
+class GitHub(
+    private val settings: Settings,
+    private val site: String = "https://github.com",
+    private val api: String = "https://api.github.com",
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+) {
     private val http = HttpClient.newBuilder().connectTimeout(PATIENCE).build()
 
-    /** The repositories the person gave the App, by a token that is taken back before this answers. */
-    fun repositories(code: Code): List<Repository> {
-        val token = exchange(code, repository = null).token
-        return try {
-            reached(token)
-        } finally {
-            revoke(token)
-        }
-    }
+    /** The pass a person who just came back from GitHub with [code] gets. */
+    fun signIn(code: Code): Pass = given("code" to code.code, "code_verifier" to code.verifier, "redirect_uri" to code.redirect)
+        ?.let { Pass(it.token, now() + it.seconds, it.renewal, signedIn = now()) } ?: throw Refused(Reason.CODE)
 
     /**
-     * Access to [repository] alone. GitHub ignores the wish for one repository where the App cannot reach it, so what the
-     * token reaches is asked, and one that reaches anything else is taken back.
+     * [pass] with access that lasts. GitHub takes a renewal once: of two asked for with the same pass one is refused, and
+     * the person who asked it has the newer pass by then, or signs in again.
      */
-    fun access(code: Code, repository: Long): Access {
-        val access = exchange(code, repository)
-        val only = runCatching { reached(access.token).map(Repository::id) == listOf(repository) }
-        if (only.getOrDefault(false)) return access
-        revoke(access.token)
+    fun lasting(pass: Pass): Pass {
+        if (pass.until - now() > SPARE) return pass
+        val renewed = given("grant_type" to "refresh_token", "refresh_token" to pass.renewal) ?: throw Refused(Reason.SIGN_IN)
+        return pass.copy(access = renewed.token, until = now() + renewed.seconds, renewal = renewed.renewal)
+    }
+
+    /** The repositories the person gave the App. */
+    fun repositories(pass: Pass): List<Repository> {
+        if (!fresh(pass)) throw Refused(Reason.SIGN_IN_FOR_THIS)
+        return reached(pass.access)
+    }
+
+    /** Whether the person just signed in, so that this is them choosing. */
+    private fun fresh(pass: Pass) = now() - pass.signedIn <= CONNECTING
+
+    /**
+     * Access to [repository] alone, which is connected with [pass], or is being as the person just signed in. What the
+     * token reaches is asked of GitHub before it is handed over, and one that reaches anything else is taken back.
+     */
+    fun access(pass: Pass, repository: Long): Access {
+        if (repository !in pass.repositories && !fresh(pass)) throw Refused(Reason.SIGN_IN_FOR_THIS)
+        val wanted = reached(pass.access).firstOrNull { it.id == repository } ?: throw Refused(Reason.REPOSITORY)
+        val token = narrowed(pass.access, wanted)
+        val only = runCatching { reached(token).map(Repository::id) == listOf(repository) }
+        if (only.getOrDefault(false)) return Access(token, pass.until - now())
+        revoke(token)
         throw only.exceptionOrNull() ?: Refused(Reason.REPOSITORY)
+    }
+
+    /** A token made of [access] that reads and writes [repository]'s files and reaches nothing else. */
+    private fun narrowed(access: String, repository: Repository): String {
+        val body = buildJsonObject {
+            put("access_token", JsonPrimitive(access))
+            put("target_id", JsonPrimitive(repository.owner.id))
+            put("repository_ids", buildJsonArray { add(JsonPrimitive(repository.id)) })
+            put("permissions", buildJsonObject { put("contents", JsonPrimitive("write")) })
+        }
+        val answer = send(asApp("token/scoped").POST(BodyPublishers.ofString(body.toString())))
+        if (answer.statusCode() == NOT_FOUND) throw Refused(Reason.SIGN_IN)
+        return read<Scoped>(answer).token
     }
 
     /** Takes [token] back, so that it opens nothing from here on; one that is gone already is fine. */
     fun revoke(token: String) {
         val body = buildJsonObject { put("access_token", JsonPrimitive(token)) }.toString()
-        val basic = Base64.getEncoder().encodeToString("${settings.clientId}:${settings.secret}".toByteArray())
-        val answer = send(
-            request("$api/applications/${settings.clientId}/token").header("Authorization", "Basic $basic")
-                .method("DELETE", BodyPublishers.ofString(body)),
-        )
+        val answer = send(asApp("token").method("DELETE", BodyPublishers.ofString(body)))
         if (answer.statusCode() !in TAKEN_BACK) throw Refused(Reason.GITHUB)
     }
 
-    // GitHub's renewal token is not read: a renewed token's limit to one repository is not promised, so none is renewed.
-    private fun exchange(code: Code, repository: Long?): Access {
-        val form = listOfNotNull(
-            "client_id" to settings.clientId,
-            "client_secret" to settings.secret,
-            "code" to code.code,
-            "code_verifier" to code.verifier,
-            "redirect_uri" to code.redirect,
-            repository?.let { "repository_id" to it.toString() },
-        ).joinToString("&") { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
+    /** What GitHub gives for [asked]; null where it takes it no more. */
+    private fun given(vararg asked: Pair<String, String>): Lasting? {
+        val form = listOf("client_id" to settings.clientId, "client_secret" to settings.secret, *asked)
+            .joinToString("&") { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
         val answer = send(
             request("$site/login/oauth/access_token").header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(BodyPublishers.ofString(form)),
         )
         val given = read<Exchanged>(answer)
-        return Access(given.token ?: throw Refused(Reason.CODE), given.seconds ?: throw Refused(Reason.GITHUB))
+        if (given.error in OVER) return null
+        // Access that never ends comes without its renewal: the App is not set up as it should be.
+        return Lasting(given.token ?: unexpected(), given.seconds ?: unexpected(), given.renewal ?: unexpected())
+    }
+
+    private fun unexpected(): Nothing = throw Refused(Reason.GITHUB)
+
+    private fun asApp(what: String): HttpRequest.Builder {
+        val basic = Base64.getEncoder().encodeToString("${settings.clientId}:${settings.secret}".toByteArray())
+        return request("$api/applications/${settings.clientId}/$what").header("Authorization", "Basic $basic")
     }
 
     private fun reached(token: String): List<Repository> =
@@ -115,12 +162,24 @@ class GitHub(private val settings: Settings, private val site: String = "https:/
     }
 
     private inline fun <reified T> read(answer: HttpResponse<String>): T {
+        // Taken back on GitHub, or the App is gone there.
+        if (answer.statusCode() == UNAUTHORIZED) throw Refused(Reason.SIGN_IN)
         if (answer.statusCode() != OK) throw Refused(Reason.GITHUB)
         return runCatching { JSON.decodeFromString<T>(answer.body()) }.getOrElse { throw Refused(Reason.GITHUB) }
     }
 
+    private class Lasting(val token: String, val seconds: Long, val renewal: String)
+
     @Serializable
-    private class Exchanged(@SerialName("access_token") val token: String? = null, @SerialName("expires_in") val seconds: Long? = null)
+    private class Exchanged(
+        @SerialName("access_token") val token: String? = null,
+        @SerialName("expires_in") val seconds: Long? = null,
+        @SerialName("refresh_token") val renewal: String? = null,
+        val error: String? = null,
+    )
+
+    @Serializable
+    private class Scoped(val token: String)
 
     @Serializable
     private class Installations(val installations: List<Installation>)
@@ -138,6 +197,17 @@ class GitHub(private val settings: Settings, private val site: String = "https:/
         /** GitHub's own most for a page of a list. */
         const val PAGE = 100
         const val OK = 200
+        const val UNAUTHORIZED = 401
+        const val NOT_FOUND = 404
+
+        /** How GitHub says that a code or a renewal is used, ended or taken back. */
+        val OVER = setOf("bad_verification_code", "bad_refresh_token")
+
+        /** Access that ends within these seconds is renewed first. */
+        const val SPARE = 600L
+
+        /** How many seconds after signing in a repository can be connected. */
+        const val CONNECTING = 900L
         val TAKEN_BACK = setOf(204, 404, 422)
     }
 }

@@ -40,8 +40,11 @@ data class Changed(val path: String, val how: How, val from: String? = null) {
     enum class How { ADDED, MODIFIED, REMOVED, RENAMED }
 }
 
-/** GitHub's requests on the repository [name] (`owner/name`), with the access [token] gives, null while there is none. */
-class GitHubApi(private val http: Http, val name: String, private val api: String = "https://api.github.com", private val token: () -> String?) {
+/**
+ * GitHub's requests on the repository [name] (`owner/name`), with the access [token] gives: another than the one it is
+ * told GitHub refused, if any. It fails with [GitHubFailure.SignedOut] where there is none.
+ */
+class GitHubApi(private val http: Http, val name: String, private val api: String = "https://api.github.com", private val token: suspend (refused: String?) -> String) {
     /** The commit [branch] stands at; null where the repository has no commit yet. */
     suspend fun head(branch: String): String? = ask("GET", "git/ref/heads/${escaped(branch)}", empty = setOf(EMPTY))
         ?.let { JSON.decodeFromString<Ref>(it).target.sha }
@@ -156,12 +159,15 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
         empty: Set<Int> = emptySet(),
         refused: (Int) -> GitHubFailure? = { null },
     ): String? {
-        val headers = mapOf("Authorization" to "Bearer ${token() ?: throw GitHubFailure.SignedOut()}", "Accept" to accept, "X-GitHub-Api-Version" to VERSION)
-        val answer = try {
+        suspend fun answer(token: String): Answer = try {
+            val headers = mapOf("Authorization" to "Bearer $token", "Accept" to accept, "X-GitHub-Api-Version" to VERSION)
             http.send(method, "$api/repos/$name/$path", headers, body?.let { JSON.encodeToString(it) })
         } catch (away: Unreachable) {
             throw GitHubFailure.Offline(away)
         }
+        val held = token(null)
+        // A token ends before its time where the access it was made of was renewed: another is asked for once, no more.
+        val answer = answer(held).let { if (it.status == UNAUTHORIZED) answer(token(held)) else it }
         return when (answer.status) {
             in OK until REDIRECTED -> answer.body
             in empty -> null

@@ -5,14 +5,19 @@ package dittocad.github
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.await
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
 import kotlin.io.encoding.Base64
 import kotlin.js.Promise
 
-/** The page's requests, through the browser's fetch; GitHub's own, and the endpoint's beside the page. */
-class BrowserHttp : Http {
+/**
+ * The page's requests, through the browser's fetch. Those to the sign-in [endpoint] alone take its cookie along, which
+ * the page itself never sees.
+ */
+class BrowserHttp(private val endpoint: String) : Http {
     override suspend fun send(method: String, url: String, headers: Map<String, String>, body: String?): Answer {
         val answer: Fetched = try {
-            fetched(method, url, Json.encodeToString(headers), body).await()
+            fetched(method, url, Json.encodeToString(headers), body, url.startsWith(endpoint)).await()
         } catch (away: JsException) {
             throw Unreachable(away)
         }
@@ -26,11 +31,11 @@ private external interface Fetched : JsAny {
 }
 
 @JsFun(
-    """(method, url, headers, body) => fetch(url, {
-        method, headers: JSON.parse(headers), body: body ?? undefined, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+    """(method, url, headers, body, itself) => fetch(url, {
+        method, headers: JSON.parse(headers), body: body ?? undefined, credentials: itself ? 'include' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
     }).then(async (answer) => ({ status: answer.status, body: await answer.text() }))""",
 )
-private external fun fetched(method: String, url: String, headers: String, body: String?): Promise<Fetched>
+private external fun fetched(method: String, url: String, headers: String, body: String?, itself: Boolean): Promise<Fetched>
 
 /**
  * GitHub's pages in a window beside the page, so the page and what is open in it stay. The endpoint sends the window
@@ -39,39 +44,23 @@ private external fun fetched(method: String, url: String, headers: String, body:
 class BrowserPages : GitHubPages {
     private var window: JsAny? = null
 
-    /** Takes what the window comes back with. */
-    private var onReturn: (String) -> Unit = {}
-
-    /** Whether the window is back on the page's own domain, where it can be sent on without another press. */
-    private var back = false
-
     override suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned {
         val returned = CompletableDeferred<String>()
-        onReturn = { returned.complete(it) }
-        go(at(signIn.callback, besidePage(RETURN_PAGE)))
+        go(at(signIn.callback, besidePage(RETURN_PAGE))) { returned.complete(it) }
         return Returned(signIn.callback, Json.decodeFromString(returned.await()))
     }
 
-    override fun open(address: String) = go(address)
+    override fun open(address: String) = go(address) {}
 
     override fun done() {
         window?.let(::close)
         window = null
-        back = false
     }
 
-    /** Sends the window that is back on to [address], or opens one there: a browser opens none without a press just before. */
-    private fun go(address: String) {
-        window?.takeIf { back }?.let {
-            back = false
-            sendOn(it, address)
-            return
-        }
+    /** Opens the window at [address], in place of one still open; [on] takes what comes back. */
+    private fun go(address: String, on: (String) -> Unit) {
         done()
-        window = opened(address, CHANNEL) {
-            back = true
-            onReturn(it)
-        } ?: throw NotConnected.Blocked()
+        window = opened(address, CHANNEL, on) ?: throw NotConnected.Blocked()
     }
 
     private companion object {
@@ -102,9 +91,6 @@ private external fun opened(address: String, name: String, on: (String) -> Unit)
 @JsFun("({ window, channel }) => { channel.postMessage('close'); channel.close(); window.close(); }")
 private external fun close(open: JsAny)
 
-@JsFun("({ channel }, address) => channel.postMessage('go ' + address)")
-private external fun sendOn(open: JsAny, address: String)
-
 object BrowserRandomness : Randomness {
     override fun bytes(count: Int): ByteArray = Base64.decode(random(count))
 
@@ -119,3 +105,30 @@ private external fun random(count: Int): String
         .then((hash) => btoa(String.fromCharCode(...new Uint8Array(hash))))""",
 )
 private external fun digest(base64: String): Promise<JsString>
+
+/**
+ * Where the browser holds the endpoint's pass itself, only which repositories it is for is kept beside the page. A page
+ * on any other domain is handed the pass, and holds it for as long as it is open: the next time GitHub is asked again.
+ */
+class SignedInBrowser : SignedIn {
+    private var held: String? = null
+
+    override suspend fun kept(): String? = held ?: stored(KEPT)
+
+    override suspend fun keep(value: String?) {
+        // Another tab may let go of repositories meanwhile, so what is stored is not held as well.
+        val handed = value != null && Json.parseToJsonElement(value).jsonObject["pass"].let { it != null && it !is JsonNull }
+        held = value.takeIf { handed }
+        store(KEPT, value.takeIf { !handed })
+    }
+
+    private companion object {
+        const val KEPT = "dittocad-github"
+    }
+}
+
+@JsFun("(key) => localStorage.getItem(key)")
+private external fun stored(key: String): String?
+
+@JsFun("(key, value) => value === null || value === undefined ? localStorage.removeItem(key) : localStorage.setItem(key, value)")
+private external fun store(key: String, value: String?)

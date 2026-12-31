@@ -36,7 +36,7 @@ internal fun isOnGitHub(place: String): Boolean = GitHubPlace.of(place) != null
 
 /**
  * The repositories on GitHub worked in here: each one's working copy, kept in [copies] by its name, read and committed
- * through [http] with the access [connection] has for this session. No git is needed, and no access is ever kept.
+ * through [http] with the access [connection] gets. No git is needed.
  */
 class GitHub(private val http: Http, val connection: Connection, private val copies: (name: String) -> KeptCopy) {
     private val opened = mutableMapOf<String, Repository>()
@@ -56,22 +56,16 @@ class GitHub(private val http: Http, val connection: Connection, private val cop
         return repository
     }
 
-    /** Lets go of the repository [name] here, and of this session's access to it; what is on GitHub stays. */
-    internal suspend fun disconnect(name: String) {
-        val repository = repository(name) ?: return
+    /** Lets go of the repository [name] here, and of the access to it; what is on GitHub stays. Whether GitHub was told. */
+    internal suspend fun disconnect(name: String): Boolean {
+        val repository = repository(name) ?: return true
         repository.forget()
         opened -= name.lowercase()
-        try {
-            connection.disconnect(repository.copy.link.number)
-        } catch (_: GitHubFailure) {
-            // The access is forgotten here either way, and GitHub ends it by itself within hours.
-        } catch (_: NotConnected) {
-            // As above.
-        }
+        return connection.disconnect(repository.copy.link.number)
     }
 
     private suspend fun open(link: Link): Repository {
-        val api = GitHubApi(http, link.name) { connection.token(link.number) }
+        val api = GitHubApi(http, link.name) { refused -> connection.access(link.number, refused) }
         return Repository(link, api, copies(link.name.lowercase())).also {
             it.open()
             opened[link.name.lowercase()] = it
@@ -161,6 +155,7 @@ internal fun whyNotOnGitHub(failure: Throwable): String? = when (failure) {
     is NotConnected.Declined -> Language.spoken.githubDeclined()
     is NotConnected.Stale -> Language.spoken.githubStale()
     is NotConnected.NoAccess -> Language.spoken.githubNoAccess(APP_NAME)
+    is NotConnected.SignedOut -> Language.spoken.githubSignedOut()
     is NotConnected.Blocked -> Language.spoken.githubBlocked()
     is NotConnected.Unavailable -> Language.spoken.githubUnavailable()
     else -> null

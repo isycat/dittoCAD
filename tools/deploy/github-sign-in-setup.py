@@ -13,8 +13,10 @@ hosting.local.properties says where:
 
 The GitHub App may read and write files (contents) and nothing else. Its secret goes from GitHub's answer into Secret
 Manager and is neither shown nor written down; the private key and webhook secret GitHub sends with it are not used and
-are dropped. The endpoint runs as an account of its own that can read these secrets and nothing else.
+are dropped. The key that seals who stays signed in is made here and goes there too; the endpoint keeps nothing else, and
+a new version of that key's secret, with the old key after a comma, changes it. The endpoint runs as an account of its own that can read these secrets and nothing else.
 """
+import base64
 import html
 import http.server
 import json
@@ -38,6 +40,9 @@ DOMAIN = urllib.parse.urlparse(ADDRESS).hostname
 REGION = KEPT.get("signInRegion", "europe-west1")
 HERE = f"--project={PROJECT}"
 ACCOUNT = f"{SERVICE}@{PROJECT}.iam.gserviceaccount.com"
+
+
+PASS_KEYS = f"{SERVICE}-pass-keys"
 
 
 def secret_of(app):
@@ -133,17 +138,26 @@ def app(name):
     print(f"{made['html_url']} is made, and its secret is in Secret Manager as {secret}")
 
 
+def allow(secret):
+    """Lets the endpoint read [secret]."""
+    gcloud("secrets", "add-iam-policy-binding", secret, f"--member=serviceAccount:{ACCOUNT}",
+           "--role=roles/secretmanager.secretAccessor", HERE)
+
+
 def service():
     gcloud("services", "enable", "run.googleapis.com", "cloudbuild.googleapis.com", "artifactregistry.googleapis.com",
            "secretmanager.googleapis.com", "iam.googleapis.com", HERE)
     if gcloud("iam", "service-accounts", "describe", ACCOUNT, HERE, check=False) is None:
         gcloud("iam", "service-accounts", "create", SERVICE, "--display-name=GitHub sign-in endpoint", HERE)
     apps = [name.strip() for name in KEPT["signInApps"].split(",")]
-    told, hidden = {"ADDRESS": ADDRESS, "APPS": ",".join(apps)}, []
+    if gcloud("secrets", "describe", PASS_KEYS, HERE, check=False) is None:
+        gcloud("secrets", "create", PASS_KEYS, "--replication-policy=automatic", "--data-file=-", HERE,
+               said=base64.b64encode(secrets.token_bytes(32)).decode())
+    allow(PASS_KEYS)
+    told, hidden = {"ADDRESS": ADDRESS, "APPS": ",".join(apps)}, [f"PASS_KEYS={PASS_KEYS}:latest"]
     for name in apps:
         kept = json.loads(gcloud("secrets", "describe", secret_of(name), HERE, "--format=json"))["annotations"]
-        gcloud("secrets", "add-iam-policy-binding", secret_of(name), f"--member=serviceAccount:{ACCOUNT}",
-               "--role=roles/secretmanager.secretAccessor", HERE)
+        allow(secret_of(name))
         its = name.upper()
         told |= {f"{its}_CLIENT_ID": kept["client-id"], f"{its}_APP_SLUG": kept["slug"], f"{its}_PAGES": KEPT[f"signInPages.{name}"]}
         hidden.append(f"{its}_CLIENT_SECRET={secret_of(name)}:latest")

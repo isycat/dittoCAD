@@ -6,6 +6,7 @@ import com.isycat.editormodule.frame.BrowserEditor
 import dittocad.github.BrowserHttp as GitHubHttp
 import dittocad.github.BrowserPages
 import dittocad.github.BrowserRandomness
+import dittocad.github.SignedInBrowser
 import dittocad.github.Connection
 import dittocad.github.KeptInBrowser
 import dittocad.ui.BrowserDocumentFiles
@@ -84,8 +85,8 @@ fun main() {
 /** GitHub, signed in to where the page says; null where it says nowhere. */
 private fun gitHub(): GitHub? {
     val signIn = document.querySelector("meta[name=dittocad-github]")?.getAttribute("content")?.ifEmpty { null } ?: return null
-    val http = GitHubHttp()
-    return GitHub(http, Connection(http, signIn, BrowserPages(), BrowserRandomness), ::KeptInBrowser)
+    val http = GitHubHttp(signIn)
+    return GitHub(http, Connection(http, signIn, BrowserPages(), BrowserRandomness, SignedInBrowser()), ::KeptInBrowser)
 }
 
 /** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */

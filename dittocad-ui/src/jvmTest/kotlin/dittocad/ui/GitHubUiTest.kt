@@ -14,7 +14,9 @@ import dittocad.github.GitHubPages
 import dittocad.github.Http
 import dittocad.github.Returned
 import dittocad.github.SignIn
+import dittocad.github.SignedInMeanwhile
 import dittocad.github.StandInGitHub
+import dittocad.github.Unreachable
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
@@ -51,11 +53,24 @@ class GitHubUiTest {
     /** The repositories the person has given access to on GitHub. */
     private var given = """[{"id":1,"full_name":"somebody/part","default_branch":"main","private":true}]"""
 
+    /** Whether GitHub still takes who signed in before. */
+    private var stays = true
+
     private val http = Http { method, url, headers, body ->
         when (url) {
             "https://sign.example/cad/app" -> Answer(200, """{"client":"c","slug":"s","callback":"https://sign.example/cad/callback","connected":""}""")
-            "https://sign.example/cad/repositories" -> Answer(200, given)
-            "https://sign.example/cad/token" -> Answer(200, """{"token":"only-1","seconds":28800}""")
+            "https://sign.example/cad/repositories" -> {
+                stays = true
+                Answer(200, """{"repositories":$given,"pass":"sealed"}""")
+            }
+            "https://sign.example/cad/token" -> when {
+                "\"code\":{" in body.orEmpty() || (stays && "sealed" in body.orEmpty()) -> {
+                    gitHub.signedIn = true
+                    Answer(200, """{"token":"only-1","seconds":28800,"pass":"sealed"}""")
+                }
+                else -> Answer(403, """{"reason":"SIGN_IN"}""")
+            }
+            "https://sign.example/cad/leave" -> if (gitHub.away) throw Unreachable() else Answer(200, "{}")
             else -> gitHub.send(method, url, headers, body)
         }
     }
@@ -74,10 +89,12 @@ class GitHubUiTest {
         override fun done() = Unit
     }
 
-    /** dittoCAD started anew: what it kept is there, and no access is. */
+    private val signedIn = SignedInMeanwhile()
+
+    /** dittoCAD started anew: what it kept is there, and the system knows who is signed in. */
     private fun started() = Workspace(
         documentFiles = DesktopFiles(),
-        gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness)) { FolderCopy(kept, it) },
+        gitHub = GitHub(http, Connection(http, "https://sign.example/cad/", SaysYes(), DesktopRandomness, signedIn)) { FolderCopy(kept, it) },
     )
 
     private fun plate(depth: String) = Document.of(
@@ -127,7 +144,7 @@ class GitHubUiTest {
     private fun depths() = gitHub.files().values.joinToString()
 
     @Test
-    fun aProjectOpensIsSavedAndIsCommittedAndTheNextStartAsksGitHubAgainOnlyToCommit() = uiTest {
+    fun aProjectOpensIsSavedAndIsCommittedAndTheNextStartStaysSignedIn() = uiTest {
         gitHub.commit(ProjectFiles.write(plate("10 mm")))
         val workspace = started()
         shows(workspace)
@@ -158,14 +175,20 @@ class GitHubUiTest {
         gitHub.away = false
         runBlocking { again.git.syncNow(reopened) }
         assertEquals(1, checkNotNull(again.git.snapshot).changes.size)
-        assertEquals("only-1", checkNotNull(workspace.gitHub).connection.token(1))
-        assertTrue(kept.toFile().walkTopDown().filter { it.isFile }.none { "only-1" in it.readText() }, "no access is kept")
+        val changed = checkNotNull(again.git.snapshot).changes.map { it.path }
+        listOf(GitOp.Stage(changed), GitOp.Commit("Thicker still")).forEach { op ->
+            assertIs<GitActionResult.Ok>(runBlocking { GitHubBackend(checkNotNull(again.gitHub)).run("github://somebody/part/", op) })
+        }
+        assertContains(depths(), "18 mm")
+        assertEquals(asked, visited.size, "who is signed in stays so")
+        assertTrue(kept.toFile().walkTopDown().filter { it.isFile }.none { it.readText().let { text -> "only-1" in text || "sealed" in text } }, "no access is in a file")
     }
 
     @Test
-    fun aCommitInANewSessionAsksGitHubFirstAndThenGoesOn() = uiTest {
+    fun aCommitWhereSigningInHasEndedAsksGitHubFirstAndThenGoesOn() = uiTest {
         gitHub.commit(ProjectFiles.write(plate("10 mm")))
         runBlocking { checkNotNull(started().gitHub).run { connect(connection.repositories().single()) } }
+        stays = false
         val workspace = started()
         shows(workspace)
         runBlocking { checkNotNull(workspace.files).perform(FileRequest.OpenAt("github://somebody/part/project.dittocad")) }
@@ -174,7 +197,8 @@ class GitHubUiTest {
         assertNull(workspace.front)
         connect(workspace, GitHubCommands.OPEN)
         val session = checkNotNull(workspace.front)
-        checkNotNull(workspace.gitHub).connection.ended(1)
+        stays = false
+        gitHub.signedIn = false
         deepen(session, "16 mm")
         commit(workspace, session, "Thicker")
         assertIs<GitDialogState.SignIn>(workspace.git.pendingDialog)
@@ -265,6 +289,7 @@ class GitHubUiTest {
         assertEquals("10 mm" to "12 mm", change.before to change.after)
 
         // Without access the kept files open as ever, and the history says what it needs.
+        stays = false
         val again = started()
         runBlocking { checkNotNull(again.files).perform(FileRequest.OpenAt("github://somebody/part/project.dittocad")) }
         runBlocking { again.git.syncNow(checkNotNull(again.front)) }
