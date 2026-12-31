@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  */
 class CommandExplainsTest {
     private val declarations =
-        CadKeys(dittoHostSettings(null, dittoProgram("dittocad") { error("no workspace") }).keymap).declarations
+        CadKeys(dittoHostSettings(null, dittoProgram("dittocad", NO_ICON) { error("no workspace") }).keymap).declarations
 
     @Test
     fun everyCommandSaysWhatItDoes() {

@@ -1,5 +1,6 @@
 package dittocad.desktop
 
+import dittocad.art.DOC_ICON_ICO
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

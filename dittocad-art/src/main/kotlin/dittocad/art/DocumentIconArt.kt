@@ -1,4 +1,4 @@
-package dittocad.desktop
+package dittocad.art
 
 import com.isycat.compose.startup.IconFile
 import java.awt.AlphaComposite
@@ -197,7 +197,7 @@ object DocumentIconArt {
         return out
     }
 
-    internal fun downscale(image: BufferedImage, size: Int): BufferedImage {
+    fun downscale(image: BufferedImage, size: Int): BufferedImage {
         val halved = generateSequence(drawScaled(image, image.width, RenderingHints.VALUE_INTERPOLATION_BILINEAR)) { cur ->
             cur.takeIf { it.width / 2 >= size }?.let { drawScaled(it, it.width / 2, RenderingHints.VALUE_INTERPOLATION_BILINEAR) }
         }.last()

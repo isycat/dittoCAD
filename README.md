@@ -84,7 +84,8 @@ Shout out to [SolidCraft](https://github.com/tangency-labs/solidcraft); that's [
 | `dittocad-revision` | The commit a build is made from, written for each build apart from the code that shows it, so a new commit compiles only this |
 | `dittocad-strings` | Every word the interface shows, compiled from `dittocad-ui/src/fluent/strings`, apart from the interface so that each compiles without the other |
 | `dittocad-ui` | The interface, the same on every platform: the shared ditto parts (compose-lib's, through the editor module host), the panes, the viewport |
-| `dittocad-desktop` | The desktop app around it: the window, the opening card, the icons, the exe |
+| `dittocad-art` | The app's artwork (`branding/`) scaled into the icons the desktop and the site are packed with |
+| `dittocad-desktop` | The desktop app around it: the window, the opening card, the exe |
 | `dittocad-web` | The browser app around it: the page, served as the Kotlin compiler writes it |
 | `dittocad-bench` | Timings |
 

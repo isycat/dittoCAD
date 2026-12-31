@@ -5,6 +5,8 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.win32.StdCallLibrary
+import dittocad.art.DOC_ICON_ICO
+import dittocad.art.DocumentIconArt
 import dittocad.ui.FileForm
 import dittocad.ui.FileOpeners
 import java.io.ByteArrayOutputStream

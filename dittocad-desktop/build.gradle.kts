@@ -31,6 +31,7 @@ kotlin {
 dependencies {
     // The interface, the same on every platform; this module is its window, its exe and its startup on the desktop.
     implementation(project(":dittocad-ui"))
+    implementation(project(":dittocad-art"))
     // The model drawn by the GPU, through kool on WebGPU.
     implementation(project(":dittocad-render"))
     // kool's shared pictures, handed to the host's interface as its own ([SharedDrawing]).
@@ -78,33 +79,9 @@ application {
     applicationDefaultJvmArgs = appJvmOptions
 }
 
-// the app icon artwork (branding/icon_2.png rounded tile + branding/icon_mark.png borderless mark) scaled by the app's
-// own code (AppIcon.kt) into the exe's icon, window icon and opening-card/title-bar icon.
-val artFile = rootProject.layout.projectDirectory.file("branding/icon_2.png")
-val markFile = rootProject.layout.projectDirectory.file("branding/icon_mark.png")
-val iconFolder = layout.buildDirectory.dir("icons")
-val appIcons by tasks.registering(JavaExec::class) {
-    description = "Scales branding/icon_2.png and branding/icon_mark.png into the exe, window and app icons"
-    classpath = files(sourceSets["main"].output.classesDirs, configurations.runtimeClasspath)
-    mainClass.set("dittocad.desktop.AppIconKt")
-    systemProperty("java.awt.headless", "true")
-    // Locals so the configuration cache keeps the files rather than this script.
-    val (art, mark, out) = Triple(artFile, markFile, iconFolder)
-    inputs.file(art)
-    inputs.file(mark)
-    argumentProviders.add(
-        CommandLineArgumentProvider {
-            listOf(
-                art.asFile.absolutePath,
-                mark.asFile.absolutePath,
-                out.get().asFile.absolutePath,
-            )
-        },
-    )
-    outputs.dir(out)
-    // Only what this run writes is there afterwards.
-    doFirst { out.get().asFile.deleteRecursively() }
-}
+// The icons scaled from the app's artwork: the exe's, the window's, the opening card's and the documents'.
+val appIcons = project(":dittocad-art").tasks.named("appIcons")
+val iconFolder = layout.dir(appIcons.map { it.outputs.files.singleFile })
 
 // The modules of the Java runtime the exe ships (bundledRuntime, below, says why each is there), and those they bring.
 val runtimeModules = listOf(

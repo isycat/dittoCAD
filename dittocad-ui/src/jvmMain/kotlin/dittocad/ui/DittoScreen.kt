@@ -7,7 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorWindow
@@ -32,12 +35,13 @@ import toolkit.ui.TextFocus
  * and what both draw over it, its keys routed as the window routes them ([InputRouter]). Open and Save As ask in
  * dittoCAD's own picker where the workspace has one. The host reads and writes files one at a time on Java's IO threads,
  * as the desktop's host does, each counted as work off the window's thread ([OffWindow]), so what waits for the window
- * to settle waits for a save the host began, as for one of dittoCAD's own. Its About shows [licences], where given.
+ * to settle waits for a save the host began, as for one of dittoCAD's own. Its About shows [licences], where given. The app's
+ * [icon] is the platform's to bring: here it is blank unless one is given.
  */
 @Composable
-fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null) {
+fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null, icon: @Composable () -> Painter = NO_ICON) {
     val scope = rememberCoroutineScope()
-    val program = remember(workspace) { dittoProgram("dittocad", licences = licences) { workspace } }
+    val program = remember(workspace) { dittoProgram("dittocad", icon, licences) { workspace } }
     val state = remember(workspace) {
         // Keyed as the workspace is: one keymap, the workspace's, made before the screen.
         val settings =
@@ -90,3 +94,6 @@ fun DittoScreen(workspace: Workspace, licences: (suspend () -> String)? = null) 
         }
     }
 }
+
+/** An icon that draws nothing, for a window nobody looks at the icon of. */
+internal val NO_ICON: @Composable () -> Painter = { ColorPainter(Color.Transparent) }

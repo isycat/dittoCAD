@@ -626,7 +626,7 @@ class WindowContentTest {
             onAllNodesWithText(Language.spoken.inspector()).fetchSemanticsNodes().size,
             "no Inspector toggle in menu",
         )
-        assertEquals(null, dittoHostSettings(null, dittoProgram("dittocad") { workspace }).overPanels)
+        assertEquals(null, dittoHostSettings(null, dittoProgram("dittocad", NO_ICON) { workspace }).overPanels)
     }
 
     @Test

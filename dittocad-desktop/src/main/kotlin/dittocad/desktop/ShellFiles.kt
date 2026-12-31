@@ -1,5 +1,6 @@
 package dittocad.desktop
 
+import dittocad.art.DOC_ICON_ICO
 import toolkit.files.Product
 import toolkit.shell.Registry
 import toolkit.shell.RegistryValue

@@ -9,11 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.RenderVectorGroup
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -35,12 +32,12 @@ import com.isycat.compose.ditto.Text as SharedText
  * samples. Typing anywhere finds among both.
  */
 @Composable
-fun StartPage(workspace: Workspace, icon: Painter?, modifier: Modifier = Modifier) {
+fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier) {
     val files = workspace.files
     SharedStartPage(
         APP_NAME,
         Language.spoken.partsAssembliesAndDrawingsMade(),
-        icon ?: partIcon(),
+        icon,
         listOfNotNull(
             StartAction(
                 Language.spoken.newDocument(),
@@ -75,22 +72,6 @@ fun StartPage(workspace: Workspace, icon: Painter?, modifier: Modifier = Modifie
         recentName = Language.spoken.recent(),
         search = null,
     )
-}
-
-/** A part's icon in the app's colour, for a window that brings no icon of its own, as a browser's. */
-@Composable
-internal fun partIcon(): Painter {
-    val part = Icons.Outlined.ViewInAr
-    return rememberVectorPainter(
-        defaultWidth = part.defaultWidth,
-        defaultHeight = part.defaultHeight,
-        viewportWidth = part.viewportWidth,
-        viewportHeight = part.viewportHeight,
-        name = part.name,
-        tintColor = Ditto.colors.primary,
-        tintBlendMode = BlendMode.SrcIn,
-        autoMirror = false,
-    ) { _, _ -> RenderVectorGroup(part.root) }
 }
 
 /** What the start page knows of a file opened lately once it has looked: whether it is still there, and its picture. */

@@ -13,7 +13,7 @@ import com.isycat.editormodule.Command as HostCommand
  */
 class HostOwnedKeysTest {
     // As the app binds them: the host's settings for dittoCAD's program.
-    private val keys = CadKeys(dittoHostSettings(null, dittoProgram("dittocad") { error("no workspace") }).keymap)
+    private val keys = CadKeys(dittoHostSettings(null, dittoProgram("dittocad", NO_ICON) { error("no workspace") }).keymap)
 
     @Test
     fun ctrlTabIsTheTabUsedBeforeNotTheHostsNextAlongTheBar() {

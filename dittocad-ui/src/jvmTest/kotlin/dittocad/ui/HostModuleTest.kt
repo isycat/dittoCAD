@@ -305,7 +305,7 @@ class HostModuleTest {
 
     @Test
     fun itsPartsStayComposedAndKeepToTheWindowTheyShareTheModelIn() {
-        val program = dittoProgram("dittocad") { workspace }
+        val program = dittoProgram("dittocad", NO_ICON) { workspace }
         assertFalse(program.tearsOff, "a tab pulled off the bar stays in the window")
         documents.open(fileOf("bracket", "Bracket").filePath)
         assertTrue(assertIs<HostedDocument>(documents.front).keptComposed, "kept composed behind the start (PERF-18)")
@@ -314,7 +314,7 @@ class HostModuleTest {
     @Test
     @OptIn(ExperimentalTestApi::class)
     fun itsTitleBarShowsPlainDittoAndBoldLavenderCad() = uiTest {
-        val program = dittoProgram("dittocad") { workspace }
+        val program = dittoProgram("dittocad", NO_ICON) { workspace }
         var shown: AnnotatedString? = null
         setContent { shown = program.titleBar?.invoke(documents) }
         waitForIdle()

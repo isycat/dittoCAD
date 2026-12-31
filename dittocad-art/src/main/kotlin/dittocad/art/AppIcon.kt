@@ -1,4 +1,4 @@
-package dittocad.desktop
+package dittocad.art
 
 import com.isycat.compose.startup.IconFile
 import com.isycat.compose.startup.SplashArt
@@ -10,7 +10,7 @@ import javax.imageio.ImageIO
 /**
  * Scales the app icon artwork into the folder named by the last argument: the exe's icon (`dittoCAD.ico`) and window
  * taskbar icon (`window-icon.png`) from the rounded-tile artwork, and the borderless mark (`app-icon.png`) for the
- * opening card and title bar. The build runs it: `gradlew :dittocad-desktop:appIcons`.
+ * opening card and title bar. The build runs it: `gradlew :dittocad-art:appIcons`.
  */
 fun main(args: Array<String>) {
     val files = args.map(::File)

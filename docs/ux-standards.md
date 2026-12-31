@@ -212,6 +212,10 @@ design's text colour wherever they stand, so a page with no surface under it nev
 at the left, each with its icon and whole title, never as tabs across the top, and opens in the
 window, never as a window of its own.
 
+The app is shown by its own artwork on every platform, in its own colours, never tinted and never by another icon in its
+place: the borderless mark on the start page, About and the opening card, and the rounded tile as the window's,
+taskbar's and browser tab's icon.
+
 ## 1. Every input is standard
 
 - **Every action is a command.** It has a stable id, a name in [terminology.md](terminology.md)'s words, and keys

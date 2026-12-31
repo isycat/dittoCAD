@@ -2,12 +2,13 @@ package dittocad.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.loadImageBitmap
+import dittocad.art.APP_ICON_FILE
+import dittocad.art.WINDOW_ICON_FILE
 import dittocad.ui.Session
+import dittocad.ui.appIconPainter
 
 /** Borderless app mark in resources (`branding/icon_mark.png`), scaled by the build (`AppIcon.kt`). */
 const val APP_ICON_RESOURCE = "/dittocad/$APP_ICON_FILE"
@@ -27,10 +28,10 @@ fun windowIconBitmap(): ImageBitmap {
     return checkNotNull(art) { "The app's window icon is missing from its resources" }.use(::loadImageBitmap)
 }
 
-/** [appIconBitmap] as a painter made once per composition, scaled down through mipmaps so small sizes stay smooth. */
+/** [appIconBitmap] as a painter made once per composition. */
 @Composable
-fun rememberAppIcon(): Painter = remember { BitmapPainter(appIconBitmap(), filterQuality = FilterQuality.Medium) }
+fun rememberAppIcon(): Painter = remember { appIconPainter(appIconBitmap()) }
 
 /** [windowIconBitmap] as a painter for the OS window/taskbar icon. */
 @Composable
-fun rememberWindowIcon(): Painter = remember { BitmapPainter(windowIconBitmap(), filterQuality = FilterQuality.Medium) }
+fun rememberWindowIcon(): Painter = remember { appIconPainter(windowIconBitmap()) }

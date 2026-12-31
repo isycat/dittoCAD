@@ -1,5 +1,8 @@
 package dittocad.web
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
@@ -20,14 +23,19 @@ import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
+import dittocad.ui.appIconPainter
 import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import dittocad.ui.overPanelsPlaces
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import org.jetbrains.skia.Image
 import org.w3c.dom.events.KeyboardEvent
 import org.w3c.dom.events.MouseEvent
 import toolkit.files.Preferences
+import toolkit.ui.LocalAppIcon
 import dittocad.github.BrowserHttp as GitHubHttp
 
 /**
@@ -37,7 +45,9 @@ import dittocad.github.BrowserHttp as GitHubHttp
 @OptIn(ExperimentalWasmJsInterop::class)
 fun main() {
     lateinit var workspace: Workspace
-    val program = dittoProgram("dittocad", licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
+    // The app's mark, fetched from beside the page before the interface shows, so no other icon ever stands for it.
+    lateinit var icon: Painter
+    val program = dittoProgram("dittocad", { icon }, licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
     val store = Preferences.shared()
     val settings = dittoHostSettings(store, program)
@@ -83,8 +93,16 @@ fun main() {
     focusCanvasOnPress()
     // The host's theme is the base; dittoCAD's own colours go on it inside the host's theme, where its editor module is drawn ([DittoLocals]).
     val modules = listOf(DittoCadModule(workspace))
-    PageInterface(workspace) { BrowserEditor(program, modules, settings) }.show()
+    MainScope().launch {
+        icon = appIconPainter(Image.makeFromEncoded(BrowserHttp.get(APP_ICON)).toComposeImageBitmap())
+        PageInterface(workspace) {
+            CompositionLocalProvider(LocalAppIcon provides icon) { BrowserEditor(program, modules, settings) }
+        }.show()
+    }
 }
+
+/** The app's borderless mark beside the page, as the build scales it for the site. */
+private const val APP_ICON = "app-icon.png"
 
 /** GitHub, signed in to where the page says; null where it says nowhere. */
 private fun gitHub(): GitHub? {

@@ -408,12 +408,12 @@ val DittoTitleBarText: AnnotatedString = buildAnnotatedString {
  * dittoCAD as a program of the editor module host, kept as [id], showing [workspace] once it is made: its menu's rows take
  * letters (docs/ux-standards.md §4), undo and redo list their steps, quick search is dittoCAD's palette, finding what the
  * host's would besides, and the mouse's side buttons step back and forward over the host's bar as over the model. Its
- * start page and its About show the app's [icon], where the platform has one, and About leads to [licences], what the app
+ * start page and its About show the app's [icon], and About leads to [licences], what the app
  * is packed with that others made, as the build lists it ([licencesIn]).
  */
 fun dittoProgram(
     id: String,
-    icon: @Composable () -> Painter? = { null },
+    icon: @Composable () -> Painter,
     licences: (suspend () -> String)? = null,
     workspace: () -> Workspace,
 ): EditorProgram = EditorProgram(
@@ -424,7 +424,7 @@ fun dittoProgram(
         line = "",
         // A release's number, or the next one's as a development build with the commit.
         version = BUILD_LABEL,
-        mark = { icon() ?: partIcon() },
+        mark = { icon() },
         licences = licences?.let { read -> { licencesIn(read()) } },
     ),
     menuLetters = true,
@@ -470,7 +470,7 @@ fun dittoHostSettings(
  * as from a document ([DittoKeyed]), and the offer to open its files stands across its top.
  */
 @Composable
-fun DittoStart(workspace: Workspace, icon: Painter?) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
+fun DittoStart(workspace: Workspace, icon: Painter) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
     Column(Modifier.fillMaxSize()) {
         StartPage(workspace, icon, Modifier.weight(1f))
     }

@@ -117,7 +117,13 @@ val siteTask = tasks.register<Sync>("site") {
             filter { it.replace("name=\"dittocad-github\" content=\"\"", "name=\"dittocad-github\" content=\"${signIn.get()}\"") }
         }
     }
-    from(rootProject.layout.projectDirectory.file("branding/icon_2.png")) { rename { "icon.png" } }
+    // The app's own artwork, scaled as the desktop's: the mark the app shows, and the rounded tile as the tab's icon.
+    val appIcons = project(":dittocad-art").tasks.named("appIcons")
+    from(appIcons) { include("app-icon.png") }
+    from(appIcons) {
+        include("window-icon.png")
+        rename { "icon.png" }
+    }
     into(site)
 }
 
