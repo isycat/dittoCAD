@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -455,7 +456,12 @@ internal object RingRounds {
         private fun rootNear(curve: Curve, near: Vec3, face: Face): Vec3? {
             val t = curve.parameter(near)
             val span = reach / curve.derivative(t).length
-            return curveSurfaceContact(curve, t - span, t + span, face.surface, tolerance).parameters
+            // An open trace is known only between its first and last knot: beyond them its end piece is extended, not traced.
+            val traced = (curve as? IntersectionCurve)?.takeIf { it.period == null }?.knots
+            val from = traced?.let { maxOf(t - span, it.first()) } ?: (t - span)
+            val to = traced?.let { minOf(t + span, it.last()) } ?: (t + span)
+            if (from > to) return null
+            return curveSurfaceContact(curve, from, to, face.surface, tolerance).parameters
                 .map(curve::point).minByOrNull { it.distanceTo(near) }
         }
 
