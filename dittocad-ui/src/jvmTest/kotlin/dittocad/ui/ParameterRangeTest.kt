@@ -4,11 +4,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import com.isycat.compose.ditto.RangeLook
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -18,7 +22,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * A parameter's optional min and max: opened from its name, each typed as any value is; with both,
+ * A parameter's optional min and max: opened from the button beside it, each typed as any value is; with both,
  * its value is a slider inside its box, its detents spaced by the range's size.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -37,18 +41,34 @@ class ParameterRangeTest {
     }
 
     @Test
-    fun onlyAMinBelowAMaxFillsAParametersField() {
+    fun aDragStopsAtTheEndThereIsAndOnlyAMinBelowAMaxFillsTheField() {
         val session = Session(block(), "range")
         val scope = ParameterScope.OfPart(session.active)
         fun limits() = parameterLimits(session.t, session.valuesFor(scope))
         assertNull(limits(), "nothing to fill without a range")
         session.setParameterRange(scope, "t", "10 mm", null)
-        assertNull(limits(), "nor with a min alone")
+        assertEquals(10.0 to Double.POSITIVE_INFINITY, limits()?.let { it.min to it.max }, "a min alone holds a drag")
+        assertEquals(false, limits()?.fills, "and fills nothing")
         session.setParameterRange(scope, "t", "10 mm", "80 mm")
         assertEquals("10 mm" to "80 mm", session.t.min to session.t.max)
         assertEquals(10.0 to 80.0, limits()?.let { it.min to it.max })
+        assertEquals(true, limits()?.fills)
         session.setParameterRange(scope, "t", "80 mm", "10 mm")
-        assertNull(limits(), "nor with the two turned round")
+        assertNull(limits(), "nothing with the two turned round")
+    }
+
+    @Test
+    fun theRangeButtonSaysWhetherOneIsSetAndTheValuePastIt() {
+        val session = Session(block(), "range")
+        val scope = ParameterScope.OfPart(session.active)
+        fun look() = rangeLook(session.t, session.valuesFor(scope))
+        assertEquals(RangeLook.None, look())
+        session.setParameterRange(scope, "t", null, "80 mm")
+        assertEquals(RangeLook.Set, look(), "a max alone")
+        session.setParameterRange(scope, "t", "50 mm", null)
+        assertEquals(RangeLook.Past, look(), "40 is below 50")
+        session.setParameterRange(scope, "t", "80 mm", "10 mm")
+        assertEquals(RangeLook.Set, look(), "turned round, it is still set")
     }
 
     @Test
@@ -62,13 +82,17 @@ class ParameterRangeTest {
     }
 
     @Test
-    fun aClickOnTheNameOpensItsMinAndMaxAndADragAcrossItsBoxSetsIt() = uiTest {
+    fun itsRangeButtonOpensItsMinAndMaxAndADragAcrossItsBoxSetsIt() = uiTest {
         val session = Session(block(), "range").also { it.view.select(Selection.Part(it.active)) }
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithTag("$PARAMETER_RANGE:t").assertDoesNotExist()
         onNodeWithTag("$PARAMETER_ROW:t").performMouseInput { click(onName) }
         waitForIdle()
-        onNodeWithTag("$PARAMETER_RANGE:t").assertExists()
+        onNodeWithTag("$NUMBER_FIELD:min").assertDoesNotExist()
+        onNodeWithContentDescription("Range of t").performClick()
+        waitForIdle()
+        // The least starts under the value, and the most ends with it or at the row's end.
+        val value = onNodeWithTag("$NUMBER_FIELD:t", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(value.left, onNodeWithTag("$NUMBER_FIELD:min", useUnmergedTree = true).getBoundsInRoot().left, "one left edge")
         listOf("min" to "0", "max" to "100").forEach { (field, written) ->
             numberField(field).performTextReplacement(written)
             numberField(field).performKeyInput { pressKey(Key.Enter) }

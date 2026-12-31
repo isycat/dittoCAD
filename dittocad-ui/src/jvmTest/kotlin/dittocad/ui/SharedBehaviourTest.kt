@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureId
@@ -93,10 +92,10 @@ class SharedBehaviourTest {
         setContent { DittoScreen(workspace) }
         session.view.select(Selection.Part(session.active))
         waitForIdle()
-        // Backwards from a parameter's value the keyboard comes to its row.
+        // On from a parameter's value the keyboard comes to its row's buttons.
         typedIn(hasTestTag("$NUMBER_FIELD:thickness")).performMouseInput { click(center) }
         waitForIdle()
-        onAllNodes(isFocused(), useUnmergedTree = true).onLast().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        onAllNodes(isFocused(), useUnmergedTree = true).onLast().performKeyInput { pressKey(Key.Tab) }
         waitForIdle()
         press(Key.F2)
         onNode(NAME_TYPED, useUnmergedTree = true).assertIsFocused()

@@ -93,14 +93,12 @@ class ParametersTest {
     }
 
     @Test
-    fun aParameterIsEditedInItsRowKeepsItsDimensionAndIsRemovedFromTheButtonUnderThePointer() = uiTest {
+    fun aParameterIsEditedInItsRowKeepsItsDimensionAndIsRemovedFromItsCross() = uiTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         numberField("thickness").performTextReplacement("25")
         numberField("thickness").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("25 mm", session.part.parameters.first { it.name == "thickness" }.expression)
-        onNodeWithContentDescription("Remove hole").assertDoesNotExist()
-        onNodeWithTag("$PARAMETER_ROW:hole").performMouseInput { moveTo(center) }
         onNodeWithContentDescription("Remove hole").performClick()
         waitForIdle()
         assertTrue(session.part.parameters.none { it.name == "hole" })

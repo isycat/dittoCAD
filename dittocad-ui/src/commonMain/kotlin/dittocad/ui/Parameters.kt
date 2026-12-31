@@ -8,13 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.runtime.Composable
@@ -40,9 +40,8 @@ import com.isycat.compose.ditto.Field
 import com.isycat.compose.ditto.FieldButton
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
-import com.isycat.compose.ditto.ItemList
-import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.RangeRow
 import com.isycat.compose.ditto.Refusal
 import dittocad.code.ExactQuantity
 import dittocad.code.Expression
@@ -53,7 +52,7 @@ import dittocad.model.document.Parameter
 
 /**
  * The parameters of [scope] as one table on the inspector's grid: each a name and its expression, edited where it is
- * and showing what it comes to, removed from the button that shows in its field under the pointer. [ADD_PARAMETER]
+ * and showing what it comes to, with a range to open and a cross to remove it. [ADD_PARAMETER]
  * opens a row like the others under them, a name and a value, with the name ready for typing; it goes again once added,
  * on Escape, or when left with nothing in it. A bare number in the value is taken in the unit its chip shows,
  * millimetres unless the chip is clicked to degrees or a plain number.
@@ -85,46 +84,73 @@ internal fun PanelStack.ParametersSection(session: Session, scope: ParameterScop
             )
         }
     }) {
-        // The one whose least and most values are open, and the one being renamed.
-        var ranged by remember(scope) { mutableStateOf<String?>(null) }
+        // Those whose least and most values are open, and the one being renamed.
+        var ranged by remember(scope) { mutableStateOf(emptySet<String>()) }
         var renamed by remember(scope) { mutableStateOf<String?>(null) }
-        ItemList(
-            session.parametersOf(scope).map { key(it.name) { parameterItem(session, scope, it, values, exact) } },
-            ranged,
-            { ranged = it },
-            menu = { name -> session.parameterMenu(scope, name) { renamed = name } },
-            naming = renamed,
-            onName = { from, to ->
-                renamed = null
-                if (to != null && to != from) session.renameParameter(scope, from, to)
-            },
-            check = { from, to -> if (to == from) null else session.parameterRenameProblem(scope, from, to)?.let(::Refusal) },
-            adding = if (adding) ({ NewParameterRow(session, scope, values, exact, naming) { adding = false } }) else null,
-        )
+        for (parameter in session.parametersOf(scope)) {
+            key(parameter.name) {
+                ParameterRow(
+                    session, scope, parameter, values, exact,
+                    open = parameter.name in ranged,
+                    onOpen = { open -> ranged = if (open) ranged + parameter.name else ranged - parameter.name },
+                    naming = renamed == parameter.name,
+                    renames = { renamed = parameter.name },
+                    onName = { to ->
+                        renamed = null
+                        if (to != null && to != parameter.name) {
+                            if (parameter.name in ranged) ranged = ranged - parameter.name + to
+                            session.renameParameter(scope, parameter.name, to)
+                        }
+                    },
+                )
+            }
+        }
+        if (adding) Row(Modifier.fillMaxWidth()) { NewParameterRow(session, scope, values, exact, naming) { adding = false } }
     }
 }
 
 /**
- * [parameter] in its list: its name, its value with what is done to it at its end, its lock, and its least and most values
- * once a click on its name unfolds them.
+ * [parameter]'s row, the shared one of a number with a range: its name, its value with what is done to it at its end,
+ * the button that unfolds its least and most values, its lock and its cross. Nothing happens on a press beside those.
  */
 @Composable
-private fun parameterItem(
+private fun ParameterRow(
     session: Session,
     scope: ParameterScope,
     parameter: Parameter,
     values: Map<String, Quantity>,
     exact: Map<String, ExactQuantity>,
-): ListItem<String> {
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    naming: Boolean,
+    renames: () -> Unit,
+    onName: (String?) -> Unit,
+) {
     val pointer = remember { MutableInteractionSource() }
-    return ListItem(
+    val written = rangeCheck(parameter, values, exact)
+    RangeRow(
         parameter.name,
-        parameter.name,
+        open,
+        onOpen,
+        min = {
+            ValueField(MIN, parameter.min.orEmpty(), written, {
+                session.setParameterRange(scope, parameter.name, it.ifBlank { null }, parameter.max)
+            }, Modifier.weight(1f), placeholder = MIN)
+        },
+        max = {
+            ValueField(MAX, parameter.max.orEmpty(), written, {
+                session.setParameterRange(scope, parameter.name, parameter.min, it.ifBlank { null })
+            }, Modifier.weight(1f), placeholder = MAX)
+        },
         modifier = Modifier.hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}"),
-        field = { ParameterValue(session, scope, parameter, values, exact, pointer) },
+        range = rangeLook(parameter, values),
+        onRemove = { session.removeParameter(scope, parameter.name) },
+        menu = { session.parameterMenu(scope, parameter.name, renames) },
+        naming = naming,
+        onName = onName,
+        check = { to -> if (to == parameter.name) null else session.parameterRenameProblem(scope, parameter.name, to)?.let(::Refusal) },
         trail = { ParameterLock(session, scope, parameter) },
-        settings = { ParameterRange(session, scope, parameter, values, exact) },
-    )
+    ) { ParameterValue(session, scope, parameter, values, exact, pointer) }
 }
 
 @Composable
@@ -158,8 +184,8 @@ private fun RowScope.ParameterValue(
         { session.setParameter(scope, parameter.name, it) },
         Modifier.weight(1f).focusRequester(focus),
         limits = slides,
-        step = slides?.let { detentStep(detentStep(it.max - it.min)) } ?: 1.0,
-        trail = if (pointed) ({ ParameterActions(session, scope, parameter) }) else null,
+        step = slides?.takeIf { it.fills }?.let { detentStep(detentStep(it.max - it.min)) } ?: 1.0,
+        trail = if (pointed && !isNumber(parameter.expression)) ({ ResolveButton(session, scope, parameter) }) else null,
     )
 }
 
@@ -175,14 +201,10 @@ private fun Session.parameterMenu(scope: ParameterScope, name: String, renames: 
     )
 }
 
-/** What the pointer over a parameter offers in its field: Resolve where it is worked out, and Remove. */
+/** What the pointer over a parameter that is worked out offers in its field: Resolve. */
 @Composable
-private fun ParameterActions(session: Session, scope: ParameterScope, parameter: Parameter) {
-    if (!isNumber(parameter.expression)) {
-        FieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
-    }
-    FieldButton(DittoIcons.Close, "Remove ${parameter.name}") { session.removeParameter(scope, parameter.name) }
-}
+private fun ResolveButton(session: Session, scope: ParameterScope, parameter: Parameter) =
+    FieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
 
 /** How a bare number in a new parameter is taken: the chip beside it says, and a click moves it on to the next. */
 private enum class NewUnit(val dimension: Dimension?) {
