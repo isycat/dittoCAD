@@ -887,12 +887,14 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         return if (path.isCounterclockwise) path else ProfileLoop.Path(points.first(), points.reversed().map { Segment.LineTo(it) })
     }
 
+    private fun joined(bodies: List<Body>): Body = combined(bodies).solid
+
     /**
      * [bodies] joined, split in two halves across the way they spread furthest, each half joined first: each join meets
      * bodies that lie together, so what one half adds is near the other only along where they meet.
      */
-    private fun joined(bodies: List<Body>): Body {
-        if (bodies.size == 1) return bodies.single()
+    private fun combined(bodies: List<Body>): WallJoin {
+        if (bodies.size == 1) return WallJoin(bodies.single())
         // Where a piece lies is read off its corners: its exact bounds would trace every curved edge it has.
         val centres = bodies.map { b ->
             b.vertices.map { it.position }.takeIf { it.isNotEmpty() }?.let { ps -> ps.reduce(Vec3::plus) / ps.size.toDouble() }
@@ -902,6 +904,6 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         val way = ways.maxBy { w -> centres.maxOf(w) - centres.minOf(w) }
         val order = bodies.indices.sortedBy { way(centres[it]) }.map { bodies[it] }
         val half = order.size / 2
-        return Booleans.union(joined(order.take(half)), joined(order.drop(half)), tolerance).orFail()
+        return combined(order.take(half)).joined(combined(order.drop(half)), tolerance)
     }
 }
