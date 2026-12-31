@@ -284,6 +284,63 @@ class GitHubUiTest {
     }
 
     @Test
+    fun aBranchIsMadeGoneToAndMergedWithASideChosen() = uiTest {
+        fun depth(session: Session): String {
+            val base = checkNotNull(session.part.featureOrNull(FeatureId("F1")))
+            return (base.definition as ExtrudeFeature).distance
+        }
+        gitHub.commit(ProjectFiles.write(plate("10 mm")))
+        val workspace = started()
+        shows(workspace)
+        connect(workspace, GitHubCommands.OPEN)
+        val session = checkNotNull(workspace.front)
+        val git = workspace.git
+        git.selectedTab = GitTab.BRANCHES
+        git.performOp(GitOp.CreateBranch("deep"), reloadAfter = true)
+        settle(workspace)
+        deepen(session, "16 mm")
+        commit(workspace, session, "Thicker")
+        assertTrue("16 mm" in gitHub.files("deep").values.joinToString() && "10 mm" in depths())
+
+        onNodeWithText("main").performClick()
+        settle(workspace)
+        assertEquals("main" to "10 mm", git.snapshot?.branch to depth(session))
+        deepen(session, "30 mm")
+        commit(workspace, session, "Thickest")
+        git.performOp(GitOp.MergeBranch("deep"), reloadAfter = true)
+        settle(workspace)
+        val merging = checkNotNull(git.snapshot)
+        val change = merging.changes.single()
+        assertTrue(merging.merging && change.kind == ChangeKind.CONFLICTED)
+        git.selectedTab = GitTab.CHANGES
+        git.toggleChangeDiff(change)
+        settle(workspace)
+        val sides = git.diffsByKey.getValue(GitController.worktreeDiffKey(change.path)).single()
+        assertEquals("16 mm" to "30 mm", sides.before to sides.after)
+
+        git.performOp(GitOp.ResolveConflict(change.path, ConflictResolution.OURS), reloadAfter = true)
+        settle(workspace)
+        git.commitStaged("Merge deep")
+        settle(workspace)
+        assertNull(git.problem)
+        assertTrue("30 mm" in depths())
+        assertEquals(2, gitHub.parents().size)
+        assertFalse(checkNotNull(git.snapshot).merging)
+
+        git.performOp(GitOp.RevertCommit(checkNotNull(git.snapshot).commits.first { it.subject == "Thicker" }.hash), reloadAfter = true)
+        settle(workspace)
+        assertTrue(checkNotNull(git.snapshot).reverting)
+        onNodeWithText(Language.spoken.gitCommitButton()).assertExists()
+        onNodeWithText(Language.spoken.gitAbortRevert()).performClick()
+        settle(workspace)
+        assertTrue(checkNotNull(git.snapshot).run { !reverting && changes.isEmpty() })
+        assertEquals("main", git.snapshot?.mainBranch)
+        git.performOp(GitOp.DeleteBranch("deep"))
+        settle(workspace)
+        assertEquals(listOf("main"), checkNotNull(git.snapshot).branches.map(GitBranch::name))
+    }
+
+    @Test
     fun theHistoryIsReadFromGitHubAndNeedsAccess() = uiTest {
         gitHub.commit(ProjectFiles.write(plate("10 mm")))
         gitHub.commit(ProjectFiles.write(plate("12 mm")))
@@ -309,7 +366,7 @@ class GitHubUiTest {
         val again = started()
         runBlocking { checkNotNull(again.files).perform(FileRequest.OpenAt("github://somebody/part/project.dittocad")) }
         runBlocking { again.git.syncNow(checkNotNull(again.front)) }
-        assertFalse(checkNotNull(again.git.snapshot).historyRead)
+        assertFalse(checkNotNull(again.git.snapshot).run { historyRead || branchesRead })
     }
 
     @Test

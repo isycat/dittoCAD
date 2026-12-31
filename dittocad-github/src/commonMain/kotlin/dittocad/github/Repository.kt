@@ -51,7 +51,7 @@ class Repository(link: Link, internal val api: GitHubApi, private val kept: Kept
     }
 
     /** Changes the copy as [change] says, and keeps it before anything reads it. */
-    suspend fun change(change: (WorkingCopy) -> WorkingCopy) = changing.withLock {
+    suspend fun change(change: suspend (WorkingCopy) -> WorkingCopy) = changing.withLock {
         catchUp()
         keep(change(copy))
     }
@@ -65,9 +65,6 @@ class Repository(link: Link, internal val api: GitHubApi, private val kept: Kept
     suspend fun content(path: String): ByteArray? =
         with(copy) { edited[path] ?: staged[path] ?: Edit(files[path]) }.blob?.let { contentOf(it) }
 
-    /** The text [path] held when it was last committed or read from GitHub; null where there was no such file. */
-    suspend fun committed(path: String): String? = copy.files[path]?.let { contentOf(it) }?.decodeToString()
-
     /** Writes each of [files]: what it holds, or null where it goes. One that holds what is committed is no edit. */
     suspend fun writeContents(files: Map<String, ByteArray?>) = changing.withLock {
         catchUp()
@@ -79,28 +76,26 @@ class Repository(link: Link, internal val api: GitHubApi, private val kept: Kept
     }
 
     /** Commits what is staged on the branch; [GitHubFailure.Moved] where it has commits this copy does not have. */
-    suspend fun commit(message: String) = changing.withLock {
-        catchUp()
-        val going = copy.staged
-        check(going.isNotEmpty() && copy.conflicts.isEmpty()) { "nothing is ready to commit" }
-        val contents = going.mapValues { (_, edit) -> edit.blob?.let { contentOf(it) } }
+    suspend fun commit(message: String) = change { committed(it, message) }
+
+    /** [copy] with what is staged in it committed on its branch, and a merge finished. */
+    internal suspend fun committed(copy: WorkingCopy, message: String): WorkingCopy {
+        val merging = copy.merging
+        check((copy.staged.isNotEmpty() || merging != null) && copy.conflicts.isEmpty()) { "nothing is ready to commit" }
+        val there = buildMap {
+            copy.staged.forEach { (path, edit) -> edit.blob?.takeIf { it in merging?.there.orEmpty() }?.let { put(path, it) } }
+        }
+        val contents = (copy.staged - there.keys).mapValues { (_, edit) -> edit.blob?.let { contentOf(it) } }
         val on = copy.base
         val made = if (on != null) {
-            api.commit(copy.link.branch, on, contents, message)
+            api.commit(copy.link.branch, on, contents, message, listOfNotNull(merging?.commit), there)
         } else {
             val (path, content) = contents.entries.first { it.value != null }
             val first = api.start(copy.link.branch, path, checkNotNull(content), message)
             (contents - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) }
                 ?: first
         }
-        keep(copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap()))
-    }
-
-    /** How many commits the branch on GitHub has that this copy does not have. */
-    suspend fun behind(): Int {
-        val head = api.head(copy.link.branch) ?: return 0
-        val base = copy.base
-        return if (head == base) 0 else base?.let { api.newer(it, head) } ?: 1
+        return copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap(), merging = null, reverting = null)
     }
 
     /**
@@ -133,17 +128,20 @@ class Repository(link: Link, internal val api: GitHubApi, private val kept: Kept
         val base = copy.base ?: return emptyList<Commit>() to false
         val commits = mutableListOf<Commit>()
         var page = 1
+        var full: Boolean
         do {
-            commits += api.commits(base, HISTORY_PAGE, page++)
-        } while (commits.size < count && commits.last().parents.isNotEmpty())
+            val some = api.commits(base, HISTORY_PAGE, page++)
+            commits += some
+            full = some.size == HISTORY_PAGE
+        } while (full && commits.size < count)
         // The first commit of all has none before it.
-        return commits to commits.last().parents.isNotEmpty()
+        return commits to (full && commits.last().parents.isNotEmpty())
     }
 
     /** Lets go of the copy, on this computer or in this browser; GitHub's files stay. */
     suspend fun forget() = changing.withLock { kept.forget() }
 
-    private suspend fun contentOf(blob: String): ByteArray = kept.content(blob) ?: api.content(blob).also { kept.keep(blob, it) }
+    internal suspend fun contentOf(blob: String): ByteArray = kept.content(blob) ?: api.content(blob).also { kept.keep(blob, it) }
 
     private companion object {
         const val HISTORY_PAGE = 50
@@ -161,6 +159,19 @@ suspend fun Repository.read(paths: Collection<String>): Map<String, String> = co
     paths.chunked(AT_ONCE).flatMap { some ->
         some.map { path -> async { read(path)?.let { path to it } } }.awaitAll()
     }.filterNotNull().toMap()
+}
+
+/** The text [path] held when it was last committed or read from GitHub; null where there was no such file. */
+suspend fun Repository.committed(path: String): String? = copy.files[path]?.let { contentOf(it) }?.decodeToString()
+
+/** The text of the other side of [path] while a side is to be chosen for it; null where it is gone there. */
+suspend fun Repository.theirs(path: String): String? = copy.conflicts[path]?.blob?.let { contentOf(it) }?.decodeToString()
+
+/** How many commits the branch on GitHub has that this copy does not have. */
+suspend fun Repository.behind(): Int {
+    val head = api.head(copy.link.branch) ?: return 0
+    val base = copy.base ?: return 1
+    return if (head == base) 0 else api.beside(base, head).ahead
 }
 
 /** Writes each of [files]: its text, or null where it goes. */

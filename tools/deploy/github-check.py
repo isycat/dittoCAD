@@ -3,8 +3,9 @@ the Google Cloud project, once `github-sign-in-setup.py app` has made the app's 
 
     python tools/deploy/github-check.py cad
 
-It opens GitHub in the browser and says what to press there: give the App two repositories, one of them for trying. It
-commits nothing (it writes one loose text that no commit holds, to see that it may), prints no token and keeps none, and
+It opens GitHub in the browser and says what to press there: give the App two repositories, one of them for trying. In
+one of the two it makes a branch rbt/github-check-..., tries on it whether files in .github/workflows may be changed, and
+deletes it; one that has such files is best. No other branch is touched. It prints no token and keeps none, and
 ends every token it was given. The last part has you take a repository back, then the whole App.
 """
 import base64
@@ -45,7 +46,11 @@ def call(method, address, token=None, body=None, basic=None, form=None):
             text = answer.read()
             return answer.status, json.loads(text) if text else {}
     except urllib.error.HTTPError as refused:
-        return refused.code, {}
+        text = refused.read()
+        try:
+            return refused.code, json.loads(text)
+        except ValueError:
+            return refused.code, {}
 
 
 class Checks:
@@ -138,6 +143,7 @@ class Checks:
         print(f"      tried with {one['full_name']}, beside {other['full_name']}")
 
         self.narrow(wide, one, other)
+        self.workflows(wide, one, other)
 
         print("\nGitHub opens again: press nothing, and see whether it asks.")
         code, took = self.visit()
@@ -165,6 +171,53 @@ class Checks:
         say(call("POST", f"{mine}/git/blobs", narrow, {"content": "tried", "encoding": "utf-8"})[0] == 201, "it may write files there")
         say(call("POST", f"{others}/git/blobs", narrow, {"content": "tried", "encoding": "utf-8"})[0] in (403, 404), "and none in the other")
         say(call("GET", f"{mine}/hooks", narrow)[0] in (403, 404), "it may not see the repository's settings")
+
+    def workflows(self, wide, *both):
+        """What GitHub says where a merge or a revert brings a change of its workflows: told, with its own words."""
+        for one in both:
+            _, token = self.narrowed(wide["access_token"], one)
+            mine = f"{API}/repos/{one['full_name']}"
+            _, listed = call("GET", f"{mine}/commits?path=.github/workflows&per_page=1", token)
+            if listed and listed[0]["parents"]:
+                break
+        else:
+            return say(None, "workflows: not tried, neither repository has a commit that changes one")
+        changed, before = listed[0]["sha"], listed[0]["parents"][0]["sha"]
+        branch = f"rbt/github-check-{secrets.token_hex(4)}"
+        ref = f"{mine}/git/refs/heads/{branch}"
+
+        def told(what, answer):
+            status, words = answer
+            say(None, what, f"{status} {words.get('message', '') if status >= 400 else 'allowed'}")
+            return words if status < 400 else None
+
+        def committed(what, on, tree_of):
+            """A commit on [on] with the files of [tree_of], as a merge or a revert makes one."""
+            tree = call("GET", f"{mine}/git/commits/{tree_of}", token)[1]["tree"]["sha"]
+            held = {f["path"]: f for f in call("GET", f"{mine}/git/trees/{tree}?recursive=1", token)[1]["tree"]
+                    if f["path"].startswith(".github/workflows/") and f["type"] == "blob"}
+            base = call("GET", f"{mine}/git/commits/{on}", token)[1]["tree"]["sha"]
+            here = {f["path"] for f in call("GET", f"{mine}/git/trees/{base}?recursive=1", token)[1]["tree"]
+                    if f["path"].startswith(".github/workflows/") and f["type"] == "blob"}
+            entries = [{"path": path, "mode": f["mode"], "type": "blob", "sha": f["sha"]} for path, f in held.items()]
+            entries += [{"path": path, "mode": "100644", "type": "blob", "sha": None} for path in here - held.keys()]
+            made = told(f"{what}, its files", call("POST", f"{mine}/git/trees", token, {"base_tree": base, "tree": entries}))
+            made = made and told(f"{what}, its commit", call("POST", f"{mine}/git/commits", token, {
+                "message": "github-check [skip ci]", "tree": made["sha"], "parents": [on]}))
+            if made:
+                told(f"{what}, the branch moved to it", call("PATCH", ref, token, {"sha": made["sha"], "force": False}))
+
+        try:
+            if told("workflows: a branch before the change", call("POST", f"{mine}/git/refs", token, {
+                    "ref": f"refs/heads/{branch}", "sha": before})) is None:
+                return
+            committed("workflows: a merge of the change", before, changed)
+            call("PATCH", ref, token, {"sha": before, "force": True})
+            if told("workflows: the branch moved on to the change", call("PATCH", ref, token, {"sha": changed, "force": False})):
+                committed("workflows: a revert of the change", changed, before)
+        finally:
+            call("DELETE", ref, token)
+            say(call("GET", f"{mine}/git/ref/heads/{branch}", token)[0] == 404, "workflows: the branch tried on is gone")
 
     def named_in_the_exchange(self, code, one):
         """The other way to a narrow token, which the endpoint does not use: told, whatever comes of it."""

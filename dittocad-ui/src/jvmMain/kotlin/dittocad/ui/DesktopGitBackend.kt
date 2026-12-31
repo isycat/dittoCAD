@@ -51,7 +51,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
         val projectSubdir = computeSubdir(rootFile, File(projectDir).canonicalFile)
         val statusResult = exec(rootFile, listOf("status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"))
         val parsedStatus = parseStatusV2(if (statusResult.code == 0) statusResult.stdout else "")
-        val merging = exec(rootFile, listOf("rev-parse", "-q", "--verify", "MERGE_HEAD")).code == 0
+        suspend fun stands(head: String) = exec(rootFile, listOf("rev-parse", "-q", "--verify", head)).code == 0
         val remoteUrl = exec(rootFile, listOf("remote", "get-url", ORIGIN))
             .takeIf { it.code == 0 }?.stdout?.trim()?.ifEmpty { null }
         val branches = readBranches(rootFile)
@@ -67,7 +67,8 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
             remoteUrl = remoteUrl,
             ahead = parsedStatus.ahead,
             behind = parsedStatus.behind,
-            merging = merging,
+            merging = stands("MERGE_HEAD"),
+            reverting = stands("REVERT_HEAD"),
             changes = parsedStatus.changes,
             branches = branches,
             tags = tags,
@@ -111,6 +112,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
             is GitOp.RenameBranch -> runAction(root, listOf("branch", "-m", op.oldName, op.newName))
             is GitOp.MergeBranch -> runAction(root, listOf("merge", "--no-edit", op.branch))
             GitOp.AbortMerge -> runAction(root, listOf("merge", "--abort"))
+            GitOp.AbortRevert -> runAction(root, listOf("revert", "--abort"))
             is GitOp.ResolveConflict -> resolveConflict(root, op.path, op.resolution)
             is GitOp.Stash -> runAction(
                 root,
@@ -438,7 +440,7 @@ class DesktopGitBackend(private val git: String = "git") : GitBackend {
         private const val COMMIT_REFS_INDEX = 6
         private const val RENAME_TOKENS = 3
         private val WATCH_SETTLE = 300.milliseconds
-        private val WATCHED_GIT_ROOT_FILES = setOf("HEAD", "index", "MERGE_HEAD", "packed-refs", "ORIG_HEAD")
+        private val WATCHED_GIT_ROOT_FILES = setOf("HEAD", "index", "MERGE_HEAD", "REVERT_HEAD", "packed-refs", "ORIG_HEAD")
         private val TRACK_AHEAD = Regex("""ahead (\d+)""")
         private val TRACK_BEHIND = Regex("""behind (\d+)""")
 

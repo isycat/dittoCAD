@@ -1,6 +1,7 @@
 package dittocad.github
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +20,7 @@ class StandInGitHub : Http {
     private val trees = mutableMapOf<String, Map<String, String>>()
     private val commits = mutableMapOf<String, Made>()
     val branches = mutableMapOf<String, String>()
+    val tags = mutableMapOf<String, String>()
     val asked = mutableListOf<String>()
     var away = false
     var signedIn = true
@@ -51,25 +53,29 @@ class StandInGitHub : Http {
 
     fun message(branch: String = "main") = commits.getValue(branches.getValue(branch)).message
 
+    fun parents(branch: String = "main") = commits.getValue(branches.getValue(branch)).parents
+
     override suspend fun send(method: String, url: String, headers: Map<String, String>, body: String?): Answer {
         if (away) throw Unreachable()
-        val path = url.substringAfter("/repos/somebody/part/")
+        val path = url.substringAfter("/repos/somebody/part").removePrefix("/")
         asked += "$method $path"
         if (!signedIn) return Answer(401, "")
+        if (path.isEmpty()) return Answer(200, """{"default_branch":"main"}""")
         val said = body?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty()
         val last = path.substringAfterLast('/').substringBefore('?')
+        if (path.startsWith("branches") || path.startsWith("tags?") || path.startsWith("git/refs")) return named(method, path, said)
         if (method == "GET" && path.startsWith("commits?sha=")) return Answer(200, history(path))
         if (method == "GET" && path.startsWith("contents/")) {
             val (file, at) = path.removePrefix("contents/").split("?ref=")
             return commits.getValue(at).tree[file]?.let { Answer(200, blobs.getValue(it).decodeToString()) } ?: Answer(404, "")
         }
         return when ("$method ${path.substringBeforeLast('/')}") {
-            "GET commits" -> Answer(200, listed(last))
+            "GET commits" -> Answer(200, listed(branches[last] ?: tags[last] ?: last))
             "GET git/ref/heads" -> when {
                 branches.isEmpty() -> Answer(409, "")
                 else -> branches[last]?.let { Answer(200, """{"object":{"sha":"$it"}}""") } ?: Answer(404, "")
             }
-            "GET compare" -> last.split("...").let { (base, head) -> Answer(200, """{"ahead_by":${since(base, head)}}""") }
+            "GET compare" -> last.split("...").let { (base, head) -> Answer(200, beside(base, head)) }
             "GET git/commits" -> Answer(200, commit(last))
             "GET git/trees" -> Answer(200, """{"truncated":false,"tree":[${entries(trees.getValue(last))}]}""")
             "GET git/blobs" -> Answer(
@@ -84,12 +90,6 @@ class StandInGitHub : Http {
                     else -> newCommit(JsonObject(said))
                 },
             )
-            "PATCH git/refs/heads" -> {
-                val to = said.getValue("sha").jsonPrimitive.content
-                if (branches[last] !in commits.getValue(to).parents) return Answer(422, """{"message":"Update is not a fast forward"}""")
-                branches[last] = to
-                Answer(200, "{}")
-            }
             "PUT contents" -> {
                 commit(mapOf(last to Base64.decode(said.getValue("content").jsonPrimitive.content).decodeToString()))
                 Answer(201, "{}")
@@ -98,13 +98,45 @@ class StandInGitHub : Http {
         }
     }
 
+    private fun workflows(sha: String) = commits.getValue(sha).tree.filterKeys { it.startsWith(".github/workflows/") }
+
+    /** What GitHub does with branches and tags. */
+    private fun named(method: String, path: String, said: Map<String, JsonElement>): Answer {
+        val name = path.substringAfterLast('/')
+        val refs = if (path.startsWith("tags") || "/tags/" in path) tags else branches
+        fun told(key: String) = said.getValue(key).jsonPrimitive.content
+        when {
+            method == "GET" -> return Answer(
+                200,
+                refs.entries.joinToString(",", "[", "]") { (name, sha) -> """{"name":"$name","commit":{"sha":"$sha"}}""" },
+            )
+            method == "DELETE" -> refs.remove(name) ?: return Answer(422, "")
+            method == "PATCH" -> {
+                if (workflows(branches.getValue(name)) != workflows(told("sha"))) return Answer(403, """{"message":"$REFUSED"}""")
+                if (branches[name] !in before(told("sha"))) return Answer(422, """{"message":"Update is not a fast forward"}""")
+                branches[name] = told("sha")
+            }
+            path.endsWith("/rename") -> {
+                val from = path.removeSurrounding("branches/", "/rename")
+                if (told("new_name") in branches) return Answer(422, "")
+                branches[told("new_name")] = checkNotNull(branches.remove(from))
+            }
+            else -> {
+                val made = if (told("ref").startsWith("refs/tags/")) tags else branches
+                val new = told("ref").substringAfter("refs/").substringAfter('/')
+                if (new in made) return Answer(422, """{"message":"Reference already exists"}""")
+                made[new] = told("sha")
+            }
+        }
+        return Answer(200, "{}")
+    }
+
     private fun history(path: String): String {
         val from = path.substringAfter("sha=").substringBefore('&')
         val page = path.substringAfter("&page=").toInt()
         val count = path.substringAfter("per_page=").substringBefore('&').toInt()
-        return generateSequence(from) {
-            commits.getValue(it).parents.firstOrNull()
-        }.drop((page - 1) * count).take(count).joinToString(",", "[", "]", transform = ::listed)
+        val newestFirst = before(from).sortedByDescending { it.removePrefix("commit").toInt() }
+        return newestFirst.drop((page - 1) * count).take(count).joinToString(",", "[", "]", transform = ::listed)
     }
 
     private fun listed(sha: String): String = commits.getValue(sha).let { commit ->
@@ -122,20 +154,23 @@ class StandInGitHub : Http {
         """{"sha":"$sha","parents":[${commit.parents.joinToString { """{"sha":"$it"}""" }}],"files":[$files],
             "commit":{"tree":{"sha":"${tree(
             commit.tree,
-        )}"},"author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":"${commit.message}"}}"""
+        )}"},"author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":${JsonPrimitive(commit.message)}}}"""
     }
 
-    private fun since(base: String, head: String) = generateSequence(head) { commits.getValue(it).parents.firstOrNull() }.takeWhile {
-        it !=
-            base
-    }.count()
+    /** The commit [sha] and all before it. */
+    private fun before(sha: String): Set<String> = commits.getValue(sha).parents.flatMapTo(mutableSetOf(sha), ::before)
+
+    private fun beside(base: String, head: String): String {
+        val common = (before(base) intersect before(head)).maxBy { it.removePrefix("commit").toInt() }
+        return """{"ahead_by":${(before(head) - before(base)).size},"merge_base_commit":{"sha":"$common"}}"""
+    }
 
     private fun entries(files: Map<String, String>) =
         files.entries.joinToString { (path, sha) -> """{"path":"$path","type":"blob","sha":"$sha"}""" }
 
     private fun commit(sha: String): String = commits.getValue(sha).let { commit ->
         """{"sha":"$sha","tree":{"sha":"${tree(commit.tree)}"},"parents":[${commit.parents.joinToString { """{"sha":"$it"}""" }}],
-            "author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":"${commit.message}"}"""
+            "author":{"name":"Somebody","date":"2026-01-01T00:00:00Z"},"message":${JsonPrimitive(commit.message)}}"""
     }
 
     private fun newTree(said: JsonObject): String {
@@ -159,3 +194,6 @@ class StandInGitHub : Http {
 
     private fun sha(sha: String) = buildJsonObject { put("sha", JsonPrimitive(sha)) }.toString()
 }
+
+/** What GitHub says to an app that would change a workflow and may not. */
+private const val REFUSED = "refusing to allow a GitHub App to create or update workflow without `workflows` permission"

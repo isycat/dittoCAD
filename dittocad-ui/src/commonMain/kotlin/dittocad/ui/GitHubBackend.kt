@@ -3,10 +3,25 @@ package dittocad.ui
 import dittocad.github.Changed
 import dittocad.github.Commit
 import dittocad.github.GitHubFailure
+import dittocad.github.Named
 import dittocad.github.Repository
 import dittocad.github.WorkingCopy
+import dittocad.github.behind
+import dittocad.github.branches
 import dittocad.github.changed
+import dittocad.github.committed
+import dittocad.github.defaultBranch
+import dittocad.github.deleteBranch
+import dittocad.github.deleteTag
+import dittocad.github.makeBranch
+import dittocad.github.makeTag
+import dittocad.github.merge
 import dittocad.github.read
+import dittocad.github.renameBranch
+import dittocad.github.revert
+import dittocad.github.switchTo
+import dittocad.github.tags
+import dittocad.github.theirs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -18,6 +33,9 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
     // The history read last of each repository, for as many commits and at the commit it was read at.
     private val histories = mutableMapOf<String, History>()
 
+    // The branches and tags read last of each repository.
+    private val names = mutableMapOf<String, Names>()
+
     // How many commits GitHub had more when last asked, by repository.
     private val behind = mutableMapOf<String, Int>()
 
@@ -27,6 +45,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
     override suspend fun snapshot(repoRoot: String, projectDir: String, commitLimit: Int): GitRepoSnapshot {
         val repository = repository(repoRoot)
         val history = historyOf(repoRoot, repository, commitLimit)
+        val names = namesOf(repoRoot, repository)
         val copy = repository.copy
         return GitRepoSnapshot(
             repoRoot = repoRoot,
@@ -37,14 +56,19 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             remoteUrl = repoRoot,
             ahead = 0,
             behind = behind[repoRoot] ?: 0,
-            merging = false,
+            merging = copy.merging != null,
             changes = changesIn(copy),
-            branches = emptyList(),
-            tags = emptyList(),
-            commits = history?.commits.orEmpty(),
+            branches = names?.branches.orEmpty().map {
+                GitBranch(it.name, isCurrent = it.name == copy.link.branch, isRemote = false, tipHash = it.sha)
+            },
+            tags = names?.tags.orEmpty().map { GitTag(it.name, it.sha) },
+            commits = history?.commits.orEmpty().map { it.told(namesAt(it.sha, copy, names)) },
             hasMoreCommits = history?.more == true,
             onGitHub = copy.link.name,
             historyRead = history != null,
+            branchesRead = names != null,
+            reverting = copy.reverting != null,
+            mainBranch = names?.main,
         )
     }
 
@@ -54,35 +78,36 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
         histories[repoRoot]?.takeIf { it.base == base && it.count >= count }?.let { return it }
         return try {
             val (commits, more) = repository.history(count)
-            val branch = GitRef(repository.copy.link.branch, GitRefKind.LOCAL_BRANCH)
-            History(
-                base,
-                count,
-                commits.map {
-                    it.told(
-                        if (it.sha ==
-                            base
-                        ) {
-                            listOf(branch)
-                        } else {
-                            emptyList()
-                        },
-                    )
-                },
-                more,
-            ).also { histories[repoRoot] = it }
+            History(base, count, commits, more).also { histories[repoRoot] = it }
         } catch (_: GitHubFailure) {
             histories[repoRoot]
         }
     }
 
-    private class History(val base: String?, val count: Int, val commits: List<GitCommit>, val more: Boolean)
+    /** The branches and tags, read anew after a fetch or a change of them; null while there is no access to read them. */
+    private suspend fun namesOf(repoRoot: String, repository: Repository): Names? = names[repoRoot] ?: try {
+        Names(repository.branches(), repository.tags(), repository.defaultBranch()).also { names[repoRoot] = it }
+    } catch (_: GitHubFailure) {
+        null
+    }
+
+    /** The branch worked on first, at the commit it is at here, then the others and the tags there. */
+    private fun namesAt(sha: String, copy: WorkingCopy, names: Names?): List<GitRef> =
+        listOfNotNull(GitRef(copy.link.branch, GitRefKind.LOCAL_BRANCH).takeIf { sha == copy.base }) +
+            names?.branches.orEmpty().filter { it.sha == sha && it.name != copy.link.branch }
+                .map { GitRef(it.name, GitRefKind.LOCAL_BRANCH) } +
+            names?.tags.orEmpty().filter { it.sha == sha }.map { GitRef(it.name, GitRefKind.TAG) }
+
+    private class History(val base: String?, val count: Int, val commits: List<Commit>, val more: Boolean)
+
+    private class Names(val branches: List<Named>, val tags: List<Named>, val main: String)
 
     override suspend fun readFile(repoRoot: String, repoRelativePath: String, revision: String?): String? = try {
         repository(repoRoot).run {
             when (revision) {
                 null -> read(repoRelativePath)
                 "HEAD" -> committed(repoRelativePath)
+                THEIRS_MERGED, THEIRS_REVERTED -> theirs(repoRelativePath)
                 else -> read(repoRelativePath, revision)
             }
         }
@@ -98,10 +123,7 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
 
     override suspend fun run(repoRoot: String, op: GitOp): GitActionResult {
         val repository = repository(repoRoot)
-        if (op is GitOp.Commit) {
-            if (repository.copy.conflicts.isNotEmpty()) return GitActionResult.Failed(Language.spoken.githubConflictsFirst())
-            if (repository.copy.staged.isEmpty()) return GitActionResult.Failed(Language.spoken.gitCommitNeedsStaged())
-        }
+        whyNot(op, repository.copy)?.let { return GitActionResult.Failed(it) }
         return try {
             repository.does(repoRoot, op)
             GitActionResult.Ok()
@@ -112,7 +134,17 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             GitActionResult.Failed(whyOnGitHub(out), signedOut = true)
         } catch (failed: GitHubFailure) {
             GitActionResult.Failed(whyOnGitHub(failed))
+        } finally {
+            if (!op.staysHere()) names -= repoRoot
         }
+    }
+
+    /** Why [op] can't be done on [copy] as it stands, before GitHub is asked anything. */
+    private fun whyNot(op: GitOp, copy: WorkingCopy): String? = when {
+        op !is GitOp.Commit && op != GitOp.Pull -> null
+        copy.conflicts.isNotEmpty() -> Language.spoken.githubConflictsFirst()
+        op == GitOp.Pull || copy.merging != null || copy.staged.isNotEmpty() -> null
+        else -> Language.spoken.gitCommitNeedsStaged()
     }
 
     private suspend fun Repository.does(repoRoot: String, op: GitOp) {
@@ -131,10 +163,19 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
             }
             // A commit is on GitHub as soon as it is made.
             GitOp.Push -> Unit
-            is GitOp.SwitchBranch, is GitOp.CheckoutRemoteBranch, is GitOp.CreateBranch, is GitOp.DeleteBranch, is GitOp.RenameBranch,
-            is GitOp.MergeBranch, GitOp.AbortMerge, is GitOp.Stash, is GitOp.CreateTag, is GitOp.DeleteTag, is GitOp.RevertCommit,
-            is GitOp.SetRemote,
-            -> error("the git panel offers no $op on GitHub")
+            is GitOp.SwitchBranch -> {
+                switchTo(op.branch)
+                behind -= repoRoot
+            }
+            is GitOp.CreateBranch -> makeBranch(op.name, op.startPoint, op.checkout)
+            is GitOp.DeleteBranch -> deleteBranch(op.name, op.force)
+            is GitOp.RenameBranch -> renameBranch(op.oldName, op.newName)
+            is GitOp.MergeBranch -> merge(op.branch)
+            GitOp.AbortMerge, GitOp.AbortRevert -> change(WorkingCopy::undone)
+            is GitOp.CreateTag -> makeTag(op.name, op.target)
+            is GitOp.DeleteTag -> deleteTag(op.name)
+            is GitOp.RevertCommit -> revert(op.hash)
+            is GitOp.CheckoutRemoteBranch, is GitOp.Stash, is GitOp.SetRemote -> error("the git panel offers no $op on GitHub")
         }
     }
 
@@ -142,6 +183,12 @@ class GitHubBackend(private val gitHub: GitHub) : GitBackend {
 
     private suspend fun repository(root: String): Repository =
         checkNotNull(GitHubPlace.of(root)?.let { gitHub.repository(it.name) }) { "$root is not connected here" }
+}
+
+/** Whether this changes the copy here and nothing on GitHub. */
+private fun GitOp.staysHere() = when (this) {
+    is GitOp.Stage, is GitOp.Unstage, is GitOp.Discard, is GitOp.ResolveConflict, GitOp.AbortMerge, GitOp.AbortRevert -> true
+    else -> false
 }
 
 private fun Commit.told(refs: List<GitRef>) =
@@ -167,7 +214,9 @@ private fun changesIn(copy: WorkingCopy): List<GitChange> {
         val kind = if (path in copy.conflicts) ChangeKind.CONFLICTED else kindOf(path, edit.blob == null, ChangeKind.UNTRACKED)
         GitChange(path, kind, staged = false)
     }
-    return (staged + edited).sortedBy(GitChange::path)
+    // Of a merge, the file as it is here stands until a side is chosen: no edit of it.
+    val waiting = (copy.conflicts - copy.edited.keys).keys.map { GitChange(it, ChangeKind.CONFLICTED, staged = false) }
+    return (staged + edited + waiting).sortedBy(GitChange::path)
 }
 
 /** Git for a project where it is: GitHub's for one in a repository there ([gitHub]), git on this computer for any other ([local]). */

@@ -26,6 +26,8 @@ sealed interface GitOp {
 
     data object AbortMerge : GitOp
 
+    data object AbortRevert : GitOp
+
     data class ResolveConflict(val path: String, val resolution: ConflictResolution) : GitOp
 
     data class Stash(val message: String? = null) : GitOp

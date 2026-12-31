@@ -182,6 +182,13 @@ class DesktopGitBackendTest {
         val revertedText = backend.readFile(repo.toString(), conflictFile.path, null)
         assertNotNull(revertedText)
         assertTrue("20 mm" in revertedText, "reverted back to 20 mm: $revertedText")
+
+        assertIs<GitActionResult.Failed>(backend.run(repo.toString(), GitOp.RevertCommit(merged.commits.first().hash + "^")))
+        assertTrue(backend.snapshot(repo.toString(), repo.toString(), 20).reverting)
+        val before = backend.readFile(repo.toString(), conflictFile.path, THEIRS_REVERTED)
+        assertTrue("10 mm" in before.orEmpty(), "the side of a revert is the file before the commit taken back: $before")
+        assertIs<GitActionResult.Ok>(backend.run(repo.toString(), GitOp.AbortRevert))
+        assertFalse(backend.snapshot(repo.toString(), repo.toString(), 20).reverting)
     }
 
     @Test

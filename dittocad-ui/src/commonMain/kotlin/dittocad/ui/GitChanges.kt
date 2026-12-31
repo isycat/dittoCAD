@@ -35,6 +35,7 @@ import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.TextArea
 import com.isycat.compose.ditto.ValueChange
@@ -54,14 +55,11 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
         )
     }
     ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-        if (snapshot.merging || conflicts.isNotEmpty()) {
+        if (snapshot.unfinished || conflicts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) { GitHeading(Language.spoken.gitConflictsHeading(conflicts.size)) }
-                if (snapshot.merging) {
-                    Button(Language.spoken.gitAbortMerge(), {
-                        git.performOp(GitOp.AbortMerge, reloadAfter = true)
-                    }, enabled = !git.busy)
-                }
+                if (snapshot.merging) AbortButton(git, Language.spoken.gitAbortMerge(), GitOp.AbortMerge)
+                if (snapshot.reverting) AbortButton(git, Language.spoken.gitAbortRevert(), GitOp.AbortRevert)
             }
             conflicts.forEach { change ->
                 ChangeItems(git, session, listOf(change to itemOf(change)), GIT_CONFLICT_ROW)
@@ -90,7 +88,11 @@ internal fun ColumnScope.GitChangesTab(workspace: Workspace, session: Session, a
             PieceButton(git, Icons.Outlined.Add, Language.spoken.gitStage()) { git.performOp(GitOp.Stage(listOf(change.path))) }
         }
     }
-    CommitBox(git, staged.size)
+    CommitBox(
+        git,
+        if (snapshot.unfinished) Language.spoken.gitCommitButton() else Language.spoken.gitCommitStagedButton(staged.size),
+        ready = conflicts.isEmpty() && (staged.isNotEmpty() || snapshot.merging),
+    )
 }
 
 @Composable
@@ -159,7 +161,11 @@ private fun ChangeItems(
         changes.map { (change, item) ->
             val key = GitController.worktreeDiffKey(change.path)
             changedItem(change.path, item, change.kind, git.expandedDiffPath == change.path, Modifier.testTag("$tag:${change.path}"), {
-                DiffRows(git.diffsByKey[key], loading = git.loadingKeys[key] == true)
+                DiffRows(
+                    git.diffsByKey[key],
+                    loading = git.loadingKeys[key] == true,
+                    sides = change.kind == ChangeKind.CONFLICTED,
+                )
             }) { actions(change, item) }
         },
         picked = null,
@@ -196,18 +202,38 @@ internal fun changedItem(
     )
 }
 
-/** What changed in a file, a line for each value: as it was, struck out, and as it is. */
+/**
+ * What changed in a file, a line for each value: as it was, struck out, and as it is. Where they are two [sides] to
+ * choose between, neither is old: each stands under the value's name.
+ */
 @Composable
-internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Column(Modifier.fillMaxWidth().testTag(GIT_DIFF_BOX)) {
-    when {
-        loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
-        changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
-        else -> changes.zip(namesOf(changes)) { change, name -> ValueChange(name, change.before, change.after) }
+internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean, sides: Boolean = false) =
+    Column(Modifier.fillMaxWidth().testTag(GIT_DIFF_BOX)) {
+        when {
+            loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
+            changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
+            else -> changes.zip(namesOf(changes)) { change, name ->
+                if (sides) Sides(name, ours = change.after, theirs = change.before) else ValueChange(name, change.before, change.after)
+            }
+        }
+    }
+
+/** The value [name] on both sides; a side without it shows a dash. */
+@Composable
+private fun Sides(name: String, ours: String?, theirs: String?) = Column(Modifier.fillMaxWidth()) {
+    Text(name, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+    listOf(Language.spoken.gitOurs() to ours, Language.spoken.gitTheirs() to theirs).forEach { (side, value) ->
+        PropertyRow(side) { Text(value ?: "–", style = Ditto.type.body) }
     }
 }
 
 @Composable
-private fun CommitBox(git: GitController, staged: Int) =
+private fun AbortButton(git: GitController, text: String, op: GitOp) =
+    Button(text, { git.performOp(op, reloadAfter = true) }, enabled = !git.busy)
+
+/** The message, and the commit under it, its button named [does] and to be pressed once what it commits is [ready]. */
+@Composable
+private fun CommitBox(git: GitController, does: String, ready: Boolean) =
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
         TextArea(
             git.commitDraft,
@@ -219,11 +245,11 @@ private fun CommitBox(git: GitController, staged: Int) =
             onDraft = { draft -> draft?.let { git.commitDraft = it } },
         )
         Button(
-            Language.spoken.gitCommitStagedButton(staged),
+            does,
             { git.commitStaged() },
             Modifier.testTag(GIT_COMMIT_BUTTON),
             kind = ButtonKind.Main,
-            enabled = !git.busy && git.commitDraft.isNotBlank() && staged > 0,
+            enabled = !git.busy && git.commitDraft.isNotBlank() && ready,
         )
     }
 

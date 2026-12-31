@@ -188,5 +188,9 @@ internal fun whyOnGitHub(failure: GitHubFailure): String = when (failure) {
     is GitHubFailure.NotAllowed -> Language.spoken.githubNoAccess(APP_NAME)
     is GitHubFailure.TooMany -> Language.spoken.githubTooMany()
     is GitHubFailure.Moved -> Language.spoken.githubMoved()
+    is GitHubFailure.NotCommitted -> Language.spoken.githubNotCommitted()
+    is GitHubFailure.NotMerged -> Language.spoken.githubNotMerged()
+    is GitHubFailure.Workflows -> Language.spoken.githubWorkflows(APP_NAME)
+    is GitHubFailure.NameTaken -> Language.spoken.githubNameTaken()
     is GitHubFailure.Unexpected -> Language.spoken.githubUnexpected(failure.status)
 }

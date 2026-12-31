@@ -9,7 +9,7 @@ fun GitController.performOp(op: GitOp, reloadAfter: Boolean = false, onSuccess: 
         problem = null
         try {
             // What is open and unsaved is a side of its own when GitHub's changes come in: it is saved first, never lost.
-            if (op == GitOp.Pull && isOnGitHub(repo.repoRoot) && !saveAll(workspace.files, dirtySessionsIn(repo.repoRoot))) return@enqueue
+            if (op.bringsIn() && isOnGitHub(repo.repoRoot) && !saveAll(workspace.files, dirtySessionsIn(repo.repoRoot))) return@enqueue
             when (val result = backend?.run(repo.repoRoot, op)) {
                 is GitActionResult.Ok -> onSuccess()
                 is GitActionResult.Failed -> failed(repo, result) { performOp(op, reloadAfter, onSuccess) }
@@ -22,6 +22,9 @@ fun GitController.performOp(op: GitOp, reloadAfter: Boolean = false, onSuccess: 
         }
     }
 }
+
+/** Whether this brings commits into the files that are open. */
+private fun GitOp.bringsIn() = this == GitOp.Pull || this is GitOp.MergeBranch || this is GitOp.RevertCommit
 
 /** Says why [result] was not done; where GitHub asks who is there first, it is asked, and then [again] does it. */
 private fun GitController.failed(repo: ActiveGitProject, result: GitActionResult.Failed, again: () -> Unit) {
@@ -48,7 +51,8 @@ fun GitController.commitStaged(message: String = commitDraft) {
         problem = Language.spoken.gitCommitNeedsMessage()
         return
     }
-    if (snapshot?.changes.orEmpty().none { it.staged }) {
+    // A merge that keeps every file as it is here has nothing staged, and is still to be committed.
+    if (snapshot?.changes.orEmpty().none { it.staged } && snapshot?.merging != true) {
         problem = Language.spoken.gitCommitNeedsStaged()
         return
     }
@@ -106,7 +110,7 @@ fun GitController.confirmDirtySwitch(branch: String, isRemote: Boolean, choice: 
             if (!prepareForSwitch(repo, activeBackend, choice)) return@enqueue
             val switchOp = if (isRemote) GitOp.CheckoutRemoteBranch(branch) else GitOp.SwitchBranch(branch)
             when (val switched = activeBackend.run(repo.repoRoot, switchOp)) {
-                is GitActionResult.Failed -> problem = Language.spoken.gitActionFailed(switched.reason)
+                is GitActionResult.Failed -> failed(repo, switched) { requestSwitchBranch(branch, isRemote) }
                 is GitActionResult.Ok -> Unit
             }
             runRefresh()
@@ -139,10 +143,7 @@ fun GitController.toggleChangeDiff(change: GitChange) {
     loadingKeys[key] = true
     enqueue {
         try {
-            val headPath = change.oldPath ?: change.path
-            val before = if (change.kind == ChangeKind.UNTRACKED) null else backend?.readFile(repo.repoRoot, headPath, "HEAD")
-            val after = if (change.kind == ChangeKind.DELETED) null else backend?.readFile(repo.repoRoot, change.path, null)
-            cacheDiff(key, CadGitMapper.diffCadYaml(before, after))
+            cacheDiff(key, changedIn(repo, change))
         } finally {
             loadingKeys.remove(key)
         }
