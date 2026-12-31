@@ -48,10 +48,13 @@ class GitHubUiTest {
         kept.toFile().deleteRecursively()
     }
 
+    /** The repositories the person has given access to on GitHub. */
+    private var given = """[{"id":1,"full_name":"somebody/part","default_branch":"main","private":true}]"""
+
     private val http = Http { method, url, headers, body ->
         when (url) {
             "https://sign.example/cad/app" -> Answer(200, """{"client":"c","slug":"s","callback":"https://sign.example/cad/callback","connected":""}""")
-            "https://sign.example/cad/repositories" -> Answer(200, """[{"id":1,"full_name":"somebody/part","default_branch":"main","private":true}]""")
+            "https://sign.example/cad/repositories" -> Answer(200, given)
             "https://sign.example/cad/token" -> Answer(200, """{"token":"only-1","seconds":28800}""")
             else -> gitHub.send(method, url, headers, body)
         }
@@ -180,6 +183,25 @@ class GitHubUiTest {
         assertNull(workspace.git.pendingDialog)
         assertContains(depths(), "16 mm")
         assertEquals("", workspace.git.commitDraft)
+    }
+
+    @Test
+    fun theOneRepositoryJustChosenOnGitHubIsNotAskedForAgain() = uiTest {
+        gitHub.commit(ProjectFiles.write(plate("10 mm")))
+        val one = given
+        given = "[]"
+        val workspace = started()
+        shows(workspace)
+        workspace.runCommand(GitHubCommands.OPEN)
+        settle(workspace)
+        press(Language.spoken.githubContinue(), GITHUB_DIALOG)
+        settle(workspace)
+        press(Language.spoken.githubChooseOnGithub(), GITHUB_DIALOG)
+        settle(workspace)
+        given = one
+        press(Language.spoken.githubChosen(), GITHUB_DIALOG)
+        settle(workspace)
+        assertEquals("github://somebody/part/project.dittocad", workspace.front?.place)
     }
 
     @Test

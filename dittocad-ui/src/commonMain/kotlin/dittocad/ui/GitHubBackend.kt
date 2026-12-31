@@ -139,9 +139,9 @@ private fun changesIn(copy: WorkingCopy): List<GitChange> {
         path in copy.files -> ChangeKind.MODIFIED
         else -> new
     }
-    val staged = copy.staged.map { (path, edit) -> GitChange(path, kindOf(path, edit.text == null, ChangeKind.ADDED), staged = true) }
+    val staged = copy.staged.map { (path, edit) -> GitChange(path, kindOf(path, edit.blob == null, ChangeKind.ADDED), staged = true) }
     val edited = copy.edited.map { (path, edit) ->
-        val kind = if (path in copy.conflicts) ChangeKind.CONFLICTED else kindOf(path, edit.text == null, ChangeKind.UNTRACKED)
+        val kind = if (path in copy.conflicts) ChangeKind.CONFLICTED else kindOf(path, edit.blob == null, ChangeKind.UNTRACKED)
         GitChange(path, kind, staged = false)
     }
     return (staged + edited).sortedBy(GitChange::path)

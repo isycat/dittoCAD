@@ -14,7 +14,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
-import kotlin.io.path.readText
+import kotlin.io.path.readBytes
 
 /** GitHub on the desktop, signed in to through [signIn]: its pages open in the system's browser, as [browse] does. */
 fun desktopGitHub(signIn: String, kept: Path, browse: (URI) -> Unit): GitHub {
@@ -27,32 +27,34 @@ internal class FolderCopy(folder: Path, name: String) : KeptCopy {
     private val own = folder.resolve(name)
     private val file = own.resolve("copy.json")
 
-    override suspend fun copy(): WorkingCopy? = readOrNull(file)?.let { Json.decodeFromString(it) }
+    override suspend fun copy(): WorkingCopy? = readOrNull(file)?.let { Json.decodeFromString(it.decodeToString()) }
 
-    override suspend fun keep(copy: WorkingCopy) = write(file, Json.encodeToString(copy))
+    override suspend fun keep(copy: WorkingCopy) = write(file, Json.encodeToString(copy).encodeToByteArray())
 
-    override suspend fun text(blob: String): String? = readOrNull(textOf(blob))
+    override suspend fun content(blob: String): ByteArray? = readOrNull(contentOf(blob))
 
-    override suspend fun keep(blob: String, text: String) = write(textOf(blob), text)
+    override suspend fun keep(blob: String, content: ByteArray) = write(contentOf(blob), content)
+
+    override suspend fun drop(blobs: Set<String>) = withContext(offWindowFiles) { blobs.forEach { Files.deleteIfExists(contentOf(it)) } }
 
     @OptIn(ExperimentalPathApi::class)
     override suspend fun forget() = withContext(offWindowFiles) { own.deleteRecursively() }
 
-    private fun textOf(blob: String): Path {
+    private fun contentOf(blob: String): Path {
         require(blob.all(Char::isLetterOrDigit)) { "$blob names no content" }
-        return own.resolve("texts").resolve(blob)
+        return own.resolve("contents").resolve(blob)
     }
 
-    private suspend fun readOrNull(at: Path): String? = withContext(offWindowFiles) {
+    private suspend fun readOrNull(at: Path): ByteArray? = withContext(offWindowFiles) {
         try {
-            at.readText()
+            at.readBytes()
         } catch (_: NoSuchFileException) {
             null
         }
     }
 
-    private suspend fun write(at: Path, text: String) = withContext(offWindowFiles) {
+    private suspend fun write(at: Path, content: ByteArray) = withContext(offWindowFiles) {
         Files.createDirectories(at.parent)
-        writeWhole(at, text.encodeToByteArray())
+        writeWhole(at, content)
     }
 }

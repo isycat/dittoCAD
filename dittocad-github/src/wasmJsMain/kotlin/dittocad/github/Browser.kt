@@ -39,23 +39,39 @@ private external fun fetched(method: String, url: String, headers: String, body:
 class BrowserPages : GitHubPages {
     private var window: JsAny? = null
 
+    /** Takes what the window comes back with. */
+    private var onReturn: (String) -> Unit = {}
+
+    /** Whether the window is back on the page's own domain, where it can be sent on without another press. */
+    private var back = false
+
     override suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned {
         val returned = CompletableDeferred<String>()
-        go(at(signIn.callback, besidePage(RETURN_PAGE))) { returned.complete(it) }
+        onReturn = { returned.complete(it) }
+        go(at(signIn.callback, besidePage(RETURN_PAGE)))
         return Returned(signIn.callback, Json.decodeFromString(returned.await()))
     }
 
-    override fun open(address: String) = go(address) {}
+    override fun open(address: String) = go(address)
 
     override fun done() {
         window?.let(::close)
         window = null
+        back = false
     }
 
-    /** Opens the window at [address], in place of one still open; [on] takes what comes back. */
-    private fun go(address: String, on: (String) -> Unit) {
+    /** Sends the window that is back on to [address], or opens one there: a browser opens none without a press just before. */
+    private fun go(address: String) {
+        window?.takeIf { back }?.let {
+            back = false
+            sendOn(it, address)
+            return
+        }
         done()
-        window = opened(address, CHANNEL, on) ?: throw NotConnected.Blocked()
+        window = opened(address, CHANNEL) {
+            back = true
+            onReturn(it)
+        } ?: throw NotConnected.Blocked()
     }
 
     private companion object {
@@ -85,6 +101,9 @@ private external fun opened(address: String, name: String, on: (String) -> Unit)
 
 @JsFun("({ window, channel }) => { channel.postMessage('close'); channel.close(); window.close(); }")
 private external fun close(open: JsAny)
+
+@JsFun("({ channel }, address) => channel.postMessage('go ' + address)")
+private external fun sendOn(open: JsAny, address: String)
 
 object BrowserRandomness : Randomness {
     override fun bytes(count: Int): ByteArray = Base64.decode(random(count))

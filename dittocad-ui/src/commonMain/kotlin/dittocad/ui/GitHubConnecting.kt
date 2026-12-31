@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -112,11 +113,17 @@ internal class GitHubConnecting(private val workspace: Workspace, private val gi
 
     private fun directoryPath() = directory.trim().trim('/').let { if (it.isEmpty()) "" else "$it/" }
 
-    /** Lists the repositories the person gave access to. */
-    suspend fun list() = trying(Step.Start) {
-        val given = gitHub.connection.repositories()
-        picked = given.singleOrNull()?.id ?: picked?.takeIf { id -> given.any { it.id == id } }
-        step = Step.Repositories(given)
+    /** Lists the repositories the person gave access to; where they have just [chosen] on GitHub and it is one, goes on with it. */
+    suspend fun list(chosen: Boolean = false) {
+        val back = if (chosen) Step.Choosing else Step.Start
+        var one = false
+        val listed = trying(back) {
+            val given = gitHub.connection.repositories(stays = chosen)
+            one = given.size == 1
+            picked = given.singleOrNull()?.id ?: picked?.takeIf { id -> given.any { it.id == id } }
+            step = Step.Repositories(given)
+        }
+        if (listed && chosen && one) connect() else gitHub.connection.cancel()
     }
 
     /** Opens GitHub's page where the person chooses which repositories dittoCAD may reach. */
@@ -194,14 +201,15 @@ private fun GitHubConnecting.Step.question(): String = when (this) {
 @Composable
 internal fun GitHubDialog(connecting: GitHubConnecting) {
     val scope = rememberCoroutineScope()
-    val problem: @Composable () -> Unit = { connecting.problem?.let { NoticeBar(it, tone = Tone.Failed, inPanel = true) } }
+    val problem: @Composable () -> Unit = { connecting.problem?.let { NoticeBar(it, Modifier.fillMaxWidth(), tone = Tone.Failed, inPanel = true) } }
     when (val step = connecting.step) {
         GitHubConnecting.Step.Start -> Connect(connecting, Language.spoken.githubContinue(), { scope.launch { connecting.list() } }) {
             problem()
             Asked(Language.spoken.githubAccessDetail(APP_NAME))
         }
         GitHubConnecting.Step.Waiting -> Connect(connecting, Language.spoken.githubContinue(), {}, enabled = false) { Waiting() }
-        GitHubConnecting.Step.Choosing -> Connect(connecting, Language.spoken.githubChosen(), { scope.launch { connecting.list() } }) {
+        GitHubConnecting.Step.Choosing -> Connect(connecting, Language.spoken.githubChosen(), { scope.launch { connecting.list(chosen = true) } }) {
+            problem()
             Asked(Language.spoken.githubChoosingDetail())
         }
         is GitHubConnecting.Step.Repositories -> Repositories(connecting, step, scope, problem)
@@ -215,6 +223,7 @@ internal fun GitHubDialog(connecting: GitHubConnecting) {
                 step.roots.map { ListItem(it, projectTitleOf("${step.repository.copy.link.name}/$it"), about = it, icon = Icons.Outlined.Inventory2) },
                 connecting.pickedRoot,
                 { connecting.pickedRoot = it ?: connecting.pickedRoot },
+                oneColumn = true,
             )
         }
         is GitHubConnecting.Step.Directory -> {
@@ -249,6 +258,7 @@ private fun Repositories(connecting: GitHubConnecting, step: GitHubConnecting.St
             step.given.map { ListItem(it.id, it.name, icon = if (it.private) Icons.Outlined.Lock else Icons.Outlined.Public) },
             connecting.picked,
             { connecting.picked = it ?: connecting.picked },
+            oneColumn = true,
         )
     }
 }
@@ -309,7 +319,7 @@ internal fun GitHubSignInDialog(gitHub: GitHub, dialog: GitDialogState.SignIn, c
         width = DialogWidth.Form,
         enabled = !waiting,
     ) {
-        problem?.let { NoticeBar(it, tone = Tone.Failed, inPanel = true) }
+        problem?.let { NoticeBar(it, Modifier.fillMaxWidth(), tone = Tone.Failed, inPanel = true) }
         if (waiting) Waiting() else Asked(Language.spoken.githubSignInDetail(APP_NAME))
     }
 }
@@ -333,7 +343,7 @@ internal fun GitHubDisconnectDialog(workspace: Workspace, dialog: GitDialogState
         width = DialogWidth.Form,
         aside = { Button(Language.spoken.githubPermissions(), { scope.launch { gitHub.connection.choose() } }, kind = ButtonKind.Text) },
     ) {
-        if (dialog.uncommitted > 0) NoticeBar(Language.spoken.githubDisconnectUncommitted(dialog.uncommitted), tone = Tone.Warning, inPanel = true)
+        if (dialog.uncommitted > 0) NoticeBar(Language.spoken.githubDisconnectUncommitted(dialog.uncommitted), Modifier.fillMaxWidth(), tone = Tone.Warning, inPanel = true)
         Asked(Language.spoken.githubDisconnectDetail(APP_NAME))
     }
 }

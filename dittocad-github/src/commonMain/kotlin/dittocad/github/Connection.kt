@@ -18,6 +18,7 @@ interface GitHubPages {
     /**
      * Opens the page at the address [at] makes of the one GitHub is to return to, and of the app's page the endpoint is
      * to send the person on to, null where GitHub returns here by itself; waits until it does, with what came back.
+     * A window left open by the visit before goes on there.
      */
     suspend fun visit(signIn: SignIn, at: (back: String, page: String?) -> String): Returned
 
@@ -77,8 +78,11 @@ class Connection(
     /** The token that reaches the repository [number]; null while there is none. */
     fun token(number: Long): String? = tokens[number]
 
-    /** The repositories the person gave dittoCAD access to, asked of GitHub by them. */
-    suspend fun repositories(): List<Given> = JSON.decodeFromString(ask("repositories", signedIn(null)))
+    /**
+     * The repositories the person gave dittoCAD access to, asked of GitHub by them. The window [stays] where the caller
+     * may go on to [connect] at once, and is closed by that, or by [cancel].
+     */
+    suspend fun repositories(stays: Boolean = false): List<Given> = JSON.decodeFromString(ask("repositories", signedIn(null, stays)))
 
     /** Gets access to the repository [number] alone, for this session. */
     suspend fun connect(number: Long) {
@@ -117,7 +121,7 @@ class Connection(
 
     private suspend fun app(): SignIn = known ?: JSON.decodeFromString<SignIn>(sent("GET", "app", null)).also { known = it }
 
-    private suspend fun signedIn(repository: Long?): String {
+    private suspend fun signedIn(repository: Long?, stays: Boolean = false): String {
         val secret = secret()
         val verifier = secret()
         val challenge = URL_SAFE.encode(randomness.sha256(verifier.encodeToByteArray()))
@@ -129,7 +133,7 @@ class Connection(
             "$site/login/oauth/authorize?client_id=${app.client}&redirect_uri=${asked(back)}&state=$state&code_challenge=$challenge&code_challenge_method=S256"
         }
         // What comes next is asked in the app, so the window doesn't stay in front of it.
-        pages.done()
+        if (!stays) pages.done()
         if (returned.values["state"] != state) throw NotConnected.Stale()
         if (returned.values["error"] == "access_denied") throw NotConnected.Declined()
         val code = returned.values["code"] ?: throw NotConnected.Stale()

@@ -110,6 +110,8 @@ class CadGitMapperTest {
         assertTrue(diff.any { it.kind == PropertyChangeKind.MODIFIED && it.before == "10 mm" && it.after == "14 mm" }, "$diff")
         assertTrue(diff.any { it.kind == PropertyChangeKind.MODIFIED && it.before == "8 mm" && it.after == "10 mm" }, "$diff")
         assertTrue(diff.any { it.kind == PropertyChangeKind.ADDED && it.after == "2 mm" }, "$diff")
+        assertTrue(namesOf(diff).containsAll(listOf("Distance", "Hole", "Fillet")), "${namesOf(diff)}")
+        assertTrue(namesOf(diff).none { '[' in it || '.' in it }, "${namesOf(diff)}")
         assertEquals(emptyList(), CadGitMapper.diffCadYaml(afterYaml, afterYaml))
         assertEquals(emptyList(), CadGitMapper.diffCadYaml("not: [valid: yaml", null))
     }

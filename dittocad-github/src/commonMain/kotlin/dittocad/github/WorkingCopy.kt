@@ -6,9 +6,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Link(val number: Long, val name: String, val branch: String)
 
-/** A file changed: [text] what it holds now, null where it is gone. */
+/** A file changed: [blob] names what it holds now, null where it is gone. */
 @Serializable
-data class Edit(val text: String?)
+data class Edit(val blob: String?)
 
 /**
  * A repository's files as a person has them open: as they stand in the commit [base], [staged] to be committed, and as
@@ -27,15 +27,19 @@ data class WorkingCopy(
 ) {
     /** The paths of the files there are now. */
     val paths: Set<String>
-        get() = files.keys.filterTo(mutableSetOf()) { (edited[it] ?: staged[it])?.let { edit -> edit.text != null } ?: true } +
-            (staged + edited).filterValues { it.text != null }.keys
+        get() = files.keys.filterTo(mutableSetOf()) { (edited[it] ?: staged[it])?.let { edit -> edit.blob != null } ?: true } +
+            (staged + edited).filterValues { it.blob != null }.keys
+
+    /** Every blob this copy names. */
+    val blobs: Set<String>
+        get() = files.values.toSet() + (staged.values + edited.values + conflicts.values).mapNotNull(Edit::blob)
 
     val clean: Boolean get() = staged.isEmpty() && edited.isEmpty()
 
-    fun write(path: String, text: String?): WorkingCopy {
-        val stands = staged[path]
-        val same = if (stands != null) stands.text == text else text == null && path !in files
-        return copy(edited = if (same) edited - path else edited + (path to Edit(text)))
+    /** [path] holding [blob] now, null where it goes; one that holds what is staged, or else committed, is no edit. */
+    fun write(path: String, blob: String?): WorkingCopy {
+        val stands = staged[path]?.blob ?: files[path].takeIf { path !in staged }
+        return copy(edited = if (stands == blob) edited - path else edited + (path to Edit(blob)))
     }
 
     fun stage(paths: Collection<String>): WorkingCopy {

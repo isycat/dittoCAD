@@ -12,12 +12,15 @@ interface KeptCopy {
 
     suspend fun keep(copy: WorkingCopy)
 
-    /** The text of the file [blob] names by its content, where it was read before. */
-    suspend fun text(blob: String): String?
+    /** The content [blob] names, where it was read or written before. */
+    suspend fun content(blob: String): ByteArray?
 
-    suspend fun keep(blob: String, text: String)
+    suspend fun keep(blob: String, content: ByteArray)
 
-    /** Lets go of the copy and of every text read into it. */
+    /** Lets go of the contents [blobs] name, which nothing in the copy does any more. */
+    suspend fun drop(blobs: Set<String>)
+
+    /** Lets go of the copy and of every content read into it. */
     suspend fun forget()
 }
 
@@ -41,8 +44,10 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     }
 
     private suspend fun keep(changed: WorkingCopy) {
+        val before = copy.blobs
         kept.keep(changed)
         copy = changed
+        (before - changed.blobs).takeIf { it.isNotEmpty() }?.let { kept.drop(it) }
     }
 
     /** Changes the copy as [change] says, and keeps it before anything reads it. */
@@ -57,9 +62,12 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     }
 
     /** What [path] holds now, or as staged, or as committed; null where there is no such file. */
-    suspend fun read(path: String): String? = with(copy) { (edited[path] ?: staged[path])?.let { return it.text } }.let { committed(path) }
+    suspend fun content(path: String): ByteArray? = with(copy) { edited[path] ?: staged[path] ?: Edit(files[path]) }.blob?.let { contentOf(it) }
 
-    suspend fun committed(path: String): String? = copy.files[path]?.let { text(it) }
+    /** The text [path] holds now; null where there is no such file. */
+    suspend fun read(path: String): String? = content(path)?.decodeToString()
+
+    suspend fun committed(path: String): String? = copy.files[path]?.let { contentOf(it) }?.decodeToString()
 
     /** What each of [paths] holds now, those that are there: what was not read before is asked of GitHub side by side. */
     suspend fun read(paths: Collection<String>): Map<String, String> = coroutineScope {
@@ -67,14 +75,16 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     }
 
     /** Writes each of [files]: its text, or null where it goes. One that holds what is committed is no edit. */
-    suspend fun write(files: Map<String, String?>) {
-        val committed = files.keys.associateWith { path -> if (path in copy.staged) null else committed(path) }
-        change { copy ->
-            files.entries.fold(copy) { now, (path, text) ->
-                val as_was = path !in now.staged && text != null && committed[path] == text
-                if (as_was) now.copy(edited = now.edited - path) else now.write(path, text)
-            }
-        }
+    suspend fun write(files: Map<String, String?>) = writeContents(files.mapValues { it.value?.encodeToByteArray() })
+
+    /** Writes each of [files], whatever it holds, as [write] does a text. */
+    suspend fun writeContents(files: Map<String, ByteArray?>) = changing.withLock {
+        catchUp()
+        val blobs = files.mapValues { (_, content) -> content?.let(::blobOf) }
+        val known = copy.blobs
+        // A content is kept before the copy names it, so a copy never names one that is not there.
+        blobs.forEach { (path, blob) -> if (blob != null && blob !in known) kept.keep(blob, checkNotNull(files[path])) }
+        keep(blobs.entries.fold(copy) { now, (path, blob) -> now.write(path, blob) })
     }
 
     /** Commits what is staged on the branch; [GitHubFailure.Moved] where it has commits this copy does not have. */
@@ -82,18 +92,16 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         catchUp()
         val going = copy.staged
         check(going.isNotEmpty() && copy.conflicts.isEmpty()) { "nothing is ready to commit" }
-        val texts = going.mapValues { it.value.text }
+        val contents = going.mapValues { (_, edit) -> edit.blob?.let { contentOf(it) } }
         val on = copy.base
         val made = if (on != null) {
-            api.commit(copy.link.branch, on, texts, message)
+            api.commit(copy.link.branch, on, contents, message)
         } else {
-            val (path, text) = texts.entries.first { it.value != null }
-            val first = api.start(copy.link.branch, path, checkNotNull(text), message)
-            (texts - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) } ?: first
+            val (path, content) = contents.entries.first { it.value != null }
+            val first = api.start(copy.link.branch, path, checkNotNull(content), message)
+            (contents - path).filterValues { it != null }.ifEmpty { null }?.let { api.commit(copy.link.branch, first.sha, it, message) } ?: first
         }
-        val files = api.files(made.tree)
-        texts.forEach { (path, text) -> if (text != null) files[path]?.let { kept.keep(it, text) } }
-        keep(copy.copy(base = made.sha, files = files, staged = emptyMap()))
+        keep(copy.copy(base = made.sha, files = api.files(made.tree), staged = emptyMap()))
     }
 
     /** How many commits the branch on GitHub has that this copy does not have. */
@@ -115,7 +123,7 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
         val files = api.files(api.commit(head).tree)
         val changedThere = (files.keys + copy.files.keys).filterTo(mutableSetOf()) { files[it] != copy.files[it] }
         val here = copy.staged + copy.edited
-        val there = here.keys.filter { it in changedThere }.associateWith { Edit(files[it]?.let { blob -> text(blob) }) }
+        val there = here.keys.filter { it in changedThere }.associateWith { Edit(files[it]) }
         val same = there.filter { (path, edit) -> here.getValue(path) == edit }.keys
         keep(
             copy.copy(
@@ -149,7 +157,7 @@ class Repository(link: Link, private val api: GitHubApi, private val kept: KeptC
     /** Lets go of the copy, on this computer or in this browser; GitHub's files stay. */
     suspend fun forget() = changing.withLock { kept.forget() }
 
-    private suspend fun text(blob: String): String = kept.text(blob) ?: api.text(blob).also { kept.keep(blob, it) }
+    private suspend fun contentOf(blob: String): ByteArray = kept.content(blob) ?: api.content(blob).also { kept.keep(blob, it) }
 
     private companion object {
         /** The requests a browser sends one server side by side; more would only wait. */

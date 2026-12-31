@@ -6,10 +6,10 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.io.encoding.Base64
 
 /** Why GitHub did not do what was asked. */
 sealed class GitHubFailure(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -61,7 +61,8 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
 
     private fun List<Entry>.blobs(under: String) = filter { it.type == BLOB }.associate { under + it.path to it.sha }
 
-    suspend fun text(blob: String): String = checkNotNull(ask("GET", "git/blobs/$blob", accept = RAW))
+    /** What [blob] names. */
+    suspend fun content(blob: String): ByteArray = BROKEN_LINES.decode(read<Blob>("git/blobs/$blob").content)
 
     /** The text of [path] in the commit or branch [at]; null where it has no such file. */
     suspend fun text(path: String, at: String): String? =
@@ -85,15 +86,16 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     }
 
     /**
-     * Writes a commit of [changes], each file's new text or null where it goes, on the commit [on], and has [branch]
+     * Writes a commit of [changes], each file's new content or null where it goes, on the commit [on], and has [branch]
      * stand at it. Where the branch has moved on from [on], nothing changes and [GitHubFailure.Moved] says so.
      */
-    suspend fun commit(branch: String, on: String, changes: Map<String, String?>, message: String, alsoOn: List<String> = emptyList()): Commit {
+    suspend fun commit(branch: String, on: String, changes: Map<String, ByteArray?>, message: String, alsoOn: List<String> = emptyList()): Commit {
         // Where the branch has moved already, nothing is sent; where it moves meanwhile, GitHub refuses the last step.
         if (head(branch) != on) throw GitHubFailure.Moved()
+        val entries = changes.map { (path, content) -> entry(path, content) }
         val tree = buildJsonObject {
             put("base_tree", JsonPrimitive(commit(on).tree))
-            put("tree", buildJsonArray { changes.forEach { (path, text) -> add(entry(path, text)) } })
+            put("tree", buildJsonArray { entries.forEach(::add) })
         }
         val made = JSON.decodeFromString<Sha>(post("git/trees", tree)).sha
         val commit = buildJsonObject {
@@ -111,21 +113,31 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     }
 
     /** The first commit of a repository that has none, one file: GitHub takes no other there. */
-    suspend fun start(branch: String, path: String, text: String, message: String): Commit {
+    suspend fun start(branch: String, path: String, content: ByteArray, message: String): Commit {
         val file = buildJsonObject {
             put("message", JsonPrimitive(message))
             put("branch", JsonPrimitive(branch))
-            put("content", JsonPrimitive(kotlin.io.encoding.Base64.encode(text.encodeToByteArray())))
+            put("content", JsonPrimitive(Base64.encode(content)))
         }
         ask("PUT", "contents/${escaped(path)}", file)
         return commit(head(branch) ?: throw GitHubFailure.Unexpected(EMPTY))
     }
 
-    private fun entry(path: String, text: String?): JsonElement = buildJsonObject {
-        put("path", JsonPrimitive(path))
-        put("mode", JsonPrimitive("100644"))
-        put("type", JsonPrimitive(BLOB))
-        if (text == null) put("sha", JsonNull) else put("content", JsonPrimitive(text))
+    /** [path] in a tree holding [content]. A text goes along with the tree; anything else GitHub takes beforehand, by itself. */
+    private suspend fun entry(path: String, content: ByteArray?): JsonElement {
+        val text = content?.let(::textIn)
+        val blob = if (content == null || text != null) null else JSON.decodeFromString<Sha>(post("git/blobs", encoded(content))).sha
+        return buildJsonObject {
+            put("path", JsonPrimitive(path))
+            put("mode", JsonPrimitive("100644"))
+            put("type", JsonPrimitive(BLOB))
+            if (text != null) put("content", JsonPrimitive(text)) else put("sha", JsonPrimitive(blob))
+        }
+    }
+
+    private fun encoded(content: ByteArray) = buildJsonObject {
+        put("content", JsonPrimitive(Base64.encode(content)))
+        put("encoding", JsonPrimitive("base64"))
     }
 
     private suspend inline fun <reified T> read(path: String): T = try {
@@ -166,6 +178,9 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     }
 
     @Serializable
+    private class Blob(val content: String)
+
+    @Serializable
     private class Sha(val sha: String)
 
     @Serializable
@@ -200,6 +215,8 @@ class GitHubApi(private val http: Http, val name: String, private val api: Strin
     private companion object {
         val JSON = Json { ignoreUnknownKeys = true }
         val HOW = mapOf("added" to Changed.How.ADDED, "removed" to Changed.How.REMOVED, "renamed" to Changed.How.RENAMED)
+        /** GitHub breaks what it encodes into lines. */
+        val BROKEN_LINES = Base64.Mime
         const val VERSION = "2022-11-28"
         const val RAW = "application/vnd.github.raw+json"
         const val BLOB = "blob"

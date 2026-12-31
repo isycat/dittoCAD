@@ -4,6 +4,7 @@ package dittocad.github
 
 import kotlinx.coroutines.await
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
 import kotlin.js.Promise
 
 /** The working copy of the repository [name] in the browser's own database for this domain, and the files read of it, under its name. */
@@ -12,9 +13,12 @@ class KeptInBrowser(private val name: String) : KeptCopy {
 
     override suspend fun keep(copy: WorkingCopy) = keep(COPIES, name, Json.encodeToString(copy))
 
-    override suspend fun text(blob: String): String? = kept(TEXTS, "$name/$blob")
+    override suspend fun content(blob: String): ByteArray? = kept(CONTENTS, "$name/$blob")?.let(Base64::decode)
 
-    override suspend fun keep(blob: String, text: String) = keep(TEXTS, "$name/$blob", text)
+    // As base64, the one way bytes cross to the browser at once and not one by one.
+    override suspend fun keep(blob: String, content: ByteArray) = keep(CONTENTS, "$name/$blob", Base64.encode(content))
+
+    override suspend fun drop(blobs: Set<String>) = blobs.forEach { drop(database().await(), CONTENTS, "$name/$it").await<JsAny?>() }
 
     override suspend fun forget() {
         forget(database().await(), name).await<JsAny?>()
@@ -22,7 +26,7 @@ class KeptInBrowser(private val name: String) : KeptCopy {
 
     private companion object {
         const val COPIES = "copies"
-        const val TEXTS = "texts"
+        const val CONTENTS = "contents"
     }
 }
 
@@ -32,7 +36,7 @@ class KeptInBrowser(private val name: String) : KeptCopy {
         let opened;
         const open = () => opened ??= new Promise((done, failed) => {
             const asked = indexedDB.open('dittocad-github', 1);
-            asked.onupgradeneeded = () => ['copies', 'texts'].forEach((store) => asked.result.createObjectStore(store));
+            asked.onupgradeneeded = () => ['copies', 'contents'].forEach((store) => asked.result.createObjectStore(store));
             asked.onsuccess = () => done(asked.result);
             asked.onerror = () => { opened = undefined; failed(asked.error); };
         });
@@ -67,10 +71,20 @@ private external fun read(db: JsAny, store: String, key: String): Promise<JsStri
 private external fun write(db: JsAny, store: String, key: String, text: String): Promise<JsAny?>
 
 @JsFun(
+    """(db, store, key) => new Promise((done, failed) => {
+        const work = db.transaction(store, 'readwrite');
+        work.objectStore(store).delete(key);
+        work.oncomplete = () => done(null);
+        work.onabort = () => failed(work.error);
+    })""",
+)
+private external fun drop(db: JsAny, store: String, key: String): Promise<JsAny?>
+
+@JsFun(
     """(db, name) => new Promise((done, failed) => {
-        const work = db.transaction(['copies', 'texts'], 'readwrite', { durability: 'strict' });
+        const work = db.transaction(['copies', 'contents'], 'readwrite', { durability: 'strict' });
         work.objectStore('copies').delete(name);
-        work.objectStore('texts').delete(IDBKeyRange.bound(name + '/', name + '0', false, true));
+        work.objectStore('contents').delete(IDBKeyRange.bound(name + '/', name + '0', false, true));
         work.oncomplete = () => done(null);
         work.onabort = () => failed(work.error);
     })""",

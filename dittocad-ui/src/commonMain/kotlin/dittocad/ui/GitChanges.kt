@@ -198,7 +198,7 @@ internal fun DiffRows(changes: List<CadPropertyChange>?, loading: Boolean) = Col
     when {
         loading || changes == null -> Caption(Language.spoken.gitDiffLoading())
         changes.isEmpty() -> Caption(Language.spoken.gitDiffNone())
-        else -> changes.forEach { ValueChange(it.key.replaceFirstChar(Char::uppercase), it.before, it.after) }
+        else -> changes.zip(namesOf(changes)) { change, name -> ValueChange(name, change.before, change.after) }
     }
 }
 

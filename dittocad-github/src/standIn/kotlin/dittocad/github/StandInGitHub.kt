@@ -15,7 +15,7 @@ import kotlin.io.encoding.Base64
 class StandInGitHub : Http {
     private class Made(val tree: Map<String, String>, val parents: List<String>, val message: String)
 
-    private val blobs = mutableMapOf<String, String>()
+    private val blobs = mutableMapOf<String, ByteArray>()
     private val trees = mutableMapOf<String, Map<String, String>>()
     private val commits = mutableMapOf<String, Made>()
     val branches = mutableMapOf<String, String>()
@@ -27,21 +27,23 @@ class StandInGitHub : Http {
 
     private fun name(kind: String) = "$kind${++made}"
 
-    private fun blob(text: String) = blobs.entries.firstOrNull { it.value == text }?.key ?: name("blob").also { blobs[it] = text }
+    private fun blob(content: ByteArray) = blobOf(content).also { blobs[it] = content }
 
     private fun tree(files: Map<String, String>) = name("tree").also { trees[it] = files }
 
     /** Commits [changes] on [branch] as somebody else would. */
     fun commit(changes: Map<String, String?>, branch: String = "main"): String {
         val on = branches[branch]
-        val files = on?.let { commits.getValue(it).tree }.orEmpty() + changes.filterValues { it != null }.mapValues { blob(it.value!!) }
+        val files = on?.let { commits.getValue(it).tree }.orEmpty() + changes.filterValues { it != null }.mapValues { blob(it.value!!.encodeToByteArray()) }
         val sha = name("commit")
         commits[sha] = Made(files - changes.filterValues { it == null }.keys, listOfNotNull(on), "theirs")
         branches[branch] = sha
         return sha
     }
 
-    fun files(branch: String = "main") = commits.getValue(branches.getValue(branch)).tree.mapValues { blobs.getValue(it.value) }
+    fun files(branch: String = "main") = commits.getValue(branches.getValue(branch)).tree.mapValues { blobs.getValue(it.value).decodeToString() }
+
+    fun content(path: String, branch: String = "main") = blobs.getValue(commits.getValue(branches.getValue(branch)).tree.getValue(path))
 
     fun message(branch: String = "main") = commits.getValue(branches.getValue(branch)).message
 
@@ -55,7 +57,7 @@ class StandInGitHub : Http {
         if (method == "GET" && path.startsWith("commits?sha=")) return Answer(200, history(path))
         if (method == "GET" && path.startsWith("contents/")) {
             val (file, at) = path.removePrefix("contents/").split("?ref=")
-            return commits.getValue(at).tree[file]?.let { Answer(200, blobs.getValue(it)) } ?: Answer(404, "")
+            return commits.getValue(at).tree[file]?.let { Answer(200, blobs.getValue(it).decodeToString()) } ?: Answer(404, "")
         }
         return when ("$method ${path.substringBeforeLast('/')}") {
             "GET commits" -> Answer(200, listed(last))
@@ -66,8 +68,15 @@ class StandInGitHub : Http {
             "GET compare" -> last.split("...").let { (base, head) -> Answer(200, """{"ahead_by":${since(base, head)}}""") }
             "GET git/commits" -> Answer(200, commit(last))
             "GET git/trees" -> Answer(200, """{"truncated":false,"tree":[${entries(trees.getValue(last))}]}""")
-            "GET git/blobs" -> Answer(200, blobs.getValue(last))
-            "POST git" -> Answer(201, if (last == "trees") newTree(JsonObject(said)) else newCommit(JsonObject(said)))
+            "GET git/blobs" -> Answer(200, """{"content":"${Base64.Mime.encode(blobs.getValue(last)).replace("\r\n", "\\n")}","encoding":"base64"}""")
+            "POST git" -> Answer(
+                201,
+                when (last) {
+                    "trees" -> newTree(JsonObject(said))
+                    "blobs" -> sha(blob(Base64.decode(said.getValue("content").jsonPrimitive.content)))
+                    else -> newCommit(JsonObject(said))
+                },
+            )
             "PATCH git/refs/heads" -> {
                 val to = said.getValue("sha").jsonPrimitive.content
                 if (branches[last] !in commits.getValue(to).parents) return Answer(422, """{"message":"Update is not a fast forward"}""")
@@ -113,7 +122,10 @@ class StandInGitHub : Http {
         val changes = said.getValue("tree").jsonArray.map { it.jsonObject }
         val base = trees.getValue(said.getValue("base_tree").jsonPrimitive.content)
         val gone = changes.filter { it["sha"] == JsonNull }.map { it.getValue("path").jsonPrimitive.content }
-        val held = changes.mapNotNull { change -> change["content"]?.jsonPrimitive?.contentOrNull?.let { change.getValue("path").jsonPrimitive.content to blob(it) } }
+        val held = (changes - changes.filter { it["sha"] == JsonNull }.toSet()).associate { change ->
+            val blob = change["content"]?.jsonPrimitive?.contentOrNull?.let { blob(it.encodeToByteArray()) }
+            change.getValue("path").jsonPrimitive.content to (blob ?: change.getValue("sha").jsonPrimitive.content)
+        }
         return sha(tree(base - gone.toSet() + held))
     }
 

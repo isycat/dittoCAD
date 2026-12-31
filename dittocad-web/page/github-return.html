@@ -16,11 +16,14 @@ p{margin:0;color:#c7c5d0}
 <main><h1>Connected to GitHub</h1><p>You can close this window and go back to %APP%.</p></main>
 <script>
 // Hands GitHub's answer to the app's page, on a channel pages of this domain alone hear, and clears it from the address.
-// The app then closes this window.
+// The app then closes this window, or sends it on to GitHub for the repository chosen.
 const back = Object.fromEntries(new URLSearchParams(location.search));
 history.replaceState(null, '', location.pathname);
 const app = new BroadcastChannel('dittocad-github');
-app.onmessage = ({ data }) => { if (data === 'close') window.close(); };
+app.onmessage = ({ data }) => {
+  if (data === 'close') window.close();
+  if (data.startsWith('go https://')) location.replace(data.slice(3));
+};
 app.postMessage(JSON.stringify(back));
 </script>
 </body>

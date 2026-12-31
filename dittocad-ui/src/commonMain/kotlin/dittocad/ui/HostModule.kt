@@ -428,6 +428,7 @@ fun dittoProgram(
         licences = licences?.let { read -> { licencesIn(read()) } },
     ),
     menuLetters = true,
+    menuOrder = { _, rows -> dittoMenu(rows, menuItem(workspace(), GitHubCommands.OPEN)) },
     // New, Ctrl+N and the tab bar's + make a new part at once.
     newMakesDocument = true,
     // Its documents share the one model surface its window draws: a tab pulled off the bar stays in the window.

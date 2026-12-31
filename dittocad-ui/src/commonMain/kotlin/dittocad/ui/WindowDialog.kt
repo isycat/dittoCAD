@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -106,7 +107,7 @@ internal fun AskedName(name: String, value: String, onValue: (String) -> Unit, p
             value,
             onValue,
             name,
-            Modifier.weight(1f).focusRequester(focus).typingField { it.hasFocus },
+            Modifier.weight(1f).heightIn(min = DIALOG_FIELD_HEIGHT).focusRequester(focus).typingField { it.hasFocus },
             placeholder = placeholder,
             error = wrong,
             room = wrong != null,
@@ -116,3 +117,6 @@ internal fun AskedName(name: String, value: String, onValue: (String) -> Unit, p
 }
 
 private val FOOT_GAP = 8.dp
+
+/** A field in a dialog is higher than one in a panel. */
+private val DIALOG_FIELD_HEIGHT = 40.dp

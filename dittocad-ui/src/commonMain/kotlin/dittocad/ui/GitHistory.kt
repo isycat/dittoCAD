@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -29,8 +30,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Badge
@@ -63,35 +68,45 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     val now = remember(snapshot) { Clock.System.now() }
     val lanes = rows.maxOf { it.laneCount }.coerceAtLeast(LEAST_LANES)
     val step = minOf(LANE_STEP, LANES_ROOM / lanes)
-    ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-        ItemList(
-            rows.mapIndexed { at, row ->
-                commitItem(row.commit, CommitAge.of(row.commit.dateIso, now).told()) {
-                    val last = at == rows.lastIndex
-                    CommitLanes(
-                        row,
-                        step,
-                        ends = last && !snapshot.hasMoreCommits,
-                        last,
-                        Modifier.width(LANE_INSET + step * lanes).fillMaxHeight(),
+    val measurer = rememberTextMeasurer()
+    val room = LocalDensity.current
+    val caption = Ditto.type.caption
+    BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        val wide = maxWidth >= HASH_FROM
+        val words = maxWidth - LANE_INSET - step * lanes - PIECE_INSETS - if (wide) HASH_ROOM else 0.dp
+        ScrollColumn(Modifier.fillMaxWidth()) {
+            ItemList(
+                rows.mapIndexed { at, row ->
+                    val by = Language.spoken.gitCommitBy(row.commit.author, CommitAge.of(row.commit.dateIso, now).told())
+                    val names = row.commit.namesShown()
+                    val taken = names.sumOf { measurer.widthOf(it.name, caption) } + with(room) { NAME_INSETS.roundToPx() } * names.size
+                    commitItem(row.commit, measurer.cut(by, caption, with(room) { words.roundToPx() } - taken), names, hash = wide) {
+                        val last = at == rows.lastIndex
+                        CommitLanes(
+                            row,
+                            step,
+                            ends = last && !snapshot.hasMoreCommits,
+                            last,
+                            Modifier.width(LANE_INSET + step * lanes).fillMaxHeight(),
+                        )
+                    }
+                },
+                picked = git.selectedCommitHash,
+                onPick = { hash -> (hash ?: git.selectedCommitHash)?.let(git::toggleCommit) },
+            )
+            if (snapshot.hasMoreCommits) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), Alignment.Center) {
+                    Button(
+                        Language.spoken.gitLoadMore(),
+                        {
+                            git.commitPage += GitController.COMMIT_PAGE
+                            git.requestRefresh()
+                        },
+                        Modifier.testTag(GIT_LOAD_MORE),
+                        kind = ButtonKind.Text,
+                        enabled = !git.busy,
                     )
                 }
-            },
-            picked = git.selectedCommitHash,
-            onPick = { hash -> (hash ?: git.selectedCommitHash)?.let(git::toggleCommit) },
-        )
-        if (snapshot.hasMoreCommits) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), Alignment.Center) {
-                Button(
-                    Language.spoken.gitLoadMore(),
-                    {
-                        git.commitPage += GitController.COMMIT_PAGE
-                        git.requestRefresh()
-                    },
-                    Modifier.testTag(GIT_LOAD_MORE),
-                    kind = ButtonKind.Text,
-                    enabled = !git.busy,
-                )
             }
         }
     }
@@ -104,18 +119,27 @@ internal fun ColumnScope.GitHistoryTab(workspace: Workspace, session: Session, a
     }
 }
 
-/** [commit] in the history: its subject, who made it and how long ago, its hash and the names that stand at it, beside its [lines]. */
-private fun commitItem(commit: GitCommit, age: String, lines: @Composable () -> Unit) = ListItem(
+/** The branches and tags at a commit that the history shows; HEAD only where it is all there is. */
+private fun GitCommit.namesShown() = refs.filter { it.kind != GitRefKind.HEAD }.ifEmpty { refs }.take(REFS_SHOWN)
+
+/** The width of [text] in [style], in pixels. */
+private fun TextMeasurer.widthOf(text: String, style: TextStyle) = measure(text, style, maxLines = 1).size.width
+
+/** [text] in [style] on one line of [room] pixels, its end cut with … where it is longer. */
+private fun TextMeasurer.cut(text: String, style: TextStyle, room: Int): String {
+    if (widthOf(text, style) <= room) return text
+    val fits = (text.length - 1 downTo 1).firstOrNull { widthOf(text.take(it).trimEnd() + "…", style) <= room } ?: 0
+    return text.take(fits).trimEnd() + "…"
+}
+
+/** [commit] in the history: its subject, who made it and when ([by]), its [hash] where there is room and the [names] at it, beside its [lines]. */
+private fun commitItem(commit: GitCommit, by: String, names: List<GitRef>, hash: Boolean, lines: @Composable () -> Unit) = ListItem(
     commit.hash,
     commit.subject,
-    value = commit.shortHash,
-    about = Language.spoken.gitCommitBy(commit.author, age),
+    value = if (hash) commit.shortHash else "",
+    about = by,
     modifier = Modifier.testTag("$GIT_COMMIT_ROW:${commit.shortHash}"),
-    trail = commit.refs.filter {
-        it.kind != GitRefKind.HEAD
-    }.ifEmpty { commit.refs }.take(REFS_SHOWN).takeIf { it.isNotEmpty() }?.let { refs ->
-        { Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { refs.forEach { Badge(it.name) } } }
-    },
+    trail = names.takeIf { it.isNotEmpty() }?.let { { Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { names.forEach { Badge(it.name) } } } },
     beside = lines,
 )
 
@@ -213,6 +237,14 @@ private fun CommitDetail(workspace: Workspace, session: Session, commit: GitComm
 /** The lines are as wide in a history of one branch as in one of two. */
 private const val LEAST_LANES = 2
 private const val REFS_SHOWN = 2
+
+/** The width the history needs to show a commit's hash in its list; its details show it always. */
+private val HASH_FROM = 380.dp
+private val HASH_ROOM = 70.dp
+
+/** What the edges and gaps of a commit's piece take beside its words, and those of a name at it. */
+private val PIECE_INSETS = 34.dp
+private val NAME_INSETS = 21.dp
 private val LANE_STEP = 14.dp
 
 /** The width all lines share: more of them stand closer together. */
