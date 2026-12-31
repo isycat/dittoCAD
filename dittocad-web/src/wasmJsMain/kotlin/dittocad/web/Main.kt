@@ -8,12 +8,14 @@ import dittocad.github.BrowserRandomness
 import dittocad.github.Connection
 import dittocad.github.KeptInBrowser
 import dittocad.github.SignedInBrowser
+import dittocad.revision.BUILD_LABEL
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.FileRequest
 import dittocad.ui.GitHub
 import dittocad.ui.LICENCE_LIST
 import dittocad.ui.LoadLink
+import dittocad.ui.SentReportPlace
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
@@ -49,6 +51,8 @@ fun main() {
         BrowserDocumentFiles(),
         modelDrawing = surface,
         motion = WebHidMotion.input(),
+        // A page keeps no reports: the host's card opens one on dittoSPACE, where it is sent.
+        bugReports = SentReportPlace(BUILD_LABEL),
         hostKeymap = settings.keymap,
         panelsBefore = overPanelsPlaces(store),
         interfaceSettings = settings.interfaceSettings,

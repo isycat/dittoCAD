@@ -22,6 +22,8 @@ kotlin {
     sourceSets {
         wasmJsMain.dependencies {
             implementation(project(":dittocad-ui"))
+            // Which build this is, for a bug report to name.
+            implementation(project(":dittocad-revision"))
             // The model drawn by the GPU, through kool on WebGPU, where the page asks for it.
             implementation(project(":dittocad-render"))
             implementation("de.fabmax.kool:kool-core:0.20.0-SNAPSHOT")

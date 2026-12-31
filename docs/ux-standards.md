@@ -965,7 +965,7 @@ Already built, each held by its test:
   frames are drawn, in small
   accent mono text on a halo. It changes at most four times a second, only while frames are drawn, and nothing is
   counted while it is hidden. Ctrl+Space and Settings, View switch it; kept between runs, on at first: FrameRateTest.
-- F12 (Report bug / feedback) works from anywhere: whatever has the keyboard, a field being typed in too, in Preferences and
+- F12 (Report bug / feedback; F8 in the browser, whose own key F12 is) works from anywhere: whatever has the keyboard, a field being typed in too, in Preferences and
   the host's other dialogs, and the report opens over them (`PreferencesWindowTest`); only a keys page recording a new
   key takes it for itself.
   It opens the editor module host's feedback card, the same in every program on the host, with a screenshot of the
@@ -977,7 +977,7 @@ Already built, each held by its test:
   feedback** keeps it in a numbered directory where Settings, Bug reports, says: report.md lists the marks, and a report
   marked with neither pixelate nor redact keeps the unmarked picture too: BugReportTest.
   Where the platform keeps no files of its own, in the browser, a report is only sent: Preferences has no Bug reports
-  section, and nothing is filed without the user.
+  section, and nothing is filed without the user. Its picture has the 3D view in it, drawn once more as it is copied.
 
 - **Warnings wait behind one sign** (report 573). Something worth
   knowing where nothing failed (two parts that overlap, a pair of parts not compared) is a warning: never written on
@@ -1357,7 +1357,7 @@ has a test:
   it, at the top of the part). New drawing is on its key and in the palette.
 - **The hamburger holds files and the app** (replacing her 2026-11-16 placement of New drawing and
   Add part there): the host's own New, Open, Save, Save as and Close, then dittoCAD's under its name: Save as
-  project…, Export, Print; the imports; Report bug / feedback; then the host's Preferences. Quick search is on the title bar. Nothing that is on
+  project…, Export, Print; the imports; then the host's Preferences and Report bug / feedback, the latter also on the start tab. Quick search is on the title bar. Nothing that is on
   the title bar already (Undo, Redo, the Start tab), and
   nothing that models (a solid, construction geometry, a sketch, an element, a part, a drawing, Delete, a view
   command): those are on the toolbar, in hold menus, beside the selection, on their keys and in the palette. With no

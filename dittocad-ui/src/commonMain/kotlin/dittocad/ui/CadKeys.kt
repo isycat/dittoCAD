@@ -8,6 +8,7 @@ import toolkit.appshell.keys.KeyCodes
 import toolkit.appshell.keys.KeyContext
 import toolkit.appshell.keys.KeyDeclaration
 import toolkit.appshell.keys.Keymap
+import toolkit.ui.feedbackKey
 
 /**
  * dittoCAD's keys in the host's keymap: each command a key of dittoCAD's own ([CONTEXT]), its keys starting as
@@ -147,7 +148,7 @@ class CadKeys(
             Commands.NEW_TAB to "Ctrl+T",
             Commands.SEND_TO_SLICER to "Ctrl+P",
             ElementsSearchCommands.FIND_ELEMENTS to "Ctrl+F",
-            ReportCommands.REPORT_BUG to "F12",
+            ReportCommands.REPORT_BUG to feedbackKey.toString(),
             Commands.UNDO to "Ctrl+Z",
             Commands.REDO to "Ctrl+Y",
             Commands.DELETE to "Delete",

@@ -29,11 +29,13 @@ import dittocad.ui.NotDrawn
 import dittocad.viewport.ModelFrame
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.w3c.dom.HTMLCanvasElement
+import toolkit.ui.PagePictures
 import toolkit.ui.windowDensity
 import kotlin.math.roundToInt
 import kotlin.time.Duration
@@ -80,6 +82,14 @@ internal fun hasWebGpu(): Boolean = js("navigator.gpu != null")
 internal class WebSurface : ModelSurface {
     private val scope = MainScope()
     private var canvas = newCanvas()
+
+    init {
+        // A bug report's picture has the model in it: the canvas in the page now, drawn on again as it is copied.
+        PagePictures.canvas({ canvas.takeIf { it.parentNode != null } }) { drawn ->
+            drawAgain()
+            drawn()
+        }
+    }
 
     private fun newCanvas() = (document.createElement("canvas") as HTMLCanvasElement).apply {
         id = CANVAS
@@ -209,6 +219,21 @@ internal class WebSurface : ModelSurface {
                     scheduleIfDue()
                 }
             }
+        }
+    }
+
+    /**
+     * Draws the latest frame once more, done as this returns, for what copies the canvas in the same task: what WebGPU
+     * drew on a canvas is gone from it once the browser has shown it. Nothing where there is no frame, or no GPU.
+     */
+    private fun drawAgain() {
+        val made = context ?: return
+        val model = view ?: return
+        val frame = latest ?: return
+        // kool draws without once waiting, so all of it runs before the first step the coroutine could stop at.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            model.show(frame)
+            made.renderOnce(window.performance.now())
         }
     }
 

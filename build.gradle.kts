@@ -365,6 +365,8 @@ subprojects {
         // temporary folder, where nothing takes them away.
         val temporary = layout.buildDirectory.dir("tmp/$name-files").get().asFile
         systemProperty("java.io.tmpdir", temporary.path)
+        // The toolkit asks which program runs, for the names of its own settings; the app says so as it starts.
+        systemProperty("toolkit.product", "dittocad")
         // The JDK's own bin is searched before java.library.path, so a wgpu library left there (wgpu4k extracted its
         // own into it before the tests named build/native/wgpu) is loaded in place of the build's, and the tests run
         // another wgpu than the app's, without its counts of GPU memory.
