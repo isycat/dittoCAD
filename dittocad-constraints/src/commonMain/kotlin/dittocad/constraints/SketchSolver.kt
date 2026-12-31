@@ -49,9 +49,21 @@ sealed interface SketchRelation {
 
     /**
      * The line through [a] and [b] touches the circle around [centre], which lies to its left when [left], else to its
-     * right; with a [gap], it passes that far clear of it.
+     * right. With a [gap], it passes that far clear of it. Where given, [at] is the line end nearest the centre.
      */
-    data class Tangent(val a: Int, val b: Int, val centre: Int, val radius: Int, val left: Boolean, val gap: Double = 0.0) : SketchRelation
+    data class Tangent(
+        val a: Int,
+        val b: Int,
+        val centre: Int,
+        val radius: Int,
+        val left: Boolean,
+        val gap: Double = 0.0,
+        val at: Int? = null,
+    ) : SketchRelation {
+        init {
+            require(at == null || at == a || at == b)
+        }
+    }
 
     /**
      * The circles round [a] and [b], of radii [radiusA] and [radiusB] (a point where none), [gap] apart where nearest:
@@ -701,9 +713,11 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
     )
     is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
     is SketchRelation.OnSpline -> listOf(onSplineTerm(relation, c))
-    is SketchRelation.Tangent -> listOf(
+    is SketchRelation.Tangent -> listOfNotNull(
         sideTerm(relation.centre, relation.a, relation.b, c) -
             (c.radius(relation.radius) + relation.gap) * (if (relation.left) 1.0 else -1.0),
+        // At contact the line and its end have the same distance derivative. The radius must also be square to the line.
+        relation.at?.let { alongTerm(relation.centre, it, relation.a, relation.b, c) },
     )
     is SketchRelation.RoundGap -> {
         val a = relation.radiusA?.let(c::radius) ?: Term(0.0, emptyList())

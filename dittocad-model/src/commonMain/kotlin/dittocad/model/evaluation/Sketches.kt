@@ -530,6 +530,7 @@ private class Setup(
     // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
     // the relations are built, so declared before them.
     private val heldOnEdges = LinkedHashSet<Int>()
+    private val onEdges = sketch.constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.curve }.toSet()
 
     private val built: List<Pair<SketchRelation, Int?>> =
         (
@@ -595,10 +596,8 @@ private class Setup(
      * radius where the edge has them: a file's arc may end a little off its circle, within the file's own tolerance, and
      * is held as written.
      */
-    private fun arcEnds(): List<Pair<SketchRelation, Int?>> {
-        val onEdges = sketch.constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.curve }.toSet()
-        return sketch.curves.filterIsInstance<SketchCurve.Arc>().filter { it.id !in onEdges }.flatMap(::endsOnCircle)
-    }
+    private fun arcEnds(): List<Pair<SketchRelation, Int?>> =
+        sketch.curves.filterIsInstance<SketchCurve.Arc>().filter { it.id !in onEdges }.flatMap(::endsOnCircle)
 
     private fun endsOnCircle(arc: SketchCurve.Arc): List<Pair<SketchRelation, Int?>> {
         val radius = circular.getValue(arc.id)
@@ -837,14 +836,12 @@ private class Setup(
         is SketchConstraint.Tangent -> {
             val (a, b) = line(constraint.line, index)
             val (centre, radius) = round(constraint.curve, index)
-            val end = constraint.at?.let { point(it, index) }
+            val end = constraint.at?.let { point(it, index) } ?: sharedArcEnd(constraint.curve, a, b)
             if (end != null && end != a && end != b) {
                 throw SketchSetupFailure(Problem("constraint #${index + 1} touches at a point that does not end its line"))
             }
-            listOfNotNull(
-                SketchRelation.Tangent(a, b, centre, radius, left = Predicates.orient2d(drawn[a], drawn[b], drawn[centre]) >= 0),
-                end?.let { SketchRelation.OnCircle(it, centre, radius) },
-            )
+            val left = Predicates.orient2d(drawn[a], drawn[b], drawn[centre]) >= 0
+            listOf(SketchRelation.Tangent(a, b, centre, radius, left, at = end))
         }
         is SketchConstraint.RoundsTouching -> listOf(roundGap(constraint.a, constraint.b, 0.0, index))
         is SketchConstraint.Concentric -> listOf(
@@ -853,6 +850,12 @@ private class Setup(
         is SketchConstraint.PointGap -> listOf(pointGap(constraint, index))
         is SketchConstraint.CurveGap -> listOf(curveGap(constraint, index))
         else -> emptyList()
+    }
+
+    private fun sharedArcEnd(curve: SketchCurveId, a: Int, b: Int): Int? {
+        val arc = curves[curve] as? SketchCurve.Arc ?: return null
+        if (curve in onEdges) return null
+        return listOf(a, b).firstOrNull { pointIds[it] == arc.start || pointIds[it] == arc.end }
     }
 
     /** Rounds [a] and [b] [gap] apart where nearest: one inside the other where it was drawn so, else outside each other. */
