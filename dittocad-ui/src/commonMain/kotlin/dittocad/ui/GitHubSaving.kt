@@ -35,10 +35,11 @@ internal fun SaveQuestionDialog(question: CompletableDeferred<SaveAnswer?>) = An
     Language.spoken.save(),
     { question.complete(SaveAnswer.FILE) },
 ) {
-    DittoSized(DittoSizes.Standard) {
-        PropertyRow(Language.spoken.githubSaveType()) {
+    PropertyRow(Language.spoken.githubSaveType()) {
+        // As high as the dialog's buttons, inside the row, which would make it one of a panel's.
+        DittoSized(DittoSizes.Standard) {
             SelectField(
-                listOf(Option(SaveAnswer.FILE, FileForm.PART.kind), Option(SaveAnswer.GITHUB, Language.spoken.githubProjectOnGithub())),
+                listOf(Option(SaveAnswer.FILE, oneFile), Option(SaveAnswer.GITHUB, Language.spoken.githubProjectOnGithub())),
                 SaveAnswer.FILE,
                 { if (it == SaveAnswer.GITHUB) question.complete(it) },
                 Language.spoken.githubSaveType(),
@@ -47,3 +48,6 @@ internal fun SaveQuestionDialog(question: CompletableDeferred<SaveAnswer?>) = An
         }
     }
 }
+
+/** One file, named as the desktop's file dialog names it. */
+private val oneFile get() = "${FileForm.PART.kind} (.${FileForm.PART.extension})"

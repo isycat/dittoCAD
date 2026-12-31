@@ -332,7 +332,7 @@ class GitHubUiTest {
         workspace.open(Session(plate("10 mm"), "Bracket"))
         checkNotNull(workspace.files).request(FileRequest.Save(checkNotNull(workspace.front), ask = false))
         waitUntil { files.dialog.state != null }
-        onNode(hasText(checkNotNull(FileForm.PART.kind)) and hasAnyAncestor(hasTestTag(FILE_DIALOG))).performClick()
+        onNode(hasText("${FileForm.PART.kind} (.dittocad)") and hasAnyAncestor(hasTestTag(FILE_DIALOG))).performClick()
         waitForIdle()
         onNodeWithText(Language.spoken.githubProjectOnGithub()).performClick()
         waitUntil { workspace.gitHubConnecting != null }

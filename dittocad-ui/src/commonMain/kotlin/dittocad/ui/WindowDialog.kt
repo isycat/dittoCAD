@@ -103,9 +103,9 @@ internal fun Asked(about: String, question: String = "") {
 internal fun AskedName(name: String, value: String, onValue: (String) -> Unit, placeholder: String, wrong: String?) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    // A field in a dialog is as high as its buttons, not as one in a panel.
-    DittoSized(DittoSizes.Standard) {
-        PropertyRow(name, wraps = true) {
+    PropertyRow(name, wraps = wrong != null) {
+        // A field in a dialog is as high as its buttons, not as one in a panel, which is what the row makes of it.
+        DittoSized(DittoSizes.Standard) {
             Field(
                 value,
                 onValue,

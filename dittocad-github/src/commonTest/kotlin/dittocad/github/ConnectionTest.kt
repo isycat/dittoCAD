@@ -110,7 +110,8 @@ class ConnectionTest {
         answer = Answer(403, """{"reason":"SIGN_IN"}""")
         val asked = sent.size
         assertFailsWith<GitHubFailure.SignedOut> { connection.access(7, refused = "one") }
-        assertEquals(asked + 2, sent.size)
+        assertFailsWith<GitHubFailure.SignedOut> { connection.access(7) }
+        assertEquals(asked + 2, sent.size, "what the panel reads next does not ask again")
         assertFalse("sealed" in signedIn.kept().orEmpty())
         assertNull(connection.token(7))
     }

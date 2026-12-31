@@ -111,6 +111,9 @@ class Connection(
     /** Whether the person passed GitHub since the app started: then it is not opened again to connect what they gave. */
     private var passed = false
 
+    /** Until when the endpoint is not asked again whether the person is signed in, as it said they are not. */
+    private var signedOut: TimeMark? = null
+
     /** The token that reaches the repository [number]; null while there is none. */
     fun token(number: Long): String? = tokens[number]?.value
 
@@ -121,6 +124,7 @@ class Connection(
     suspend fun access(number: Long, refused: String? = null): String = one.withLock {
         tokens[number]?.takeIf { it.value != refused && it.until.hasNotPassedNow() }?.let { return it.value }
         tokens -= number
+        if (signedOut?.hasNotPassedNow() == true) throw GitHubFailure.SignedOut()
         try {
             opened(number, null)
         } catch (_: NotConnected.NoAccess) {
@@ -238,9 +242,11 @@ class Connection(
                 passed = false
                 tokens.clear()
                 hold(held().copy(pass = null))
+                signedOut = TimeSource.Monotonic.markNow() + OUT
                 throw NotConnected.SignedOut()
             }
         }
+        signedOut = null
         if (body.code != null) passed = true
         return answer
     }
@@ -312,6 +318,9 @@ class Connection(
 
         /** How long another window takes at most to hold the pass it renewed. */
         val RENEWING = 1.seconds
+
+        /** How long the word that the person is signed out stands: another window may sign them in. */
+        val OUT = 1.minutes
 
         /** The 256 bits RFC 7636 recommends for the secret half, 43 characters as text. */
         const val SECRET_BYTES = 32
