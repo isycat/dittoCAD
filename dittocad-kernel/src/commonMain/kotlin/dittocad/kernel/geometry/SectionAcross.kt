@@ -140,12 +140,14 @@ class SectionAcross internal constructor(
         return SectionAcross(grownSurface, grownCutter, start.x, start.y, end.y, end.x)
     }
 
-    /** Moved by [transform]; a reflection may run the surface's parameters the other way, so the ends are found again. */
     override fun transformed(transform: Transform): SectionAcross {
         val moved = surface.transformed(transform)
-        if (!transform.reflects) return SectionAcross(moved, cutter.transformed(transform), near, from, to, nearTo)
+        val cut = cutter.transformed(transform)
+        if (!transform.reflects) return SectionAcross(moved, cut, near, from, to, nearTo)
+        // Reflection reverses a pipe's angle. Wrapping the ends separately can select the other arc.
+        if (surface is Pipe) return SectionAcross(moved, cut, near, -from, -to, nearTo)
         val (start, end) = listOf(near to from, nearTo to to).map { (u, v) -> moved.parameters(transform.point(surface.point(Vec2(u, v)))) }
-        return SectionAcross(moved, cutter.transformed(transform), start.x, start.y, end.y, end.x)
+        return SectionAcross(moved, cut, start.x, start.y, end.y, end.x)
     }
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread fractions across. */

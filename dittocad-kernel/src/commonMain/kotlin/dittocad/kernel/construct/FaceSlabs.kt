@@ -376,7 +376,9 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         // An opened round so narrow goes with them: the hollow ends on the sharp edge, and opens there no more.
         val narrow = body.faces.filter(::narrower).map { it.name }.toSet()
         val sharp = if (narrow.isEmpty()) body else Heals.deleteFaces(body, narrow, tolerance).orFail()
-        val made = Booleans.intersect(body, walls(sharp, open - narrow), tolerance).orFail()
+        val (wall, corners) = walls(sharp, open - narrow)
+        val cut = Booleans.intersect(body, wall, tolerance).orFail()
+        val made = if (sharp === body) WallCorners(thickness, tolerance).filled(cut, corners) else cut
         val slot = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
         return if (slot == null) made else PocketRim(tolerance).attached(slot, made)
     }
@@ -421,7 +423,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
             region.takeIf { it.size > 1 }?.let { outcomeOf { spread(it, "slab$i") }.orNull() }?.let(::listOf)
                 ?: region.mapIndexedNotNull { k, face -> outcomeOf { of(face, "slab$i.$k") }.orNull() }
         } + sequence {
-            yieldAll(outcomeOf { fills(body, kept) }.orNull().orEmpty())
+            yieldAll(outcomeOf { fills(body, kept) }.orNull().orEmpty().map { it.solid })
             yieldAll(outcomeOf { runOns(body, open) }.orNull().orEmpty())
         }
     }
@@ -442,7 +444,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
     }
 
     /** The slabs under the faces of [body] but those in [open], and the fills at its inside corners, joined. */
-    private fun walls(body: Body, open: Set<FaceName>): Body {
+    private fun walls(body: Body, open: Set<FaceName>): Pair<Body, List<Vertex>> {
         val kept = body.faces.filter { it.name !in open }
         // Every piece is built before any is joined: a piece that cannot be is refused at once, not after the joins of
         // all those before it.
@@ -451,8 +453,11 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                 ?: (outcomeOf { spread(region, "slab$i") } as? Outcome.Done)?.value?.let { listOf(it) }
                 ?: region.mapIndexed { k, face -> of(face, "slab$i.$k") }
         }
-        val others = fills(body, kept) + runOns(body, open)
-        return joined(regions.map(::joined) + others)
+        val fills = fills(body, kept)
+        val ends = fills.flatMap { listOf(it.edge.startVertex, it.edge.endVertex) }
+        val corners = ends.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.toList()
+        val others = fills.map { it.solid } + runOns(body, open)
+        return joined(regions.map(::joined) + others) to corners
     }
 
     /**
@@ -501,7 +506,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
      * The fills at the edges where two faces of [kept] meet inside a corner of the body: what lies between the two
      * slabs and the corner their inner faces, run on, make. Without them the slabs only touch along the edge.
      */
-    private fun fills(body: Body, keptFaces: List<Face>): List<Body> {
+    private fun fills(body: Body, keptFaces: List<Face>): List<EdgeFill> {
         val kept = keptFaces.mapTo(LinkedHashSet()) { it.name }
         return keptFaces.flatMap { a ->
             a.loops.flatMap { it.coedges }.mapNotNull { use ->
@@ -522,10 +527,12 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
                     thickness * sqrt(2.0 / (1.0 + c)) - thickness
                 }
                 if (reach <= tolerance.linear) return@mapNotNull null
-                fill(use, a, b, "fill.${a.name.value}.${b.name.value}")
+                EdgeFill(e, fill(use, a, b, "fill.${a.name.value}.${b.name.value}"))
             }
         }
     }
+
+    private class EdgeFill(val edge: Edge, val solid: Body)
 
     /** A face's surface, moved along its normal, where a plane across the edge cuts it: a line, or a circle about [centre]. */
     private class Cut(val point: Vec2, val direction: Vec2, val centre: Vec2?)
@@ -880,12 +887,14 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         return if (path.isCounterclockwise) path else ProfileLoop.Path(points.first(), points.reversed().map { Segment.LineTo(it) })
     }
 
+    private fun joined(bodies: List<Body>): Body = combined(bodies).solid
+
     /**
      * [bodies] joined, split in two halves across the way they spread furthest, each half joined first: each join meets
      * bodies that lie together, so what one half adds is near the other only along where they meet.
      */
-    private fun joined(bodies: List<Body>): Body {
-        if (bodies.size == 1) return bodies.single()
+    private fun combined(bodies: List<Body>): WallJoin {
+        if (bodies.size == 1) return WallJoin(bodies.single())
         // Where a piece lies is read off its corners: its exact bounds would trace every curved edge it has.
         val centres = bodies.map { b ->
             b.vertices.map { it.position }.takeIf { it.isNotEmpty() }?.let { ps -> ps.reduce(Vec3::plus) / ps.size.toDouble() }
@@ -895,6 +904,6 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         val way = ways.maxBy { w -> centres.maxOf(w) - centres.minOf(w) }
         val order = bodies.indices.sortedBy { way(centres[it]) }.map { bodies[it] }
         val half = order.size / 2
-        return Booleans.union(joined(order.take(half)), joined(order.drop(half)), tolerance).orFail()
+        return combined(order.take(half)).joined(combined(order.drop(half)), tolerance)
     }
 }
