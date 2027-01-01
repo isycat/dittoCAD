@@ -92,6 +92,8 @@ tasks.named<Test>("jvmTest") {
     providers.gradleProperty("clickPart").orNull?.let { systemProperty("dittocad.clickPart", it) }
     // SelectionOffersTest reads the standards' table of what each selection offers: an edit to it runs the tests again.
     inputs.file(rootProject.file("docs/ux-standards.md")).withPathSensitivity(PathSensitivity.RELATIVE)
+    // SampleFileTest compares the sample model's file with the model the code makes.
+    inputs.file(rootProject.file("samples/sample-model.dittocad")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // A test given a real assembly runs in a JVM of its own (jvmTestAlone): run again for the same file it is never taken as

@@ -83,6 +83,14 @@ val probeInputs = mapOf(
     "probe-sweep" to "DITTOCAD_SWEEP",
 )
 
+/** What the tests that read source files may read ([rules]): every module's, the build's and the tools', and the lists beside them. */
+val ruledSources = files(
+    subprojects.map { it.projectDir } + listOf("buildSrc", "tools").map(::file),
+).asFileTree.matching {
+    listOf("kt", "kts", "java", "cs", "ps1", "sh", "py", "psd1", "ftl").forEach { include("**/*.$it") }
+    exclude("**/build/**", "**/node_modules/**", "**/.gradle/**", "**/.kotlin/**", "**/target/**")
+} + files("docs/arbitrary-numbers.tsv")
+
 /** The JUnit tag of the tests [apart] runs each in a JVM of its own. */
 val aloneTag = "alone"
 
@@ -103,7 +111,8 @@ val aloneTag = "alone"
 fun Project.apart(suite: Test) {
     // The patterns of --tests, which Gradle keeps apart from those a build script sets.
     val asked = providers.provider { (suite.filter as DefaultTestFilter).commandLineIncludePatterns.toList() }
-    val reports = listOf(suite.reports.junitXml.outputLocation, layout.buildDirectory.dir("test-results/${suite.name}Alone"))
+    val reports = listOf(suite.reports.junitXml.outputLocation) +
+        listOf("Alone", "Rules").map { layout.buildDirectory.dir("test-results/${suite.name}$it") }
     val sources = listOf("jvmTest", "test").map { layout.projectDirectory.dir("src/$it/kotlin").asFile }
     val tag = aloneTag
     suite.useJUnitPlatform { excludeTags(tag) }
@@ -149,6 +158,52 @@ fun Project.apart(suite: Test) {
         }
     }
     suite.finalizedBy(alone)
+}
+
+/**
+ * Runs the test classes of [suite] that read the repository's source files after it, and leaves them out of it. Such a
+ * rule depends on files no module's classes hold, other modules' and other platforms' among them, so they are this task's
+ * inputs: an edit to any of them runs the rules again, where the build cache would hand back their last result. Apart
+ * from the suite, which an edit elsewhere leaves as it was. A test is known for a rule by naming Kotlin's file ending.
+ */
+fun Project.rules(suite: Test) {
+    val asked = providers.provider { (suite.filter as DefaultTestFilter).commandLineIncludePatterns.toList() }
+    val tag = aloneTag
+    val named = Regex("\"\\.?kt\"")
+    val found = files(listOf("jvmTest", "test").map { fileTree("src/$it/kotlin") { include("**/*.kt") } })
+        .filter { named.containsMatchIn(it.readText()) }
+    val classes = provider {
+        found.files.sorted().flatMap { file ->
+            val path = file.invariantSeparatorsPath.substringAfterLast("/kotlin/").removeSuffix(".kt")
+            listOf("$path.class", "$path\$*.class")
+        }
+    }
+    suite.doFirst { (this as Test).exclude(classes.get()) }
+    val rules = tasks.register<Test>("${suite.name}Rules") {
+        description = "Runs the tests of ${suite.name} that read the repository's source files."
+        group = "verification"
+        testClassesDirs = suite.testClassesDirs
+        classpath = suite.classpath
+        javaLauncher.set(suite.javaLauncher)
+        useJUnitPlatform { excludeTags(tag) }
+        systemProperties(suite.systemProperties)
+        jvmArgs(suite.jvmArgs.orEmpty())
+        maxHeapSize = suite.maxHeapSize
+        maxParallelForks = 1
+        dependsOn(suite.dependsOn)
+        filter.setExcludePatterns(*suite.filter.excludePatterns.toTypedArray())
+        filter.isFailOnNoMatchingTests = false
+        inputs.property("asked", asked)
+        inputs.files(ruledSources).withPropertyName("ruledSources").withPathSensitivity(PathSensitivity.RELATIVE)
+        onlyIf("the module has such tests") { classes.get().isNotEmpty() }
+        doFirst {
+            filter.setIncludePatterns(*asked.get().toTypedArray())
+            setIncludes(classes.get())
+        }
+    }
+    suite.finalizedBy(rules)
+    // The last of the three tasks to run says whether any found a test asked for.
+    tasks.named("${suite.name}Alone") { mustRunAfter(rules) }
 }
 
 val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wasmJsMain", "wasmJsTest", "main", "test")
@@ -389,9 +444,13 @@ subprojects {
         }
     }
 
-    // Tests that count the bytes their thread allocates run apart, each class in a JVM of its own ([apart]).
+    // Tests that count the bytes their thread allocates run apart, each class in a JVM of its own ([apart]), and so do
+    // those that read source files ([rules]).
     afterEvaluate {
-        listOf("jvmTest", "test").mapNotNull { tasks.findByName(it) as? Test }.forEach { apart(it) }
+        listOf("jvmTest", "test").mapNotNull { tasks.findByName(it) as? Test }.forEach {
+            apart(it)
+            rules(it)
+        }
     }
 
     // The check before a push (-PlandingCheck, tools/check.sh) leaves the tests in config/daily-tests.txt to the daily full check.

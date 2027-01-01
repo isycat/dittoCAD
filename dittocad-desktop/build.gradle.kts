@@ -130,6 +130,10 @@ tasks.test {
     systemProperty("java.awt.headless", "true")
     // The off-screen UI check's edits (OwnModelEditsTest) hold the sample model and every edit's own documents at once.
     maxHeapSize = "3g"
+    // The sample model the tests open, the edits OwnModelEditsTest makes and the launcher PortableLauncherTest reads.
+    listOf("samples/sample-model.dittocad", "tools/deploy/own-model-edits.txt", "tools/deploy/Portable.cs").forEach {
+        inputs.file(rootProject.file(it)).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
 }
 
 // Every JVM the build starts with the app's classes finds wgpu's library where the root build puts it: started without,
