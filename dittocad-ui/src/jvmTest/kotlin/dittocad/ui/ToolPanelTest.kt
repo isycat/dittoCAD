@@ -22,6 +22,7 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.EdgeKey
@@ -39,7 +40,9 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ToolPanelTest {
-    internal val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val withImage = SampleModel.document().adding("plan", ImageFeature(onePixel(), width = "20 mm"))
+    private val image = withImage.second
+    internal val sample = Session(withImage.first, SampleModel.TITLE)
     internal val workspace = Workspace(sample)
     private val plate = BodyId("F1")
 
@@ -58,6 +61,10 @@ class ToolPanelTest {
             is OpenTool.Cut -> {
                 sample.view.select(Selection.Body(plate))
                 sample.openCut()
+            }
+            is OpenTool.ScaleByDimension -> {
+                sample.view.select(Selection.Feature(image))
+                assertTrue(workspace.runCommand(ImageCommands.SCALE_BY_DIMENSION))
             }
             // A construction way chosen with nothing picked, waiting for its picks.
             is OpenTool.Construct -> {
@@ -93,6 +100,7 @@ class ToolPanelTest {
     internal val kinds = listOf(
         OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)),
         OpenTool.Cut(CutTool(listOf(plate))),
+        OpenTool.ScaleByDimension(ImageScaleTool(FeatureId("F1"), emptyList())),
         OpenTool.Construct(ConstructTool(HoldTools.PLANE, HoldTools.PLANE.ways.first(), Selection.Empty)),
         OpenTool.Awaiting(WaitingTool(workspace.commands.first { it.id == Commands.DRAFT }, "", Selection.Empty, { false }) {}),
         OpenTool.Reach,

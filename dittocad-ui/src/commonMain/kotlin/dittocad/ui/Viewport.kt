@@ -243,8 +243,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             val places = { picture: dittocad.exchange.picture.Picture, at: Offset? ->
                 session.imagePlaceAt(session.view.camera, width to height, picture, at, at?.let(current::laysImageAt))
             }
-            session.view.placesImage = places
-            onDispose { if (session.view.placesImage === places) session.view.placesImage = null }
+            session.view.images.placesImage = places
+            onDispose { if (session.view.images.placesImage === places) session.view.images.placesImage = null }
         }
         LaunchedEffect(picking) {
             for ((at, ray) in coldHover) {
@@ -358,6 +358,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             }
         }
         CarriedImage(session, shownCameraNow, width, height)
+        if (session.view.images.scaling != null) ScaleLineOverlay(session, shownCameraNow, width, height)
         // Each overlay composed only while it shows something: one left out is not composed again as the model changes
         // under it, as each step of a drag changes it (PERF-72).
         if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, shownAimNow, hovered)
@@ -423,7 +424,7 @@ private fun SizesAndHandles(
             val mayFollow =
                 session.view.reaching != null || session.view.sketch.madeInput != null || handles != null ||
                     sizes !== EMPTY_SIZES || session.view.sketch.feature != null || session.view.dragging != null ||
-                    session.view.tool != null
+                    session.view.tool != null || session.view.images.scaling != null
             if (!mayFollow) return@derivedStateOf null
             session.view.followingChecks++
             val aim = aimNow()
@@ -496,8 +497,12 @@ private fun SizesAndHandles(
             width,
             height,
             live = live,
-            liveEditing = if (typed != null) 0 else session.view.sketch.drawingInput?.dimensionIndex,
-            liveField = { DrawingSizeField(session) },
+            liveEditing = if (typed != null || session.view.images.scaling?.typing != null) {
+                0
+            } else {
+                session.view.sketch.drawingInput?.dimensionIndex
+            },
+            liveField = { if (session.view.images.scaling == null) DrawingSizeField(session) else ScaleLengthField(session) },
             driven = driven,
             check = { size ->
                 size.drive?.let(session::driveCheck)
@@ -516,9 +521,15 @@ private fun SizesAndHandles(
                 session.view.startingHold?.letGo()
             },
             // Escape discards and exits: in the field a tool opened with, it cancels the tool too, not the field alone.
-            escaped = { if (!session.endWait() && session.toolOpen) session.cancelTool() },
+            // The length of the line an image is scaled by goes back alone: the line is still there to measure.
+            escaped = {
+                session.view.images.scaling?.putBack() ?: run { if (!session.endWait() && session.toolOpen) session.cancelTool() }
+            },
             // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
-            opened = session.typed::begin,
+            opened = {
+                session.typed.begin()
+                session.view.images.scaling?.opened()
+            },
             closed = session.typed::end,
             still = session.view.turning == null,
             // A value just made opens in the inspector where its size has nowhere to stand on the model.
@@ -754,6 +765,9 @@ private class ViewportGestures(
     // Whether the button held went down on a sketch's point, so the drag moves the point rather than the view.
     private var draggingPoint = false
 
+    // Whether the button held went down on an end of the line an image is scaled by, so the drag moves that end.
+    private var draggingEnd = false
+
     // The part picked whole that the primary button went down on, with the document looked at whole, which the drag moves.
     private var draggingPart: PartDrag? = null
     private var passing = false
@@ -863,7 +877,10 @@ private class ViewportGestures(
         dragging = false
         draggingPoint = button == PointerButton.Primary && actions.sketch()?.grab(at) == true
         boxing = button == PointerButton.Primary && !draggingPoint && actions.sketch()?.boxesFrom(at) == true
-        sketching = button == PointerButton.Primary && actions.sketch() != null
+        // With a line to draw on an image, the primary button draws, as in a sketch.
+        val scaling = session.view.images.scaling.takeIf { button == PointerButton.Primary }
+        draggingEnd = scaling?.grab(picture().reaches.first, awayFrom(at)) == true
+        sketching = button == PointerButton.Primary && (actions.sketch() != null || scaling != null)
         draggingPart = if (button == PointerButton.Primary && !sketching) {
             val aim = picture().aim
             // The face under the pointer, never an edge or a vertex a few pixels off it: a press beside what is
@@ -913,6 +930,10 @@ private class ViewportGestures(
     /** What the pointer at [at], no button held, is over: lit, or where a waiting handle would go. */
     private fun hovered(at: Offset) {
         session.view.hoverPicks++
+        session.view.images.scaling?.let {
+            it.pointer = spotAt(at)
+            return actions.hover(null)
+        }
         session.view.reaching?.let {
             it.pointer = at
             it.toward = picture().reachAt(it.handle, at, it.planes)
@@ -942,6 +963,7 @@ private class ViewportGestures(
      */
     private fun dragOn(button: PointerButton, at: Offset, height: Int) {
         when {
+            draggingEnd -> spotAt(at)?.let { session.view.images.scaling?.dragTo(it) }
             draggingPoint -> actions.sketch()?.dragTo(at)
             draggingPart != null -> picture().aim.let { aim ->
                 session.dragPart(
@@ -992,13 +1014,14 @@ private class ViewportGestures(
             if (dragging) actions.sketch()?.boxed(start, at, adding)
             boxing = false
         }
+        val onEnd = draggingEnd
         endDrag()
         // A press held still and let go where it went down is a click as any other, to every tool (regression case 394);
         // the list of what was under it stays open, to pick something else there.
         // A list that chooses what the press is (regression case 630) waits for its choice: letting go clicks nothing.
         val choosing = heldStill && session.view.through?.chooses == true
         heldStill = false
-        if (!dragging && !choosing) clicked(button, at, adding, time, configuration)
+        if (!dragging && !choosing && !onEnd) clicked(button, at, adding, time, configuration)
         session.view.held.letGo()
         held = null
     }
@@ -1006,6 +1029,10 @@ private class ViewportGestures(
     /** Ends the drag under way where it stands: a point or a part moved is one edit, a view moved looks at its middle. */
     private fun endDrag() {
         val movedView = movingView
+        if (draggingEnd) {
+            if (dragging) session.scaleEndDropped()
+            draggingEnd = false
+        }
         if (draggingPoint) {
             actions.sketch()?.drop()
             draggingPoint = false
@@ -1184,6 +1211,7 @@ private class ViewportGestures(
         val reaching = view.reaching
         val face = view.pickingFace
         when {
+            view.images.scaling != null -> spotAt(at)?.let { session.scaleClicked(it, picture().reaches.first, awayFrom(at)) }
             // A handle waiting for a click goes first, the innermost layer: a click on the model brings it there.
             reaching != null -> reach(reaching, at)
             view.tool?.waiting == true -> clickMoveWaiting(at)
@@ -1239,6 +1267,11 @@ private class ViewportGestures(
         }
         return pick != null
     }
+
+    /** The spot of the image being scaled by a line that is under [at], and how far others are from there on the screen. */
+    private fun spotAt(at: Offset) = picture().aim.let { session.scaleSpot(at, it.camera, it.size) }
+
+    private fun awayFrom(at: Offset) = picture().aim.let { session.scaleSpotAway(at, it.camera, it.size) }
 
     /** The volume of the face, edge or corner under [at]; null over a datum or nothing. */
     private fun bodyUnder(at: Offset): BodyId? = when (val pick = picture().pickAt(at)) {
@@ -1454,6 +1487,8 @@ private val Session.handlesStay: Boolean get() = view.selection is Selection.Fac
  */
 internal fun handlesFound(session: Session): FoundHandles? {
     if (session.view.sketch.feature != null) return null
+    // The line drawn on an image is what is dragged while it is scaled by one.
+    if (session.view.images.scaling != null) return null
     // While the move tool waits for a click on the model, point to point, a centre or an axis, its handle is not the
     // input and would only be in the way of the click: none is shown or picked until the wait ends.
     if (session.view.tool?.waiting == true) return null
@@ -1902,8 +1937,11 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     return originHandlesOf(found, values, scope).map { it.movedTo(centre) }
 }
 
-/** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
-internal fun drawingSizes(session: Session): List<Annotation> {
+/** The sizes of what the open sketch's tool, or Scale by dimension, would draw next, live as the pointer moves, in the sketch's plane. */
+internal fun drawingSizes(session: Session): List<Annotation> =
+    if (session.view.images.scaling != null) listOfNotNull(session.scaleLineDrawn()) else sketchedSizes(session)
+
+private fun sketchedSizes(session: Session): List<Annotation> {
     val mode = session.view.sketch
     val solved = mode.feature?.let { session.evaluation.sketches[it] } ?: return emptyList()
     if (typesInSpace(session) && mode.drawingInput != null) {

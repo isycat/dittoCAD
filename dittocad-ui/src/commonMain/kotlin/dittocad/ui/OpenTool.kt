@@ -56,6 +56,13 @@ sealed interface OpenTool {
         override val applies: Boolean get() = tool.cut != null
     }
 
+    /** Scale by dimension: a line drawn on an image, whose real length sizes it. */
+    data class ScaleByDimension(val tool: ImageScaleTool) : OpenTool {
+        override val title: String get() = Language.spoken.scaleByDimension()
+        override val says: String get() = if (tool.end == null) Language.spoken.drawALineOnTheImage() else ""
+        override val applies: Boolean get() = tool.end != null
+    }
+
     /** A construction tool open as an operation: what it waits for, until its picks place something. */
     data class Construct(val tool: ConstructTool) : OpenTool {
         override val title: String get() = tool.tool.title
@@ -117,6 +124,7 @@ sealed interface OpenTool {
  * the pick is one more input to it, and Enter applies it as it stands.
  */
 internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut)
+    ?: view.images.scaling?.let(OpenTool::ScaleByDimension)
     ?: view.construct?.let(OpenTool::Construct) ?: view.waiting?.let(OpenTool::Awaiting) ?: when {
     view.reaching != null -> OpenTool.Reach
     view.pickingFace != null && view.pickingAxisOf != null -> OpenTool.PickAxis
@@ -161,10 +169,11 @@ private fun Session.faceAwaited(): String =
 
 /**
  * Whether the inspector shows what is picked under the open tool's head: not while a tool takes the picks as its own
- * inputs, a construction tool or one waiting for its picks, whose clicks belong to it alone. A
+ * inputs, a construction tool, Scale by dimension or one waiting for its picks, whose clicks belong to it alone. A
  * feature open in its context is what is picked, its values shown.
  */
-internal val Session.inspectsPicks: Boolean get() = openTool().let { it !is OpenTool.Construct && it !is OpenTool.Awaiting }
+internal val Session.inspectsPicks: Boolean
+    get() = openTool().let { it !is OpenTool.Construct && it !is OpenTool.Awaiting && it !is OpenTool.ScaleByDimension }
 
 /**
  * Closes the tool open where [command] is the one that opens it, as choosing it again by its button or its key does:
@@ -211,6 +220,7 @@ fun Session.applyTool() {
     when (openTool()) {
         is OpenTool.Move -> applyMove()
         is OpenTool.Cut -> applyCut()
+        is OpenTool.ScaleByDimension -> applyScaleByDimension()
         is OpenTool.Construct -> applyConstruct()
         is OpenTool.Operation -> applyOperation()
         else -> Unit
@@ -226,6 +236,7 @@ fun Session.cancelTool() {
     when (openTool()) {
         is OpenTool.Move -> cancelMove()
         is OpenTool.Cut -> cancelCut()
+        is OpenTool.ScaleByDimension -> cancelScaleByDimension()
         is OpenTool.Construct -> cancelConstruct()
         is OpenTool.Awaiting -> cancelWaiting()
         is OpenTool.Operation -> cancelOperation()

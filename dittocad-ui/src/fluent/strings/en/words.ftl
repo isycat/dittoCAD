@@ -91,4 +91,4 @@ words-sketch-mirror = Reflect | Symmetry
 words-tool-apply = OK | Accept | Confirm
 words-tool-cancel = Discard | Abort
 words-document-import-image = Insert image | Picture | Photo | Reference image
-words-image-scale-by-line = Scale from 2 points | Calibrate | Set scale
+words-image-scale-by-dimension = Scale from 2 points | Calibrate | Set scale | Scale by line

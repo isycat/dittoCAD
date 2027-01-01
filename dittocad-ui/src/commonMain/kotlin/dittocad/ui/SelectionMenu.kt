@@ -69,6 +69,7 @@ private val ON_IMAGE = listOf(
     Commands.GROUP,
     MoveCommands.MOVE,
     MoveCommands.ROTATE,
+    ImageCommands.SCALE_BY_DIMENSION,
     SketchCommands.SKETCH_ON,
     Commands.RENAME,
     Commands.DUPLICATE,

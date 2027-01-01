@@ -368,7 +368,7 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     val escapes = event.key == Key.Escape && !workspace.typing
     if (workspace.keysElsewhere && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
-    return workspace.front?.let { typedSize(it, event) } == true ||
+    return workspace.front?.let { it.scaleTyped(event) || typedSize(it, event) } == true ||
         keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
 }
 

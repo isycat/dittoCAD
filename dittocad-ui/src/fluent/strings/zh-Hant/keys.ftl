@@ -224,4 +224,4 @@ explains-group-add = 將所選內容加入群組 { $number }
 explains-group-set = 將所選內容設為群組 { $number }
 explains-quick-list = 開啟快速清單 { $number }
 explains-document-import-image = 將影像檔平放在零件中，供描繪和測量
-explains-image-scale-by-line = 以影像上所畫的線及其實際長度決定所選影像的大小
+explains-image-scale-by-dimension = 以影像上所畫的線及其實際長度決定所選影像的大小

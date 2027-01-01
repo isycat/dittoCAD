@@ -18,6 +18,7 @@ private const val SEPARATOR = " | "
 
 private val WORDS: Map<String, (Strings) -> String> = mapOf(
     "document.import-image" to { it.wordsDocumentImportImage() },
+    ImageCommands.SCALE_BY_DIMENSION to { it.wordsImageScaleByDimension() },
     "feature.turn-face" to { it.wordsFeatureTurnFace() },
     "feature.cut" to { it.wordsFeatureCut() },
     "feature.cut-with-face" to { it.wordsFeatureCutWithFace() },

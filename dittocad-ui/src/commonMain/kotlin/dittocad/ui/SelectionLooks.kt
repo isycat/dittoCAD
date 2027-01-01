@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -42,6 +43,7 @@ internal fun iconOf(session: Session, selection: Selection): ImageVector? = when
 internal val OpenTool.icon: ImageVector get() = when (this) {
     is OpenTool.Move -> tool.handle.icon
     is OpenTool.Cut -> Icons.Outlined.ContentCut
+    is OpenTool.ScaleByDimension -> Icons.Outlined.SquareFoot
     is OpenTool.Construct -> HoldTools.iconOfTool(tool.tool.tool) ?: Icons.Outlined.AdsClick
     is OpenTool.Awaiting -> tool.command.icon ?: Icons.Outlined.AdsClick
     else -> Icons.Outlined.AdsClick

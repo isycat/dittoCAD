@@ -859,14 +859,8 @@ class PartView(internal val session: Session) {
     /** How many joint offers were asked for: one worked out aside is shown only if none was asked since. */
     internal var jointAsked = 0
 
-    /** The files held over the document, and what letting them go would do; null while none are. */
-    internal var carried: CarriedFiles? by mutableStateOf(null)
-
-    /** Where the model's view stands in the window, as a place files are let go of at is told. */
-    internal var modelAt: Offset = Offset.Zero
-
-    /** Where a picture let go of at a place in the view, or put there without one, would lie ([imagePlaceAt]), while the view shows. */
-    internal var placesImage: ((Picture, Offset?) -> ImagePlace?)? = null
+    /** What of an image goes on in the view: one held over it, and one a line is drawn on. */
+    internal val images = ImagesInView()
 
     /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
     var partDragSays: Pair<String, String>? by mutableStateOf(null)

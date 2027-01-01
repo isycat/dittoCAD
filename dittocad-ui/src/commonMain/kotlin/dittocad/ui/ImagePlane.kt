@@ -1,5 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import dittocad.exchange.picture.Picture
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -21,6 +25,21 @@ class ImagePlace(val frame: Frame, val wide: Double, val high: Double, val on: S
     val corners: List<Vec3>
         get() = listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1)
             .map { (x, y) -> frame.origin + frame.x * (x * wide / 2) + frame.y * (y * high / 2) }
+}
+
+/** What of an image goes on in a view: files held over it, and Scale by dimension. */
+internal class ImagesInView {
+    /** The files held over the document, and what letting them go would do; null while none are. */
+    var carried: CarriedFiles? by mutableStateOf(null)
+
+    /** Where the model's view stands in the window, as a place files are let go of at is told. */
+    var modelAt: Offset = Offset.Zero
+
+    /** Where a picture let go of at a place in the view, or put there without one, would lie ([imagePlaceAt]), while the view shows. */
+    var placesImage: ((Picture, Offset?) -> ImagePlace?)? = null
+
+    /** Scale by dimension, while it is open: the image it scales, and the line drawn on it. */
+    var scaling: ImageScaleTool? by mutableStateOf(null)
 }
 
 /** This place [by] images further to the right, for one of several put at once. */

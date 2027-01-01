@@ -130,11 +130,12 @@ class ImagesTest {
                 Commands.GROUP,
                 MoveCommands.MOVE,
                 MoveCommands.ROTATE,
+                ImageCommands.SCALE_BY_DIMENSION,
                 SketchCommands.SKETCH_ON,
                 Commands.RENAME,
                 Commands.DUPLICATE,
             ),
-            groups.first().take(8),
+            groups.first().take(9),
         )
         assertEquals(listOf(Commands.DELETE), groups.last())
         assertTrue(MoveCommands.SCALE !in groups.flatten(), "no factor to scale by")

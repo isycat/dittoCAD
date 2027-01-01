@@ -766,7 +766,7 @@ object Commands {
         } + SelectionGroups.COMMANDS + QuickLists.COMMANDS +
         ElementsSearchCommands.ALL + SketchCommands.ALL + DrawingCommands.ALL +
         RowCommands.ALL +
-        MoveCommands.ALL +
+        MoveCommands.ALL + ImageCommands.ALL +
         RoleCommands.ALL +
         ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL + GitHubCommands.ALL
 

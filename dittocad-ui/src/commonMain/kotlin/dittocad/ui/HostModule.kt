@@ -157,7 +157,8 @@ class HostedDocument(
     override val title: String get() = titled.value
     override val dirty: Boolean get() = changed.value
     override val undo: DocumentHistory = SessionHistory(session)
-    override val carryTarget: CarryTarget = FileCarry(workspace, session, context.files::read, context.scope) { session.view.carried = it }
+    override val carryTarget: CarryTarget =
+        FileCarry(workspace, session, context.files::read, context.scope) { session.view.images.carried = it }
 
     override suspend fun saveAndWait(): SaveOutcome = try {
         if (files?.saveNow(session) == true) SaveOutcome.Saved else SaveOutcome.NotSaved(Language.spoken.nameWasNotSaved(session.title))

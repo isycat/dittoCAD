@@ -169,6 +169,7 @@ class CadKeys(
             MoveCommands.MOVE to "M",
             MoveCommands.ROTATE to "R",
             MoveCommands.SCALE to "S",
+            ImageCommands.SCALE_BY_DIMENSION to "S",
             MoveCommands.TOOL_APPLY to "Enter",
             MoveCommands.TOOL_CANCEL to "Escape",
             MoveCommands.TOOL_HANDLE to "Space",
@@ -272,6 +273,7 @@ fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
     Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
+    ImageCommands.SCALE_BY_DIMENSION -> setOf(KeyScope.IMAGE_PICKED)
     MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)
     else -> setOf(KeyScope.ALL)
 }

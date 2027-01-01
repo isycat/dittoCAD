@@ -224,4 +224,4 @@ explains-group-add = Lägger till det valda i grupp { $number }
 explains-group-set = Gör det valda till grupp { $number }
 explains-quick-list = Öppnar snabblista { $number }
 explains-document-import-image = Lägger en bildfil plant i delen, att rita och mäta över
-explains-image-scale-by-line = Ger den valda bilden rätt storlek med en linje på den och dess verkliga längd
+explains-image-scale-by-dimension = Ger den valda bilden rätt storlek med en linje på den och dess verkliga längd

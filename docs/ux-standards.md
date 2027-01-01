@@ -1549,7 +1549,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | flat and cylindrical face | Edit, Dissolve, Fillet or chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Plane parallel through point, Point at centroid, Line normal to plane at point, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | construction plane | Suppress, Lock, Combine, Move, Rotate, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
-| image | Suppress, Lock, Combine, Move, Rotate, Sketch on it |
+| image | Suppress, Lock, Combine, Move, Rotate, Scale by dimension, Sketch on it |
 | 2 construction planes meeting | Line where 2 planes meet, Plane midway between 2 planes, Create point from ... |
 | 2 parallel construction planes | Plane midway between 2 planes, Create line from ..., Create point from ... |
 | 3 construction planes meeting | Point where 3 planes meet |
@@ -1680,6 +1680,11 @@ alike (PNG, JPEG, WebP, GIF, BMP):
 - **It is linked to the plane it lies on** as anything placed on one is, and moves and turns within it. Its name is the
   file's, without the ending; a photo stands the way its file says is up.
 - **Width and Height keep the proportions**: typing either sets the other, and the one typed is kept as typed.
+- **Scale by dimension** (S, the action bar, its inspector) gives it its true size: a line is drawn on it as the sketch's line
+  tool draws one, a click at each end, and its real length typed. The image is sized about its middle, the line staying on
+  its spots. It is an [open tool](#open-tools): one line, nothing snaps, either end can be dragged after, Enter or a click
+  on nothing applies it as one step, and Escape in the length puts back what was typed before it closes the tool. The
+  line is gone with the tool, never an element or a sketch (ImageScaleTest).
 - **A sketch open on its plane is drawn over it**: the image shows at full strength, before the faded part, and clicks go
   to the sketch.
 - **Large images cost nothing while the view turns**: the pixels go to the GPU once (ImagePictureTest), and reading and

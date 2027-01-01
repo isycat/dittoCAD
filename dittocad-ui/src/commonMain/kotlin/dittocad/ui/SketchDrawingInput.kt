@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -29,22 +30,37 @@ import kotlin.math.sqrt
 internal fun DrawingSizeField(session: Session) {
     val mode = session.view.sketch
     val input = mode.sizeInput ?: return
+    TypedSizeField(input, Language.spoken.size(), session::editSize, { typedSize(session, it) }) { mode.sizeInput == null }
+}
+
+/**
+ * The field on the model in which [input], a size of what is being drawn, is typed, called [label]: [edits] takes each
+ * change and [takes] the keys that end or step it, and once it is [closed] the keyboard goes back to the window.
+ */
+@Composable
+internal fun TypedSizeField(
+    input: SizeInput,
+    label: String,
+    edits: (String) -> Unit,
+    takes: (KeyEvent) -> Boolean,
+    closed: () -> Boolean,
+) {
     val home = LocalHome.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     OnModelText(
         input.current,
         { typed ->
-            if (typed != input.current) session.editSize(typed)
-            if (mode.sizeInput == null) home?.requestFocus()
+            if (typed != input.current) edits(typed)
+            if (closed()) home?.requestFocus()
         },
-        Language.spoken.size(),
+        label,
         Modifier.testTag(SIZE_EDITOR).focusRequester(focus)
             .typingField { it.hasFocus }.onPreviewKeyEvent { event ->
                 val command = event.key == Key.Tab || event.key == Key.Enter || event.key == Key.NumPadEnter ||
                     event.key == Key.Escape || (event.key == Key.Backspace && input.current.isEmpty())
-                val taken = command && event.type == KeyEventType.KeyDown && typedSize(session, event)
-                if (taken && mode.sizeInput == null) home?.requestFocus()
+                val taken = command && event.type == KeyEventType.KeyDown && takes(event)
+                if (taken && closed()) home?.requestFocus()
                 taken
             },
         error = Language.spoken.sizeCantBeUsed().takeIf { input.invalid },

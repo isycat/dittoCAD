@@ -80,6 +80,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
@@ -264,6 +265,7 @@ private fun PanelStack.WaitingPanel(session: Session, tool: OpenTool) = ToolPane
     session.waitsFor(tool).takeIf { it.isNotEmpty() }?.let { Caption(it) }
     if (tool == OpenTool.Reach) ReachReading(session)
     if (tool is OpenTool.Construct) ConstructWayField(session, tool.tool)
+    if (tool is OpenTool.ScaleByDimension) ScaleLineRows(session, tool.tool)
     PickRows(session)
 }
 
@@ -800,6 +802,7 @@ private fun DefinitionEditor(session: Session, id: FeatureId, declared: State<De
     val definition = watched(session, id) { session.part.featureOrNull(id)?.definition } ?: return
     declared.value?.let { DeclaredValues(session, id, definition, it) }
     if (definition is SketchFeature) SketchEditor(session, id, definition.sketch)
+    if (definition is ImageFeature) Button(Language.spoken.scaleByDimension(), session::openScaleByDimension)
     if (definition is FaceDeleteFeature) FaceDeleteEditor(session, definition)
 }
 

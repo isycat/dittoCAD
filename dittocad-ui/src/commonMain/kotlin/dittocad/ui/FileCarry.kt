@@ -136,13 +136,13 @@ private fun opens(file: FilePath) = file.extension.lowercase() in FileForm.OPENE
 @Composable
 internal fun CarriedImage(session: Session, camera: () -> Camera, width: Int, height: Int) {
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val carried = session.view.carried
+    val carried = session.view.images.carried
     val place = carried?.picture?.let { session.imagePlace(it, carried.at) }
     val colors = Ditto.colors
     fun corners(of: ImagePlace) = of.corners.mapNotNull { at: Vec3 -> camera().project(at, width, height)?.pixel }
         .map { Offset(it.x.toFloat(), it.y.toFloat()) }.takeIf { it.size == of.corners.size }
     Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
-        session.view.modelAt = origin
+        session.view.images.modelAt = origin
         val shown = place?.let(::corners) ?: return@Canvas
         dashedFrame(shown, colors.outline)
     }

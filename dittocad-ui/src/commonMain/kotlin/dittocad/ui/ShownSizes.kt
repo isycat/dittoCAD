@@ -45,6 +45,7 @@ internal val EMPTY_SIZES: ByView<SizesSeen> = unturned(SizesSeen(emptyList(), { 
  * and the move typed for a picked face among the handles shown, then those only shown; each placed for a view.
  */
 internal fun sizesFound(session: Session): ByView<SizesSeen> {
+    if (session.view.images.scaling != null) return session.scaleLineSize()?.let(::unturned) ?: EMPTY_SIZES
     if (session.view.selection == Selection.Empty && session.view.sketch.feature == null && session.view.editingSize == null) {
         return EMPTY_SIZES
     }

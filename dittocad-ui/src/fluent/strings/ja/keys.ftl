@@ -224,4 +224,4 @@ explains-group-add = 選択中のものをグループ { $number } に追加し�
 explains-group-set = 選択中のものをグループ { $number } にします
 explains-quick-list = クイックリスト { $number } を開きます
 explains-document-import-image = 画像ファイルを部品に平らに置き、上から描いたり測ったりします
-explains-image-scale-by-line = 画像に描いた線とその実際の長さで、選択した画像の大きさを決めます
+explains-image-scale-by-dimension = 画像に描いた線とその実際の長さで、選択した画像の大きさを決めます

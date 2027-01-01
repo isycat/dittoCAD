@@ -71,8 +71,8 @@ internal fun Session.imagePlaceAt(camera: Camera, size: Pair<Int, Int>, picture:
 }
 
 /** Where [picture] is put, let go of at [at] in the window; without it, or while no view shows, as [imagePlaceAt] puts it. */
-internal fun Session.imagePlace(picture: Picture, at: Offset?): ImagePlace? = view.placesImage
-    ?.let { places -> places(picture, at?.minus(view.modelAt)) }
+internal fun Session.imagePlace(picture: Picture, at: Offset?): ImagePlace? = view.images.placesImage
+    ?.let { places -> places(picture, at?.minus(view.images.modelAt)) }
     ?: imagePlaceAt(view.camera, UNSEEN_SIZE, picture, at = null, under = null)
 
 /** The middle of what [plane] is: a face's centroid, or where a construction plane is drawn about. */

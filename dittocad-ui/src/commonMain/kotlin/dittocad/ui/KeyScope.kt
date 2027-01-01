@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
@@ -23,6 +24,12 @@ enum class KeyScope(
 ) {
     MOVE_TOOL({ Language.spoken.inATool() }, Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH({ Language.spoken.inASketch() }, Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
+    IMAGE_PICKED(
+        { Language.spoken.withAnImagePicked() },
+        Icons.Outlined.Image,
+        { it.front?.canScaleByDimension() == true },
+        ofPicks = true,
+    ),
     MOVABLE_PICKED({ Language.spoken.withSomethingToMovePicked() }, Icons.Outlined.ControlCamera, {
         it.front?.movesPicked() == true
     }, ofPicks = true),

@@ -91,4 +91,4 @@ words-sketch-mirror = 镜像 | 对称
 words-tool-apply = 确定 | 接受 | 确认
 words-tool-cancel = 放弃 | 中止
 words-document-import-image = 插入图像 | 图片 | 照片 | 参考图像
-words-image-scale-by-line = 按两点缩放 | 校准 | 设置比例
+words-image-scale-by-dimension = 按两点缩放 | 校准 | 设置比例 | 按线缩放

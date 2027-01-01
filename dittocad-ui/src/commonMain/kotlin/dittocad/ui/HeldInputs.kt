@@ -48,6 +48,7 @@ internal fun Session.waitingTakes(pick: Pick, kinds: Set<PickKind>): Boolean {
         Commands.MAKE_CONCENTRIC -> pick is Pick.OnFace && isRound(pick.key)
         Commands.TURN_FACE -> givesFor(DatumGeometry.Line::class, pick)
         MoveCommands.SCALE -> false
+        ImageCommands.SCALE_BY_DIMENSION -> (datum as? DatumGeometry.Plane)?.image != null
         else -> when (pick) {
             is Pick.OnFace -> PickKind.FACE in kinds
             is Pick.OnEdge -> PickKind.EDGE in kinds

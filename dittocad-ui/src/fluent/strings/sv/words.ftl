@@ -91,4 +91,4 @@ words-sketch-mirror = Spegla | Symmetri
 words-tool-apply = OK | Godkänn | Bekräfta
 words-tool-cancel = Förkasta | Avbryt
 words-document-import-image = Infoga bild | Foto | Referensbild
-words-image-scale-by-line = Skala från 2 punkter | Kalibrera | Ange skala
+words-image-scale-by-dimension = Skala från 2 punkter | Kalibrera | Ange skala | Skala med linje

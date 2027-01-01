@@ -148,7 +148,7 @@ val SET_ORIGIN_TITLE: String get() = Language.spoken.setOrigin()
 
 /** Whether the scale tool can open on what is picked, or is open: one whole volume alone, and no other tool open. */
 internal fun Session.canScale(): Boolean = view.tool?.handle == ToolHandle.SCALE ||
-    (!inTool && view.sketch.feature == null && volumesPicked() && scales(moversOf()))
+    (!inTool && view.sketch.feature == null && volumesPicked() && imagePicked() == null && scales(moversOf()))
 
 /** Whether what is picked is two points, and Move moves the first's volume to put it on the second. */
 internal fun Session.movesPointToPoint(): Boolean = view.tool == null && view.sketch.feature == null && twoPointsPicked() != null

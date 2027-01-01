@@ -91,4 +91,4 @@ words-sketch-mirror = ミラー | 対称
 words-tool-apply = OK | 承認 | 確定
 words-tool-cancel = 破棄 | 中止
 words-document-import-image = 画像を挿入 | 写真 | 参照画像
-words-image-scale-by-line = 2 点で拡大縮小 | 校正 | 縮尺を設定
+words-image-scale-by-dimension = 2 点で拡大縮小 | 校正 | 縮尺を設定 | 線で拡大縮小

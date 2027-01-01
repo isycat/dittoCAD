@@ -91,4 +91,4 @@ words-sketch-mirror = Spiegeln | Symmetrie
 words-tool-apply = OK | Annehmen | Bestätigen
 words-tool-cancel = Verwerfen | Abbrechen
 words-document-import-image = Bild einfügen | Foto | Referenzbild
-words-image-scale-by-line = Nach 2 Punkten skalieren | Kalibrieren | Maßstab festlegen
+words-image-scale-by-dimension = Nach 2 Punkten skalieren | Kalibrieren | Maßstab festlegen | Nach Linie skalieren

@@ -224,4 +224,4 @@ explains-group-add = Adds what is picked to group { $number }
 explains-group-set = Makes group { $number } what is picked
 explains-quick-list = Opens quick list { $number }
 explains-document-import-image = Lays an image file flat in the part, to draw and measure over
-explains-image-scale-by-line = Sizes the picked image by a line drawn on it and its real length
+explains-image-scale-by-dimension = Sizes the picked image by a line drawn on it and its real length

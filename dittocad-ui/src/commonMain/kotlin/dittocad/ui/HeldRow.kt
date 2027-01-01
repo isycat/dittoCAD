@@ -66,6 +66,7 @@ internal fun Session.heldList(at: Offset, picks: List<Pick>, picture: Picture): 
     fun chosen(listed: List<HeldRow>, taken: List<Pick>) =
         Through(at, taken, listed = listed, chooses = true).takeIf { listed.isNotEmpty() || taken.isNotEmpty() }
     return when {
+        view.images.scaling != null -> null
         view.cut != null -> chosen(
             profiles.map { sketch -> listed(sketch) { cutWith(Cutter.OnProfile(sketch)) } },
             picks.filter { cutterOf(it) != null },

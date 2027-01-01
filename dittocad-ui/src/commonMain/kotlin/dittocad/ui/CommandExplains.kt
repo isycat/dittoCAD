@@ -26,6 +26,7 @@ private val LINES: Map<String, (Strings) -> String> =
         "part.add" to Strings::explainsPartAdd,
         "document.import-document" to Strings::explainsDocumentImportDocument,
         "document.import-image" to Strings::explainsDocumentImportImage,
+        ImageCommands.SCALE_BY_DIMENSION to Strings::explainsImageScaleByDimension,
         "document.refresh-imports" to Strings::explainsDocumentRefreshImports,
         "document.open-imported" to Strings::explainsDocumentOpenImported,
         "document.export" to Strings::explainsDocumentExport,
