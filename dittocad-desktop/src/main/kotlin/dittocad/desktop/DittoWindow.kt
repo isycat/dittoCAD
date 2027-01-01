@@ -57,6 +57,7 @@ import toolkit.ui.host.AppWindowScope
 import java.awt.EventQueue
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
@@ -153,7 +154,7 @@ private fun keptFor(ditto: DittoProgram, run: EditorRun): SessionHome = if (run.
 private class RunningEditor(
     ditto: DittoProgram,
     workspace: dittocad.ui.Workspace,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     kept: SessionHome,
     private val log: Log,
     onQuit: () -> Unit,
@@ -217,8 +218,17 @@ private class RunningEditor(
 
     /** Opens the files [run] names, and those the system hands over from here on. */
     fun open(run: EditorRun) {
-        session.open(run.files.map { it.filePath })
-        FinderFiles.openWith { session.documents.open(it.filePath) }.forEach { session.documents.open(it.filePath) }
+        val waiting = FinderFiles.openWith { session.documents.open(it.filePath) }
+        scope.launch { session.documents.openAtLaunch(run.files + waiting) }
+    }
+}
+
+// The host selects a tab when its reader finishes, so start the next file after that selection.
+internal suspend fun HostDocuments.openAtLaunch(files: List<Path>) {
+    for ((index, file) in files.withIndex()) {
+        val path = file.filePath
+        open(path)
+        if (index != files.lastIndex) snapshotFlow { path !in opening }.first { it }
     }
 }
 

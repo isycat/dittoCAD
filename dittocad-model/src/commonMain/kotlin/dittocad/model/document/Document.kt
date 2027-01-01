@@ -1152,13 +1152,17 @@ data class Document(
     val partsById: Map<PartId, Part> by partsByIdMade
 
     @Transient internal var boardsCarried: BoardIndex? = null
+
     @Transient private val boardsMade = lazy { boardsCarried ?: BoardIndex.of(parts) }
+
     internal val boardIndex: BoardIndex by boardsMade
 
     internal val knownBoards: BoardIndex? get() = if (boardsMade.isInitialized()) boardIndex else boardsCarried
 
     @Transient internal var importsCarried: ImportedParts? = null
+
     @Transient private val importsMade = lazy { importsCarried ?: ImportedParts.of(parts) }
+
     internal val importsByFile: ImportedParts by importsMade
 
     internal val knownImports: ImportedParts? get() = if (importsMade.isInitialized()) importsByFile else importsCarried

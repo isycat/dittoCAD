@@ -1,5 +1,6 @@
 package dittocad.desktop
 
+import androidx.compose.runtime.snapshots.Snapshot
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorRun
 import com.isycat.editormodule.host.DesktopHost
@@ -23,10 +24,12 @@ import dittotrace.app.TraceModule
 import dittotrace.project.Project
 import dittotrace.project.ProjectHead
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import toolkit.files.filePath
 import java.nio.file.Files
@@ -94,7 +97,10 @@ class DesignTabsTest {
         assertEquals(listOf(part, file), run.files)
         assertTrue(Launch.of(arrayOf(part.toString())).hostedFiles().isEmpty())
         val documents = host()
-        run.files.forEach { documents.open(it.filePath) }
+        val opening = launch(start = CoroutineStart.UNDISPATCHED) { documents.openAtLaunch(run.files) }
+        documents.finishOpening()
+        Snapshot.sendApplyNotifications()
+        opening.join()
         documents.finishOpening()
         val design = assertIs<DesignDocument>(documents.front)
         assertEquals("Supply", design.project.head.name)

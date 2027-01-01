@@ -3,11 +3,14 @@ package dittocad.model.document
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-fun Document.withSavedGroups(saved: List<SavedGroup>): Document = if (groups == saved) this else copy(groups = saved).also { next ->
-    next.importsCarried = knownImports
-    next.boardsCarried = knownBoards
-    next.placesCarried = knownPartPlaces
-    if (partsMapped) next.partsCarried = partsById
+fun Document.withSavedGroups(saved: List<SavedGroup>): Document {
+    if (groups == saved) return this
+    return copy(groups = saved).also { next ->
+        next.importsCarried = knownImports
+        next.boardsCarried = knownBoards
+        next.placesCarried = knownPartPlaces
+        if (partsMapped) next.partsCarried = partsById
+    }
 }
 
 /**
