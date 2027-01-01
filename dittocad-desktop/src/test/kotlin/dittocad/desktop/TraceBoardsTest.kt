@@ -18,6 +18,7 @@ import dittotrace.board.Drill
 import dittotrace.board.ExtrudedModel
 import dittotrace.board.Footprint
 import dittotrace.board.FootprintField
+import dittotrace.board.Group
 import dittotrace.board.PadShape
 import dittotrace.board.PadStack
 import dittotrace.board.Via
@@ -94,6 +95,42 @@ class TraceBoardsTest {
         val first = wall(5_000_000, Uuid(1, 6))
         assertEquals(first, wall(7_000_000, Uuid(1, 6)))
         assertNotEquals(first, wall(5_000_000, Uuid(1, 7)))
+    }
+
+    @Test
+    fun refreshingTwoGroupedViasFollowsTheirWallsWhenTheyExchangePlaces() {
+        val file = "Example.dittotrace"
+        val stack = PadStack(PadShape(size = Point(800_000, 800_000)), Drill(Point(400_000, 400_000)))
+        val left = Via(Uuid(1, 6), Point(5_000_000, 4_000_000), stack)
+        val right = Via(Uuid(1, 7), Point(7_000_000, 4_000_000), stack)
+        fun source(first: Via, second: Via) = board().edited {
+            add(first)
+            add(second)
+            add(Group(Uuid(1, 8), "Pair", listOf(first.id, second.id)))
+        }.let { drilled ->
+            val saved = Project.empty("Example").withNewBoard("Main", drilled).toFile()
+            TraceBoards.read(saved, emptyList()).single()
+        }
+
+        val original = Document().importingBoard(file, "Main", source(left, right)).first
+        val anchor = original.parts.single { it.from?.board != null }.id
+        fun walls(document: Document): Map<Double, String> {
+            val base = document.part(anchor).features.single().definition as ImportedFeature
+            val solid = StepImport.read(base.step.text()).single()
+            assertTrue(solid.findings.isEmpty(), solid.findings.toString())
+            return solid.body.faces.mapNotNull { face ->
+                val wall = face.surface as? Cylinder ?: return@mapNotNull null
+                wall.frame.origin.x to face.name.value
+            }.toMap()
+        }
+
+        val before = walls(original)
+        assertEquals(setOf(5.0, 7.0), before.keys)
+        assertNotEquals(before.getValue(5.0), before.getValue(7.0))
+        val swapped = source(left.copy(at = right.at), right.copy(at = left.at))
+        val (updated, removed) = original.refreshingBoard(file, swapped)
+        assertTrue(removed.isEmpty())
+        assertEquals(mapOf(5.0 to before.getValue(7.0), 7.0 to before.getValue(5.0)), walls(updated))
     }
 
     @Test
