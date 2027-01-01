@@ -1,16 +1,23 @@
 package dittocad.desktop
 
+import dittocad.exchange.step.StepImport
+import dittocad.kernel.geometry.Cylinder
 import dittocad.model.document.BoardLink
 import dittocad.model.document.Document
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.importingBoard
 import dittocad.model.document.refreshingBoard
 import dittocad.model.evaluation.Joining
 import dittotrace.board.Board
 import dittotrace.board.BoardShape
 import dittotrace.board.BoardText
+import dittotrace.board.Drill
 import dittotrace.board.ExtrudedModel
 import dittotrace.board.Footprint
 import dittotrace.board.FootprintField
+import dittotrace.board.PadShape
+import dittotrace.board.PadStack
+import dittotrace.board.Via
 import dittotrace.drawing.Figure
 import dittotrace.drawing.Graphic
 import dittotrace.drawing.StyledText
@@ -29,6 +36,23 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class TraceBoardsTest {
+    @Test
+    fun aMovedViaKeepsItsWallButAReplacementAtTheSamePointDoesNot() {
+        fun wall(x: Int, id: Uuid): String {
+            val stack = PadStack(PadShape(size = Point(800_000, 800_000)), Drill(Point(400_000, 400_000)))
+            val drilled = board().edited { add(Via(id, Point(x, 4_000_000), stack)) }
+            val project = Project.empty("Example").withNewBoard("Main", drilled)
+            val source = TraceBoards.read(project.toFile(), emptyList()).single()
+            val base = source.document.part(source.anchor).features.single().definition as ImportedFeature
+            val solid = StepImport.read(base.step.text()).single()
+            assertTrue(solid.findings.isEmpty(), solid.findings.toString())
+            return solid.body.faces.single { it.surface is Cylinder }.name.value
+        }
+        val first = wall(5_000_000, Uuid(1, 6))
+        assertEquals(first, wall(7_000_000, Uuid(1, 6)))
+        assertNotEquals(first, wall(5_000_000, Uuid(1, 7)))
+    }
+
     @Test
     fun anOutlineWithMeasuredHeightSuppliesTheMissingBody() {
         val design = Project.empty("Example").withNewBoard("Main", board("U1", hasModel = false))
@@ -70,8 +94,7 @@ class TraceBoardsTest {
         assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, listOf(BoardLink("missing"))) }
     }
 
-    private fun project(reference: String? = null, x: Int = 5_000_000) =
-        Project.empty("Example").withNewBoard("Main", board(reference, x))
+    private fun project(reference: String? = null, x: Int = 5_000_000) = Project.empty("Example").withNewBoard("Main", board(reference, x))
 
     private fun board(reference: String? = null, x: Int = 5_000_000, hasModel: Boolean = true) = Board().edited {
         add(rectangle(Uuid(1, 1), Point(20_000_000, 10_000_000), Layer.EDGE_CUTS))

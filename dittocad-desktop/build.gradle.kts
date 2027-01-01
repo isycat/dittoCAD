@@ -137,9 +137,11 @@ val packedLicences = licences(configurations.runtimeClasspath.get()) {
     also.add("file:jetbrains-mono")
     also.addAll("file:trace-mark", "file:trace-rust", "file:trace-packages")
     includedLines.addAll(traceNotices)
-    includedTexts.from(trace.asFileTree.matching {
-        include("LICENSE", "kernel/REUSE.toml", "kernel/LICENSES/*.txt", "third-party/licenses/**")
-    })
+    includedTexts.from(
+        trace.asFileTree.matching {
+            include("LICENSE", "kernel/REUSE.toml", "kernel/LICENSES/*.txt", "third-party/licenses/**")
+        },
+    )
     runtimeLegal.from(runtimeJdk.map { it.dir("legal") })
     modules.set(packedModules)
     written.from(rootProject.tasks.named<CrateLicences>("wgpuLicences").flatMap { it.output })

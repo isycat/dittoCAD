@@ -9,6 +9,8 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import kotlin.math.roundToInt
 
+internal const val NANOMETRES_PER_MM = 1_000_000.0
+
 /** A change of hole count must never renumber the faces of the slab. Keep any name the board already supplies. */
 internal fun namedBoardFaces(step: String, drills: Map<Point, String> = emptyMap()): String {
     val file = StepFile.parse(step)
@@ -50,19 +52,23 @@ private fun StepFile.drillCentre(face: StepEntity): Point? {
     val (_, bounds, surface, sense) = face.attributes()
     val cylinder = this[surface]
     if (cylinder.type != "CYLINDRICAL_SURFACE" || (sense as StepValue.Enumeration).value != "F") return null
-    val rim = this[(bounds as StepValue.Items).values.singleOrNull() ?: return null]
-    val loop = this[rim.attributes()[1]]
-    val edges = (loop.attributes()[1] as StepValue.Items).values.map { this[it].attributes()[3] }
-    if (edges.toSet().size == edges.size) return null
+    if (!hasSeam(bounds)) return null
     val axis = this[cylinder.attributes()[1]]
     val origin = this[axis.attributes()[1]]
     val (x, y) = (origin.attributes()[1] as StepValue.Items).values
     return Point(x.nanometres(), -y.nanometres())
 }
 
+private fun StepFile.hasSeam(bounds: StepValue): Boolean {
+    val rim = this[(bounds as StepValue.Items).values.singleOrNull() ?: return false]
+    val loop = this[rim.attributes()[1]]
+    val edges = (loop.attributes()[1] as StepValue.Items).values.map { this[it].attributes()[3] }
+    return edges.toSet().size != edges.size
+}
+
 private fun StepValue.nanometres(): Int {
     val millimetres = if (this is StepValue.Integer) value.toDouble() else (this as StepValue.Number).value
-    return (millimetres * 1e6).roundToInt()
+    return (millimetres * NANOMETRES_PER_MM).roundToInt()
 }
 
 /** On an unnamed slab only the supporting surface, sense and outer trim define the face. Interior holes are independent. */

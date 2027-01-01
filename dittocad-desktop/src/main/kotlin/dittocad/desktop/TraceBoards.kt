@@ -21,6 +21,7 @@ import dittotrace.board.fabrication.step.boardStepFile
 import dittotrace.board.rules.RuleBook
 import dittotrace.board.view.BoardView
 import dittotrace.board.view.FootprintItem
+import dittotrace.board.view.ViaItem
 import dittotrace.expressions.Surroundings
 import dittotrace.geometry.Point
 import dittotrace.model.Uuid
@@ -58,7 +59,9 @@ internal object TraceBoards : BoardReader {
             ModelSource { path -> files[path.removePrefix("\${KIPRJMOD}/")] },
         )
         require(step.problems.isEmpty()) {
-            step.problems.joinToString { problem -> listOf(problem.reference, problem.path, problem.kind.name).filter(String::isNotEmpty).joinToString(" ") }
+            step.problems.joinToString { problem ->
+                listOf(problem.reference, problem.path, problem.kind.name).filter(String::isNotEmpty).joinToString(" ")
+            }
         }
         val base = "${opened.texts.project.name}_PCB"
         val uses = StepSplit.of(step.file.content.decodeToString(), board.name)
@@ -89,14 +92,14 @@ private fun boardSource(
     val byReference = footprints.groupBy { it.reference }
     val keys = componentKeys(footprints)
     val products = uses.groupBy { requireNotNull(it.outerUse) { "A solid of ${board.name} has no placement" } }
-    val body = products.filterKeys { it == base || it.startsWith("${base}_") && it.substringAfterLast('_').toIntOrNull() != null }
+    val body = products.filterKeys { it == base || (it.startsWith("${base}_") && it.substringAfterLast('_').toIntOrNull() != null) }
     require(body.isNotEmpty() && body.keys.none { it in byReference }) { "Cannot identify the base of ${board.name}" }
     val placed = (products - body.keys).map { (reference, solids) ->
         val item = requireNotNull(byReference[reference]?.singleOrNull()) { "Cannot identify $reference on ${board.name}" }
         BoardProduct(reference, keys.getValue(item.id), solids, item.frame())
     }
     val all = listOf(BoardProduct(board.name, null, body.values.flatten())) + placed
-    val drills = view.padHoles(keys)
+    val drills = view.drillNames(keys)
     val parts = all.mapIndexed { index, product -> product.part(board.file, PartId("P${index + 1}"), drills) }
     val places = parts.zip(all) { part, product -> Joining.placeOf(part.id, product.frame) }
     val document = Document(parts = parts, nextPart = parts.size + 1, places = places)
@@ -106,7 +109,7 @@ private fun boardSource(
 
 /** Extrusions are written in sheet coordinates. The footprint, not its first solid, locates the component. */
 private fun Footprint.frame(): Transform {
-    val origin = Vec3(at.x / 1e6, -at.y.toDouble() / 1e6, 0.0)
+    val origin = Vec3(at.x / NANOMETRES_PER_MM, -at.y.toDouble() / NANOMETRES_PER_MM, 0.0)
     val turn = Transform.rotation(Vec3.Z, transform.rotation.radians)
     val side = if (layer.isBack) Transform.rotation(Vec3.X, kotlin.math.PI) else Transform.IDENTITY
     return Transform.translation(origin) after turn after side
@@ -127,10 +130,12 @@ private class BoardProduct(val name: String, val key: String?, val solids: List<
     ).copy(id = id)
 }
 
-private fun BoardView.padHoles(keys: Map<Uuid, String>): Map<Point, String> {
+private fun BoardView.drillNames(keys: Map<Uuid, String>): Map<Point, String> {
     val holes = buildList {
-        this@padHoles.forEach { item ->
-            if (item is FootprintItem) {
+        this@drillNames.forEach { item ->
+            if (item is ViaItem) {
+                add(item.hole.segment.a to "via/${item.item.id}")
+            } else if (item is FootprintItem) {
                 val pads = item.pads
                 val counts = pads.groupingBy { it.item.number }.eachCount()
                 for (pad in pads) {
