@@ -18,20 +18,15 @@ import dittocad.viewport.SceneBody
 import java.awt.Rectangle
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 private const val WIDTH = 320
 private const val HEIGHT = 200
 private const val PIXEL_BYTES = 4
-
-/** Far longer than a frame takes on a busy machine: past it the view hangs. */
-private const val HUNG_MINUTES = 2L
 
 /**
  * A GPU lost while a model is shown, as when its driver stops, never ends the process: the model is drawn again on
@@ -100,7 +95,7 @@ class LostGpuTest {
         // The first frames stand in, empty, while the scene's meshes are made ready: the first that draws it is waited for.
         val drawn = CountDownLatch(1)
         view.show(frame(0)) { drawn.countDown() }
-        if (!drawn.await(HUNG_MINUTES, TimeUnit.MINUTES)) hung("the first picture of the model")
+        awaiting("the first picture of the model") { drawn.await() }
         val first = checkNotNull(target.picture)
         presented.clear()
         view.show(frame(1))
@@ -128,12 +123,17 @@ class LostGpuTest {
         assertContentEquals(first, presented.next("the model turned back"), "and follows the view as before")
     }
 
-    private fun <T : Any> LinkedBlockingQueue<T>.next(what: String): T = poll(HUNG_MINUTES, TimeUnit.MINUTES) ?: hung(what)
+    private fun <T : Any> LinkedBlockingQueue<T>.next(what: String): T = awaiting(what) { take() }
 
-    /** Fails with what every thread is doing, which tells where the view hangs. */
-    private fun hung(what: String): Nothing = fail(
-        Thread.getAllStackTraces().entries.joinToString("\n\n", "waited $HUNG_MINUTES minutes for $what\n") { (thread, stack) ->
-            stack.joinToString("\n", "${thread.name} (${thread.state})\n") { "    at $it" }
-        },
-    )
+    // The build's hang guard can identify the missing signal in the thread dump.
+    private fun <T> awaiting(what: String, signal: () -> T): T {
+        val thread = Thread.currentThread()
+        val name = thread.name
+        return try {
+            thread.name = "$name waiting for $what"
+            signal()
+        } finally {
+            thread.name = name
+        }
+    }
 }
