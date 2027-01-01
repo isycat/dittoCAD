@@ -24,6 +24,9 @@ import dittotrace.project.Project
 import dittotrace.project.ProjectHead
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import toolkit.files.filePath
 import java.nio.file.Files
@@ -34,17 +37,20 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class DesignTabsTest {
     private val folder = Files.createTempDirectory("design-tabs")
     private val files = DesktopFiles()
+    private val windowScope = CoroutineScope(Dispatchers.Unconfined)
     private var window: HostDocuments? = null
     private val workspace = Workspace(documentFiles = files, sharedDocuments = { window })
 
     @AfterTest
     fun removeFiles() {
+        windowScope.cancel()
         folder.toFile().deleteRecursively()
     }
 
@@ -53,16 +59,23 @@ class DesignTabsTest {
         HostExtensions.of(listOf(DittoCadModule(workspace, sharedGeneral = true), TraceModule())),
         Log(),
         files.dialog,
-        CoroutineScope(Dispatchers.Unconfined),
+        windowScope,
         recovery = copies,
         platform = DesktopHost(Dispatchers.Unconfined),
     ).also { window = it }
 
+    private suspend fun HostDocuments.finishOpening() {
+        val shared = documentContext.scope.coroutineContext.job
+        windowScope.coroutineContext.job.children.filter { it !== shared }.toList().joinAll()
+        assertNull(problem)
+    }
+
     @Test
-    fun theBlinkingLightSchematicAndItsNineComponentsShareOneProject() {
+    fun theBlinkingLightSchematicAndItsNineComponentsShareOneProject() = runBlocking {
         val sample = Path.of(checkNotNull(System.getProperty("dittocad.traceSample")))
         val documents = host()
         documents.open(sample.resolve(ProjectHead.FILE).filePath)
+        documents.finishOpening()
         val project = assertIs<DesignDocument>(documents.front).project
         assertNotNull(project.loadSchematic())
         val source = TraceBoards.read(project.toFile(), emptyList()).single()
@@ -72,7 +85,7 @@ class DesignTabsTest {
     }
 
     @Test
-    fun aDesignNamedWithAPartOpensBesideItAndADropShowsThatSameTab() {
+    fun aDesignNamedWithAPartOpensBesideItAndADropShowsThatSameTab() = runBlocking {
         val part = folder.resolve("mount.dittocad")
         part.writeText(DocumentFormat.encode(Document.of(Part(name = "Mount"))))
         val file = Files.write(folder.resolve("power supply.dittotrace"), Project.empty("Supply").toFile())
@@ -82,11 +95,13 @@ class DesignTabsTest {
         assertTrue(Launch.of(arrayOf(part.toString())).hostedFiles().isEmpty())
         val documents = host()
         run.files.forEach { documents.open(it.filePath) }
+        documents.finishOpening()
         val design = assertIs<DesignDocument>(documents.front)
         assertEquals("Supply", design.project.head.name)
         val mount = assertIs<HostedDocument>(documents.documents.first())
         documents.show(mount)
         assertTrue(documents.dropped(listOf(file.filePath)))
+        documents.finishOpening()
         assertSame(design, documents.front)
         assertEquals(2, documents.documents.size)
         assertSame(mount.session, workspace.documents.single())
@@ -112,8 +127,10 @@ class DesignTabsTest {
         assertTrue(next.claimRestored(old.own.name).isEmpty())
         val offered = SessionHome(null, next, null).afterRestoring(old.own.name)
         val documents = host(offered.recovery)
+        documents.finishOpening()
         assertEquals("Supply", documents.leftUnsaved.single().title)
         documents.openLeftUnsaved()
+        documents.finishOpening()
         val recovered = assertIs<DesignDocument>(documents.front)
         assertTrue(recovered.untitled)
         assertEquals("Supply", recovered.project.head.name)

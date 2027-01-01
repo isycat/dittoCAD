@@ -19,6 +19,7 @@ import dittotrace.board.fabrication.ExportStamp
 import dittotrace.board.fabrication.step.ModelSource
 import dittotrace.board.fabrication.step.StepOptions
 import dittotrace.board.fabrication.step.boardStepFile
+import dittotrace.board.project.OpenedBoard
 import dittotrace.board.rules.RuleBook
 import dittotrace.board.view.BoardView
 import dittotrace.board.view.FootprintItem
@@ -72,9 +73,8 @@ internal object TraceBoards : BoardReader {
                 listOf(problem.reference, problem.path, problem.kind.name).filter(String::isNotEmpty).joinToString(" ")
             }
         }
-        val base = "${opened.texts.project.name}_PCB"
         val uses = StepSplit.of(step.file.content.decodeToString(), board.name)
-        return boardSource(board, variant, base, uses, components, opened.rules.facts.view)
+        return opened.boardSource(board, variant, uses, components)
     }
 }
 
@@ -90,30 +90,29 @@ private fun RuleBook.withBodies(parts: List<Footprint>): RuleBook {
     return after(raised)
 }
 
-private fun boardSource(
-    board: ProjectBoard,
+private fun OpenedBoard.boardSource(
+    design: ProjectBoard,
     variant: String,
-    base: String,
     uses: List<SolidUse>,
     footprints: List<Footprint>,
-    view: BoardView,
 ): BoardSource {
+    val base = "${texts.project.name}_PCB"
     val byReference = footprints.groupBy { it.reference }
     val keys = componentKeys(footprints)
-    val products = uses.groupBy { requireNotNull(it.outerUse) { "A solid of ${board.name} has no placement" } }
+    val products = uses.groupBy { requireNotNull(it.outerUse) { "A solid of ${design.name} has no placement" } }
     val body = products.filterKeys { it == base || (it.startsWith("${base}_") && it.substringAfterLast('_').toIntOrNull() != null) }
-    require(body.isNotEmpty() && body.keys.none { it in byReference }) { "Cannot identify the base of ${board.name}" }
+    require(body.isNotEmpty() && body.keys.none { it in byReference }) { "Cannot identify the base of ${design.name}" }
     val placed = (products - body.keys).map { (reference, solids) ->
-        val item = requireNotNull(byReference[reference]?.singleOrNull()) { "Cannot identify $reference on ${board.name}" }
+        val item = requireNotNull(byReference[reference]?.singleOrNull()) { "Cannot identify $reference on ${design.name}" }
         BoardProduct(reference, keys.getValue(item.id), solids, item.frame())
     }
-    val all = listOf(BoardProduct(board.name, null, body.values.flatten())) + placed
-    val drills = view.drillNames(keys)
-    val parts = all.mapIndexed { index, product -> product.part(board.file, PartId("P${index + 1}"), drills) }
+    val all = listOf(BoardProduct(design.name, null, body.values.flatten())) + placed
+    val drills = rules.facts.view.drillNames(keys)
+    val parts = all.mapIndexed { index, product -> product.part(design.file, PartId("P${index + 1}"), drills) }
     val places = parts.zip(all) { part, product -> Joining.placeOf(part.id, product.frame) }
     val document = Document(parts = parts, nextPart = parts.size + 1, places = places)
     val ids = parts.zip(all).mapNotNull { (part, product) -> product.key?.let { part.id to it } }.toMap()
-    return BoardSource(board.file, variant.ifEmpty { null }, document, parts.first().id, ids)
+    return BoardSource(design.file, variant.ifEmpty { null }, document, parts.first().id, ids)
 }
 
 /** Extrusions are written in sheet coordinates. The footprint, not its first solid, locates the component. */
