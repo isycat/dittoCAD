@@ -61,6 +61,13 @@ abstract class Licences : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val texts: DirectoryProperty
 
+    @get:Input
+    abstract val includedLines: ListProperty<String>
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val includedTexts: ConfigurableFileCollection
+
     @get:OutputFile
     abstract val output: RegularFileProperty
 
@@ -74,7 +81,18 @@ abstract class Licences : DefaultTask() {
     @TaskAction
     fun write() {
         val folder = texts.get().asFile
-        val lines = folder.resolve("third-party.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { Line.of(it) }
+        val included = buildMap<String, File> {
+            includedTexts.asFileTree.visit {
+                if (!isDirectory) put(relativePath.pathString, file)
+            }
+        }
+        val extra = includedLines.get().map { Line.of(it) }
+        for (line in extra) {
+            val absent = line.texts - included.keys
+            if (absent.isNotEmpty()) throw GradleException("Missing licence texts for ${line.name}: $absent")
+        }
+        val lines = extra + folder.resolve("third-party.txt").readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.map { Line.of(it) }
         val used = LinkedHashMap<Line, MutableMap<String, MutableSet<File>>>()
         val missing = sortedSetOf<String>()
         fun pack(name: String, file: File?) {
@@ -86,16 +104,17 @@ abstract class Licences : DefaultTask() {
         if (missing.isNotEmpty()) {
             throw GradleException("No line of config/licences/third-party.txt covers what is packed:\n" + missing.joinToString("\n") { "  $it" })
         }
-        val all = used.map { (line, packed) -> line.name to textOf(line, packed, folder) } +
+        fun resolve(name: String) = included[name] ?: folder.resolve(name)
+        val all = used.map { (line, packed) -> line.name to textOf(line, packed, ::resolve) } +
             listOfNotNull(runtime()) + written.files.flatMap { licencesIn(it.readText()) }
         output.get().asFile.writeText(all.sortedBy { it.first.lowercase() }.joinToString("") { (name, text) -> licence(name, text) })
     }
 
-    private fun textOf(line: Line, packed: Map<String, Set<File>>, folder: File): String {
+    private fun textOf(line: Line, packed: Map<String, Set<File>>, resolve: (String) -> File): String {
         val jars = packed.values.flatten().filter { it.extension in ARCHIVES }.sortedBy { it.name }
         val found = LinkedHashSet<String>()
         for (text in line.texts) {
-            if (text == IN_JARS) jars.forEach { found += textsIn(it, LICENCE) } else found += folder.resolve(text).readText().trim('\n', '\r')
+            if (text == IN_JARS) jars.forEach { found += textsIn(it, LICENCE) } else found += resolve(text).readText().trim('\n', '\r')
         }
         jars.forEach { found += textsIn(it, NOTICE) }
         if (found.isEmpty()) throw GradleException("No licence text for ${line.what}")

@@ -40,6 +40,7 @@ import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.boardChange
 import dittocad.model.document.importChanged
 import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
@@ -995,6 +996,7 @@ class Session(
         if (keptByLock(changed, proposed)) return
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
+            document.boardChange(proposed)?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
             changed.firstNotNullOfOrNull { (was, next) ->
                 was.importChanged(next)
             }?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }

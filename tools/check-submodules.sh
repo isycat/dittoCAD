@@ -11,9 +11,17 @@ while read -r _ _ sha path; do
   # Only a commit some branch of the remote holds can be fetched by a fresh clone.
   probe=$(mktemp -d)
   git -C "$probe" init -q
-  if ! git -C "$probe" fetch -q --depth 1 "$url" "$sha" 2>/dev/null; then
+  if ! GIT_ALLOW_PROTOCOL=https git -C "$probe" fetch -q --depth 1 -- "$url" "$sha" 2>/dev/null; then
     echo "$path: $sha is not on $url: push it to a branch there first" >&2
     status=1
+  elif [ "$path" = dittoTRACE ]; then
+    # Read the kernel pin from the fetched tree, even when a local checkout is newer.
+    kernel=$(git -C "$probe" ls-tree FETCH_HEAD kernel | awk '$2 == "commit" {print $3}')
+    remote=$(git -C "$probe" config --blob FETCH_HEAD:.gitmodules --get submodule.kernel.url || true)
+    if [ -z "$kernel" ] || [ -z "$remote" ] || ! GIT_ALLOW_PROTOCOL=https git -C "$probe" fetch -q --depth 1 -- "$remote" "$kernel"; then
+      echo "$path/kernel: cannot fetch the kernel pinned by $sha ($kernel) from $remote" >&2
+      status=1
+    fi
   fi
   rm -rf "$probe"
   theirs=$(git ls-tree origin/dev "$path" | awk '{print $3}')
@@ -24,10 +32,10 @@ while read -r _ _ sha path; do
       branch=$(git config -f .gitmodules "submodule.$path.branch")
       probe=$(mktemp -d)
       git -C "$probe" init -q --bare
-      git -C "$probe" fetch -q --filter=tree:0 "$url" "$branch"
+      GIT_ALLOW_PROTOCOL=https git -C "$probe" fetch -q --filter=tree:0 -- "$url" "$branch"
       git -C "$probe" rev-list FETCH_HEAD > "$probe/commits"
       if ! grep -qx "$sha" "$probe/commits" || grep -qx "$theirs" "$probe/commits"; then
-        echo "$path: HEAD points at $sha, which does not hold origin/dev's $theirs: run git submodule update after rebasing" >&2
+        echo "$path: HEAD points at $sha, which does not hold origin/dev's $theirs: run git submodule update --init --recursive after rebasing" >&2
         status=1
       fi
       rm -rf "$probe"

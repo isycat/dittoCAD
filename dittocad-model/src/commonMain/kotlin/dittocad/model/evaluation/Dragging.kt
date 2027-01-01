@@ -7,7 +7,6 @@ import dittocad.constraints.Placement
 import dittocad.constraints.Relation
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Joint
@@ -83,26 +82,28 @@ class Dragging(
             jointsOf = document.jointsByPart
         }
         val piece = pieceOf(document, part, tried)
-        val relations = piece.relations()
+        val moving = document.movingWith(part)
+        val relations = piece.relations
         val placements = when {
-            relations.none { relation -> relation.references.any { it.part.value == part.value } } -> {
+            relations.none { relation -> relation.references.any { PartId(it.part.value) in moving } } -> {
                 val at = Joining.placementOf(document, part)
-                mapOf(part to (Transform.translation(pull.target - at.point(pull.grabbed)) after at))
+                val shift = Transform.translation(pull.target - at.point(pull.grabbed))
+                moving.associateWith { shift after Joining.placementOf(document, it) }
             }
             outside.blocks(document, piece.parts) -> null
-            else -> solved(document, piece, relations, pull)
+            else -> solved(document, piece, moving, pull)
         }
         placements?.let { placed += it.keys }
         return placements
     }
 
     /** [piece] placed as [pull] drags [part], every other part of it held, its [relations] holding; null where they cannot. */
-    private fun solved(document: Document, piece: Piece, relations: List<Relation>, pull: Pull): Map<PartId, Transform>? {
+    private fun solved(document: Document, piece: Piece, moving: Set<PartId>, pull: Pull): Map<PartId, Transform>? {
         val stops = piece.stops()
         val assembly = Assembly(
             piece.parts.associate { Placed(it.value) to Joining.placementOf(document, it) },
-            piece.parts.filter { it != part }.map { Placed(it.value) }.toSet(),
-            relations,
+            piece.parts.filter { it !in moving }.map { Placed(it.value) }.toSet(),
+            piece.boards.relations() + piece.relations,
             stops.turns,
             stops.slides,
         )
@@ -111,8 +112,8 @@ class Dragging(
     }
 
     /** The joints a piece holds, by their place among the document's, each with what it relates and the stops it sets. */
-    private class Piece(val parts: Set<PartId>, val held: List<Held>) {
-        fun relations(): List<Relation> = held.flatMap { it.relations }
+    private class Piece(val parts: Set<PartId>, val held: List<Held>, val boards: BoardHolds) {
+        val relations = held.flatMap { it.relations }
 
         fun stops(): Stops = Stops().also { stops ->
             held.forEach {
@@ -137,9 +138,11 @@ class Dragging(
         val parts = linkedSetOf(from)
         val seen = LinkedHashSet<Int>()
         val held = ArrayList<Held>()
+        val boards = BoardHolds(document)
         val waiting = ArrayDeque(listOf(from))
         while (waiting.isNotEmpty()) {
             val next = waiting.removeFirst()
+            boards.reached(next).filter { parts.add(it) }.forEach(waiting::addLast)
             val own = jointsOf[next].orEmpty() + listOfNotNull(joints.size.takeIf { tried != null && next in tried.parts })
             for (index in own) {
                 if (!seen.add(index)) continue
@@ -149,11 +152,12 @@ class Dragging(
                 holding.parts.map { PartId(it.value) }.filter { parts.add(it) }.forEach(waiting::addLast)
             }
         }
-        return Piece(parts, held.sortedBy { it.index })
+        return Piece(parts, held.sortedBy { it.index }, boards)
     }
 
     private fun heldOf(document: Document, index: Int, joint: Joint): Held {
         jointsRelated++
+        if (joint.a.part !in document.partsById || joint.b.part !in document.partsById) return Held(index, emptyList(), Stops())
         val placements = joint.parts.associateWith { Joining.placementOf(document, it) }
         val stops = Stops()
         val holds = JointHolds(made)
@@ -170,7 +174,7 @@ class Dragging(
 
     /** Whether [piece]'s joints hold, its parts standing where [document] places them, as solving them with the rest says. */
     private fun holds(document: Document, piece: Piece): Boolean {
-        val relations = piece.relations()
+        val relations = piece.relations
         if (relations.isEmpty()) return true
         val stops = piece.stops()
         val parts = piece.parts.map { Placed(it.value) }

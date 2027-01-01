@@ -35,6 +35,7 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
     fun relationsOf(index: Int, joint: Joint, placements: Map<PartId, Transform>): List<Pair<Int, Relation>> {
         if (joint.holds.stops && joint.at == null) return emptyList()
         return told(index, emptyList()) {
+            requireParts(joint, placements)
             if (joint.holds.limits) {
                 val at = joint.at?.let { valueOf(joint, it, made.parameters) }
                 Hinging.relationsOf(joint, endsOf(joint, made), placements, at).map { index to it }
@@ -55,13 +56,26 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
     fun stopsOf(index: Int, joint: Joint, placements: Map<PartId, Transform>, stops: Stops) {
         if (joint.holds.limits && joint.value != joint.upTo && joint.at == null) {
             told(index, Unit) {
+                requireParts(joint, placements)
                 val (low, high) = listOf(joint.value, joint.upTo).map { valueOf(joint, it, made.parameters) }.sorted()
                 Hinging.limitOf(joint, endsOf(joint, made), placements, low, high)?.let {
                     if (it is AngleLimit) stops.turns += it else stops.slides += it as LinearLimit
                 }
             }
         }
-        if (joint.holds.stops && joint.at == null) told(index, Unit) { stopOf(joint, placements, stops) }
+        if (joint.holds.stops && joint.at == null) told(index, Unit) {
+            requireParts(joint, placements)
+            stopOf(joint, placements, stops)
+        }
+    }
+
+    private fun requireParts(joint: Joint, placements: Map<PartId, Transform>) {
+        val missing = when {
+            joint.a.part !in placements -> joint.a.part
+            joint.b.part !in placements -> joint.b.part
+            else -> return
+        }
+        refused(joint, "part $missing is no longer there", "choose another part for this joint")
     }
 
     /** The stop [joint], slide or turn stops, sets between its two ends, into [stops]. */

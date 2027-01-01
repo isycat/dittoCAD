@@ -96,7 +96,8 @@ if (-not $checkOnly) {
     git -C $wt checkout -q --detach $new 2>&1 | Out-Null
     if ((git -C $wt rev-parse HEAD).Trim() -ne $new) { "CHECKOUT FAILED: the worktree is not on $new"; exit 1 }
 }
-git -C $wt -c protocol.file.allow=always submodule update -q --init kotl kool 2>&1 | Out-Null
+git -C $wt submodule update -q --init --recursive
+if ($LASTEXITCODE -ne 0) { "CHECKOUT FAILED: could not check out the pinned submodules"; exit 1 }
 # How long each step took, printed at the end and kept one line a deploy in StateDir\timings.log.
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $times = [ordered]@{}

@@ -9,7 +9,17 @@ import kotlinx.serialization.Serializable
  * imports").
  */
 @Serializable
-data class DocumentLink(val file: String, val part: PartId, val name: String, val values: Map<String, String> = emptyMap())
+data class DocumentLink(
+    val file: String,
+    val part: PartId,
+    val name: String,
+    val values: Map<String, String> = emptyMap(),
+    val board: BoardLink? = null,
+)
+
+/** Persistent keys in the project. A null component is the board itself. */
+@Serializable
+data class BoardLink(val board: String, val variant: String? = null, val component: String? = null)
 
 /**
  * The document with part [part] of [source], the document in [file], imported into [assembly] as a part of its own kept
@@ -31,7 +41,7 @@ fun Document.importingPart(file: String, source: Document, part: PartId, assembl
 fun Document.refreshingImports(file: String, source: Document): Pair<Document, List<PartId>> {
     val gone = mutableListOf<PartId>()
     val refreshed = parts.fold(this) { document, part ->
-        val link = part.from?.takeIf { it.file == file } ?: return@fold document
+        val link = part.from?.takeIf { it.file == file && it.board == null } ?: return@fold document
         val found = source.partFor(link) ?: return@fold document.also { gone += part.id }
         val made = source.madeOf(found.id) ?: return@fold document.also { gone += part.id }
         document.updatingPart(part.id) { it.takingFrom(made, link.copy(part = found.id, name = found.name)) }
@@ -59,9 +69,14 @@ fun Document.relinkingImports(file: String, moved: String): Document = copy(
  * holds, its features, elements, parameters with the values set here, its name and where it stands, and follows its file
  * no more.
  */
-fun Document.makingImportsLocal(parts: Collection<PartId>): Document = copy(
-    parts = this.parts.map { part -> if (part.id in parts && part.from != null) part.copy(from = null) else part },
-)
+fun Document.makingImportsLocal(parts: Collection<PartId>): Document {
+    val selected = parts.mapNotNull { partsById[it]?.takeIf { part -> part.from != null } }
+    val boards = selected.mapNotNull { part -> part.assembly?.takeIf { part.from?.board != null } }.toSet()
+    val members = boards.flatMap { boardIndex.members.getValue(it).values }
+    return (selected.map { it.id } + members).distinct().fold(this) { document, id ->
+        document.updatingPart(id) { it.copy(from = null) }
+    }
+}
 
 /** The parts imported from other documents in [assembly] or any assembly within it. */
 fun Document.importsWithin(assembly: AssemblyId): List<PartId> {
@@ -76,6 +91,7 @@ fun Document.importsWithin(assembly: AssemblyId): List<PartId> {
  */
 fun Part.importChanged(next: Part): String? {
     val link = from ?: return null
+    if (link.board != null) return boardEditMessage().takeUnless { next == this || next == copy(from = null) }
     val made = { part: Part -> part.copy(name = "", assembly = null, parameters = emptyList(), from = null) }
     val sameParameters = parameters.map { it.name } == next.parameters.map { it.name }
     // Made a part of this document's own, it keeps all it held.
@@ -105,8 +121,8 @@ fun Part.keepingImportValues(next: Part): Part {
 }
 
 /** What part [part] of this document is made of, followed through linked instances, with the parameters it reads; null where it has none. */
-private fun Document.madeOf(part: PartId): Part? {
-    val byId = parts.associateBy { it.id }
+internal fun Document.madeOf(part: PartId): Part? {
+    val byId = partsById
     val made = generateSequence(byId[part] ?: return null) { at -> at.link?.source?.let(byId::get)?.takeIf { it != at } }
         .take(parts.size + 1).last()
     // The document's parameters become the part's own, those it gives itself over them.
@@ -145,14 +161,17 @@ fun Document.importingDocument(file: String, name: String, source: Document): Pa
         )
     }
     // Its parts and places carried on, the assemblies added: what holds which part is found again for them.
-    val holder = copy(assemblies = assemblies + Assembly(top, name) + made, nextAssembly = nextAssembly + 1 + made.size).also { held ->
+    val holder = addingHolder(top, name, made)
+    return holder.importingParts(file, source, mapped, top) to top
+}
+
+internal fun Document.addingHolder(top: AssemblyId, name: String, made: List<Assembly>): Document =
+    copy(assemblies = assemblies + Assembly(top, name) + made, nextAssembly = nextAssembly + 1 + made.size).also { held ->
         if (partsMapped) held.partsCarried = partsById
         held.placesCarried = partPlaces
         carryPlacesTo(held)
         carryIndexesTo(held)
     }
-    return holder.importingParts(file, source, mapped, top) to top
-}
 
 /** The document with every part of [source] imported, each into the assembly [mapped] gives its own, else [top]. */
 private fun Document.importingParts(file: String, source: Document, mapped: Map<AssemblyId, AssemblyId>, top: AssemblyId?): Document {

@@ -23,6 +23,7 @@ class SolidUse(
     val occurrence: String = "",
     val packed: PackedText = PackedText.of(step),
     val material: StepMaterial? = null,
+    val outerUse: String? = null,
 )
 
 /**
@@ -85,6 +86,7 @@ object StepSplit {
                     instance.uses.joinToString("/"),
                     packed,
                     instance.material,
+                    instance.path.firstOrNull(),
                 )
             }
         }

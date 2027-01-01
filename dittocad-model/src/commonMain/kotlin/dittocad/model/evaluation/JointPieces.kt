@@ -31,6 +31,8 @@ internal class JointPieces private constructor(
     // no piece it was not in.
     private val gone: IntArray = IntArray(0),
 ) {
+    val reached: Set<PartId> get() = pieceOf.keys
+
     /** A piece placed: its parts, its joints by their numbers, how it was solved, and the joints it found redundant. */
     private class Piece(val parts: Set<PartId>, val joints: List<Int>, val solved: Placement.Solved, val redundant: Set<Int>)
 
@@ -51,6 +53,7 @@ internal class JointPieces private constructor(
      */
     fun placedAgain(document: Document, made: Made, previous: Joined, moved: Set<PartId>): Joined? {
         if (document.joints !== joints && document.joints != joints) return null
+        if (moved.any { it !in document.partsById && it in pieceOf }) return null
         val again = moved.mapNotNull(pieceOf::get).distinct()
         val changes = LinkedHashMap<PartId, Transform?>()
         for (part in moved) changes[part] = Joining.placementOf(document, part).takeIf { part in document.partsById }
@@ -106,7 +109,7 @@ internal class JointPieces private constructor(
             }
         }
         val touched = gone.mapNotNull(pieceOf::get).distinct().toMutableList()
-        val groups = touched.flatMap { piece -> piecesOf(relationsOf(after.kept(piece))) }.toMutableList()
+        val groups = touched.flatMap { piece -> piecesOf(document, relationsOf(after.kept(piece))) }.toMutableList()
         val holding = heldWithout(document, touched, groups)
         pieceOf[holding]?.takeIf { holding != held && it !in touched }?.let { piece ->
             touched += piece
@@ -220,7 +223,10 @@ internal class JointPieces private constructor(
 
     companion object {
         /** [relations] parted into pieces: the parts each relates to one another, with the relations among them. */
-        private fun piecesOf(relations: List<Pair<Int, Relation>>): List<Pair<Set<PartId>, List<Pair<Int, Relation>>>> {
+        private fun piecesOf(
+            document: Document,
+            relations: List<Pair<Int, Relation>>,
+        ): List<Pair<Set<PartId>, List<Pair<Int, Relation>>>> {
             val sets = LinkedHashMap<PartId, PartId>()
             fun of(part: PartId): PartId {
                 var at = part
@@ -230,6 +236,10 @@ internal class JointPieces private constructor(
             for ((_, relation) in relations) {
                 val ends = relation.references.map { PartId(it.part.value) }
                 ends.drop(1).forEach { sets[of(it)] = of(ends.first()) }
+            }
+            val boards = BoardHolds(document)
+            for (part in sets.keys.toList()) {
+                boards.reached(part).forEach { sets[of(it)] = of(part) }
             }
             val byRoot = LinkedHashMap<PartId, MutableList<Pair<Int, Relation>>>()
             for (related in relations) byRoot.getOrPut(of(PartId(related.second.references.first().part.value)), ::ArrayList) += related
@@ -242,25 +252,23 @@ internal class JointPieces private constructor(
 
         /**
          * [document]'s parts placed as [Joining.placed] places them, starting from [start], its joints' [relations] by
-         * their place among them, the parts [grounded] held, [problems] those its joints were made with: piece by piece,
+         * their place among them, the first part they reach held, [problems] those its joints were made with: piece by piece,
          * kept so. Null where a piece collisions, when the whole is placed at once to say which joints collision.
          */
         fun placed(
             document: Document,
             start: Map<PartId, Transform>,
             relations: List<Pair<Int, Relation>>,
-            grounded: Set<Placed>,
             problems: Map<Int, Problem>,
         ): Joined? {
-            val pieces = piecesOf(relations)
-            val joined = pieces.flatMapTo(LinkedHashSet()) { it.first }
-            val held = grounded.map { PartId(it.value) }.firstOrNull { it in joined }
+            val pieces = piecesOf(document, relations)
+            val held = pieces.asSequence().flatMap { it.first }.minByOrNull { document.partPlaces.getValue(it) }
             val pieceOf = LinkedHashMap<PartId, Piece>()
             for ((parts, related) in pieces) {
                 val piece = solved(document, parts, related, held, start) ?: return null
                 piece.parts.forEach { pieceOf[it] = piece }
             }
-            val placements = LinkedHashMap(start)
+            val placements = LinkedHashMap<PartId, Transform>()
             val motions = LinkedHashMap<PartId, List<Motion>>()
             val redundant = LinkedHashSet<Int>()
             var freedom = 0
@@ -270,8 +278,10 @@ internal class JointPieces private constructor(
                 redundant += piece.redundant
                 freedom += piece.solved.freedom
             }
-            return Joined(placements, problems, freedom, motions, redundant)
-                .also { it.pieces = JointPieces(document.joints, held, pieceOf) }
+            return Joined(JointPlaces(document, placements), problems, freedom, motions, redundant).also {
+                it.pieces = JointPieces(document.joints, held, pieceOf)
+                it.partsPlaced = placements.size
+            }
         }
 
         /**
@@ -285,10 +295,12 @@ internal class JointPieces private constructor(
             held: PartId?,
             start: Map<PartId, Transform>? = null,
         ): Piece? {
+            val rigid = document.boardRelations(parts)
+            if (rigid.any { fixed -> fixed.references.any { PartId(it.part.value) !in parts } }) return null
             val assembly = Assembly(
                 parts.associate { Placed(it.value) to (start?.get(it) ?: Joining.placementOf(document, it)) },
                 listOfNotNull(held?.takeIf { it in parts }).map { Placed(it.value) }.toSet(),
-                relations.map { it.second },
+                rigid + relations.map { it.second },
             )
             val solved = AssemblySolver(Joining.TOLERANCE).place(assembly) as? Placement.Solved ?: return null
             val redundant = relations.filter { it.second in solved.redundant }.map { it.first }.toSet()

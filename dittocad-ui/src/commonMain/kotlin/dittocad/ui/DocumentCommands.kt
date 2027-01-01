@@ -41,7 +41,7 @@ object DocumentCommands {
             it.shown != Tab.Start
         }) { it.requestClose(it.shown) },
         Command(OPEN, Language.spoken.open(), FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
-            checkNotNull(it.files).request(FileRequest.Open)
+            it.chooseFile()
         },
         // A part or assembly of another document or a STEP file, kept linked to it (report 516).
         Command(IMPORT_DOCUMENT, IMPORT_FROM_FILE, FILE, Icons.Outlined.FolderOpen, available = {

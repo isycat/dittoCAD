@@ -62,10 +62,17 @@ const val KEYBOARD_PAGE = "keyboard"
  * dittoCAD's pages of the host's Preferences ([SettingsPages]), each setting in dittoCAD's look; General begins with what
  * every program on the host has. The pages of lists the person made have nothing to put back.
  */
-fun dittoPreferencesPages(workspace: Workspace): List<PreferencesPage> = SettingsPages.entries.map { page ->
-    PreferencesPage.of(page.title, page.icon, page.holds, page.id, resets = page == SettingsPages.GENERAL) {
+fun dittoPreferencesPages(workspace: Workspace, shared: List<PreferencesPage> = emptyList()): List<PreferencesPage> =
+    shared + SettingsPages.entries.map { page -> preferencesPage(workspace, page, shared.any { it.id == page.id }) }
+
+internal const val CAD_SETTINGS = "dittocad"
+
+private fun preferencesPage(workspace: Workspace, page: SettingsPages, shared: Boolean): PreferencesPage {
+    val title = if (shared) APP_NAME else page.title
+    val id = if (shared) CAD_SETTINGS else page.id
+    return PreferencesPage.of(title, page.icon, page.holds, id, resets = page == SettingsPages.GENERAL) {
         when (page) {
-            SettingsPages.GENERAL -> generalSections(workspace)
+            SettingsPages.GENERAL -> generalSections(workspace, shared)
             SettingsPages.QUICK_LISTS -> listOf(settingsUnder(workspace, page.title) { quickLists(workspace) })
             SettingsPages.QUICK_ACTIONS -> listOf(settingsUnder(workspace, page.title) { quickActions(workspace) })
         }
@@ -73,9 +80,9 @@ fun dittoPreferencesPages(workspace: Workspace): List<PreferencesPage> = Setting
 }
 
 /** The general settings, each group under its heading. */
-internal fun generalSections(workspace: Workspace) = listOfNotNull(
-    interfaceSection(workspace.interfaceSettings),
-    filesSection(workspace),
+internal fun generalSections(workspace: Workspace, shared: Boolean = false) = listOfNotNull(
+    if (shared) null else interfaceSection(workspace.interfaceSettings),
+    filesSection(workspace, shared),
     settingsUnder(workspace, Language.spoken.view()) { viewSettings(workspace) },
     settingsUnder(workspace, Language.spoken.modelling()) { modellingSettings(workspace) },
     workspace.motion?.let { input -> threeDMouseSection(workspace, input) },
@@ -97,14 +104,14 @@ internal fun generalSections(workspace: Workspace) = listOfNotNull(
 )
 
 /** What the host keeps of files, and whether dittoCAD offers to open its own on a double click, where it can. */
-private fun filesSection(workspace: Workspace): SettingsSection {
+private fun filesSection(workspace: Workspace, shared: Boolean): SettingsSection? {
     val hosts = filesSection(workspace.interfaceSettings)
     val types = workspace.fileTypes
-    if (!types.possible) return hosts
+    if (!types.possible) return hosts.takeUnless { shared }
     val own = settingsUnder(workspace, hosts.name) {
         switch(Language.spoken.offerToOpenDittocadSFiles(), types.offering, true, OFFER_FILE_TYPES_SWITCH, onChange = types::offering)
     }
-    return SettingsSection(hosts.name, hosts.settings + own.settings)
+    return if (shared) own else SettingsSection(hosts.name, hosts.settings + own.settings)
 }
 
 private fun slicersSection(workspace: Workspace) = if (!workspace.slicers.possible) {

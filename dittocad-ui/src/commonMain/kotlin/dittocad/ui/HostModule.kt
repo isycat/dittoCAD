@@ -25,6 +25,7 @@ import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.FileDocumentType
+import com.isycat.editormodule.extension.PanelPlace
 import com.isycat.editormodule.extension.SaveOutcome
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.ProgramAbout
@@ -45,7 +46,7 @@ import toolkit.ui.model.DocumentHistory
  * kept against a crash by the host, each a [Session] of [workspace], read and written as dittoCAD's own Open and Save
  * read and write them ([PartFiles]); its commands' keys and the scopes they act in, in the host's keymap ([CadKeys]).
  */
-class DittoCadModule(private val workspace: Workspace) : EditorExtension {
+class DittoCadModule(private val workspace: Workspace, private val sharedGeneral: Boolean = false) : EditorExtension {
     override val id = MODULE_ID
     override val name = "dittoCAD"
     override val apiVersion = com.isycat.editormodule.extension.EditorModuleApi.VERSION
@@ -55,10 +56,12 @@ class DittoCadModule(private val workspace: Workspace) : EditorExtension {
         val files = workspace.files
         if (files != null) host.files(DocumentType(workspace, files))
         // Over the host's window: dittoCAD's palette, dialogs and file picker; its tabs the host's documents.
-        host.layer { place -> HostLayer(workspace, files, place) }
+        host.layer { place -> HostLayer(workspace, files, place, sharedGeneral) }
         // Its keys, each acting where it starts until made to act in any other of its scopes, the most particular first
         // (report 366); everywhere is the host's own.
-        for (scope in KeyScope.entries) if (scope != KeyScope.ALL) host.keyScope(scope.host) { scope.isOn(workspace) }
+        for (scope in KeyScope.entries) if (scope != KeyScope.ALL) {
+            host.keyScope(scope.host) { workspace.cadActive && scope.isOn(workspace) }
+        }
         host.keys(workspace.keymap.declarations)
         // The feedback card's own, for the marks on its picture.
         if (workspace.reporting != null) host.keys(MarkupKeyBindings.DECLARED.values.toList())
@@ -70,7 +73,7 @@ class DittoCadModule(private val workspace: Workspace) : EditorExtension {
  * opens; saved as a `.dittocad`, or as STEP carrying the document, and never as a form it only reads ([imports]).
  */
 class DocumentType(private val workspace: Workspace, private val files: PartFiles) : FileDocumentType {
-    override val id = TYPE_ID
+    override val id = ID
     override val name: String get() = Language.spoken.dittocadParts()
     override val icon: ImageVector = Icons.Outlined.ViewInAr
     override val extensions = FileForm.SAVED_AS_EXTENSIONS
@@ -127,6 +130,10 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
     // Sessions are made, and changed, on the interface's thread, as every edit of one is.
     private suspend fun <T> onInterface(context: DocumentContext, make: suspend () -> T): T =
         withContext(context.scope.coroutineContext.minusKey(Job)) { make() }
+
+    companion object {
+        const val ID = "dittocad.document"
+    }
 }
 
 /**
@@ -260,9 +267,9 @@ class HostedReading(private val workspace: Workspace, val tab: Tab.Reading, over
  * document do, become documents of the host as they are shown.
  */
 @Composable
-private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat.editormodule.extension.PanelPlace) {
+private fun HostLayer(workspace: Workspace, files: PartFiles?, place: PanelPlace, sharedGeneral: Boolean) {
     val context = place.documents
-    val link = androidx.compose.runtime.remember(workspace, context) { HostLink(workspace, files, context) }
+    val link = androidx.compose.runtime.remember(workspace, context, sharedGeneral) { HostLink(workspace, files, context, sharedGeneral) }
     androidx.compose.runtime.DisposableEffect(link) {
         onDispose { if (workspace.host === link) workspace.host = null }
     }
@@ -272,17 +279,20 @@ private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat
             workspace.host = link
             // What was open before the host's window showed it, as files opened as the app starts: the host's documents too,
             // the one in front last.
-            workspace.tabs.forEach(link::show)
-            link.show(workspace.shown)
+            link.attach(front)
             workspace.settingsWaiting?.let { asked ->
                 workspace.settingsWaiting = null
                 link.openPreferences(asked.page)
             }
         } else {
-            workspace.open(link.tabOf(front), told = false)
+            link.follow(front)
         }
     }
     DittoServices(workspace)
+    if (!front.isCad) {
+        if (workspace.picking || workspace.stepOpenings.asking != null) DittoLocals(workspace) { FileRequests(workspace) }
+        return
+    }
     DittoLocals(workspace) {
         // Whether its palette or a dialog has the keyboard, which a document's keyboard home then leaves there.
         val keys = Modifier.fillMaxSize().onFocusChanged { workspace.keysInLayer = it.hasFocus }
@@ -291,15 +301,37 @@ private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat
 }
 
 /** The host's documents as dittoCAD's tabs: each part's and drawing's tab a document of the host's. */
-internal class HostLink(private val workspace: Workspace, private val files: PartFiles?, private val context: DocumentContext) : HostTabs {
+internal class HostLink(
+    private val workspace: Workspace,
+    private val files: PartFiles?,
+    private val context: DocumentContext,
+    private val sharedGeneral: Boolean = false,
+) : HostTabs {
     private val documents = HashMap<Tab, EditorDocument>()
+    private var other: EditorDocument? = null
 
-    /** The tab [document] shows; the start page where none is in front. */
-    fun tabOf(document: EditorDocument?): Tab = when (document) {
+    fun attach(front: EditorDocument?) {
+        workspace.sharedDocuments()?.documents?.forEach { tabOf(it) }
+        if (front != null) follow(front)
+        val waiting = workspace.tabs.filter { it != Tab.Start && it !in documents }
+        waiting.forEach(::show)
+        if (front == null) show(workspace.shown) else if (waiting.isNotEmpty()) context.show(front)
+    }
+
+    fun follow(front: EditorDocument?) {
+        val tab = tabOf(front)
+        other = front.takeIf { tab == null }
+        workspace.showingCad(tab != null)
+        if (tab != null && tab != workspace.shown) workspace.open(tab, told = false)
+    }
+
+    /** Only an empty host shows Start. Another editor keeps its own tab. */
+    fun tabOf(document: EditorDocument?): Tab? = when (document) {
         is HostedDocument -> Tab.Part(document.session).also { documents[it] = document }
         is HostedDrawing -> document.tab.also { documents[it] = document }
         is HostedReading -> document.tab.also { documents[it] = document }
-        else -> Tab.Start
+        null -> Tab.Start
+        else -> null
     }
 
     override suspend fun read(file: FilePath): ByteArray = context.files.read(file)
@@ -310,7 +342,8 @@ internal class HostLink(private val workspace: Workspace, private val files: Par
 
     override fun quickSearch() = context.quickSearch()
 
-    override fun openPreferences(page: String?) = context.openPreferences(page)
+    override fun openPreferences(page: String?) =
+        context.openPreferences(if (sharedGeneral && page == SettingsPages.GENERAL.id) CAD_SETTINGS else page)
 
     override fun closePreferences() = context.closePreferences()
 
@@ -325,7 +358,8 @@ internal class HostLink(private val workspace: Workspace, private val files: Par
         val document = documents[with] ?: made(with) ?: return
         if (replaced != null) context.replace(replaced, document) else context.show(document)
         // The host shows what takes a tab's place; the tab in front stays so where that was another.
-        if (workspace.shown != with) show(workspace.shown)
+        val front = other
+        if (front != null) context.show(front) else if (workspace.shown != with) show(workspace.shown)
     }
 
     override fun close(tab: Tab) {
@@ -399,7 +433,6 @@ private fun untitledFile(context: DocumentContext, title: String): FilePath =
     (context.workspace ?: FilePath.of("/")).resolve("$title.$EXTENSION")
 
 private const val MODULE_ID = "dittocad"
-private const val TYPE_ID = "dittocad.document"
 private const val APP_NAME_PREFIX = "ditto"
 private const val APP_NAME_SUFFIX = "CAD"
 private val EXTENSION: String get() = FileForm.PART.extension
@@ -424,6 +457,7 @@ fun dittoProgram(
     id: String,
     icon: @Composable () -> Painter,
     licences: (suspend () -> String)? = null,
+    editor: HostedEditor? = null,
     workspace: () -> Workspace,
 ): EditorProgram = EditorProgram(
     id = id,
@@ -437,23 +471,35 @@ fun dittoProgram(
         licences = licences?.let { read -> { licencesIn(read()) } },
     ),
     menuLetters = true,
-    menuOrder = { _, rows ->
-        val now = workspace()
-        dittoMenu(rows, menuItem(now, GitHubCommands.OPEN), keysReaching(now, ReportCommands.REPORT_BUG))
+    menu = { state -> listOfNotNull(editor?.newItem(state)) },
+    menuOrder = { state, rows ->
+        if (editor != null && !state.worksOn.isCad) {
+            rows.program + editor.menu(state, rows)
+        } else {
+            val now = workspace()
+            dittoMenu(rows, menuItem(now, GitHubCommands.OPEN), keysReaching(now, ReportCommands.REPORT_BUG))
+        }
     },
     // New, Ctrl+N and the tab bar's + make a new part at once.
     newMakesDocument = true,
     // Its documents share the one model surface its window draws: a tab pulled off the bar stays in the window.
     tearsOff = false,
     standardKeys = CadKeys.HOST_STANDARD,
-    search = { found -> workspace().openPalette(found) },
-    sideButton = { _, back -> true.also { workspace().stepBy(back) } },
-    pages = { dittoPreferencesPages(workspace()) },
+    search = if (editor == null) {
+        { found -> workspace().openPalette(found) }
+    } else {
+        null
+    },
+    searchables = { state -> if (editor == null || state.front.isCad) emptyList() else editor.searchables(state) },
+    sideButton = { state, back -> state.front.isCad.also { active -> if (active) workspace().stepBy(back) } },
+    pages = { state -> dittoPreferencesPages(workspace(), editor?.pages?.invoke(state).orEmpty()) },
     titleBar = { DittoTitleBarText },
-    actionBar = actionBarPiece(),
+    barStart = { state -> editor?.keepBars?.invoke(state) },
+    actionBar = actionBarPiece().withEditor(editor),
+    noticeTop = { state -> if (editor == null || state.front.isCad) toolkit.ui.NOTICE_TOP else editor.noticeTop(state) },
     updates = DITTOCAD_UPDATES,
     startCarryTarget = { startCarry(workspace()) },
-) { DittoStart(workspace(), icon()) }
+) { state -> DittoStart(workspace(), icon(), editor?.newAction(state)) }
 
 /** What takes files carried over the start page, read by the host's files. */
 private fun startCarry(workspace: Workspace): CarryTarget =
@@ -484,9 +530,13 @@ fun dittoHostSettings(
  * as from a document ([DittoKeyed]), and the offer to open its files stands across its top.
  */
 @Composable
-fun DittoStart(workspace: Workspace, icon: Painter) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
+fun DittoStart(
+    workspace: Workspace,
+    icon: Painter,
+    newAction: com.isycat.compose.ditto.StartAction? = null,
+) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
     Column(Modifier.fillMaxSize()) {
-        StartPage(workspace, icon, Modifier.weight(1f))
+        StartPage(workspace, icon, Modifier.weight(1f), newAction)
     }
     CarriedOverStart(workspace)
 }

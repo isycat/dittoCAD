@@ -62,4 +62,4 @@ enum class KeyScope(
 }
 
 /** The scopes on in this workspace now, keys bound in them acting, the most particular first. */
-fun Workspace.keyScopes(): Set<KeyScope> = KeyScope.entries.filter { it.isOn(this) }.toSet()
+fun Workspace.keyScopes(): Set<KeyScope> = if (cadActive) KeyScope.entries.filter { it.isOn(this) }.toSet() else emptySet()

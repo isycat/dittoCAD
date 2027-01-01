@@ -4,12 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.ImageBitmap
+import dittocad.ui.HostedEditor
 import dittocad.ui.LICENCE_LIST
 import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import dittocad.ui.overPanelsPlaces
+import dittotrace.app.DesignType
+import dittotrace.app.TraceProgram
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import toolkit.files.Preferences
@@ -29,7 +32,21 @@ internal class DittoProgram(offScreen: Boolean, val restored: String? = null) {
     /** The host's documents of the window it runs in, once it stands: what the window check opens About in. */
     @Volatile var documents: com.isycat.editormodule.host.HostDocuments? = null
 
-    val program = dittoProgram(PROGRAM_ID, { rememberAppIcon() }, { withContext(Dispatchers.IO) { packedLicences() } }) { workspace }
+    val program = dittoProgram(
+        PROGRAM_ID,
+        { rememberAppIcon() },
+        { withContext(Dispatchers.IO) { packedLicences() } },
+        editor = HostedEditor(
+            fileType = DesignType,
+            newTitle = "New design",
+            menu = TraceProgram::menu,
+            searchables = TraceProgram::searchables,
+            noticeTop = TraceProgram::noticeTop,
+            actionBar = TraceProgram.actionBar,
+            pages = TraceProgram::pages,
+            keepBars = { TraceProgram.KeepBars(it) },
+        ),
+    ) { workspace }
 
     /** Where the host keeps dittoCAD's window, keys and logs: beside dittoCAD's own choices, in a folder of its own. */
     val home: java.nio.file.Path = Product.home().resolve(HOST_HOME)

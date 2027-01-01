@@ -19,6 +19,7 @@ import dittocad.ui.DittoScreen
 import dittocad.ui.DrawingCommands
 import dittocad.ui.EditWarmUp
 import dittocad.ui.EngineThread
+import dittocad.ui.FileForm
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
 import dittocad.ui.FileShelf
@@ -136,7 +137,8 @@ fun main(args: Array<String>) {
     warmEditsOnceOpen(launch, workspace, OpenTimes(kept.resolve("open-times")))
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
-    val (warm, warmed) = warmUpAndOpen(launch, workspace, engine)
+    val hosted = launch.hostedFiles()
+    val (warm, warmed) = if (hosted.isEmpty()) warmUpAndOpen(launch, workspace, engine) else null to {}
     card?.step(OPENING_WINDOW)
     // Whatever ends the window writes the documents and starts the app again on them; a fault its thread alone tells
     // leaves the window open, unless it is the composition's ([Recovery.recoverAfter]).
@@ -148,7 +150,7 @@ fun main(args: Array<String>) {
         if (recovery.recoverAfter(workspace, fault, ended, ::relaunch)) exitProcess(0)
     }
     val failure = WindowFailure(ending = { recovery.keep(workspace, it) }, failed = { told(it, true) }, uncaught = { told(it, false) })
-    runOnHost(program, workspace, window, hostArgs(launch), failure) {
+    runOnHost(program, workspace, window, hostArgs(launch) + hosted, failure) {
         Opened(workspace, drawing, card, warm, warmed, laidOut = LocalWindowLaidOut.current)
         launch.orbitCheck?.let { seconds -> OrbitCheck(workspace, drawing, seconds) }
     }
@@ -159,6 +161,10 @@ private const val RECOVERY_MOST_MILLIS = 120_000L
 
 /** The host's own arguments for [launch]: a check runs where nobody sees it. */
 private fun hostArgs(launch: Launch): List<String> = if (launch.orbitCheck != null) listOf(OFF_SCREEN_RUN) else emptyList()
+
+// Keep a mixed launch in argument order, with all editors installed before the first file opens.
+internal fun Launch.hostedFiles(): List<String> =
+    if (files.any { File(it).extension.lowercase() !in FileForm.OPENED }) files.map { File(it).absolutePath } else emptyList()
 
 /** The host's argument for a run where nobody sees it and it takes no input: on Windows a desktop of its own. */
 internal const val OFF_SCREEN_RUN = "--off-screen"
@@ -303,6 +309,7 @@ private fun desktopWorkspace(kept: Path, engine: EngineThread, drawing: ModelDra
         hostKeymap = program.settings.keymap,
         panelsBefore = program.panelsBefore,
         interfaceSettings = program.settings.interfaceSettings,
+        sharedDocuments = { program.documents },
         gitBackend = DesktopGitBackend(),
         gitHub = gitHubSignIn()?.let { signIn -> desktopGitHub(signIn, kept) { Desktop.getDesktop().browse(it) } },
     ).also { it.mcp.resume() }
