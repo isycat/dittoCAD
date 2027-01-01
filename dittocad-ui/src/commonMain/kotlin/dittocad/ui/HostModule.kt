@@ -116,14 +116,14 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
             val saved = here ?: onGitHub?.let { files.stores.of(it)?.read(it) }
             val session = saved?.let { files.sessionOf(it, kept = true) }
                 ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations)
-            session.changeDocument(kept)
+            session.changeDocument(kept, refreshing = true)
             hosted(context, session, file)
         }
     }
 
     /** The document [copy] kept against a crash. */
     internal suspend fun kept(context: DocumentContext, copy: FilePath): Document =
-        onInterface(context) { files.keptDocument(OpenedFile.of(copy.name, context.files.read(copy), null)) }
+        onInterface(context) { files.keptDocument(OpenedFile.of(copy.name, context.files.read(copy), copy.shown)) }
 
     private fun untitledTitle(): String = Language.spoken.untitled()
 
@@ -415,7 +415,7 @@ private class DocumentWritten(
 
     override suspend fun write(files: FileStore, file: FilePath) {
         val (bytes, losses) = try {
-            documentBytes(saving, title, FileForm.of(file.name))
+            documentBytes(saving.savingBoardPaths(file.shown), title, FileForm.of(file.name))
         } catch (failed: FileFailure) {
             throw IllegalStateException(failed.message, failed)
         }

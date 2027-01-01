@@ -14,6 +14,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SavedGroup
 import dittocad.model.document.boardChange
 import dittocad.model.document.importChanged
 import dittocad.model.document.importingBoard
@@ -368,6 +369,9 @@ class BoardImportTest {
             assertNotNull(linked.boardChange(refreshed))
             assertEquals(listOf(BoardLink("control")), refreshed.linkedBoards(file))
             assertSame(linked.importedFiles, refreshed.importedFiles)
+            val saved = refreshed.withSavedGroups(listOf(SavedGroup(id, 1)))
+            assertSame(refreshed.importedFiles, saved.importedFiles)
+            assertSame(refreshed.partPlaces, saved.partPlaces)
             assertEquals(listOf(file), refreshed.refreshingImports("absent.step", Document()).first.importedFiles)
             return parts.reads
         }

@@ -12,10 +12,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import toolkit.files.FilePath
+import toolkit.files.shown
 import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -181,6 +184,33 @@ class BoardImportUiTest {
         assertSame(detached, session.document)
         assertTrue(detached.linkedBoards(file).isEmpty())
         assertEquals(1.0, depthOf(anchor), 1e-9)
+    }
+
+    @Test
+    fun movingTheDesignFolderMovesOnlyBoardsWithinIt() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        val source = "/box/boards/$file"
+        val neighbour = "/box-two/$file"
+        partFiles.perform(FileRequest.ImportDocument(session, at = source))
+        partFiles.perform(FileRequest.ImportDocument(session, at = neighbour))
+        val saved = session.saving().savingBoardPaths("/box/case.dittocad")
+        val portable = "./boards/$file"
+        assertEquals(setOf(portable, neighbour), saved.importedFiles.toSet())
+        assertEquals(setOf(source, neighbour), session.document.importedFiles.toSet())
+        val bytes = documentBytes(saved, "case", FileForm.PART).first
+        val moved = partFiles.keptDocument(OpenedFile.of("case.dittocad", bytes, "/elsewhere/case.dittocad"))
+        val found = FilePath.of("/elsewhere/boards/$file").shown
+        assertEquals(setOf(found, neighbour), moved.importedFiles.toSet())
+        assertEquals(listOf(control), moved.linkedBoards(found))
+        assertEquals(listOf(control), moved.linkedBoards(neighbour))
+    }
+
+    @Test
+    fun aLocalBoardPathCannotEscapeItsDesignFolder() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        partFiles.perform(FileRequest.ImportDocument(session, at = "./../$file"))
+        val failure = assertFailsWith<FileFailure> { session.document.openingBoardPaths("/box/case.dittocad") }
+        assertTrue(failure.message.orEmpty().contains(file))
     }
 
     @Test

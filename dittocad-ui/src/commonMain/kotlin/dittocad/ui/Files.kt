@@ -555,7 +555,7 @@ class PartFiles(
         val (place, writing, carried) = to
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
         val keeps = writing in DOCUMENTS || carried || (writing == FileForm.STEP && place != null && place == session.place)
-        val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
+        val saved = files.write(bytesOf(session, writing, withDocument || keeps, place), session.title, place, writing) ?: return false
         // A plain STEP file or a mesh holds the geometry alone: the part is no more saved than it was, and keeps its file.
         if (!keeps) return true
         session.markSaved(saved.name, saved.place)
@@ -599,7 +599,7 @@ class PartFiles(
         val taken = session.document
         val groups = session.view.groups
         val held = groups.held
-        write(session.saving())
+        write(session.saving().savingBoardPaths(root))
         projectMembershipRevision++
         val changed = groups.changed && groups.held !== held
         session.markSaved(title, place, taken)
@@ -630,10 +630,10 @@ class PartFiles(
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
-    private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean): ByteArray = when (form) {
-        FileForm.PART -> partBytes(session.saving())
+    private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean, place: String?): ByteArray = when (form) {
+        FileForm.PART -> partBytes(session.saving().savingBoardPaths(place))
         FileForm.STEP, FileForm.STEPX ->
-            stepOf(session.saving(), session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
+            stepOf(session.saving().savingBoardPaths(place), session.title, form == FileForm.STEPX || withDocument).encodeToByteArray()
         // A mesh is exported, never saved: it holds the volumes alone, as the mesh export settings make them.
         FileForm.STL, FileForm.THREE_MF, FileForm.OBJ -> error("a mesh is exported, not saved")
         // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.
@@ -795,7 +795,7 @@ class PartFiles(
         return when {
             ProjectFiles.isRoot(tree) -> placeOf(file).let { root -> projectAt(root) to root }
             !DocumentFormat.isDocument(tree) -> pieceOf(file, rootOfPiece(file)) to file.place
-            else -> readable(file) { DocumentFormat.decodeTree(tree) } to file.place
+            else -> readable(file) { DocumentFormat.decodeTree(tree) }.openingBoardPaths(file.place) to file.place
         }
     }
 
@@ -830,14 +830,14 @@ class PartFiles(
             ?: opened.document.parts.first { it.id.value == opened.head }.name
         pieces[place] = OpenPiece(root, opened.piece, title)
         projectMembershipRevision++
-        return opened.document
+        return opened.document.openingBoardPaths(root)
     }
 
     /** The document of the project whose own file is at [root], read whole from its files. */
     private suspend fun projectAt(root: String): Document {
         val placed = storeOf(root) ?: throw FileFailure(CANNOT_READ_PROJECTS)
         return try {
-            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also {
+            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).openingBoardPaths(root).also {
                 projects += root
                 projectMembershipRevision++
             }
@@ -998,7 +998,7 @@ class PartFiles(
                 solids = opened.solids
                 imported = !opened.embedded
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
-                opened.document to file.place?.takeIf { opened.embedded }
+                opened.document.openingBoardPaths(file.place) to file.place?.takeIf { opened.embedded }
             }
         }
         return DocumentRead(document, place, notice, solids, imported)
@@ -1129,7 +1129,7 @@ private suspend fun PartFiles.reloadOneProjectSession(placed: ProjectStore, sess
     when {
         place in projects -> {
             val reloaded = ProjectFiles.read(placed.readProject(place), fileNameIn(place))
-            session.reloadFromDisk(reloaded, projectTitleOf(place), place)
+            session.reloadFromDisk(reloaded.openingBoardPaths(place), projectTitleOf(place), place)
             null
         }
         place in pieces -> {
@@ -1138,7 +1138,7 @@ private suspend fun PartFiles.reloadOneProjectSession(placed: ProjectStore, sess
                 ?: opened.document.parts.first { it.id.value == opened.head }.name
             pieces[place] = PartFiles.OpenPiece(root, opened.piece, title)
             projectMembershipRevision++
-            session.reloadFromDisk(opened.document, title, place)
+            session.reloadFromDisk(opened.document.openingBoardPaths(root), title, place)
             null
         }
         else -> null

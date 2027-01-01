@@ -1162,6 +1162,13 @@ data class Document(
     internal val knownImports: ImportedParts? get() = if (importsMade.isInitialized()) importsByFile else importsCarried
     val importedFiles: List<String> get() = importsByFile.files
 
+    fun withSavedGroups(saved: List<SavedGroup>): Document = if (groups == saved) this else copy(groups = saved).also { next ->
+        next.importsCarried = knownImports
+        next.boardsCarried = knownBoards
+        if (partPlacesMade.isInitialized() || placesCarried != null) next.placesCarried = partPlaces
+        if (partsMapped) next.partsCarried = partsById
+    }
+
     // Carried to the document an edit of a part makes.
     @Transient internal var placesCarried: Map<PartId, Int>? = null
 
