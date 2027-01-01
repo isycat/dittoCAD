@@ -35,6 +35,7 @@ fun Workspace.holdKey(event: KeyEvent): Boolean {
     val name = heldName(event.key) ?: return false
     val view = front?.view ?: return false
     val down = event.type == KeyEventType.KeyDown
+    if (down && keysElsewhere) return false
     val ownKeys = CadKeys.HELD.filter { command -> keymap.chordsFor(command).any { keysWritten(it) == name } }
     if (ownKeys.isEmpty()) return false
     // Down, it holds only where its keys act and nothing else was held with it; up, it lets go wherever.
@@ -54,6 +55,7 @@ private const val ALT = "Alt"
  * nothing (report 649).
  */
 fun Workspace.runKeys(keys: String): Boolean {
+    if (!cadActive) return false
     // A dialog or the file picker open takes the keys: the keymap runs nothing behind it.
     if (popups.modal) return popups.keys(keys)
     val scopes = keyScopes()

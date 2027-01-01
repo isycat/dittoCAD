@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.type
 import com.isycat.compose.ditto.PanelPlaces
 import com.isycat.editormodule.host.HostDialogs
+import com.isycat.editormodule.host.HostDocuments
 import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
 import kotlinx.coroutines.CompletableDeferred
@@ -89,6 +90,8 @@ class Workspace(
     gitBackend: GitBackend? = null,
     /** The repositories on GitHub worked in, where the platform can sign in to it. */
     val gitHub: GitHub? = null,
+    /** A window shared with another editor offers all its files in Open. */
+    internal val sharedDocuments: () -> HostDocuments? = { null },
 ) {
     internal val behindPicture = BehindPicture(evaluations) { awaitsPicture }
 
@@ -173,7 +176,7 @@ class Workspace(
      * Whether a key pressed is another's before the keymap's: [keysOwned], or the palette is open, whose search stands in a
      * popup of its own, which hands the window the keys it types as left over. Its commands stay as available as before.
      */
-    internal val keysElsewhere: Boolean get() = keysOwned || paletteOpen
+    internal val keysElsewhere: Boolean get() = keysOwned || paletteOpen || toolkit.ui.TextFocus.typing
 
     /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
     var closing: Tab.Part? by mutableStateOf(null)
@@ -350,6 +353,28 @@ class Workspace(
      * host's, shown and closed there ([HostTabs]), and the one in front there is the one in front here.
      */
     var host: HostTabs? = null
+
+    internal var cadActive by mutableStateOf(true)
+        private set
+
+    internal fun showingCad(active: Boolean) {
+        if (cadActive == active) return
+        cadActive = active
+        if (!active) {
+            heldKeys.cancel()
+            holdMenus.close()
+            paletteOpen = false
+            paletteList = null
+            hostFound = null
+            keysInLayer = false
+            document?.let {
+                it.view.peeking = false
+                it.view.reaching?.planes = false
+                it.leaveTool()
+                it.view.picks.unloadIdle(keepOpen = false)
+            }
+        }
+    }
 
     /** Shows the start page, whose tab is always open: the host's start, where dittoCAD runs on it. */
     fun openStart() {

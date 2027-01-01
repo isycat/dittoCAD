@@ -21,7 +21,9 @@ import com.isycat.compose.ditto.Preset
 import com.isycat.compose.ditto.PresetGroup
 import com.isycat.compose.ditto.RecentDocument
 import com.isycat.compose.ditto.StartAction
+import com.isycat.editormodule.host.HostDocuments
 import dittocad.revision.BUILD_REVISION
+import toolkit.files.shown
 import toolkit.ui.keyCaps
 import com.isycat.compose.ditto.StartPage as SharedStartPage
 import com.isycat.compose.ditto.Text as SharedText
@@ -32,7 +34,7 @@ import com.isycat.compose.ditto.Text as SharedText
  * samples. Typing anywhere finds among both.
  */
 @Composable
-fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier) {
+fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier, newAction: StartAction? = null) {
     val files = workspace.files
     SharedStartPage(
         APP_NAME,
@@ -45,13 +47,14 @@ fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier
                 DittoIcons.Add,
                 keyCaps(workspace.keymap.keysFor(Commands.NEW_DOCUMENT)),
             ) { workspace.newDocument() },
+            newAction,
             files?.let {
                 StartAction(
                     Language.spoken.open(),
                     Language.spoken.aDocumentSavedBefore(),
                     DittoIcons.FolderOpen,
                     keyCaps(workspace.keymap.keysFor(Commands.OPEN)),
-                ) { files.request(FileRequest.Open) }
+                ) { workspace.chooseFile() }
             },
             if (!workspace.gitHubOffered) {
                 null
@@ -64,13 +67,30 @@ fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier
                 ) { workspace.connectGitHub(null) }
             },
         ),
-        files?.recent.orEmpty().map { recentDocument(checkNotNull(files), it) },
+        files?.recent.orEmpty().map { recentDocument(checkNotNull(files), it) } + workspace.sharedDocuments()?.otherRecent().orEmpty(),
         listOf(PresetGroup(Language.spoken.samples(), samples(workspace))),
         modifier,
         wordmark = { SharedText(DittoTitleBarText, Modifier.semantics { heading() }, Ditto.type.headline) },
         foot = BUILD_REVISION,
         recentName = Language.spoken.recent(),
         search = null,
+    )
+}
+
+private fun HostDocuments.otherRecent(): List<RecentDocument> = recentKept.mapNotNull { recent ->
+    val file = recent.file
+    if (file.extension.lowercase() in FileForm.OPENED) return@mapNotNull null
+    val directory = file.parent?.shown.orEmpty()
+    RecentDocument(
+        file.name,
+        file.shown,
+        missing = recent.missing,
+        onFind = { findRecent(file) },
+        onRemove = { forgetRecent(file) },
+        onOpen = { open(file) },
+        icon = DittoIcons.Description,
+        line = directory,
+        picture = null,
     )
 }
 

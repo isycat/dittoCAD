@@ -16,6 +16,7 @@ import dittocad.exchange.sheet.SheetDxf
 import dittocad.exchange.sheet.SheetPdf
 import dittocad.exchange.sheet.SheetSvg
 import dittocad.exchange.step.StepException
+import dittocad.model.document.BoardLink
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.DrawingId
@@ -34,12 +35,16 @@ import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.ReadSketch
 import dittocad.model.exchange.SketchDxf
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
+import toolkit.files.FilePath
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
@@ -81,6 +86,7 @@ enum class FileForm(
     F3D("f3d", { Language.spoken.fusion360Archives() }, "application/octet-stream", binary = true),
     PDF("pdf", { Language.spoken.pdfDocuments() }, "application/pdf", opens = false),
     SVG("svg", { Language.spoken.svgPictures() }, "image/svg+xml", opens = false),
+    TRACE("dittotrace", { "dittoTRACE" }, "application/zip", opens = false, binary = true),
     ;
 
     /** The words, in the language spoken now. */
@@ -107,13 +113,24 @@ enum class FileForm(
  * A part's file as read: its name without the extension, its text, its place where the platform can find it again, and
  * the [form] it is in.
  */
-class OpenedFile(val name: String, val text: String, val place: String?, val form: FileForm = FileForm.PART, val bytes: ByteArray? = null) {
+class OpenedFile(
+    val name: String,
+    val text: String,
+    val place: String?,
+    val form: FileForm = FileForm.PART,
+    val bytes: ByteArray? = null,
+    val fileName: String = "$name.${form.extension}",
+) {
     companion object {
         /** The file [bytes] are, named [name] with its extension: a binary form's kept as bytes, any other's as its text. */
         fun of(name: String, bytes: ByteArray, place: String?): OpenedFile {
             val form = FileForm.of(name)
             val base = name.substringBeforeLast('.')
-            return if (form.binary) OpenedFile(base, "", place, form, bytes) else OpenedFile(base, fileText(bytes), place, form)
+            return if (form.binary) {
+                OpenedFile(base, "", place, form, bytes, name)
+            } else {
+                OpenedFile(base, fileText(bytes), place, form, fileName = name)
+            }
         }
     }
 }
@@ -132,6 +149,10 @@ class FileFailure(message: String, cause: Throwable? = null) : Exception(message
 
 /** The platform's own ways to open and save files: the desktop's dialogs, or the browser's picker and downloads. */
 interface DocumentFiles {
+    val boards: BoardReader? get() = null
+
+    suspend fun pickImport(): OpenedFile? = pick()
+
     /** Asks for a part's file to open, in any [FileForm]; null when the user cancels. */
     suspend fun pick(): OpenedFile?
 
@@ -284,7 +305,7 @@ sealed interface FileRequest {
      * A dittoCAD document or STEP file, the one at [at] or else one the user picks, its parts imported into [session] kept
      * linked to it (report 516).
      */
-    data class ImportDocument(val session: Session, val at: String? = null) : FileRequest
+    data class ImportDocument(val session: Session, val at: String? = null, val board: BoardLink? = null) : FileRequest
 
     /** An image put in [session]'s document, or in a new one where null: the one the user picks, or those [let] go of at [at]. */
     data class ImportImage(val session: Session?, val let: List<suspend () -> PickedFile>? = null, val at: Offset? = null) : FileRequest
@@ -447,7 +468,7 @@ class PartFiles(
      * one already open shown again. Files of any other kind are passed over; what was dropped is never refused whole.
      */
     fun openDropped(places: List<String>) {
-        places.filter { it.substringAfterLast('.', "").lowercase() in FileForm.OPENED }
+        places.filter(files::opensDropped)
             .forEach { requests.trySend(FileRequest.OpenAt(it)) }
     }
 
@@ -479,7 +500,7 @@ class PartFiles(
                     workspace.close(Tab.Part(request.session))
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
-                is FileRequest.ImportDocument -> importDocument(request.session, request.at)
+                is FileRequest.ImportDocument -> importDocument(request.session, request.at, request.board)
                 is FileRequest.ImportImage -> importImage(request)
                 is FileRequest.RefreshImports -> refreshImports(request.session, request.file, request.asked)
                 is FileRequest.FindImport -> findImport(request.session, request.file, request.at)
@@ -505,6 +526,7 @@ class PartFiles(
 
     /** The file at [place], shown in its tab where it is open already. */
     private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
+        if (FileForm.of(place) == FileForm.TRACE) workspace.host?.let { return it.open(FilePath.of(place)) }
         val placed = storeOf(place) ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
         // Its tab opens as it is asked for, before a byte is read.
@@ -547,7 +569,7 @@ class PartFiles(
         val (place, writing, carried) = to
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
         val keeps = writing in DOCUMENTS || carried || (writing == FileForm.STEP && place != null && place == session.place)
-        val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
+        val saved = files.write(bytesOf(session, writing, withDocument || keeps, place), session.title, place, writing) ?: return false
         // A plain STEP file or a mesh holds the geometry alone: the part is no more saved than it was, and keeps its file.
         if (!keeps) return true
         session.markSaved(saved.name, saved.place)
@@ -591,7 +613,7 @@ class PartFiles(
         val taken = session.document
         val groups = session.view.groups
         val held = groups.held
-        write(session.saving())
+        write(session.saving().savingBoardPaths(root))
         projectMembershipRevision++
         val changed = groups.changed && groups.held !== held
         session.markSaved(title, place, taken)
@@ -622,14 +644,15 @@ class PartFiles(
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
-    private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean): ByteArray = when (form) {
-        FileForm.PART -> partBytes(session.saving())
+    private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean, place: String?): ByteArray = when (form) {
+        FileForm.PART -> partBytes(session.saving().savingBoardPaths(place))
         FileForm.STEP, FileForm.STEPX ->
-            stepOf(session.saving(), session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
+            stepOf(session.saving().savingBoardPaths(place), session.title, form == FileForm.STEPX || withDocument).encodeToByteArray()
         // A mesh is exported, never saved: it holds the volumes alone, as the mesh export settings make them.
         FileForm.STL, FileForm.THREE_MF, FileForm.OBJ -> error("a mesh is exported, not saved")
         // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.
         FileForm.DXF -> error("a sketch, not a part, is saved as DXF")
+        FileForm.TRACE -> throw FileFailure("A part cannot be saved as a dittoTRACE project")
         // F3D archives are read, never written: a part opened from one is saved where the user says.
         FileForm.F3D -> error("a part is never saved as a Fusion archive")
         FileForm.PDF, FileForm.SVG -> error("a drawing, not a part, is written as ${form.extension}")
@@ -737,15 +760,19 @@ class PartFiles(
         }
     }
 
-    private suspend fun importDocument(session: Session, at: String?) {
+    private suspend fun importDocument(session: Session, at: String?, board: BoardLink?) {
         val picked = pickedOr(at) ?: return
         val place = linkable(picked, session)
+        if (picked.form == FileForm.TRACE) {
+            val source = files.readBoards(picked, listOfNotNull(board)).single()
+            return session.importBoard(place, source)
+        }
         session.importDocument(place, picked.name, sourceOf(picked))
     }
 
     /** The file at [at], read again by its place, or else the one the user picks; null when they cancel. */
     private suspend fun pickedOr(at: String?): OpenedFile? = when {
-        at == null -> files.pick()
+        at == null -> files.pickImport()
         files is PlacedFiles -> files.read(at)
         else -> throw FileFailure("$at cannot be read here by its place: pick it")
     }
@@ -757,7 +784,8 @@ class PartFiles(
     private fun linkable(picked: OpenedFile, session: Session): String {
         val place = picked.place ?: "${picked.name}.${picked.form.extension}"
         val why = when {
-            picked.form !in IMPORTED -> Language.spoken.isNeitherADittocadDocumentNor()
+            picked.form !in IMPORTED && !(picked.form == FileForm.TRACE && files.boards != null) ->
+                Language.spoken.isNeitherADittocadDocumentNor()
             picked.place != null && picked.place == session.place -> Language.spoken.isThisDocumentADocumentCannot()
             else -> null
         }
@@ -776,12 +804,15 @@ class PartFiles(
      * project's own file, its project read from the files under it; a piece of a project, an assembly's or a part's or
      * an element's file, that piece by itself, read from its files and those it names alone.
      */
-    private suspend fun documentOf(file: OpenedFile): Pair<Document, String?> {
-        val tree = readable(file) { DocumentFormat.parse(file.text) }
-        return when {
-            ProjectFiles.isRoot(tree) -> placeOf(file).let { root -> projectAt(root) to root }
-            !DocumentFormat.isDocument(tree) -> pieceOf(file, rootOfPiece(file)) to file.place
-            else -> readable(file) { DocumentFormat.decodeTree(tree) } to file.place
+    private suspend fun documentOf(file: OpenedFile, reader: CoroutineContext = offWindow): Pair<Document, String?> {
+        val window = coroutineContext.minusKey(Job)
+        return withContext(reader) {
+            val tree = readable(file) { DocumentFormat.parse(file.text) }
+            when {
+                ProjectFiles.isRoot(tree) -> withContext(window) { placeOf(file).let { root -> projectAt(root) to root } }
+                !DocumentFormat.isDocument(tree) -> withContext(window) { pieceOf(file, rootOfPiece(file)) to file.place }
+                else -> readable(file) { DocumentFormat.decodeTree(tree) }.resolvingBoardPaths(file.place) to file.place
+            }
         }
     }
 
@@ -816,14 +847,14 @@ class PartFiles(
             ?: opened.document.parts.first { it.id.value == opened.head }.name
         pieces[place] = OpenPiece(root, opened.piece, title)
         projectMembershipRevision++
-        return opened.document
+        return opened.document.openingBoardPaths(root)
     }
 
     /** The document of the project whose own file is at [root], read whole from its files. */
     private suspend fun projectAt(root: String): Document {
         val placed = storeOf(root) ?: throw FileFailure(CANNOT_READ_PROJECTS)
         return try {
-            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also {
+            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).openingBoardPaths(root).also {
                 projects += root
                 projectMembershipRevision++
             }
@@ -843,7 +874,7 @@ class PartFiles(
         }
         val gone = refreshed.flatMap { file ->
             try {
-                session.refreshImportsFrom(file, sourceOf(placed.read(file))).also { unreadable -= file }
+                refreshSource(session, file, file, placed.read(file)).also { unreadable -= file }
             } catch (failed: FileFailure) {
                 unreadable += file to failed.message.orEmpty()
                 emptyList()
@@ -856,8 +887,17 @@ class PartFiles(
     private suspend fun findImport(session: Session, file: String, at: String?) {
         val picked = pickedOr(at) ?: return
         val place = linkable(picked, session)
-        noticeGone(session.relinkImports(file, place, sourceOf(picked)))
+        noticeGone(refreshSource(session, file, place, picked))
         unreadable -= file
+    }
+
+    private suspend fun refreshSource(session: Session, file: String, place: String, picked: OpenedFile): List<String> {
+        if (picked.form == FileForm.TRACE || FileForm.of(file) == FileForm.TRACE) {
+            session.refreshBoards(files, file, place, picked)
+            return emptyList()
+        }
+        val source = sourceOf(picked)
+        return if (file == place) session.refreshImportsFrom(file, source) else session.relinkImports(file, place, source)
     }
 
     private fun noticeGone(gone: List<String>) {
@@ -940,13 +980,14 @@ class PartFiles(
      * reading read. A .step carrying a document asks whether it opens as that document unless [asking] is false, which
      * opens it so; null where the user cancels.
      */
-    private suspend fun documentRead(file: OpenedFile, asking: Boolean = true): DocumentRead? {
+    private suspend fun documentRead(file: OpenedFile, asking: Boolean = true, reader: CoroutineContext = offWindow): DocumentRead? {
         var notice: String? = null
         // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
         var solids: Evaluator? = null
         var imported = false
         val (document, place) = when (file.form) {
-            FileForm.PART -> documentOf(file)
+            FileForm.PART -> documentOf(file, reader)
+            FileForm.TRACE -> throw FileFailure("Open ${file.name} in dittoTRACE")
             FileForm.DXF -> {
                 val read = readDxf(file.text, "${file.name}.${file.form.extension}", SketchDefinition())
                 notice = read.notice?.let { "${file.name}: $it" }
@@ -974,7 +1015,7 @@ class PartFiles(
                 solids = opened.solids
                 imported = !opened.embedded
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
-                opened.document to file.place?.takeIf { opened.embedded }
+                opened.document.openingBoardPaths(file.place) to file.place?.takeIf { opened.embedded }
             }
         }
         return DocumentRead(document, place, notice, solids, imported)
@@ -997,9 +1038,9 @@ class PartFiles(
      * read as Open reads it: what the editor module host opens as a document ([DocumentType]); null where the user cancels.
      * A crash copy ([kept]) is dittoCAD's own and is read as the document it carries, never asked about.
      */
-    internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false): Session? {
+    internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false, reader: CoroutineContext = offWindow): Session? {
         val asked = TimeSource.Monotonic.markNow()
-        val opened = documentRead(file, asking = !kept) ?: return null
+        val opened = documentRead(file, asking = !kept, reader = reader) ?: return null
         val (document, place, notice, solids) = opened
         return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
             .also { session ->
@@ -1105,7 +1146,7 @@ private suspend fun PartFiles.reloadOneProjectSession(placed: ProjectStore, sess
     when {
         place in projects -> {
             val reloaded = ProjectFiles.read(placed.readProject(place), fileNameIn(place))
-            session.reloadFromDisk(reloaded, projectTitleOf(place), place)
+            session.reloadFromDisk(reloaded.openingBoardPaths(place), projectTitleOf(place), place)
             null
         }
         place in pieces -> {
@@ -1114,7 +1155,7 @@ private suspend fun PartFiles.reloadOneProjectSession(placed: ProjectStore, sess
                 ?: opened.document.parts.first { it.id.value == opened.head }.name
             pieces[place] = PartFiles.OpenPiece(root, opened.piece, title)
             projectMembershipRevision++
-            session.reloadFromDisk(opened.document, title, place)
+            session.reloadFromDisk(opened.document.openingBoardPaths(root), title, place)
             null
         }
         else -> null

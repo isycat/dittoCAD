@@ -20,7 +20,10 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.joining
 import dittocad.model.document.placedSince
+import dittocad.model.document.sameBoardGroups
+import dittocad.model.document.withJoints
 import dittocad.model.evaluation.AxisInference
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
@@ -108,10 +111,10 @@ internal fun Session.inferredOnAxis(joint: Joint): Joint {
 private fun Session.axisKindOf(joint: Joint): JointKind? {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     val axis = concentricAxisOf(joint)?.takeIf { joint.holds == JointKind.CONCENTRIC } ?: return null
-    val next = document.copy(joints = document.joints + joint)
-    val joined =
-        JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown).joined.takeIf { it.problems.isEmpty() } ?: return null
-    val placed = Joining.placing(next, joined.placements)
+    val next = document.joining(listOf(joint))
+    val placing = JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown)
+    if (placing.joined.problems.isNotEmpty()) return null
+    val placed = placing.withJointsPlaced()
     val world = Joining.placementOf(placed, joint.a.part).direction(axis)
     return AxisInference.heldOn(placed, bodies, joint.a.part, joint.b.part, world).takeIf { it != JointKind.CONCENTRIC }
 }
@@ -135,10 +138,10 @@ private fun Session.directionOf(key: FaceKey): Vec3? = when (val surface = key.f
  * as they were, its problem given back.
  */
 internal fun Session.setJoints(joints: List<Joint>, checked: Int? = null): dittocad.model.evaluation.Problem? {
-    val next = document.copy(joints = joints)
-    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown).joined
-    checked?.let { joined.problems[it] }?.let { return it }
-    changeDocument(Joining.placing(next, joined.placements))
+    val next = document.withJoints(joints)
+    val placing = JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown)
+    checked?.let { placing.joined.problems[it] }?.let { return it }
+    changeDocument(placing.withJointsPlaced())
     return null
 }
 
@@ -194,6 +197,8 @@ internal class JointPlacing private constructor(
     val joined: Joined,
     val solves: Int,
 ) {
+    fun withJointsPlaced(): Document = Joining.placing(start, joined.reached.associateWith { joined.placements.getValue(it) })
+
     // The links that hold parts' places, and the parts a joint or one of them names: [key]'s.
     @Suppress("UNCHECKED_CAST")
     private val links get() = key[1] as List<SnapLink>
@@ -210,9 +215,10 @@ internal class JointPlacing private constructor(
      * Whether this placing read [key] and the parts as made in [now], each the very same evaluation; the parts' ids as it
      * read them, or those with only [came] added or taken away.
      */
-    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>, came: Set<PartId>?): Boolean =
-        this.key == key && (came != null || sameIds(parts)) &&
-            (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then }))
+    private fun reads(key: List<Any>, document: Document, now: List<Evaluation>, came: Set<PartId>?): Boolean =
+        this.key == key && (came != null || sameIds(document.parts)) &&
+            (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then })) &&
+            (document.joints.isEmpty() || document.sameBoardGroups(start))
 
     /**
      * The parts added to the parts this placing placed or taken from them in [document], an evaluation carried on
@@ -313,7 +319,7 @@ internal class JointPlacing private constructor(
             // The notation written with last: read so ([linksAgain]).
             val key = listOf(document.joints, links, named, parameters, writes)
             val came = previous?.cameOrWent(document, remade)
-            val same = previous?.takeIf { it.reads(key, document.parts, made, came) }
+            val same = previous?.takeIf { it.reads(key, document, made, came) }
             val moved = same?.movedIn(start, came)
             if (same?.standsIn(start, moved, came) == true) return same
             val bodies = { part: PartId -> evaluationOf(part).bodies.values }

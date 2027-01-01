@@ -24,7 +24,7 @@ internal fun Session.importDocument(file: String, name: String, source: Document
 }
 
 /** The files the document's imported parts came from, each once. */
-internal fun Session.importedFiles(): List<String> = document.parts.mapNotNull { it.from?.file }.distinct()
+internal fun Session.importedFiles(): List<String> = document.importedFiles
 
 /** The parts imported from [file] made again as [source], the document now there, makes them; the names of those it no longer holds. */
 internal fun Session.refreshImportsFrom(file: String, source: Document): List<String> {

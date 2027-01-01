@@ -11,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.document.SavedGroup
 import dittocad.model.document.SavedPick
+import dittocad.model.document.withSavedGroups
 
 /**
  * A selection kept under a number to pick again (docs/ux-standards.md §7), the name the user gave it, if any, and the
@@ -223,7 +224,7 @@ private fun rowsOf(selection: Selection): List<Selection>? = when (selection) {
 private val SELECTION: String get() = Language.spoken.selection()
 
 /** The document as it is saved: with the selection groups the view keeps. */
-fun Session.saving(): dittocad.model.document.Document = document.copy(groups = view.groups.saved())
+fun Session.saving(): dittocad.model.document.Document = document.withSavedGroups(view.groups.saved())
 
 /** Finds the selection groups of the part being edited, as the document was saved with them, in its model now. */
 internal fun PartView.findGroups() {

@@ -27,6 +27,8 @@ import dittocad.ui.Commands.SAVE
 import dittocad.ui.Commands.SAVE_AS
 import dittocad.ui.Commands.SETTINGS
 
+internal fun Workspace.chooseFile() = sharedDocuments()?.chooseFile() ?: checkNotNull(files).request(FileRequest.Open)
+
 /** The commands of the file menu: tabs, documents, imports, saving, export and the settings. */
 object DocumentCommands {
     private val FILE: String get() = Language.spoken.file()
@@ -41,7 +43,7 @@ object DocumentCommands {
             it.shown != Tab.Start
         }) { it.requestClose(it.shown) },
         Command(OPEN, Language.spoken.open(), FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
-            checkNotNull(it.files).request(FileRequest.Open)
+            it.chooseFile()
         },
         // A part or assembly of another document or a STEP file, kept linked to it (report 516).
         Command(IMPORT_DOCUMENT, IMPORT_FROM_FILE, FILE, Icons.Outlined.FolderOpen, available = {

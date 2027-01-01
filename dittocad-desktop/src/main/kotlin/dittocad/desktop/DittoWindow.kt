@@ -18,7 +18,6 @@ import com.isycat.editormodule.frame.EditorRun
 import com.isycat.editormodule.frame.EditorWindow
 import com.isycat.editormodule.frame.FinderFiles
 import com.isycat.editormodule.frame.LocalWindowLaidOut
-import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.DocumentRecovery
 import com.isycat.editormodule.host.EditorProgram
@@ -33,8 +32,11 @@ import com.isycat.editormodule.host.hostTitle
 import com.isycat.editormodule.host.sessionHome
 import com.isycat.editormodule.host.swallowsChordSpace
 import dittocad.ui.DittoOnHost
+import dittocad.ui.HostedDocument
 import dittocad.ui.ProjectRecovery
+import dittocad.ui.rememberDittoSearch
 import dittocad.ui.reportKey
+import dittotrace.app.TraceModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -55,6 +57,7 @@ import toolkit.ui.host.AppWindowScope
 import java.awt.EventQueue
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
@@ -108,12 +111,12 @@ internal fun runDittoWindow(
             val running = remember {
                 RunningEditor(ditto, workspace, scope, kept, log, onQuit = ::exitApplication).also {
                     editor = it
+                    ditto.documents = it.session.documents
                     it.session.documents.updates = updates
                     it.open(run)
                 }
             }
             val session = running.session
-            androidx.compose.runtime.SideEffect { ditto.documents = session.documents }
             LaunchedEffect(Unit) { running.projects?.run() }
             LaunchedEffect(Unit) { running.keepRestored(workspace) }
             run.quitAfter?.let { seconds ->
@@ -151,7 +154,7 @@ private fun keptFor(ditto: DittoProgram, run: EditorRun): SessionHome = if (run.
 private class RunningEditor(
     ditto: DittoProgram,
     workspace: dittocad.ui.Workspace,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     kept: SessionHome,
     private val log: Log,
     onQuit: () -> Unit,
@@ -172,11 +175,11 @@ private class RunningEditor(
 
     val session: EditorSession = EditorSession(
         ditto.program,
-        listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace)),
+        listOf(dittocad.ui.DittoCadModule(workspace, sharedGeneral = true), dittocad.ui.CadGitModule(workspace), TraceModule()),
         scope,
         // Open and Save As ask in the file dialog drawn in the window.
         workspace.fileDialogs ?: com.isycat.editormodule.frame.WindowDialogs,
-        kept,
+        kept.afterRestoring(ditto.restored),
         onQuit = {
             scope.launch {
                 projects?.close()
@@ -195,7 +198,7 @@ private class RunningEditor(
     suspend fun keepRestored(workspace: dittocad.ui.Workspace) {
         if (taken.all { (_, work) -> work.isEmpty() }) return
         // The host has them once its window has composed.
-        snapshotFlow { session.documents.documents.size >= workspace.documents.size }.first { it }
+        snapshotFlow { session.documents.documents.count { it is HostedDocument } >= workspace.documents.size }.first { it }
         if (!session.documents.keepForSystemEnd()) return
         projects?.keep()
         withContext(kotlinx.coroutines.Dispatchers.IO) { taken.forEach { (copies, work) -> copies.release(work) } }
@@ -215,8 +218,17 @@ private class RunningEditor(
 
     /** Opens the files [run] names, and those the system hands over from here on. */
     fun open(run: EditorRun) {
-        session.open(run.files.map { it.filePath })
-        FinderFiles.openWith { session.documents.open(it.filePath) }.forEach { session.documents.open(it.filePath) }
+        val waiting = FinderFiles.openWith { session.documents.open(it.filePath) }
+        scope.launch { session.documents.openAtLaunch(run.files + waiting) }
+    }
+}
+
+// The host selects a tab when its reader finishes, so start the next file after that selection.
+internal suspend fun HostDocuments.openAtLaunch(files: List<Path>) {
+    for ((index, file) in files.withIndex()) {
+        val path = file.filePath
+        open(path)
+        if (index != files.lastIndex) snapshotFlow { path !in opening }.first { it }
     }
 }
 
@@ -236,7 +248,7 @@ private fun DittoWindow(
     main: @Composable AppWindowScope.() -> Unit,
 ) {
     var searching by remember { mutableStateOf(false) }
-    val search = rememberHostSearch(state, program) { searching = true }
+    val search = rememberDittoSearch(workspace, state, program) { searching = true }
     val keys = remember(state) { InputRouter(state, toolkit.ui.TextFocus(), search) }
     CompositionLocalProvider(LocalInterfaceSize provides state.settings.interfaceSize.toFloat()) {
         AppWindow(
@@ -325,7 +337,7 @@ private fun AppWindowScope.DittoFrame(
     CompositionLocalProvider(toolkit.ui.LocalCommandFailures provides state.log.failures, toolkit.ui.LocalTextFocus provides keys.text) {
         // The host's theme gives the base; dittoCAD's look goes on top of it.
         EditorTheme {
-            DittoOnHost {
+            DittoOnHost(state) {
                 TitleBar(Theme.colors.header)
                 val controls = if (ownTitleBar) remember(window, windowState) { AwtWindowControls(window, windowState) } else null
                 val keymap = state.settings.keymap

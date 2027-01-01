@@ -59,6 +59,7 @@ else
       case "$top" in
         kotl) pattern='libs\.kotl\.' ;;
         kool) pattern='de\.fabmax\.kool:' ;;
+        dittoTRACE) pattern='dittoTRACE(-kernel)?:dittotrace-' ;;
         *) pattern="" ;;
       esac
       if [ -n "$pattern" ]; then
@@ -189,7 +190,8 @@ fi
 
 # The work done, counted: Gradle tasks that ran (not up to date or from the cache) and tests run.
 executed=$(grep -cE '^> Task [^ ]+$' "$log" || true)
-tests=$(find . -path '*/build/test-results/*' -name '*.xml' -newer "$started" -not -path './kool/*' -not -path './kotl/*' -print0 2>/dev/null \
+tests=$(find . \( -path './kool' -o -path './kotl' -o -path './dittoTRACE' \) -prune -o \
+  -path '*/build/test-results/*' -name '*.xml' -newer "$started" -print0 2>/dev/null \
   | xargs -0 -r grep -ho '<testcase' | wc -l)
 rm -f "$started"
 say "work: $executed Gradle tasks executed, $tests tests run"

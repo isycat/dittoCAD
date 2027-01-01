@@ -31,7 +31,16 @@ kotlin {
 dependencies {
     // The interface, the same on every platform; this module is its window, its exe and its startup on the desktop.
     implementation(project(":dittocad-ui"))
+    implementation(project(":dittocad-revision"))
     implementation(project(":dittocad-art"))
+    implementation("dittoTRACE:dittotrace-app")
+    implementation("dittoTRACE-kernel:dittotrace-board")
+    implementation("dittoTRACE-kernel:dittotrace-board-fabrication")
+    implementation("dittoTRACE-kernel:dittotrace-board-view")
+    implementation("dittoTRACE-kernel:dittotrace-export")
+    implementation("dittoTRACE-kernel:dittotrace-expressions")
+    implementation("dittoTRACE-kernel:dittotrace-project")
+    implementation("dittoTRACE-kernel:dittotrace-step")
     // The model drawn by the GPU, through kool on WebGPU.
     implementation(project(":dittocad-render"))
     // kool's shared pictures, handed to the host's interface as its own ([SharedDrawing]).
@@ -101,9 +110,38 @@ val jdk = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.o
 val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map { layout.projectDirectory.dir(it) }
     .orElse(jdk.map { it.metadata.installationPath })
 
+// Read the notices from the same checkout as the editor and its kernel.
+val trace = rootProject.layout.projectDirectory.dir("dittoTRACE")
+val traceNotices = providers.fileContents(trace.file("third-party/third-party.txt")).asText.map { text ->
+    val rows = text.lineSequence().filter { it.startsWith("part |") || it.startsWith("module |") }
+        .map { it.split('|').map(String::trim) }.toList()
+    fun notice(what: String, covers: String, name: String? = null): String {
+        val row = rows.single { it[1] == what && (name == null || it[2] == name) }
+        val files = row[6].split(' ').joinToString(" ") {
+            if (it == "LICENSE" || it.startsWith("kernel/")) it else "third-party/licenses/$it"
+        }
+        return "$covers | ${row[2]}: ${row[3]} | ${row[4]} | ${row[5]} | $files"
+    }
+    val renderer = "com.isycat:ditto3d-renderer*"
+    listOf(
+        notice("this repository", "dittoTRACE:dittotrace-app dittoTRACE:dittotrace-painting"),
+        notice("kernel/", "dittoTRACE:kernel:dittotrace-* kernel:dittotrace-* dittoTRACE-kernel:dittotrace-*"),
+        notice("dittotrace-desktop/icons/, TraceMark.kt", "file:trace-mark"),
+        notice(renderer, renderer),
+        notice("wgpu-native", "file:trace-rust", "Rust"),
+        notice("wgpu-native", "file:trace-packages", "Rust packages"),
+    )
+}
 val packedModules = runtimeModules + runtimeModulesBrought
 val packedLicences = licences(configurations.runtimeClasspath.get()) {
     also.add("file:jetbrains-mono")
+    also.addAll("file:trace-mark", "file:trace-rust", "file:trace-packages")
+    includedLines.addAll(traceNotices)
+    includedTexts.from(
+        trace.asFileTree.matching {
+            include("LICENSE", "kernel/REUSE.toml", "kernel/LICENSES/*.txt", "third-party/licenses/**")
+        },
+    )
     runtimeLegal.from(runtimeJdk.map { it.dir("legal") })
     modules.set(packedModules)
     written.from(rootProject.tasks.named<CrateLicences>("wgpuLicences").flatMap { it.output })
@@ -126,6 +164,9 @@ tasks.processResources {
 }
 
 tasks.test {
+    val sample = trace.dir("dittotrace-app/samples/blinking-light")
+    inputs.dir(sample)
+    systemProperty("dittocad.traceSample", sample.asFile.absolutePath)
     // Off-screen rendering only: the tests draw into images and never open a window.
     systemProperty("java.awt.headless", "true")
     // The off-screen UI check's edits (OwnModelEditsTest) hold the sample model and every edit's own documents at once.

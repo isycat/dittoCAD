@@ -6,3 +6,7 @@
 	path = kool
 	url = https://github.com/isycat/kool.git
 	branch = dittocad
+[submodule "dittoTRACE"]
+	path = dittoTRACE
+	url = https://github.com/isycat/dittoTRACE.git
+	branch = dev

@@ -120,7 +120,7 @@ fun DittoServices(workspace: Workspace) {
     LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
     // Keys the platform delivers no key event for go to the keymap as any other keys do.
     DisposableEffect(workspace) {
-        val stop = UndeliveredKeys.take(workspace::runKeys)
+        val stop = UndeliveredKeys.take { keys -> !workspace.keysElsewhere && workspace.runKeys(keys) }
         onDispose { stop() }
     }
 }
@@ -162,7 +162,7 @@ fun DittoKeyed(
             }
         }
     }
-    if (hosted) LaunchedEffect(home, shown) { if (shown) home.requestFocus() }
+    if (hosted) LaunchedEffect(home, shown) { if (shown && free()) home.requestFocus() }
     // A dialog or anything else drawn over the window that had the keyboard and closed leaves it with nothing, and the
     // content, which lost it when that opened, hears nothing of it: the keyboard comes home from there too. From a dialog
     // it does at once, in the frame the dialog goes, so a key pressed right after is not lost.
@@ -230,13 +230,18 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     }
     if (workspace.paletteOpen) Palette(workspace)
     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
-    workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
     GitHubOffer(workspace)
     workspace.gitHubConnecting?.let { GitHubDialog(it) }
     workspace.saveQuestion?.let { SaveQuestionDialog(it) }
     workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
-    // Over everything else: what is asked of the files waits on it.
+    FileRequests(workspace)
+}
+
+/** The host opens files and asks where to save them from any editor. */
+@Composable
+internal fun FileRequests(workspace: Workspace) {
+    workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.documentFiles?.Picker()
 }
 
@@ -266,6 +271,7 @@ private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequeste
  * presses the button, row or card that has the keyboard: a shortcut is never a click.
  */
 internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
+    if (!workspace.cadActive) return false
     if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
     // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it
     // (report 640).
@@ -328,11 +334,12 @@ fun Workspace.stepBy(back: Boolean) {
  * with Ctrl or Alt reach the keymap, so typing never runs a command.
  */
 fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
+    if (!workspace.cadActive) return false
     // A dialog or the file picker open takes every key: nothing behind it runs.
     if (workspace.popups.modal) return modalKey(workspace, event)
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
-    if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
+    if (ctrl) workspace.front?.view?.reaching?.planes = !workspace.keysElsewhere && event.type == KeyEventType.KeyDown
     // A key held for what acts while it is held, as Ctrl to look under the tool open (report 648).
     if (workspace.holdKey(event)) return true
     return when (event.type) {

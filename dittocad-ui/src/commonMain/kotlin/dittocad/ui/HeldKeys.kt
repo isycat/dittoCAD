@@ -29,6 +29,10 @@ class HeldKeys {
     /** Whether [key], by its name, going down is the held key repeating: one hold, so it does nothing. */
     fun repeats(key: String): Boolean = held?.key == key
 
+    internal fun cancel() {
+        held = null
+    }
+
     /** Key [key], by its name, went down bound to [command] where it acts; returns whether this takes it, as a tool's key. */
     fun down(workspace: Workspace, key: String, command: String): Boolean {
         if (held?.key == key) return true

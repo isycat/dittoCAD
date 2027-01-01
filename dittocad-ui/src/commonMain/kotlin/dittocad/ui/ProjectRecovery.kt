@@ -150,7 +150,7 @@ class ProjectRecovery(private val documents: HostDocuments, private val recovery
             ended { if (open == null) type.recover(context, work.copy, work.file) to null else open to type.kept(context, work.copy) }
         }.onSuccess { (document, kept) ->
             val session = (document as HostedDocument).session
-            if (kept != null && kept != session.document) session.changeDocument(kept)
+            if (kept != null && kept != session.document) session.changeDocument(kept, refreshing = true)
             documents.show(document, type)
         }.onFailure { failure ->
             val aside = withContext(documents.platform.opening) { ended { recovery.setAside(work) } }.getOrDefault(work.copy)

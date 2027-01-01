@@ -2,6 +2,8 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -13,9 +15,14 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.DarkColors
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
+import com.isycat.editormodule.extension.DocumentContext
+import com.isycat.editormodule.extension.EditorDocument
+import com.isycat.editormodule.extension.FileDocumentType
+import com.isycat.editormodule.host.ActionBarPiece
 import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.HostDialogs
 import com.isycat.editormodule.host.HostDocuments
@@ -32,6 +39,7 @@ import kotlinx.coroutines.runBlocking
 import toolkit.files.FilePath
 import toolkit.files.filePath
 import toolkit.files.systemFiles
+import toolkit.ui.model.DocumentHistory
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -46,7 +54,7 @@ import kotlin.test.assertTrue
 /** dittoCAD's documents as the editor module host opens, saves, saves as and recovers them, through dittoCAD's module. */
 class HostModuleTest {
     private val folder: Path = Files.createTempDirectory("host-module")
-    private val workspace = Workspace(documentFiles = DesktopFiles())
+    private val workspace = Workspace(documentFiles = DesktopFiles(), sharedDocuments = ::sharedDocuments)
     private val documents = HostDocuments(
         "dittoCAD",
         HostExtensions.of(listOf(DittoCadModule(workspace))),
@@ -55,6 +63,8 @@ class HostModuleTest {
         CoroutineScope(Dispatchers.Unconfined),
         platform = DesktopHost(Dispatchers.Unconfined),
     )
+
+    private fun sharedDocuments(): HostDocuments = documents
 
     @AfterTest
     fun removeFiles() {
@@ -73,6 +83,135 @@ class HostModuleTest {
     }
 
     private fun partsIn(file: Path): List<String> = DocumentFormat.decode(file.readText()).parts.map { it.name }
+
+    private class Design(override val file: FilePath) : EditorDocument {
+        override val title = "Design"
+        override val dirty = false
+        override val undo: DocumentHistory? = null
+
+        @Composable
+        override fun Content(modifier: Modifier) = Unit
+    }
+
+    private fun withDesigns(onSearch: () -> Unit) = HostedEditor(
+        fileType = object : FileDocumentType by documents.extensions.files.single() {
+            override val id = "test.design"
+            override val extensions = listOf("design")
+
+            override fun new(context: DocumentContext) = Design(folder.resolve("board.design").filePath)
+        },
+        newTitle = "New design",
+        menu = { _, rows -> listOf(rows.new) },
+        searchables = {
+            onSearch()
+            emptyList()
+        },
+        noticeTop = { 11.dp },
+        actionBar = ActionBarPiece(emptyList(), emptyList()),
+        pages = { dittoPreferencesPages(workspace).take(1) },
+        keepBars = {},
+    )
+
+    @Test
+    fun anotherEditorKeepsTheKeyboardAndLeavesTheLastPartReady() {
+        documents.open(fileOf("bracket", "Bracket").filePath)
+        val part = assertIs<HostedDocument>(documents.front)
+        val link = HostLink(workspace, null, documents.documentContext).also { workspace.host = it }
+        link.attach(part)
+        workspace.openPalette { emptyList() }
+        part.session.view.peeking = true
+        val design = Design(folder.resolve("board.design").filePath)
+        documents.show(design)
+        link.follow(documents.front)
+        assertEquals(Tab.Part(part.session), workspace.shown)
+        assertFalse(workspace.runKeys("F"))
+        assertTrue(workspace.keyScopes().isEmpty())
+        assertFalse(workspace.paletteOpen)
+        assertFalse(part.session.view.peeking)
+        documents.show(part)
+        link.follow(documents.front)
+        assertTrue(workspace.runKeys("F"))
+        link.follow(null)
+        assertEquals(Tab.Start, workspace.shown)
+    }
+
+    @Test
+    fun aPartAlreadyOpenBehindADesignIsNotAddedAgainAsTheWindowAppears() {
+        documents.open(fileOf("bracket", "Bracket").filePath)
+        val part = assertIs<HostedDocument>(documents.front)
+        val design = Design(folder.resolve("board.design").filePath)
+        documents.show(design)
+        val link = HostLink(workspace, null, documents.documentContext).also { workspace.host = it }
+        link.attach(design)
+        assertEquals(design, documents.front)
+        link.show(Tab.Part(part.session))
+        assertEquals(part, documents.front)
+        assertEquals(2, documents.documents.size)
+    }
+
+    @Test
+    fun finishingAReadInTheBackgroundDoesNotCoverTheOtherEditor() {
+        val link = HostLink(workspace, null, documents.documentContext).also { workspace.host = it }
+        val tab = workspace.openReading("Bracket")
+        val design = Design(folder.resolve("board.design").filePath)
+        documents.show(design)
+        link.follow(documents.front)
+        workspace.replace(tab, Tab.Part(Session(Document.of(Part()), "Bracket")))
+        assertEquals(design, documents.front)
+        assertFalse(workspace.cadActive)
+        assertEquals("Bracket", documents.documents.filterIsInstance<HostedDocument>().single().title)
+    }
+
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    fun oneWindowRoutesSearchToTheEditorInFront() = uiTest {
+        var asked = 0
+        val program = dittoProgram("dittocad", NO_ICON, editor = withDesigns { asked++ }) { workspace }
+        val link = HostLink(workspace, null, documents.documentContext)
+        var starts = 0
+        var shown = 0
+        lateinit var search: () -> Unit
+        setContent {
+            search = rememberDittoSearch(workspace, documents, program) { shown++ }
+            DittoOnHost(documents) {
+                DisposableEffect(Unit) {
+                    starts++
+                    onDispose {}
+                }
+            }
+        }
+        waitForIdle()
+        val shortcut = search
+        shortcut()
+        assertTrue(workspace.paletteOpen)
+        program.searchables(documents)
+        assertEquals(0, asked)
+        program.menu(documents).single().action()
+        assertIs<Design>(documents.front)
+        link.follow(documents.front)
+        waitForIdle()
+        shortcut()
+        assertEquals(1, shown)
+        assertFalse(workspace.paletteOpen)
+        assertFalse(program.sideButton(documents, true))
+        assertEquals("New design", program.menu(documents).single().label)
+        assertEquals(11.dp, program.noticeTop(documents))
+        val ids = program.pages(documents).map { it.id }
+        assertEquals(1, ids.count { it == SettingsPages.GENERAL.id })
+        assertTrue(CAD_SETTINGS in ids)
+        for (size in listOf(10, 1_000)) {
+            repeat(size) { link.tabOf(HostedReading(workspace, Tab.Reading("file-$it"), FilePath.of("/file-$it"))) }
+            val before = asked
+            program.searchables(documents)
+            assertEquals(1, asked - before)
+        }
+        documents.documentContext.showStart()
+        link.follow(documents.front)
+        waitForIdle()
+        shortcut()
+        assertTrue(workspace.paletteOpen)
+        assertEquals(1, starts)
+    }
 
     @Test
     fun theHostOpensADittocadFileAsADocumentOfItsParts() {

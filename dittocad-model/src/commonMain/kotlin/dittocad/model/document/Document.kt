@@ -1151,11 +1151,29 @@ data class Document(
 
     val partsById: Map<PartId, Part> by partsByIdMade
 
+    @Transient internal var boardsCarried: BoardIndex? = null
+
+    @Transient private val boardsMade = lazy { boardsCarried ?: BoardIndex.of(parts) }
+
+    internal val boardIndex: BoardIndex by boardsMade
+
+    internal val knownBoards: BoardIndex? get() = if (boardsMade.isInitialized()) boardIndex else boardsCarried
+
+    @Transient internal var importsCarried: ImportedParts? = null
+
+    @Transient private val importsMade = lazy { importsCarried ?: ImportedParts.of(parts) }
+
+    internal val importsByFile: ImportedParts by importsMade
+
+    internal val knownImports: ImportedParts? get() = if (importsMade.isInitialized()) importsByFile else importsCarried
+    val importedFiles: List<String> get() = importsByFile.files
+
     // Carried to the document an edit of a part makes.
     @Transient internal var placesCarried: Map<PartId, Int>? = null
 
     /** Each part's place in [parts] by its id, the first of an id. */
     val partPlaces: Map<PartId, Int> get() = partPlacesMade.value
+    internal val knownPartPlaces: Map<PartId, Int>? get() = if (partPlacesMade.isInitialized()) partPlaces else placesCarried
 
     @Transient private val partPlacesMade = lazy {
         placesCarried ?: LinkedHashMap<PartId, Int>(2 * parts.size).also { places ->
@@ -1189,7 +1207,9 @@ data class Document(
      * Which parts each assembly holds, in it or in an assembly inside it, however deep, in the document's order: found
      * once for every document an edit makes that leaves which parts there are and where they are held as they were.
      */
-    internal val holding: AssemblyHolding by lazy { holdingCarried ?: AssemblyHolding.of(parts, assemblies) }
+    @Transient private val holdingMade = lazy { holdingCarried ?: AssemblyHolding.of(parts, assemblies) }
+    internal val holding: AssemblyHolding by holdingMade
+    internal val knownHolding: AssemblyHolding? get() = if (holdingMade.isInitialized()) holding else holdingCarried
 
     /** The assemblies by id, found once a document as [partsById] finds parts; the first of an id. */
     val assembliesById: Map<AssemblyId, Assembly> by lazy { assemblies.asReversed().associateBy { it.id } }
@@ -1323,9 +1343,11 @@ data class Document(
         val id = PartId("P$nextPart")
         val part = Part(id, name, assembly = assembly)
         return copy(parts = parts.appending(part), nextPart = nextPart + 1).also { added ->
+            added.boardsCarried = knownBoards
+            added.importsCarried = knownImports
             if (!partsMapped || id in partsById || partsById.size != parts.size) return@also
             added.partsCarried = partsById.edited(mapOf(id to part))
-            if (partPlacesMade.isInitialized()) added.placesCarried = partPlaces.withPlace(id, parts.size)
+            added.placesCarried = knownPartPlaces?.withPlace(id, parts.size)
             added.placesByPartCarried = placesByPart
             added.placeIndexCarried = placeIndex
             carryIndexesTo(added)
@@ -1338,8 +1360,12 @@ data class Document(
         fun changed(part: Part) = change(part).also { require(it.id == id) { "part $id cannot become ${it.id}" } }
         // Where ids repeat, every part of the id is changed.
         if (partPlaces.size != parts.size) return copy(parts = parts.map { if (it.id == id) changed(it) else it })
-        val part = changed(parts[place])
+        val before = parts[place]
+        val part = changed(before)
         return copy(parts = parts.setting(place, part)).also { updated ->
+            if (before.assembly == part.assembly) updated.holdingCarried = knownHolding
+            if (before.boardMember() == part.boardMember()) updated.boardsCarried = knownBoards
+            updated.importsCarried = knownImports?.withSource(id, before.from?.file, part.from?.file)
             updated.placesCarried = partPlaces
             updated.placesByPartCarried = placesByPart
             updated.placeIndexCarried = placeIndex
@@ -1348,23 +1374,25 @@ data class Document(
         }
     }
 
+    private val uniquePlaces: Boolean
+        get() = partPlaces.size == parts.size && placeIndex.size == places.size && (patterns.isEmpty() || patternIndex.alone)
+
     /**
-     * The document without part [id], and without the joints that hold it and where it was placed. Where each part's id
+     * A board refresh can [keepJoints] so a missing part retains its links.
+     * Otherwise remove part [id], its joints and its placement. Where each part's id
      * is its own, the part, its joints and its place are taken out of the lists where they stand, every other entry
      * shared ([removing]), and what is found by part is carried on, the part taken out, places after it renumbered as
      * they are asked for ([withoutPlace]): an edit that removes a part costs what that part does (change isolation).
      */
-    fun removingPart(id: PartId): Document {
+    fun removingPart(id: PartId, keepJoints: Boolean = false): Document {
         val place = partPlaces[id]
-        // Each part's id its own, and each copy in one pattern: then each stands at a place of its own.
-        val alone = partPlaces.size == parts.size && placeIndex.size == places.size && (patterns.isEmpty() || patternIndex.alone)
-        if (place == null || !alone) return removingPartFound(id)
-        val held = jointsByPart[id].orEmpty()
+        if (place == null || !uniquePlaces) return removingPartFound(id, keepJoints)
+        val held = if (keepJoints) null else jointsByPart[id].orEmpty()
         val at = placeIndex[id]
         val (patternsLeft, index) = patternsWithout(id)
         val removed = copy(
             parts = parts.removing(place),
-            joints = held.sortedDescending().fold(joints) { all, joint -> all.removing(joint) },
+            joints = held.orEmpty().sortedDescending().fold(joints) { all, joint -> all.removing(joint) },
             places = at?.let { places.removing(it) } ?: places,
             patterns = patternsLeft,
         )
@@ -1377,6 +1405,8 @@ data class Document(
         removed.placesCarried = partPlaces.withoutPlace(id)
         removed.placeIndexCarried = if (at == null) placeIndex else placeIndex.withoutPlace(id)
         carryJointsTo(removed, id, held)
+        removed.boardsCarried = knownBoards?.takeIf { parts[place].from?.board == null }
+        removed.importsCarried = knownImports?.withSource(id, parts[place].from?.file, null)
         if (patterns.isEmpty()) removed.patternsCarried = patterns to patternOfCopy
         removed.levelsCarried = parametersByLevel
         if (linkedFound && partsMapped) removed.linkedToCarried = partsById to linkedTo
@@ -1385,7 +1415,11 @@ data class Document(
 
     // Carries to [removed], this document without part [id], the joints by part without its joints, which stood at
     // [held], and that it took them out.
-    private fun carryJointsTo(removed: Document, id: PartId, held: List<Int>) {
+    private fun carryJointsTo(removed: Document, id: PartId, held: List<Int>?) {
+        if (held == null) {
+            if (jointsFound) removed.jointsCarried = joints to jointsByPart
+            return
+        }
         val taken = jointsTaken?.takeIf { it.left === joints }
         removed.jointsTaken = if (taken == null) {
             JointsTaken(joints, removed.joints, setOf(id), held.sorted().toIntArray())
@@ -1426,9 +1460,9 @@ data class Document(
     }
 
     // [removingPart] where ids repeat, or a copy is in two patterns: every list gone through.
-    private fun removingPartFound(id: PartId): Document = copy(
+    private fun removingPartFound(id: PartId, keepJoints: Boolean): Document = copy(
         parts = parts.filterNot { it.id == id },
-        joints = joints.filterNot { it.a.part == id || it.b.part == id },
+        joints = if (keepJoints) joints else joints.filterNot { it.a.part == id || it.b.part == id },
         places = places.filterNot { it.part == id },
         // A pattern of it goes, its copies left as instances; a copy of a pattern leaves it.
         patterns = patterns.filterNot {
@@ -1560,7 +1594,8 @@ data class Document(
         // Version 156 holds a plane halfway between two others by one link place.
         // Version 157 an element's contents locked, an attribute of it; absent, not locked.
         // Version 158 an image, a picture lying in the model: a new kind (docs/decisions.md, 2026-12-31).
-        const val VERSION = 158
+        // Version 159 a project board, variant and component key on a part's import link.
+        const val VERSION = 159
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
