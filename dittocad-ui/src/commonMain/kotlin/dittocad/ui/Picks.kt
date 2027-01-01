@@ -999,14 +999,15 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
                 Selection.Vertices(listOf(pick.key))
             },
         )
-        // Construction geometry is picked as the feature it is, or added to faces, edges and vertices picked with it.
+        // Construction geometry is picked as the feature it is, or added to faces, edges and vertices picked with it. An
+        // image clicked while the document is looked at whole picks its part, as a face does.
         is Pick.OnDatum -> select(
             if (adding &&
                 inPart
             ) {
                 picked(now.faces, now.edges, now.vertices, datums.toggled(pick.feature))
             } else {
-                Selection.Feature(pick.feature)
+                session.ownDatum(pick.feature).takeIf { !inPart }?.let { Selection.Part(it.first) } ?: Selection.Feature(pick.feature)
             },
         )
     }

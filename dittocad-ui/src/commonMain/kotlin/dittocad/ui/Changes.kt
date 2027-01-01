@@ -235,6 +235,8 @@ private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition
             else -> Language.spoken.editTheCodeOf(name)
         }
     before is SketchFeature && after is SketchFeature -> "Edit $name"
+    before is ImageFeature && after is ImageFeature && before.size != after.size ->
+        if (after.width.isBlank()) Language.spoken.setHeightOfTo(name, after.height) else Language.spoken.setWidthOfTo(name, after.width)
     else -> "Change $name"
 }
 

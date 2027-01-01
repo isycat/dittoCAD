@@ -44,7 +44,7 @@ val OriginPlane.sketchPlane: SketchPlane
  */
 internal fun Picture.laysImageAt(at: Offset): SketchPlace? {
     val near = datums.near(aim, at, 0f).filterValues { (it as? DatumGeometry.Plane)?.image == null }
-    return placeAt(aim, at, Datums(near, datums.reach), reach).takeIf { it !is SketchPlace.OnPlane }
+    return placesAt(aim, at, Datums(near, datums.reach), reach).filter { it.first !is SketchPlace.OnPlane }.minByOrNull { it.second }?.first
 }
 
 /**
@@ -52,10 +52,14 @@ internal fun Picture.laysImageAt(at: Offset): SketchPlace? {
  * small square is drawn ([placingSize]), a construction plane of [datums], and the face of the part, among those
  * [reaches] allows, where it is flat. Null over a curved face in front, and over nothing.
  */
-fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? {
+fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): SketchPlace? =
+    placesAt(aim, pixel, datums, reaches).minByOrNull { it.second }?.first
+
+// The planes under [pixel] and the face in front there, no place where it is curved, each with its depth.
+private fun placesAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boolean): List<Pair<SketchPlace?, Double>> {
     val (key, depth) = aim.picking.hitAt(rayAt(aim, pixel))?.takeIf { (key, _) -> reaches(key) } ?: (null to 0.0)
     val face = key?.let { hit -> hit.takeIf(::sketchable)?.let(SketchPlace::OnFace) to depth }
-    return (planesAt(aim, pixel, datums) + listOfNotNull(face)).minByOrNull { it.second }?.first
+    return planesAt(aim, pixel, datums) + listOfNotNull(face)
 }
 
 /** Everywhere under [pixel] a new sketch can go, nearest first, those behind others too: what the list under a held press offers. */

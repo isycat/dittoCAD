@@ -144,7 +144,7 @@ internal fun Session.scaleLineTo(written: String) {
 internal fun Session.applyScaleByDimension() {
     val tool = view.images.scaling ?: return
     if (tool.end == null) return view.announce(Language.spoken.drawALineOnTheImage())
-    toolEdit.apply()
+    toolEdit.apply(said = Language.spoken.scaleByDimension())
     closeScaleByDimension()
     if (tool.length == null || tool.followed.isEmpty()) return
     val sized = if (imageOf(tool.image)?.width?.isBlank() == true) SizeField.HEIGHT else SizeField.WIDTH

@@ -403,7 +403,7 @@ object Commands {
                     session.gesturing || session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
                         session.view.isolated ||
                         session.view.sketch.feature != null || session.view.reaching != null || session.view.sketch.placing ||
-                        session.view.pickingFace != null
+                        session.view.pickingFace != null || session.view.pickingForParts != null || session.view.waiting != null
                 }
             },
         ) { workspace -> back(workspace.session) },
@@ -906,6 +906,8 @@ private fun back(session: Session) {
         // A drag under way is taken back first, as if it had never begun, as undo takes it back (report 578).
         session.gesturing && session.openTool() == null -> session.undo()
         view.reaching != null -> view.reaching = null
+        // A tool waiting for its picks closes as Cancel closes it, and nothing else with it.
+        view.waiting != null -> session.cancelWaiting()
         view.pickingFace != null -> view.pickingFace = null
         view.pickingForParts != null -> view.pickingPattern = null
         view.pickingCurves != null -> session.stopPickingCurves()
@@ -976,7 +978,7 @@ private val TURN_FACE_INPUTS get() = listOf(
 /** What a joint and its stops are made between. */
 private val ON_TWO_PARTS: String get() = Language.spoken.pickAFaceOnEachOf()
 private val JOIN_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.PART), ON_TWO_PARTS))
-private val STOPS_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), ON_TWO_PARTS))
+private val STOPS_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.PART), ON_TWO_PARTS))
 
 /** What a pattern or a mirror repeats, and what along or in. */
 private val REPEATED = setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT)

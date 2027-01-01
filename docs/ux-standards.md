@@ -1289,6 +1289,9 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
    cancelled. Undo cancels a tool (item 6); a handle's wait for a pick after an edit already made is let go of and
    that edit undone (report 576); redo cancels a tool too, and keeps a feature open in its context as it is. ToolLeavesTest goes through every tool and every way out.
+   An image put in the document ends an open tool the same way, so it is an edit of its own (ImagesTest). With the document
+   looked at whole, a click for a waiting tool that works within a part opens that part and is its pick there; Escape
+   closes a waiting tool and nothing else with it (WaitingToolsTest).
 10. **No fault reaches the user bare** (regression case 593: a raw "Error" dialog after an ordinary drag). Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).

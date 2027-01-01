@@ -70,10 +70,20 @@ class ImageScaleTest {
         session.applyTool()
         assertNull(session.openTool())
         assertEquals(steps + 1, session.historyLength)
+        assertEquals("Scale by dimension", session.undoSteps.first())
         assertEquals(1, session.part.features.size, "no line is left")
         assertTrue("wide" in session.view.announced?.name.orEmpty(), "it says the width no longer follows the parameter")
         session.undo()
         assertEquals("wide", written.width)
+        assertEquals("Scale by dimension", session.redoSteps.first())
+        session.redo()
+        assertEquals("Scale by dimension", session.undoSteps.first())
+    }
+
+    @Test
+    fun aWidthTypedIsNamedForWhatItSets() {
+        session.update(image) { it.copy(definition = written.withSize(SizeField.WIDTH, "90 mm")) }
+        assertEquals("Set Width of plan to 90 mm", session.undoSteps.first())
     }
 
     @Test
@@ -136,6 +146,23 @@ class ImageScaleTest {
         assertIs<OpenTool.Awaiting>(session.openTool())
         session.view.constructClicked(Pick.OnDatum(image))
         assertIs<OpenTool.ScaleByDimension>(session.openTool())
+    }
+
+    @Test
+    fun withThePartClosedTheImageClickedOpensItAndTheToolGoesOn() {
+        session.view.enterPart(null)
+        assertTrue(workspace.runCommand(ImageCommands.SCALE_BY_DIMENSION))
+        val (shown) = shownDatums(session).keys.toList()
+        session.view.constructClicked(Pick.OnDatum(shown))
+        assertTrue(session.view.inPart)
+        assertEquals(image, assertIs<OpenTool.ScaleByDimension>(session.openTool()).tool.image)
+    }
+
+    @Test
+    fun withThePartClosedAnImageClickedPicksItsPart() {
+        session.view.enterPart(null)
+        session.view.select(Pick.OnDatum(shownDatums(session).keys.single()))
+        assertEquals(Selection.Part(session.active), session.view.selection)
     }
 
     private fun shown(test: ComposeUiTest.() -> Unit) = uiTest {

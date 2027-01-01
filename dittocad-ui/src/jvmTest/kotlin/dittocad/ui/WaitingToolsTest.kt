@@ -80,6 +80,33 @@ class WaitingToolsTest {
     }
 
     @Test
+    fun withTheDocumentLookedAtWholeTheFaceClickedOpensItsPartAndTheToolRuns() {
+        val own = sample.active
+        sample.addPart()
+        view.enterPart(null)
+        val before = sample.document.part(own).features.size
+        assertTrue(workspace.runCommand(Commands.FILLET))
+        val face = view.shown.faces.first { view.drawing.partOf(it.body) == own && it.face.name.value == "F1.top" }
+        view.constructClicked(Pick.OnFace(face))
+        assertTrue(view.inPart)
+        assertEquals(own, sample.active)
+        assertIs<OpenTool.Operation>(sample.openTool(), "the face is enough: the fillet opens on it")
+        assertEquals(before + 1, sample.part.features.size)
+    }
+
+    @Test
+    fun escapeClosesTheToolWaitingAndNothingElse() = listOf(true, false).forEach { open ->
+        view.enterPart(sample.active.takeIf { open })
+        workspace.commands.filter { it.picks?.waits == true }.forEach { command ->
+            assertTrue(workspace.runCommand(command.id), command.id)
+            assertIs<OpenTool.Awaiting>(sample.openTool(), command.id)
+            assertTrue(workspace.runCommand(Commands.BACK), "${command.id}: Escape does something")
+            assertNull(sample.openTool(), command.id)
+            assertEquals(open, view.inPart, "${command.id}: the part stays as it was")
+        }
+    }
+
+    @Test
     fun aToolChosenOnWhatServesItRunsAtOnce() {
         view.select(Selection.Edges(listOf(edge())))
         val before = sample.part.features.size

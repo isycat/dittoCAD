@@ -112,13 +112,7 @@ fun Session.openFeatureEditor(feature: FeatureId, focus: SizeField? = null) {
  */
 fun wholeOf(session: Session, pick: Pick): Selection? {
     val view = session.view
-    val body = when (pick) {
-        is Pick.OnFace -> pick.key.body
-        is Pick.OnEdge -> pick.key.body
-        is Pick.OnVertex -> pick.key.body
-        is Pick.OnDatum -> null
-    }
-    if (!view.inPart) return body?.let { Selection.Part(view.drawing.partOf(it)) }
+    if (!view.inPart) return session.ownPick(pick)?.let { (part, _) -> Selection.Part(part) }
     val feature = when (pick) {
         is Pick.OnFace -> makerOf(pick.key)
         is Pick.OnEdge -> lastMaker(session, pick.key.faces)

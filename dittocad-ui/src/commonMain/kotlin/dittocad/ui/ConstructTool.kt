@@ -107,7 +107,25 @@ internal val PartView.toolTakesPicks: Boolean get() = cut != null || construct !
  */
 internal fun PartView.constructClicked(pick: Pick?) {
     if (!toolTakesPicks || (pick is Pick.OnDatum && pick.feature == construct?.made)) return
-    select(pick, adding = true)
+    select(pick?.let(::inItsPart), adding = true)
+}
+
+/**
+ * [pick] for the tool waiting: where the document is looked at whole and the tool works within a part, the part clicked is
+ * opened first, the tool waiting on in it, and the pick is that part's own.
+ */
+private fun PartView.inItsPart(pick: Pick): Pick {
+    val tool = waiting?.takeIf { !inPart && it.command.picks?.kinds?.contains(PickKind.PART) == false } ?: return pick
+    val (part, own) = session.ownPick(pick) ?: return pick
+    waiting = null
+    enterPart(part)
+    waiting = tool
+    return when (own) {
+        is Pick.OnFace -> Pick.OnFace(shown.asDrawn(own.key))
+        is Pick.OnEdge -> Pick.OnEdge(shown.asDrawn(own.key))
+        is Pick.OnVertex -> Pick.OnVertex(shown.asDrawn(own.key))
+        is Pick.OnDatum -> own
+    }
 }
 
 /** Makes what the open operation shows one edit, selected, its value open to type where it has one, and closes it. */

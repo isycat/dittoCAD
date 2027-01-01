@@ -726,6 +726,10 @@ class PartFiles(
             file.name.substringBeforeLast('.') to (picture ?: throw FileFailure(Language.spoken.couldNotBeReadAsAnImage(file.name)))
         }
         val session = request.session ?: workspace.newSession().also { workspace.open(Tab.Part(it)) }
+        // A tool open ends first, as another tool started ends it: an image is no part of its work, to go with it. A move
+        // over a feature open in its context ends alone, then the feature's own.
+        session.leaveTool()
+        if (session.openTool() != null) session.leaveTool()
         // Where each goes is found before any is put there, which picks it.
         val places = pictures.mapIndexed { index, (_, picture) -> session.imagePlace(picture, request.at)?.beside(index) }
         session.oneStep.of {

@@ -6,6 +6,10 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.sourceOf
 import dittocad.model.evaluation.transformedBy
+import dittocad.viewport.EdgeKey
+import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.VertexKey
 
 /**
  * Every part's construction planes, lines and points as the document looked at whole draws them, where each part stands,
@@ -40,3 +44,21 @@ internal fun Session.assemblyImages(): Map<FeatureId, DatumGeometry> {
 
 /** The key [assemblyDatums] gives feature [feature] of part [part]. */
 internal fun assemblyDatumKey(part: PartId, feature: FeatureId) = FeatureId("${part.value}/${feature.value}")
+
+/** The part and the feature of it that [key], given by [assemblyDatumKey], names; null for a key of neither. */
+internal fun Session.ownDatum(key: FeatureId): Pair<PartId, FeatureId>? = document.parts
+    .firstOrNull { key.value.startsWith(assemblyDatumKey(it.id, FeatureId("")).value) }
+    ?.let { it.id to FeatureId(key.value.removePrefix(assemblyDatumKey(it.id, FeatureId("")).value)) }
+
+/** The part [pick], made while the document is looked at whole, is of, and the same pick as made in that part. */
+@OptIn(InPart::class)
+internal fun Session.ownPick(pick: Pick): Pair<PartId, Pick>? {
+    val partOf = view.drawing::partOf
+    fun ownBody(body: String) = body.removePrefix("$OTHER_PART${partOf(body).value}$PART_MARK")
+    return when (pick) {
+        is Pick.OnFace -> pick.key.let { partOf(it.body) to Pick.OnFace(FaceKey(ownBody(it.body), it.face)) }
+        is Pick.OnEdge -> pick.key.let { partOf(it.body) to Pick.OnEdge(EdgeKey(ownBody(it.body), it.edge, it.faces)) }
+        is Pick.OnVertex -> pick.key.let { partOf(it.body) to Pick.OnVertex(VertexKey(ownBody(it.body), it.vertex, it.faces)) }
+        is Pick.OnDatum -> ownDatum(pick.feature)?.let { (part, feature) -> part to Pick.OnDatum(feature) }
+    }
+}

@@ -17,6 +17,8 @@ import dittocad.model.document.ImageFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.viewport.Camera
+import dittocad.viewport.Picking
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -25,6 +27,7 @@ import toolkit.files.FilePath
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -82,6 +85,37 @@ class ImagesTest {
         assertTrue(session.slides(session.moversOf()), "it slides in the face")
         assertTrue(session.canRotate(), "and turns in it")
         assertNull(session.heldPlaceOf(image.id), "its place is still its own to set")
+    }
+
+    @Test
+    fun anImageLetGoOfWhileAToolIsOpenEndsTheToolFirstAndIsItsOwnStep() {
+        session.view.select(Selection.Empty)
+        assertTrue(workspace.runCommand(Commands.ADD_BOX))
+        assertIs<OpenTool.Operation>(session.openTool())
+        val box = session.part.features.last()
+        val image = put()
+        assertNull(session.openTool(), "the box is applied")
+        assertEquals(Selection.Feature(image.id), session.view.selection)
+        session.undo()
+        assertNull(session.part.featureOrNull(image.id))
+        assertNotNull(session.part.featureOrNull(box.id), "the box stays")
+        session.redo()
+        assertNotNull(session.part.featureOrNull(image.id))
+    }
+
+    @Test
+    fun anImageLetGoOfOverAFaceLiesOnItThoughAPlaneThroughTheOriginIsInFront() {
+        val size = 800 to 600
+        val aim = Aim(session.scene, Picking(session.scene), Camera(Vec3.ZERO, 400.0, -PI / 4, PI / 6), size, 8f)
+        val datums = Datums(emptyMap(), DatumReach.of(session))
+        val picture = Picture({ aim }, { true }, Pickables(session.scene), 8f to 8f, DatumIndex(emptyMap(), datums.reach))
+        val hidden = (0 until size.first step 10).flatMap { x -> (0 until size.second step 10).map { Offset(x.toFloat(), it.toFloat()) } }
+            .filter { placeAt(aim, it, datums) { true } is SketchPlace.OnPlane }
+            .associateWith { at -> placesUnder(aim, at, datums) { true }.firstOrNull { it is SketchPlace.OnFace } }
+            .filterValues { it != null }
+        assertTrue(hidden.isNotEmpty(), "a plane stands before a face somewhere")
+        assertTrue(hidden.keys.any { picture.laysImageAt(it) is SketchPlace.OnFace }, "the face takes it")
+        assertTrue(hidden.keys.none { picture.laysImageAt(it) is SketchPlace.OnPlane })
     }
 
     @Test

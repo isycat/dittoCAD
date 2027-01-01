@@ -407,12 +407,13 @@ class Session(
             toolStart = document
         }
 
-        /** Makes all the open tool changed one edit that can be undone. */
-        fun apply() {
-            if (toolStart == null) return
+        /** Makes all the open tool changed one edit that can be undone, [said] so where its documents alone tell less. */
+        fun apply(said: String? = null) {
+            val start = toolStart ?: return
             toolStart = null
             dragInTool = null
             endGesture()
+            if (said != null && document != start) saidSteps = saidSteps.filter { it.inHistory() } + SaidStep(start, document, said)
         }
 
         /** Puts the document back as it was when the tool was opened, the tool still open: what it did is to be done again. */
@@ -786,6 +787,16 @@ class Session(
                 ?: -1
         }
 
+    // The edits a tool names itself, each by the documents it went between: undone or redone it is named the same.
+    private var saidSteps = emptyList<SaidStep>()
+
+    private class SaidStep(val from: Document, val to: Document, val said: String)
+
+    private fun SaidStep.inHistory() = past.any { it.document === from } || future.any { it.document === to }
+
+    private fun wordsOf(from: Step, to: Step): String =
+        saidSteps.firstOrNull { it.from === from.document && it.to === to.document }?.said ?: from.changeTo(to)
+
     // The words worked out last, with the history they were worked out for.
     private var wordedFor: History? = null
     private var words: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()
@@ -795,8 +806,8 @@ class Session(
         // the drag words nothing anew.
         val (before, after, now) = Triple(past, future, gestureStart?.let { Step(it, view.hiding) } ?: here)
         if (wordedFor?.isFor(before, after, now) == true) return words
-        words = before.indices.map { at -> before[at].changeTo(before.getOrNull(at + 1) ?: now) } to
-            after.indices.reversed().map { at -> (after.getOrNull(at + 1) ?: now).changeTo(after[at]) }
+        words = before.indices.map { at -> wordsOf(before[at], before.getOrNull(at + 1) ?: now) } to
+            after.indices.reversed().map { at -> wordsOf(after.getOrNull(at + 1) ?: now, after[at]) }
         wordedFor = History(before, after, now)
         return words
     }
