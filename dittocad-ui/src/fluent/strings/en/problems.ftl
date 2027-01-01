@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = the bevel teeth close up at the tips or overl
 problem-the-curve-has-no-finite = the curve has no finite span from its touching point
 problem-the-image-has-no-size = the image has no size
 problem-give-it-a-width-or-a-height = give it a width or a height above nothing
+problem-an-offset-needs-a-finite-distance = an offset needs a finite distance
+problem-the-edge-has-no-direction = the edge has no direction at its end

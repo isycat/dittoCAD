@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = かさ歯車の歯が歯先で閉じるか、
 problem-the-curve-has-no-finite = 曲線には接点からの有限な範囲がありません
 problem-the-image-has-no-size = 画像に大きさがありません
 problem-give-it-a-width-or-a-height = 0 より大きい幅か高さを指定してください
+problem-an-offset-needs-a-finite-distance = オフセットには有限の距離が必要です
+problem-the-edge-has-no-direction = エッジは端で方向を持ちません

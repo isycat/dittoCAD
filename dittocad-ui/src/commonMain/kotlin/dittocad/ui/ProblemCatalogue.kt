@@ -1617,4 +1617,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheBevelTeethCloseUp() },
     "the curve has no finite span from its touching point" to
         { s, a -> s.problemTheCurveHasNoFinite() },
+    "an offset needs a finite distance" to { s, a -> s.problemAnOffsetNeedsAFiniteDistance() },
+    "the edge has no direction at its end" to { s, a -> s.problemTheEdgeHasNoDirection() },
 )

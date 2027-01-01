@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = 베벨 기어의 이가 이끝에서 맞닿�
 problem-the-curve-has-no-finite = 곡선에 접점에서 시작하는 유한한 구간이 없습니다
 problem-the-image-has-no-size = 이미지에 크기가 없습니다
 problem-give-it-a-width-or-a-height = 0보다 큰 너비나 높이를 지정하세요
+problem-an-offset-needs-a-finite-distance = 오프셋에는 유한한 거리가 필요합니다
+problem-the-edge-has-no-direction = 모서리는 끝에서 방향이 없습니다

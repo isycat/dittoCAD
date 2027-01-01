@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = 錐齒輪的齒在齒頂處閉合或在齒根
 problem-the-curve-has-no-finite = 曲線從其接觸點起沒有有限的跨度
 problem-the-image-has-no-size = 影像沒有大小
 problem-give-it-a-width-or-a-height = 請給它大於零的寬度或高度
+problem-an-offset-needs-a-finite-distance = 偏移需要有限的距離
+problem-the-edge-has-no-direction = 邊在其端點處沒有方向

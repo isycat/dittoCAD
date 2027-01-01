@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = Die Zähne des Kegelrads laufen an den Spitze
 problem-the-curve-has-no-finite = Die Kurve hat von ihrem Berührpunkt aus keine endliche Spanne
 problem-the-image-has-no-size = das Bild hat keine Größe
 problem-give-it-a-width-or-a-height = gib ihm eine Breite oder Höhe über null
+problem-an-offset-needs-a-finite-distance = Ein Versatz braucht einen endlichen Abstand
+problem-the-edge-has-no-direction = Die Kante hat an ihrem Ende keine Richtung

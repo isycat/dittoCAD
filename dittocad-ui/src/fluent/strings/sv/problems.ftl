@@ -778,3 +778,5 @@ problem-the-bevel-teeth-close-up = Det koniska kugghjulets kuggar går ihop vid 
 problem-the-curve-has-no-finite = Kurvan har ingen ändlig sträcka från sin beröringspunkt
 problem-the-image-has-no-size = bilden har ingen storlek
 problem-give-it-a-width-or-a-height = ge den en bredd eller höjd över noll
+problem-an-offset-needs-a-finite-distance = En förskjutning behöver ett ändligt avstånd
+problem-the-edge-has-no-direction = Kanten har ingen riktning i sin ände
