@@ -139,3 +139,4 @@ that lands out of order is fine: a reader accepts every version up to the newest
 | 156 | A link can hold a plane halfway between two others (`halfway`: `places`, the two, and `opposed`, whether the second's way is turned about). Planes that cross and planes side by side alike. A link place, no element type. | Mid plane (CON-05) | landed |
 | 157 | An element can keep its contents locked. An optional attribute; absent, not locked. | Lock contents | landed |
 | 158 | An `image` feature: a `picture`, its file's own bytes in base 64, in lines, a `width` or a `height` (the one written; the other follows the picture's proportions) and an `origin`, its middle. Its element holds the location and rotation, and a link names the plane or face it lies on. Older files open as they are. | Images (CAD-156) | landed |
+| 159 | A document link may identify a board, its variant and a component. Links without these attributes open as before. | Board imports (CAD-153) | reserved |
