@@ -32,21 +32,29 @@ class BoardSource(
     }
 }
 
-internal data class BoardOrigin(val file: String, val board: String, val variant: String?)
+internal data class BoardOrigin(val file: String, val link: BoardLink)
 
 internal data class BoardMember(val origin: BoardOrigin, val assembly: AssemblyId, val component: String?)
 
 internal fun Part.boardMember(): BoardMember? {
     val link = from ?: return null
     val board = link.board ?: return null
-    return BoardMember(BoardOrigin(link.file, board.board, board.variant), assembly ?: return null, board.component)
+    return BoardMember(BoardOrigin(link.file, board.copy(component = null)), assembly ?: return null, board.component)
 }
 
 /** The assemblies to refresh for one source, and the local identity of each member in each placement. */
-internal class BoardIndex(val placements: Map<BoardOrigin, List<AssemblyId>>, val members: Map<AssemblyId, Map<String?, PartId>>) {
+internal class BoardIndex(
+    val placements: Map<String, Map<BoardLink, List<AssemblyId>>>,
+    val members: Map<AssemblyId, Map<String?, PartId>>,
+) {
     fun including(origin: BoardOrigin, assembly: AssemblyId, parts: Map<String?, PartId>): BoardIndex {
-        val all = placements[origin].orEmpty()
-        val placed = if (assembly in members) placements else placements.edited(mapOf(origin to all + assembly))
+        val placed = if (assembly in members) {
+            placements
+        } else {
+            val boards = placements[origin.file].orEmpty()
+            val all = boards[origin.link].orEmpty()
+            placements.edited(mapOf(origin.file to boards.edited(mapOf(origin.link to all + assembly))))
+        }
         return BoardIndex(placed, members.edited(mapOf(assembly to parts)))
     }
 
@@ -54,7 +62,9 @@ internal class BoardIndex(val placements: Map<BoardOrigin, List<AssemblyId>>, va
         fun of(parts: List<Part>): BoardIndex {
             val entries = parts.mapNotNull { part -> part.boardMember()?.let { it to part.id } }
             return BoardIndex(
-                entries.groupBy({ it.first.origin }, { it.first.assembly }).mapValues { it.value.distinct() },
+                entries.groupBy { it.first.origin.file }.mapValues { (_, rows) ->
+                    rows.groupBy({ it.first.origin.link }, { it.first.assembly }).mapValues { it.value.distinct() }
+                },
                 entries.groupBy { it.first.assembly }.mapValues { (_, rows) -> rows.associate { it.first.component to it.second } },
             )
         }
@@ -90,8 +100,7 @@ private class ComponentPaths(private val current: Set<String>) {
 
 /** Refresh all placements of just this board and variant. Removed components leave their dependants pointing at the missing ids. */
 fun Document.refreshingBoard(file: String, source: BoardSource): Pair<Document, List<PartId>> {
-    val origin = BoardOrigin(file, source.board, source.variant)
-    val placed = boardIndex.placements[origin] ?: return this to emptyList()
+    val placed = boardIndex.placements[file]?.get(BoardLink(source.board, source.variant)) ?: return this to emptyList()
     val paths = ComponentPaths(source.components.values.toSet())
     val members = placed.associateWith { paths.matching(boardIndex.members.getValue(it)) }
     val gone = placed.flatMap { assembly ->
@@ -120,7 +129,7 @@ private fun Document.withBoard(file: String, source: BoardSource, assembly: Asse
     val moved = boardPlaces(source, members, was[null])
     val placed = changed.placing(moved)
     if (placed !== this) {
-        placed.boardsCarried = knownBoards?.including(BoardOrigin(file, source.board, source.variant), assembly, members)
+        placed.boardsCarried = knownBoards?.including(BoardOrigin(file, BoardLink(source.board, source.variant)), assembly, members)
     }
     return placed
 }

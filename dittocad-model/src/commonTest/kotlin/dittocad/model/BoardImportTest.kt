@@ -3,10 +3,12 @@ package dittocad.model
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.AssemblyId
+import dittocad.model.document.BoardIndex
 import dittocad.model.document.BoardLink
 import dittocad.model.document.BoardSource
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.DocumentLink
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
@@ -350,6 +352,33 @@ class BoardImportTest {
         assertEquals(listOf("found.dittotrace"), bare.importedFiles)
         assertTrue(bare.removingPart(bare.parts.single { it.from != null }.id).importedFiles.isEmpty())
         assertEquals(listOf(file), first.importedFiles)
+    }
+
+    @Test
+    fun findingVariantsReadsOnlyTheRequestedFile() {
+        fun reads(size: Int): Int {
+            val parts = List(size + 1) { index ->
+                val link = DocumentLink(if (index == 0) file else "other$index", base, "Board", board = BoardLink("control"))
+                Part(PartId("P$index"), assembly = AssemblyId("A$index"), from = link)
+            }
+            val document = Document(parts = parts)
+            val index = BoardIndex.of(parts)
+            val files = CountedFiles(index.placements)
+            document.boardsCarried = BoardIndex(files, index.members)
+            assertEquals(listOf(BoardLink("control")), document.linkedBoards(file))
+            assertTrue(document.linkedBoards("absent").isEmpty())
+            return files.reads
+        }
+        assertEquals(2, reads(10))
+        assertEquals(2, reads(1_000))
+    }
+
+    private class CountedFiles<V>(private val files: Map<String, V>) : AbstractMap<String, V>() {
+        var reads = 0
+
+        override val entries: Set<Map.Entry<String, V>> get() = files.entries.also { reads += it.size }
+
+        override fun get(key: String): V? = files[key].also { reads++ }
     }
 
     @Test
