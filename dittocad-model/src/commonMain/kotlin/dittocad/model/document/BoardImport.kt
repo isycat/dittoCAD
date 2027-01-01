@@ -43,10 +43,7 @@ internal fun Part.boardMember(): BoardMember? {
 }
 
 /** The assemblies to refresh for one source, and the local identity of each member in each placement. */
-internal class BoardIndex(
-    val placements: Map<BoardOrigin, List<AssemblyId>>,
-    val members: Map<AssemblyId, Map<String?, PartId>>,
-) {
+internal class BoardIndex(val placements: Map<BoardOrigin, List<AssemblyId>>, val members: Map<AssemblyId, Map<String?, PartId>>) {
     fun including(origin: BoardOrigin, assembly: AssemblyId, parts: Map<String?, PartId>): BoardIndex {
         val all = placements[origin].orEmpty()
         val placed = if (assembly in members) placements else placements.edited(mapOf(origin to all + assembly))

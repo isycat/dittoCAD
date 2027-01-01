@@ -1154,26 +1154,22 @@ data class Document(
     @Transient internal var boardsCarried: BoardIndex? = null
     @Transient private val boardsMade = lazy { boardsCarried ?: BoardIndex.of(parts) }
     internal val boardIndex: BoardIndex by boardsMade
+
     internal val knownBoards: BoardIndex? get() = if (boardsMade.isInitialized()) boardIndex else boardsCarried
 
     @Transient internal var importsCarried: ImportedParts? = null
     @Transient private val importsMade = lazy { importsCarried ?: ImportedParts.of(parts) }
     internal val importsByFile: ImportedParts by importsMade
+
     internal val knownImports: ImportedParts? get() = if (importsMade.isInitialized()) importsByFile else importsCarried
     val importedFiles: List<String> get() = importsByFile.files
-
-    fun withSavedGroups(saved: List<SavedGroup>): Document = if (groups == saved) this else copy(groups = saved).also { next ->
-        next.importsCarried = knownImports
-        next.boardsCarried = knownBoards
-        if (partPlacesMade.isInitialized() || placesCarried != null) next.placesCarried = partPlaces
-        if (partsMapped) next.partsCarried = partsById
-    }
 
     // Carried to the document an edit of a part makes.
     @Transient internal var placesCarried: Map<PartId, Int>? = null
 
     /** Each part's place in [parts] by its id, the first of an id. */
     val partPlaces: Map<PartId, Int> get() = partPlacesMade.value
+    internal val knownPartPlaces: Map<PartId, Int>? get() = if (partPlacesMade.isInitialized()) partPlaces else placesCarried
 
     @Transient private val partPlacesMade = lazy {
         placesCarried ?: LinkedHashMap<PartId, Int>(2 * parts.size).also { places ->
@@ -1347,7 +1343,7 @@ data class Document(
             added.importsCarried = knownImports
             if (!partsMapped || id in partsById || partsById.size != parts.size) return@also
             added.partsCarried = partsById.edited(mapOf(id to part))
-            if (partPlacesMade.isInitialized() || placesCarried != null) added.placesCarried = partPlaces.withPlace(id, parts.size)
+            added.placesCarried = knownPartPlaces?.withPlace(id, parts.size)
             added.placesByPartCarried = placesByPart
             added.placeIndexCarried = placeIndex
             carryIndexesTo(added)
@@ -1374,19 +1370,19 @@ data class Document(
         }
     }
 
+    private val uniquePlaces: Boolean
+        get() = partPlaces.size == parts.size && placeIndex.size == places.size && (patterns.isEmpty() || patternIndex.alone)
+
     /**
-     * The document without part [id], and without the joints that hold it and where it was placed. Where each part's id
+     * A board refresh can [keepJoints] so a missing part retains its links.
+     * Otherwise remove part [id], its joints and its placement. Where each part's id
      * is its own, the part, its joints and its place are taken out of the lists where they stand, every other entry
      * shared ([removing]), and what is found by part is carried on, the part taken out, places after it renumbered as
      * they are asked for ([withoutPlace]): an edit that removes a part costs what that part does (change isolation).
      */
-    fun removingPart(id: PartId): Document = removingPart(id, keepJoints = false)
-
-    internal fun removingPart(id: PartId, keepJoints: Boolean): Document {
+    fun removingPart(id: PartId, keepJoints: Boolean = false): Document {
         val place = partPlaces[id]
-        // Each part's id its own, and each copy in one pattern: then each stands at a place of its own.
-        val alone = partPlaces.size == parts.size && placeIndex.size == places.size && (patterns.isEmpty() || patternIndex.alone)
-        if (place == null || !alone) return removingPartFound(id, keepJoints)
+        if (place == null || !uniquePlaces) return removingPartFound(id, keepJoints)
         val held = if (keepJoints) null else jointsByPart[id].orEmpty()
         val at = placeIndex[id]
         val (patternsLeft, index) = patternsWithout(id)

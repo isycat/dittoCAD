@@ -28,6 +28,7 @@ import dittocad.model.document.refreshingImports
 import dittocad.model.document.relinkingImports
 import dittocad.model.document.sameBoardGroups
 import dittocad.model.document.withJoints
+import dittocad.model.document.withSavedGroups
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull

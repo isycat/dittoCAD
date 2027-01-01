@@ -63,9 +63,11 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
                 }
             }
         }
-        if (joint.holds.stops && joint.at == null) told(index, Unit) {
-            requireParts(joint, placements)
-            stopOf(joint, placements, stops)
+        if (joint.holds.stops && joint.at == null) {
+            told(index, Unit) {
+                requireParts(joint, placements)
+                stopOf(joint, placements, stops)
+            }
         }
     }
 

@@ -56,13 +56,18 @@ private fun Document.boardChange(next: Document, assembly: AssemblyId): String? 
     val members = boardIndex.members.getValue(assembly)
     val anchor = members[null] ?: return "The linked board is missing. Refresh it or make it independent."
     val base = part(anchor)
-    if (assemblies !== next.assemblies && assembly !in next.assembliesById) {
-        return base.boardEditMessage().takeIf { members.values.any { it in next.partsById } }
+    return when {
+        assemblies === next.assemblies -> changedMembers(next, members.values, anchor)
+        assembly !in next.assembliesById -> base.boardEditMessage().takeIf { members.values.any { it in next.partsById } }
+        next.assemblies.any { it.parent == assembly } -> base.boardEditMessage()
+        else -> changedMembers(next, members.values, anchor)
     }
-    if (assemblies !== next.assemblies && next.assemblies.any { it.parent == assembly }) return base.boardEditMessage()
+}
+
+private fun Document.changedMembers(next: Document, members: Collection<PartId>, anchor: PartId): String? {
     val detached = next.partsById[anchor]?.from == null
     val shift = Joining.placementOf(next, anchor) after Joining.placementOf(this, anchor).inverse()
-    return members.values.firstNotNullOfOrNull { id ->
+    return members.firstNotNullOfOrNull { id ->
         val before = part(id)
         val expected = if (detached) before.copy(from = null) else before
         val at = shift after Joining.placementOf(this, id)

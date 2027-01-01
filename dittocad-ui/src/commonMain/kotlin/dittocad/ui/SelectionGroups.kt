@@ -11,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.document.SavedGroup
 import dittocad.model.document.SavedPick
+import dittocad.model.document.withSavedGroups
 
 /**
  * A selection kept under a number to pick again (docs/ux-standards.md §7), the name the user gave it, if any, and the

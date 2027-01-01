@@ -92,9 +92,11 @@ object Joining {
         val relations = holds.relationsOf(document, start)
         // Stops hold nothing where the parts stand; only whether they can be made is told here.
         holds.stopsOf(document, start)
-        if (relations.isEmpty()) return Joined(start, problems, 0).also {
-            it.pieces = JointPieces.none(document)
-            it.partsPlaced = 0
+        if (relations.isEmpty()) {
+            return Joined(start, problems, 0).also {
+                it.pieces = JointPieces.none(document)
+                it.partsPlaced = 0
+            }
         }
         JointPieces.placed(document, start, relations, problems)?.let { return it }
         val parts = relations.flatMap { (_, relation) -> relation.references.map { PartId(it.part.value) } }

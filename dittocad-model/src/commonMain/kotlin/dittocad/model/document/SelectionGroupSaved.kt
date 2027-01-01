@@ -3,6 +3,13 @@ package dittocad.model.document
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+fun Document.withSavedGroups(saved: List<SavedGroup>): Document = if (groups == saved) this else copy(groups = saved).also { next ->
+    next.importsCarried = knownImports
+    next.boardsCarried = knownBoards
+    next.placesCarried = knownPartPlaces
+    if (partsMapped) next.partsCarried = partsById
+}
+
 /**
  * A selection group kept with the document (docs/ux-standards.md §7): in [part], under [number], 1 to 9, with the
  * [name] the user gave it, if any, and its [picks] by name, found again in the part as it is made when it is opened.
