@@ -46,10 +46,14 @@ internal suspend fun Session.importBoard(file: String, source: BoardSource) {
 }
 
 internal suspend fun Session.refreshBoards(files: DocumentFiles, file: String, place: String, picked: OpenedFile) {
-    val before = document
-    val selection = before.linkedBoards(file)
+    val selection = document.linkedBoards(file)
     if (selection.isEmpty()) throw FileFailure("$file is not linked to a board")
     val sources = files.readBoards(picked, selection)
+    // File requests are serial, but the person can edit the design while the board is read.
+    val before = document
+    val currentBoards = before.linkedBoards(file)
+    if (currentBoards.isEmpty()) return
+    if (currentBoards != selection) throw FileFailure("The document changed while reading $file")
     val refreshed = withContext(offWindow) {
         val updated = sources.fold(before) { current, board -> current.refreshingBoard(file, board).first }
         if (file == place) updated else updated.relinkingImports(file, place)

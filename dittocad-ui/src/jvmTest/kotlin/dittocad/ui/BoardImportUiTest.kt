@@ -8,7 +8,11 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.linkedBoards
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -132,6 +136,51 @@ class BoardImportUiTest {
         anchors.forEach { assertEquals(2.0, depthOf(it), 1e-9) }
         session.undo()
         assertEquals(before, session.document)
+    }
+
+    private suspend fun whileReading(edit: () -> Unit): Document = coroutineScope {
+        files.sources = listOf(board("2 mm"))
+        val picked = files.read(file)
+        val release = CountDownLatch(1)
+        val held = object : DocumentFiles by files {
+            override val boards = BoardReader { bytes, selection ->
+                release.await()
+                files.boards.read(bytes, selection)
+            }
+        }
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { session.refreshBoards(held, file, file, picked) }
+        val edited = try {
+            edit()
+            session.document
+        } finally {
+            release.countDown()
+        }
+        refresh.await()
+        edited
+    }
+
+    @Test
+    fun aSavedBoardFollowsAnEditMadeWhileReadingIt() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        partFiles.perform(FileRequest.ImportDocument(session))
+        val anchor = session.document.parts.single { it.from?.board == control }.id
+        val other = start.parts.single().id
+        val edited = whileReading { session.changeDocument(session.document.updatingPart(other) { it.copy(name = "Cover") }) }
+        assertEquals("Cover", session.document.part(other).name)
+        assertEquals(2.0, depthOf(anchor), 1e-9)
+        session.undo()
+        assertEquals(edited, session.document)
+    }
+
+    @Test
+    fun makingIndependentWhileReadingDoesNotRestoreTheLink() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        partFiles.perform(FileRequest.ImportDocument(session))
+        val anchor = session.document.parts.single { it.from?.board == control }.id
+        val detached = whileReading { session.makeImportsLocal(listOf(anchor)) }
+        assertSame(detached, session.document)
+        assertTrue(detached.linkedBoards(file).isEmpty())
+        assertEquals(1.0, depthOf(anchor), 1e-9)
     }
 
     @Test
