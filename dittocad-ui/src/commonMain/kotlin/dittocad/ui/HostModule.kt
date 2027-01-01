@@ -18,6 +18,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import com.isycat.compose.ditto.DarkColors
+import com.isycat.compose.ditto.StartAction
 import com.isycat.editormodule.CarryTarget
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
@@ -59,8 +60,8 @@ class DittoCadModule(private val workspace: Workspace, private val sharedGeneral
         host.layer { place -> HostLayer(workspace, files, place, sharedGeneral) }
         // Its keys, each acting where it starts until made to act in any other of its scopes, the most particular first
         // (report 366); everywhere is the host's own.
-        for (scope in KeyScope.entries) if (scope != KeyScope.ALL) {
-            host.keyScope(scope.host) { workspace.cadActive && scope.isOn(workspace) }
+        for (scope in KeyScope.entries) {
+            if (scope != KeyScope.ALL) host.keyScope(scope.host) { workspace.cadActive && scope.isOn(workspace) }
         }
         host.keys(workspace.keymap.declarations)
         // The feedback card's own, for the marks on its picture.
@@ -315,7 +316,11 @@ internal class HostLink(
         if (front != null) follow(front)
         val waiting = workspace.tabs.filter { it != Tab.Start && it !in documents }
         waiting.forEach(::show)
-        if (front == null) show(workspace.shown) else if (waiting.isNotEmpty()) context.show(front)
+        if (front == null) {
+            show(workspace.shown)
+        } else if (waiting.isNotEmpty()) {
+            context.show(front)
+        }
     }
 
     fun follow(front: EditorDocument?) {
@@ -359,7 +364,11 @@ internal class HostLink(
         if (replaced != null) context.replace(replaced, document) else context.show(document)
         // The host shows what takes a tab's place; the tab in front stays so where that was another.
         val front = other
-        if (front != null) context.show(front) else if (workspace.shown != with) show(workspace.shown)
+        if (front != null) {
+            context.show(front)
+        } else if (workspace.shown != with) {
+            show(workspace.shown)
+        }
     }
 
     override fun close(tab: Tab) {
@@ -530,13 +539,10 @@ fun dittoHostSettings(
  * as from a document ([DittoKeyed]), and the offer to open its files stands across its top.
  */
 @Composable
-fun DittoStart(
-    workspace: Workspace,
-    icon: Painter,
-    newAction: com.isycat.compose.ditto.StartAction? = null,
-) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
-    Column(Modifier.fillMaxSize()) {
-        StartPage(workspace, icon, Modifier.weight(1f), newAction)
+fun DittoStart(workspace: Workspace, icon: Painter, newAction: StartAction? = null) =
+    DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
+        Column(Modifier.fillMaxSize()) {
+            StartPage(workspace, icon, Modifier.weight(1f), newAction)
+        }
+        CarriedOverStart(workspace)
     }
-    CarriedOverStart(workspace)
-}

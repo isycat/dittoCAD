@@ -215,9 +215,10 @@ internal class JointPlacing private constructor(
      * Whether this placing read [key] and the parts as made in [now], each the very same evaluation; the parts' ids as it
      * read them, or those with only [came] added or taken away.
      */
-    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>, came: Set<PartId>?): Boolean =
-        this.key == key && (came != null || sameIds(parts)) &&
-            (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then }))
+    private fun reads(key: List<Any>, document: Document, now: List<Evaluation>, came: Set<PartId>?): Boolean =
+        this.key == key && (came != null || sameIds(document.parts)) &&
+            (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then })) &&
+            (document.joints.isEmpty() || document.sameBoardGroups(start))
 
     /**
      * The parts added to the parts this placing placed or taken from them in [document], an evaluation carried on
@@ -318,9 +319,7 @@ internal class JointPlacing private constructor(
             // The notation written with last: read so ([linksAgain]).
             val key = listOf(document.joints, links, named, parameters, writes)
             val came = previous?.cameOrWent(document, remade)
-            val same = previous?.takeIf {
-                it.reads(key, document.parts, made, came) && (document.joints.isEmpty() || document.sameBoardGroups(it.start))
-            }
+            val same = previous?.takeIf { it.reads(key, document, made, came) }
             val moved = same?.movedIn(start, came)
             if (same?.standsIn(start, moved, came) == true) return same
             val bodies = { part: PartId -> evaluationOf(part).bodies.values }

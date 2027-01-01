@@ -251,8 +251,6 @@ class Workspace(
     /** What the host asks which file to open and where to save with; null where the platform has its own. */
     val fileDialogs: HostDialogs? get() = documentFiles?.dialogs
 
-    internal fun chooseFile() = sharedDocuments()?.chooseFile() ?: checkNotNull(files).request(FileRequest.Open)
-
     /** The files held over the start page, and what letting them go would do; null while none are. */
     internal var carried: CarriedFiles? by mutableStateOf(null)
 

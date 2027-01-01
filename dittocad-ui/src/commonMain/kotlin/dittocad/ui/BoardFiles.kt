@@ -7,11 +7,10 @@ import dittocad.model.document.importingBoard
 import dittocad.model.document.linkedBoards
 import dittocad.model.document.refreshingBoard
 import dittocad.model.document.relinkingImports
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 internal fun DocumentFiles.opensDropped(name: String): Boolean =
-    name.substringAfterLast('.', "").lowercase() in FileForm.OPENED || boards != null && FileForm.of(name) == FileForm.TRACE
+    name.substringAfterLast('.', "").lowercase() in FileForm.OPENED || (boards != null && FileForm.of(name) == FileForm.TRACE)
 
 /** An empty selection asks for the project's only board. */
 fun interface BoardReader {
@@ -20,16 +19,14 @@ fun interface BoardReader {
 
 internal suspend fun DocumentFiles.readBoards(file: OpenedFile, selection: List<BoardLink>): List<BoardSource> {
     val reader = boards ?: throw FileFailure("Cannot read ${file.name} here")
-    val bytes = file.bytes?.takeIf { file.form == FileForm.TRACE } ?: throw FileFailure("${file.name} is not a dittoTRACE project")
     return withContext(offWindow) {
         try {
+            val bytes = requireNotNull(file.bytes?.takeIf { file.form == FileForm.TRACE }) { "Expected a dittoTRACE project" }
             val result = reader.read(bytes, selection)
             val keys = result.map { BoardLink(it.board, it.variant) }
             require(if (selection.isEmpty()) keys.size == 1 else keys == selection) { "The boards in the project have changed" }
             result
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failed: Exception) {
+        } catch (failed: IllegalArgumentException) {
             throw FileFailure("${file.name}: ${failed.message}", failed)
         }
     }

@@ -34,12 +34,7 @@ import com.isycat.compose.ditto.Text as SharedText
  * samples. Typing anywhere finds among both.
  */
 @Composable
-fun StartPage(
-    workspace: Workspace,
-    icon: Painter,
-    modifier: Modifier = Modifier,
-    newAction: StartAction? = null,
-) {
+fun StartPage(workspace: Workspace, icon: Painter, modifier: Modifier = Modifier, newAction: StartAction? = null) {
     val files = workspace.files
     SharedStartPage(
         APP_NAME,

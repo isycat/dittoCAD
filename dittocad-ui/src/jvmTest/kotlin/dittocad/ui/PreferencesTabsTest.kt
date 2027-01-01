@@ -28,6 +28,15 @@ class PreferencesTabsTest {
     }
 
     @Test
+    fun aSharedGeneralPageLeavesTheDesignSettingsOnTheirOwnTab() {
+        val workspace = Workspace()
+        val general = dittoPreferencesPages(workspace).first()
+        val pages = dittoPreferencesPages(workspace, listOf(general))
+        assertEquals(listOf("general", "dittocad", "quicklists", "quick-actions"), pages.map { it.id })
+        assertEquals(general, pages.first())
+    }
+
+    @Test
     fun noPagesTitleIsClippedOrCutShort() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { Column(Modifier.width(PREFERENCES_WIDTH)) { PreferencesPages(workspace) } }

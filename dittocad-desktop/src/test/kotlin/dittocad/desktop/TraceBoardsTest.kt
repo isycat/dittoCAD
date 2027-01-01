@@ -31,6 +31,7 @@ import dittotrace.model.Layer
 import dittotrace.model.LibraryId
 import dittotrace.model.Uuid
 import dittotrace.project.Project
+import dittotrace.project.ProjectError
 import dittotrace.project.withNewBoard
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -42,6 +43,16 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TraceBoardsTest {
+    @Test
+    fun anIncompleteSaveKeepsTheProjectError() {
+        val saved = project("U1").toFile()
+        val partial = saved.copyOf(saved.lastIndex)
+        assertTrue(Project.isProject(partial))
+        val failure = assertFailsWith<IllegalArgumentException> { TraceBoards.read(partial, emptyList()) }
+        assertTrue(failure.cause is ProjectError)
+        assertEquals(failure.cause?.message, failure.message)
+    }
+
     @Test
     fun aMissingFileKeepsItsLastAssemblyAndTheNextSaveMovesTheSamePart() = runBlocking {
         val path = Files.createTempFile("controller", ".dittotrace")

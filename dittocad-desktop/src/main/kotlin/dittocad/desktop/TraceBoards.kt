@@ -1,6 +1,7 @@
 package dittocad.desktop
 
 import dittocad.exchange.step.SolidUse
+import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepSplit
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -27,22 +28,30 @@ import dittotrace.geometry.Point
 import dittotrace.model.Uuid
 import dittotrace.project.Project
 import dittotrace.project.ProjectBoard
+import dittotrace.project.ProjectError
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.random.Random
 
 /** Read a single saved snapshot. Models resolve inside that snapshot, never against the machine's files. */
 internal object TraceBoards : BoardReader {
-    override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> {
+    override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = try {
         require(Project.isProject(bytes)) { "Expected a project saved as one file" }
-        val project = Project.read(bytes)
+        Project.read(bytes).sources(selection)
+    } catch (failed: ProjectError) {
+        throw IllegalArgumentException(failed.message, failed)
+    } catch (failed: StepException) {
+        throw IllegalArgumentException(failed.message, failed)
+    }
+
+    private fun Project.sources(selection: List<BoardLink>): List<BoardSource> {
         if (selection.isEmpty()) {
-            val board = requireNotNull(project.head.boards.singleOrNull()) { "Expected one board in ${project.head.name}" }
-            return listOf(project.source(board, board.scope.variant))
+            val board = requireNotNull(head.boards.singleOrNull()) { "Expected one board in ${head.name}" }
+            return listOf(source(board, board.scope.variant))
         }
         return selection.map { key ->
-            val board = requireNotNull(project.head.board(key.board)) { "${key.board} is missing from ${project.head.name}" }
-            project.source(board, key.variant.orEmpty())
+            val board = requireNotNull(head.board(key.board)) { "${key.board} is missing from ${head.name}" }
+            source(board, key.variant.orEmpty())
         }
     }
 

@@ -8,6 +8,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.linkedBoards
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -69,6 +70,21 @@ class BoardImportUiTest {
     }
 
     private fun depthOf(id: PartId) = session.resultOf(id).evaluation.bodies.values.single().bounds.let { it.maxZ - it.minZ }
+
+    @Test
+    fun aBoardReadReportsTheFileAndReasonUnlessCancelled() = runBlocking {
+        val picked = files.read(file)
+        val damaged = object : DocumentFiles by files {
+            override val boards = BoardReader { _, _ -> throw IllegalArgumentException("Missing outline") }
+        }
+        val failure = assertFailsWith<FileFailure> { damaged.readBoards(picked, emptyList()) }
+        assertEquals("$file: Missing outline", failure.message)
+        val stopped = object : DocumentFiles by files {
+            override val boards = BoardReader { _, _ -> throw CancellationException("Import cancelled") }
+        }
+        val cancelled = assertFailsWith<CancellationException> { stopped.readBoards(picked, emptyList()) }
+        assertEquals("Import cancelled", cancelled.message)
+    }
 
     @Test
     fun importAndRefreshEachUndoAsOneBoard() = runBlocking {

@@ -62,8 +62,10 @@ const val KEYBOARD_PAGE = "keyboard"
  * dittoCAD's pages of the host's Preferences ([SettingsPages]), each setting in dittoCAD's look; General begins with what
  * every program on the host has. The pages of lists the person made have nothing to put back.
  */
-fun dittoPreferencesPages(workspace: Workspace, shared: List<PreferencesPage> = emptyList()): List<PreferencesPage> =
-    shared + SettingsPages.entries.map { page -> preferencesPage(workspace, page, shared.any { it.id == page.id }) }
+fun dittoPreferencesPages(workspace: Workspace, shared: List<PreferencesPage> = emptyList()): List<PreferencesPage> {
+    val sharedIds = shared.mapTo(mutableSetOf()) { it.id }
+    return shared + SettingsPages.entries.map { page -> preferencesPage(workspace, page, page.id in sharedIds) }
+}
 
 internal const val CAD_SETTINGS = "dittocad"
 

@@ -27,6 +27,8 @@ import dittocad.ui.Commands.SAVE
 import dittocad.ui.Commands.SAVE_AS
 import dittocad.ui.Commands.SETTINGS
 
+internal fun Workspace.chooseFile() = sharedDocuments()?.chooseFile() ?: checkNotNull(files).request(FileRequest.Open)
+
 /** The commands of the file menu: tabs, documents, imports, saving, export and the settings. */
 object DocumentCommands {
     private val FILE: String get() = Language.spoken.file()

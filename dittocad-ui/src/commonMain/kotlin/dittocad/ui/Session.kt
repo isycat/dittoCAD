@@ -996,14 +996,16 @@ class Session(
         if (keptByLock(changed, proposed)) return
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
-            document.boardChange(proposed)?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
-            changed.firstNotNullOfOrNull { (was, next) ->
-                was.importChanged(next)
-            }?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
+            val reason = document.boardChange(proposed) ?: changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }
+            if (reason != null) return refuse(Problem(reason, remedy = Language.spoken.changeItInTheDocumentIt()))
         }
         val kept = if (refreshing) proposed else keepingWhatItReads(changed, proposed)
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = instancesFollowing(kept)
+        recordEdit(proposed, next)
+    }
+
+    private fun recordEdit(proposed: Document, next: Document) {
         // Nothing of it is left once what is held stays as it was: no edit.
         if (next !== proposed && next == document) return
         linkOffer = null
