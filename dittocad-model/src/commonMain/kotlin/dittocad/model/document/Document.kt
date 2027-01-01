@@ -1156,6 +1156,12 @@ data class Document(
     internal val boardIndex: BoardIndex by boardsMade
     internal val knownBoards: BoardIndex? get() = if (boardsMade.isInitialized()) boardIndex else boardsCarried
 
+    @Transient internal var importsCarried: ImportedParts? = null
+    @Transient private val importsMade = lazy { importsCarried ?: ImportedParts.of(parts) }
+    internal val importsByFile: ImportedParts by importsMade
+    internal val knownImports: ImportedParts? get() = if (importsMade.isInitialized()) importsByFile else importsCarried
+    val importedFiles: List<String> get() = importsByFile.files
+
     // Carried to the document an edit of a part makes.
     @Transient internal var placesCarried: Map<PartId, Int>? = null
 
@@ -1331,6 +1337,7 @@ data class Document(
         val part = Part(id, name, assembly = assembly)
         return copy(parts = parts.appending(part), nextPart = nextPart + 1).also { added ->
             added.boardsCarried = knownBoards
+            added.importsCarried = knownImports
             if (!partsMapped || id in partsById || partsById.size != parts.size) return@also
             added.partsCarried = partsById.edited(mapOf(id to part))
             if (partPlacesMade.isInitialized() || placesCarried != null) added.placesCarried = partPlaces.withPlace(id, parts.size)
@@ -1351,6 +1358,7 @@ data class Document(
         return copy(parts = parts.setting(place, part)).also { updated ->
             if (before.assembly == part.assembly) updated.holdingCarried = knownHolding
             if (before.boardMember() == part.boardMember()) updated.boardsCarried = knownBoards
+            updated.importsCarried = knownImports?.withSource(id, before.from?.file, part.from?.file)
             updated.placesCarried = partPlaces
             updated.placesByPartCarried = placesByPart
             updated.placeIndexCarried = placeIndex
@@ -1391,6 +1399,7 @@ data class Document(
         removed.placeIndexCarried = if (at == null) placeIndex else placeIndex.withoutPlace(id)
         carryJointsTo(removed, id, held)
         removed.boardsCarried = knownBoards?.takeIf { parts[place].from?.board == null }
+        removed.importsCarried = knownImports?.withSource(id, parts[place].from?.file, null)
         if (patterns.isEmpty()) removed.patternsCarried = patterns to patternOfCopy
         removed.levelsCarried = parametersByLevel
         if (linkedFound && partsMapped) removed.linkedToCarried = partsById to linkedTo

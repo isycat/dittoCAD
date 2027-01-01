@@ -108,7 +108,10 @@ internal fun Document.carryPartsTo(next: Document) {
 
 /** Carries to [next], made from this document, the joints by part, the copies' patterns and the parts linked to each found already. */
 internal fun Document.carryIndexesTo(next: Document) {
-    if (parts === next.parts) next.boardsCarried = knownBoards
+    if (parts === next.parts) {
+        next.boardsCarried = knownBoards
+        next.importsCarried = knownImports
+    }
     if (jointsFound) next.jointsCarried = joints to jointsByPart
     next.jointsTaken = jointsTaken
     next.jointsAddedTo = jointsAddedTo

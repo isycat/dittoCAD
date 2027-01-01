@@ -333,6 +333,24 @@ class BoardImportTest {
     }
 
     @Test
+    fun theLastMemberStopsTheWatchAndRelocatingAFileDoesNotChangeOtherWatches() {
+        val source = board(listOf("left", "right"))
+        val first = Document().importingBoard(file, "Controller", source).first
+        assertEquals(listOf(file), first.importedFiles)
+        val (both, other) = first.importingBoard("other.dittotrace", "Other", source)
+        assertEquals(listOf(file, "other.dittotrace"), both.importedFiles)
+        val moved = both.relinkingImports(file, "found.dittotrace")
+        assertEquals(setOf("found.dittotrace", "other.dittotrace"), moved.importedFiles.toSet())
+        val only = moved.makingImportsLocal(listOf(moved.member(other, "left")))
+        assertEquals(listOf("found.dittotrace"), only.importedFiles)
+        val bare = only.refreshingBoard("found.dittotrace", board(emptyList())).first
+        assertEquals(1, bare.parts.count { it.from != null })
+        assertEquals(listOf("found.dittotrace"), bare.importedFiles)
+        assertTrue(bare.removingPart(bare.parts.single { it.from != null }.id).importedFiles.isEmpty())
+        assertEquals(listOf(file), first.importedFiles)
+    }
+
+    @Test
     fun movingAComponentInTheSourceReadsNoUnrelatedParts() {
         fun reads(size: Int): Int {
             val others = List(size) { Part(PartId("P${it + 1}")) }
@@ -343,11 +361,14 @@ class BoardImportTest {
             assertEquals(size + 2, linked.partsById.size)
             assertEquals(size + 2, linked.partPlaces.size)
             assertEquals(listOf(BoardLink("control")), linked.linkedBoards(file))
+            assertEquals(listOf(file), linked.importedFiles)
             parts.reads = 0
             val refreshed = linked.refreshingBoard(file, board(listOf("a"), x = 7.0)).first
             assertEquals(7.0, Joining.placementOf(refreshed, id).translation.x)
             assertNotNull(linked.boardChange(refreshed))
             assertEquals(listOf(BoardLink("control")), refreshed.linkedBoards(file))
+            assertSame(linked.importedFiles, refreshed.importedFiles)
+            assertEquals(listOf(file), refreshed.refreshingImports("absent.step", Document()).first.importedFiles)
             return parts.reads
         }
         assertEquals(0, reads(10))
