@@ -66,8 +66,8 @@ class ArbitraryNumbersRuleTest {
         val CONST = Regex("""\s*(?:private |internal )?const val ([A-Z][A-Z0-9_]*)\s*(?::\s*\w+\s*)?=\s*(.+?)\s*""")
         val NUMBER = Regex("""-?[0-9][0-9_.]*(e-?[0-9]+)?[fFL]?(\s*(shl|\*|/)\s*[0-9.]+)?""")
         val FORMAT = Regex(
-            """archive/|Sha256|f3d/Sab|CAP_HEIGHT|TextGlyphs|Part21\.kt (MOST_(DIGITS|EXPONENT)|HEX)|BigIntFunctions|""" +
-                """Decimals\.kt MAX_EXACT_POWER|CHANNEL""",
+            """archive/|picture/PictureSize|Sha256|f3d/Sab|CAP_HEIGHT|TextGlyphs|Part21\.kt (MOST_(DIGITS|EXPONENT)|HEX)|""" +
+                """BigIntFunctions|Decimals\.kt MAX_EXACT_POWER|CHANNEL""",
         )
         val STRUCTURE = Regex(
             "VERTICES|CORNERS|TRIANGLE|CORNER_NUMBERS|MOST|PAIR_SHIFT|PAIR_MASK|BITS|SHIFT|MASK|AXES|DIMENSIONS|" +

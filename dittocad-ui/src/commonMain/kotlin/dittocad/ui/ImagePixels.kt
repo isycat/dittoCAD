@@ -54,5 +54,5 @@ internal fun rasterOf(picture: Picture): Raster? = runCatching {
     }
 }.getOrNull()
 
-// The longest side of a texture every WebGPU device takes, by its specification.
+// The longest side of a texture every WebGPU device takes: maxTextureDimension2D among the default limits of its specification.
 private const val LONGEST = 8192

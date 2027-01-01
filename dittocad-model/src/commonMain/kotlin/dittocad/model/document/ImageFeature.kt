@@ -38,15 +38,12 @@ data class ImageFeature(
     override fun namesRead(scripts: Frontend?): Set<String> = (origin + size).flatMap(::namesIn).toSet()
 }
 
-/** A picture written as its file's bytes in base 64, in lines: a reader of YAML takes a long time over one long line. */
+/** A picture written as its file's bytes in base 64, in MIME's lines: a reader of YAML takes a long time over one long line. */
 internal object PictureAsText : KSerializer<Picture> {
     override val descriptor = PrimitiveSerialDescriptor("dittocad.Picture", PrimitiveKind.STRING)
 
-    override fun serialize(encoder: Encoder, value: Picture) =
-        encoder.encodeString(Base64.encode(value.bytes).chunked(PER_LINE).joinToString("\n"))
+    override fun serialize(encoder: Encoder, value: Picture) = encoder.encodeString(Base64.Mime.encode(value.bytes).replace("\r\n", "\n"))
 
     override fun deserialize(decoder: Decoder): Picture = Picture.of(Base64.Mime.decode(decoder.decodeString()))
         ?: throw SerializationException("an image's picture is of no kind dittoCAD reads")
-
-    private const val PER_LINE = 120
 }
