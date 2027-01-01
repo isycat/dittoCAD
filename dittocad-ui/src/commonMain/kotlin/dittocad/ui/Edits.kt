@@ -24,6 +24,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.LoftFeature
 import dittocad.model.document.MirrorFeature
@@ -207,6 +208,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     is ConstructionFeature -> copy(datum = datum.withLeading(field, expression))
+    is ImageFeature -> withSize(field, expression)
     else -> this
 }
 
@@ -370,6 +372,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
     fun PlaneReference.withOrigin(axis: Int) = (this as? PlaneReference.Principal)?.let { it.copy(origin = it.origin.with(axis)) } ?: this
     return when (this) {
         is ExtrudeFeature -> copy(origin = origin.with(axis))
+        is ImageFeature -> copy(origin = origin.with(axis))
         is SketchFeature -> copy(sketch = sketch.copy(origin = sketch.origin.with(axis)))
         is ConstructionFeature -> copy(
             datum = when (val datum = datum) {

@@ -39,6 +39,15 @@ val OriginPlane.sketchPlane: SketchPlane
     }
 
 /**
+ * The flat face or construction plane an image let go of at [at] lies on: never another image, nor a principal
+ * plane.
+ */
+internal fun Picture.laysImageAt(at: Offset): SketchPlace? {
+    val near = datums.near(aim, at, 0f).filterValues { (it as? DatumGeometry.Plane)?.image == null }
+    return placeAt(aim, at, Datums(near, datums.reach), reach).takeIf { it !is SketchPlace.OnPlane }
+}
+
+/**
  * Where a click at [pixel] would put a new sketch: the nearest under the pointer of a plane through the origin where its
  * small square is drawn ([placingSize]), a construction plane of [datums], and the face of the part, among those
  * [reaches] allows, where it is flat. Null over a curved face in front, and over nothing.
@@ -94,7 +103,7 @@ fun placingSize(camera: Camera): Double {
 fun Session.newSketchAt(place: SketchPlace) {
     when (place) {
         is SketchPlace.OnPlane -> newSketch(plane = place.plane.sketchPlane)
-        is SketchPlace.OnDatum -> newSketch(on = place.plane)
+        is SketchPlace.OnDatum -> newSketchOnPlane(place.plane)
         // On a face, the sketch keeps a lasting link to it, which finds the face again however the part changes.
         is SketchPlace.OnFace -> newSketch(faceLink = linkTo(BodyId(place.face.body), place.face.name))
     }

@@ -223,3 +223,5 @@ explains-group-select = 选择组 { $number } 中的内容
 explains-group-add = 将所选内容加入组 { $number }
 explains-group-set = 将所选内容设为组 { $number }
 explains-quick-list = 打开快速列表 { $number }
+explains-document-import-image = 将图像文件平放在零件中，供描绘和测量
+explains-image-scale-by-line = 用图像上所画的线及其实际长度确定所选图像的大小

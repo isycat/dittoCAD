@@ -8,7 +8,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Element
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
@@ -80,7 +79,7 @@ private fun Located.axesHeldBy(link: SnapLink): List<Int>? {
 }
 
 /** Whether its handle stands at the middle of what it makes, which only the window measures: construction makes none, so its stands at its origin. */
-private val Located.handleAtMiddle: Boolean get() = standsAsMade && (this as? Feature)?.definition !is ConstructionFeature
+private val Located.handleAtMiddle: Boolean get() = standsAsMade && (this as? Feature)?.definition?.datum == null
 
 /**
  * The point at [at] carried along each of [directions] in turn, as the window's drag of that arrow carries it, until it

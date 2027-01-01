@@ -25,6 +25,7 @@ private val LINES: Map<String, (Strings) -> String> =
         "document.new-tab" to Strings::explainsDocumentNewTab,
         "part.add" to Strings::explainsPartAdd,
         "document.import-document" to Strings::explainsDocumentImportDocument,
+        "document.import-image" to Strings::explainsDocumentImportImage,
         "document.refresh-imports" to Strings::explainsDocumentRefreshImports,
         "document.open-imported" to Strings::explainsDocumentOpenImported,
         "document.export" to Strings::explainsDocumentExport,

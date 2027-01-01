@@ -8,6 +8,7 @@ import dittocad.code.Span
 import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.code.units.Quantity
+import dittocad.exchange.picture.Picture
 import dittocad.exchange.step.Colour
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -20,6 +21,7 @@ import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Material
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
@@ -192,14 +194,28 @@ internal const val NOT_FINITE_REMEDY = "keep square roots to sizes that are not 
 
 /** Construction geometry as evaluated: unbounded, placed where its expressions put it. */
 sealed interface DatumGeometry {
-    /** A plane without bounds: its frame's origin lies on it, and the frame's z is its normal. */
-    data class Plane(val frame: Frame) : DatumGeometry
+    /**
+     * A plane without bounds: its frame's origin lies on it, and the frame's z is its normal. Where an image lies in it,
+     * [image] is what is seen of it there, about the frame's origin.
+     */
+    data class Plane(val frame: Frame, val image: LaidImage? = null) : DatumGeometry
 
     /** A line without bounds through [origin] along the unit [direction]; a [ray] starts at [origin] and runs along [direction] only. */
     data class Line(val origin: Vec3, val direction: Vec3, val ray: Boolean = false) : DatumGeometry
 
     /** A point, [at]. */
     data class Point(val at: Vec3) : DatumGeometry
+}
+
+/** An image as it lies in its plane: its [picture], [width] along the plane's x and [height] along its y, its middle at the origin. */
+data class LaidImage(val picture: Picture, val width: Double, val height: Double)
+
+/** This image as large as its width or its height makes it with [parameters]; a problem where that is no size. */
+internal fun ImageFeature.laid(parameters: Map<String, Quantity>): LaidImage {
+    val measured = measuredLength(size, if (width.isBlank()) "height" else "width", parameters)
+    if (measured <= 0.0) throw FeatureFailure(Problem("the image has no size", remedy = "give it a width or a height above nothing"))
+    val pixel = measured / if (width.isBlank()) picture.high else picture.wide
+    return LaidImage(picture, picture.wide * pixel, picture.high * pixel)
 }
 
 /**

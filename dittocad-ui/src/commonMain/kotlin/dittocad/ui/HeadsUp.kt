@@ -47,6 +47,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
             },
             modifier,
         )
+        view.carried?.said != null -> Readout(checkNotNull(view.carried?.said), null, modifier)
         view.partDragSays != null -> checkNotNull(view.partDragSays).let { (said, note) -> Readout(said, note, modifier) }
         session.question(told) == null -> {
             view.announced?.let { Pulse(view, it, modifier) }

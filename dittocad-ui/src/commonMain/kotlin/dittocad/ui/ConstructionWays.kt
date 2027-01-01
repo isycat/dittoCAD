@@ -151,7 +151,8 @@ internal fun Session.constructionInputs(): ConstructionInputs {
         Selection.Mixed(all.flatMap { it.faces }, all.flatMap { it.edges }, all.flatMap { it.vertices }, all.flatMap { it.datums })
     }
     val datumIds = (picks.datums + rows.mapNotNull { (it as? Selection.Feature)?.id }.filter { it in evaluation.datums }).distinct()
-    val datums = datumIds.map { evaluation.datums[it] }
+    // An image is none either: what is drawn over it starts with a sketch on it.
+    val datums = datumIds.map { id -> evaluation.datums[id].takeIf { imageOf(id) == null } }
     val straight = picks.edges.filter { it.isAlong(Line::class) }
     val flat = picks.faces.filter { it.isOn(Plane::class) }
     // A volume, an element or a part picked: nothing construction places from.

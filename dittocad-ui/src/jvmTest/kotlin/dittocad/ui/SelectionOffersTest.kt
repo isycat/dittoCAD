@@ -12,6 +12,7 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
@@ -104,6 +105,11 @@ class SelectionOffersTest {
                 made = part
                 id
             }
+
+        val image = made.adding("plan", ImageFeature(onePixel(), width = "20 mm")).let { (part, id) ->
+            made = part
+            id
+        }
 
         val session = Session(made, SampleModel.TITLE)
         val workspace = Workspace(session)
@@ -217,6 +223,9 @@ class SelectionOffersTest {
             },
             row("construction plane") {
                 Selection.Feature(high)
+            },
+            row("image") {
+                Selection.Feature(image)
             },
             row("2 construction planes meeting") {
                 picked(datums = listOf(high, front))

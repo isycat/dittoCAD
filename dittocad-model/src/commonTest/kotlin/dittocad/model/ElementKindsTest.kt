@@ -97,6 +97,8 @@ class ElementKindsTest {
 
         // Each kind, with why a person would call it a thing (docs/ux-standards.md §0).
         val STUFF: Map<String, String> = (BASELINE - REMOVED.keys).associateWith { "in the set of 2026-11-15" } + mapOf(
+            "image" to "an image file placed flat in a part, pointed at and moved as a plane is; approved in docs/decisions.md, " +
+                "Decided by the owner, 2026-12-31: Image is a new element kind",
             "loft" to "a volume through several profiles, pointed at as an extrusion is; approved in docs/decisions.md, " +
                 "Decided by the owner, 2026-11-30: Loft is a new element kind",
         )

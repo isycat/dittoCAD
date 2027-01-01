@@ -13,7 +13,9 @@ internal fun Session.rowCutter(row: Selection): Cutter? {
     return planeCutter(id) ?: id.takeIf { part.featureOrNull(it)?.definition is SketchFeature }?.let(Cutter::OnProfile)
 }
 
-internal fun Session.planeCutter(id: FeatureId): Cutter? = id.takeIf { evaluation.datums[it] is DatumGeometry.Plane }?.let(Cutter::OnPlane)
+// An image lies in a plane and cuts nothing.
+internal fun Session.planeCutter(id: FeatureId): Cutter? =
+    (evaluation.datums[id] as? DatumGeometry.Plane)?.takeIf { it.image == null }?.let { Cutter.OnPlane(id) }
 
 /** The cutter [pick] on the model is: a construction plane, or a flat face of a volume; null for anything else. */
 internal fun Session.cutterOf(pick: Pick?): Cutter? = when (pick) {

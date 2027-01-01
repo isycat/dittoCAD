@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.code.units.Quantity
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ElementId
@@ -48,9 +49,18 @@ internal class Placements(
 
 /** [this] construction geometry moved by [transform], turned or reflected. */
 fun DatumGeometry.transformedBy(transform: Transform): DatumGeometry = when (this) {
-    is DatumGeometry.Plane -> DatumGeometry.Plane(frame.transformed(transform))
+    is DatumGeometry.Plane -> if (image == null) DatumGeometry.Plane(frame.transformed(transform)) else imageMoved(image, transform)
     is DatumGeometry.Line -> DatumGeometry.Line(transform.point(origin), transform.direction(direction).normalized(), ray)
     is DatumGeometry.Point -> DatumGeometry.Point(transform.point(at))
+}
+
+// An image grows with what moves it, its plane's axes staying of length one.
+private fun DatumGeometry.Plane.imageMoved(image: LaidImage, transform: Transform): DatumGeometry.Plane {
+    val x = transform.direction(frame.x)
+    return DatumGeometry.Plane(
+        Frame(transform.point(frame.origin), x.normalized(), transform.direction(frame.y).normalized()),
+        image.copy(width = image.width * x.length, height = image.height * x.length),
+    )
 }
 
 /** [this] construction geometry moved by [transform], unless that moves nothing. */

@@ -12,7 +12,9 @@ import toolkit.files.path
 import toolkit.shell.SystemPlace
 import toolkit.shell.SystemPlaces
 import toolkit.ui.SystemClipboard
+import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
@@ -178,3 +180,6 @@ private fun copiedPath(): String? = SystemClipboard.files().firstOrNull()?.path?
         pathOf(text)?.takeIf { text.startsWith("~") || runCatching { Path.of(it).isAbsolute }.getOrDefault(false) }
             ?.let { locationOf(null, it) }?.toString()
     }
+
+/** The path a file's [uri] names: a file: URI as the system writes it, or a plain path. */
+internal fun pathOf(uri: String): String? = runCatching { if (uri.startsWith("file:")) File(URI(uri)).path else uri }.getOrNull()

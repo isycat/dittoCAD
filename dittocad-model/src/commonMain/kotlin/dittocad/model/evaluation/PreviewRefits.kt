@@ -14,7 +14,6 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SnapLink
@@ -77,7 +76,7 @@ interface PreviewRefits {
 // A construction link reads the full planes it measures from, even through a compound anchor.
 internal fun Solving.needsConstruction(part: Part): Boolean {
     fun reads(held: List<SnapLink>) = held.any { it.to.needsConstruction() }
-    return links.any { (id, held) -> part.featureOrNull(id)?.definition is ConstructionFeature || reads(held) } ||
+    return links.any { (id, held) -> part.featureOrNull(id)?.definition?.datum != null || reads(held) } ||
         elements.values.any(::reads) || sketched.values.any(::reads)
 }
 

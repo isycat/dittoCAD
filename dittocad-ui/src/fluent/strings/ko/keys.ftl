@@ -223,3 +223,5 @@ explains-group-select = 그룹 { $number }에 든 것을 선택합니다
 explains-group-add = 선택한 것을 그룹 { $number }에 추가합니다
 explains-group-set = 선택한 것을 그룹 { $number }(으)로 만듭니다
 explains-quick-list = 빠른 목록 { $number }을(를) 엽니다
+explains-document-import-image = 이미지 파일을 부품에 평평하게 놓아 그 위에 그리고 측정합니다
+explains-image-scale-by-line = 이미지에 그린 선과 실제 길이로 선택한 이미지의 크기를 정합니다

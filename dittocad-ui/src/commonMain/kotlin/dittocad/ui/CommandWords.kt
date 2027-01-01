@@ -17,6 +17,7 @@ val Command.keywords: List<String>
 private const val SEPARATOR = " | "
 
 private val WORDS: Map<String, (Strings) -> String> = mapOf(
+    "document.import-image" to { it.wordsDocumentImportImage() },
     "feature.turn-face" to { it.wordsFeatureTurnFace() },
     "feature.cut" to { it.wordsFeatureCut() },
     "feature.cut-with-face" to { it.wordsFeatureCutWithFace() },

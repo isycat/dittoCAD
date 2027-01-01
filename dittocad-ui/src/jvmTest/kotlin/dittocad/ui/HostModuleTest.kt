@@ -66,6 +66,12 @@ class HostModuleTest {
         return folder.resolve("$name.dittocad").also { it.writeText(DocumentFormat.encode(document)) }
     }
 
+    /** Saves [opened] and waits for its file, which is written off the window's thread. */
+    private fun saved(opened: HostedDocument) {
+        documents.save(opened)
+        OffWindow.awaitQuiet()
+    }
+
     private fun partsIn(file: Path): List<String> = DocumentFormat.decode(file.readText()).parts.map { it.name }
 
     @Test
@@ -92,7 +98,7 @@ class HostModuleTest {
         val opened = assertIs<HostedDocument>(documents.front)
         opened.session.changeDocument(opened.session.document.addingPart("Plate").first)
         assertTrue(documents.unsaved(opened), "an edit is unsaved")
-        documents.save(opened)
+        saved(opened)
         assertFalse(documents.unsaved(opened), "saved: ${documents.problem}")
         assertEquals(listOf("Bracket", "Plate"), partsIn(file))
         assertTrue(opened.session.canUndo, "saving leaves the history as it was")
@@ -117,7 +123,7 @@ class HostModuleTest {
         assertEquals(listOf("Bracket"), opened.session.document.parts.map { it.name }, "a jump in the History panel")
         assertFalse(opened.dirty)
         opened.undo.jumpTo(2)
-        documents.save(opened)
+        saved(opened)
         assertEquals(2, opened.undo.savedAt, "saved after both steps")
     }
 

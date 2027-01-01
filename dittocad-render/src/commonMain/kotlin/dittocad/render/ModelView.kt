@@ -80,6 +80,7 @@ private const val SEEN_THROUGH = 4
 private const val FADED_DEPTH = Int.MAX_VALUE / 2
 private const val FADED_FACES = FADED_DEPTH + 1
 private const val FADED_EDGES = FADED_DEPTH + 2
+private const val OVER_FADED = FADED_DEPTH + 3
 
 /** How much of the light bloom spreads round what glows is added to the picture, and how much smaller it is drawn. */
 private const val BLOOM_AMOUNT = 1f
@@ -96,6 +97,9 @@ internal val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
 
 /** The middle of two places, as a share of their sum. */
 private const val HALF = 0.5
+
+/** Where in its picture each corner of a rectangle showing one is, in turn from the bottom left. */
+private val IMAGE_CORNERS = listOf(Vec2f(0f, 1f), Vec2f(1f, 1f), Vec2f(1f, 0f), Vec2f(0f, 0f))
 
 private const val CHANNEL = 255f
 private const val ALPHA_SHIFT = 24
@@ -171,6 +175,10 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** The bodies drawn alone for the last scene and look, by their index in the scene. */
     private var aloneFor: Triple<Scene, BooleanArray, List<Pair<Int, BodyNode>>>? = null
     private var aloneUploads = 0
+    private val rasters = RasterTextures()
+
+    /** How many pictures were taken to the GPU: once each while shown, however their sheets move. */
+    val rastersTaken: Int get() = rasters.taken
     private var sheets: Pair<List<Sheet>, List<SheetNode>> = emptyList<Sheet>() to emptyList()
     private val grid = GridNode().also {
         it.drawGroupId = GRID
@@ -405,7 +413,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             model.removeNode(it)
             it.release()
         }
-        sheets = given to given.map { SheetNode(it).also(model::addNode) }
+        rasters.keep(given.mapNotNullTo(HashSet()) { it.raster })
+        sheets = given to given.map { sheet -> SheetNode(sheet, sheet.raster?.let(rasters::of)).also(model::addNode) }
     }
 
     /**
@@ -468,6 +477,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         seeThrough.sortedByDescending { it.first }.forEachIndexed { rank, (_, node) ->
             when (node) {
                 is BodyNode -> node.drawn(SEEN_THROUGH + rank)
+                is SheetNode if node.overFaded -> node.drawGroupId = OVER_FADED
                 else -> node.drawGroupId = SEEN_THROUGH + rank
             }
         }
@@ -602,6 +612,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         batches.release()
         slots.release()
         sheets.second.forEach { it.release() }
+        rasters.keep(emptySet())
         grid.release()
         hidden.forEach { it.release() }
         states.release()
@@ -915,21 +926,35 @@ private class BodyNode(val mesh: BodyMesh, val reflects: Boolean, private val sh
     fun distanceFrom(eye: Vec3, forward: Vec3): Double = (centre - eye) dot forward
 }
 
-/** A sheet on the GPU, in the colour the look gives it. */
-private class SheetNode(sheet: Sheet) : Node("sheet") {
-    private val shader = sheetShader()
+/** A sheet on the GPU, in the colour the look gives it, over [picture] where it shows one. */
+private class SheetNode(sheet: Sheet, picture: Texture2d?) : Node("sheet") {
+    val overFaded = sheet.overFaded
+    private val shader = if (picture == null) {
+        sheetShader()
+    } else {
+        imageShader(overFaded).also { it.bindTexture2d(SHEET_PICTURE).set(picture) }
+    }
     private val centre = sheet.corners.reduce(Vec3::plus) * (1.0 / sheet.corners.size)
 
     init {
-        addNode(
-            Mesh(SheetCorner, name = "sheet").apply {
-                sheet.corners.forEach { corner ->
-                    geometry.addVertex { set(SheetCorner.position, corner.toVec3f()) }
-                }
-                sheet.triangles.forEach { geometry.addIndex(it) }
-                shader = this@SheetNode.shader
-            },
-        )
+        addNode(if (picture == null) flat(sheet) else pictured(sheet))
+    }
+
+    private fun flat(sheet: Sheet) = Mesh(SheetCorner, name = "sheet").apply {
+        sheet.corners.forEach { corner -> geometry.addVertex { set(SheetCorner.position, corner.toVec3f()) } }
+        sheet.triangles.forEach { geometry.addIndex(it) }
+        shader = this@SheetNode.shader
+    }
+
+    private fun pictured(sheet: Sheet) = Mesh(ImageCorner, name = "image").apply {
+        sheet.corners.zip(IMAGE_CORNERS) { corner, at ->
+            geometry.addVertex {
+                set(ImageCorner.position, corner.toVec3f())
+                set(ImageCorner.at, at)
+            }
+        }
+        sheet.triangles.forEach { geometry.addIndex(it) }
+        shader = this@SheetNode.shader
     }
 
     /** Takes [argb] as its colour, its alpha the most of it that shows. */

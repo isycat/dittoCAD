@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
@@ -16,6 +17,7 @@ import dittocad.ui.Commands.ADD_PART
 import dittocad.ui.Commands.CLOSE_TAB
 import dittocad.ui.Commands.EXPORT
 import dittocad.ui.Commands.IMPORT_DOCUMENT
+import dittocad.ui.Commands.IMPORT_IMAGE
 import dittocad.ui.Commands.NEW_DOCUMENT
 import dittocad.ui.Commands.NEW_TAB
 import dittocad.ui.Commands.OPEN
@@ -46,6 +48,15 @@ object DocumentCommands {
             it.files != null && it.hasPart()
         }) {
             checkNotNull(it.files).request(FileRequest.ImportDocument(it.session))
+        },
+        Command(
+            IMPORT_IMAGE,
+            Language.spoken.importImage2(),
+            FILE,
+            Icons.Outlined.Image,
+            available = { it.files != null && it.hasPart() },
+        ) {
+            checkNotNull(it.files).request(FileRequest.ImportImage(it.session))
         },
         Command(
             REFRESH_IMPORTS,

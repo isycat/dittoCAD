@@ -5,6 +5,7 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Details
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PushPin
@@ -28,6 +29,7 @@ import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.ShellFeature
@@ -46,6 +48,7 @@ import dittocad.model.evaluation.cuts
 fun iconOf(feature: Feature, way: FaceWay? = null): ImageVector = when (val definition = feature.definition) {
     is SketchFeature -> Icons.Outlined.Draw
     is ConstructionFeature -> iconOf(definition.datum)
+    is ImageFeature -> Icons.Outlined.Image
     is FaceMoveFeature -> iconOf(if (takes(definition, way)) Operation.Cut() else Operation.Add())
     is ShellFeature -> Glyphs.Shell
     is DraftFeature -> Icons.Outlined.Details
@@ -120,6 +123,7 @@ enum class RowTint { SKETCH, TAKES, CONSTRUCTING, ADDS, RESHAPES }
 fun tintKindOf(feature: Feature, way: FaceWay? = null): RowTint = when (val definition = feature.definition) {
     is SketchFeature -> RowTint.SKETCH
     is ConstructionFeature -> if (definition.cutting != null) RowTint.TAKES else RowTint.CONSTRUCTING
+    is ImageFeature -> RowTint.RESHAPES
     is ImportedFeature -> if (definition.operation is Operation.Cut ||
         definition.operation is Operation.Intersect
     ) {

@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import com.isycat.editormodule.host.HostDialogs
 import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.fileText
+import dittocad.exchange.picture.Picture
 import dittocad.exchange.sheet.SheetDxf
 import dittocad.exchange.sheet.SheetPdf
 import dittocad.exchange.sheet.SheetSvg
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
@@ -121,6 +124,9 @@ class SavedFile(val name: String, val place: String?)
 /** A file the user picked to read as text: its [name] with its extension, and what it holds. */
 class PickedText(val name: String, val text: String)
 
+/** A file the user picked, or let go of over the window: its [name] with its extension, and its [bytes]. */
+class PickedFile(val name: String, val bytes: ByteArray)
+
 /** Why a file could not be read or written, in words for the user. */
 class FileFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -139,7 +145,11 @@ interface DocumentFiles {
      * Asks, under [title], for a file of one of [extensions], described as [kind], to read as text: a theme to import;
      * null when the user cancels or the platform has no way to ask.
      */
-    suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = null
+    suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? =
+        pickFile(title, kind, extensions)?.let { PickedText(it.name, fileText(it.bytes)) }
+
+    /** Asks as [pickText] does, for a file to read as its bytes: an image to import. */
+    suspend fun pickFile(title: String, kind: String, extensions: List<String>): PickedFile? = null
 
     /** The file at the web address [url], to open as a part's file; fails with why where it cannot be fetched. */
     suspend fun fetch(url: String): OpenedFile = throw FileFailure("dittoCAD here cannot open files from web addresses")
@@ -275,6 +285,9 @@ sealed interface FileRequest {
      * linked to it (report 516).
      */
     data class ImportDocument(val session: Session, val at: String? = null) : FileRequest
+
+    /** An image put in [session]'s document, or in a new one where null: the one the user picks, or those [let] go of at [at]. */
+    data class ImportImage(val session: Session?, val let: List<suspend () -> PickedFile>? = null, val at: Offset? = null) : FileRequest
 
     /**
      * [session]'s parts imported from other files made again as those files now make them, from [file] alone where it is
@@ -467,6 +480,7 @@ class PartFiles(
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
                 is FileRequest.ImportDocument -> importDocument(request.session, request.at)
+                is FileRequest.ImportImage -> importImage(request)
                 is FileRequest.RefreshImports -> refreshImports(request.session, request.file, request.asked)
                 is FileRequest.FindImport -> findImport(request.session, request.file, request.at)
                 is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
@@ -609,7 +623,7 @@ class PartFiles(
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
     private suspend fun bytesOf(session: Session, form: FileForm, withDocument: Boolean): ByteArray = when (form) {
-        FileForm.PART -> DocumentFormat.encode(session.saving()).encodeToByteArray()
+        FileForm.PART -> partBytes(session.saving())
         FileForm.STEP, FileForm.STEPX ->
             stepOf(session.saving(), session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
         // A mesh is exported, never saved: it holds the volumes alone, as the mesh export settings make them.
@@ -701,6 +715,22 @@ class PartFiles(
         val read = readDxf(picked.text, picked.name, current)
         session.editSketch(sketch) { read.sketch }
         read.notice?.let { workspace.notices.notify(workspace.shown, Notice("${picked.name}: $it", failed = false)) }
+    }
+
+    private suspend fun importImage(request: FileRequest.ImportImage) {
+        val picked = request.let?.map { it() }
+            ?: listOfNotNull(files.pickFile(Language.spoken.importImage(), Language.spoken.images(), Picture.EXTENSIONS))
+        if (picked.isEmpty()) return
+        val pictures = picked.map { file ->
+            val picture = withContext(offWindowFiles) { Picture.of(file.bytes) }
+            file.name.substringBeforeLast('.') to (picture ?: throw FileFailure(Language.spoken.couldNotBeReadAsAnImage(file.name)))
+        }
+        val session = request.session ?: workspace.newSession().also { workspace.open(Tab.Part(it)) }
+        // Where each goes is found before any is put there, which picks it.
+        val places = pictures.mapIndexed { index, (_, picture) -> session.imagePlace(picture, request.at)?.beside(index) }
+        session.oneStep.of {
+            pictures.zip(places).forEach { (named, place) -> place?.let { session.addImage(named.first, named.second, it) } }
+        }
     }
 
     private suspend fun importDocument(session: Session, at: String?) {
@@ -1103,7 +1133,11 @@ private suspend fun stepWritten(document: Document, title: String, embed: Boolea
  * copies write it: a .dittocad, or STEP carrying the document; with what STEP leaves out of the geometry.
  */
 internal suspend fun documentBytes(document: Document, title: String, form: FileForm): Pair<ByteArray, List<String>> = when (form) {
-    FileForm.PART -> DocumentFormat.encode(document).encodeToByteArray() to emptyList()
+    FileForm.PART -> partBytes(document) to emptyList()
     FileForm.STEP, FileForm.STEPX -> stepWritten(document, title, embed = true).let { (text, losses) -> text.encodeToByteArray() to losses }
     else -> throw FileFailure("a document is saved as ${SAVED_AS.joinToString { ".${it.extension}" }}, never .${form.extension}")
 }
+
+/** [document] as a .dittocad's bytes, written off the window's thread: the images in it may be large. */
+private suspend fun partBytes(document: Document): ByteArray =
+    withContext(offWindow) { DocumentFormat.encode(document).encodeToByteArray() }

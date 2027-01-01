@@ -6,6 +6,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.snapLinksOf
 import dittocad.model.document.standsAsMade
@@ -47,19 +48,20 @@ internal fun Session.moversOf(selection: Selection = view.selection): List<Mover
 }
 
 /**
- * Whether [feature] is a construction plane, line or point a move can carry: one placed, that no link holds. One linked
- * stands where its links say, so it moves with what it is linked to until it is unlinked.
+ * Whether [feature] is an image, or a construction plane, line or point a move can carry: one placed, that no link holds.
+ * One linked stands where its links say, so it moves with what it is linked to until it is unlinked; an image is linked
+ * only to the plane it lies in, and moves within it.
  */
 private fun Session.constructionMoves(feature: FeatureId): Boolean = feature in evaluation.datums &&
-    part.featureOrNull(feature)?.definition is ConstructionFeature && !constructionLinked(feature)
+    part.featureOrNull(feature)?.definition.let { it is ImageFeature || (it is ConstructionFeature && !constructionLinked(feature)) }
 
 /** Whether a link holds construction [feature], one made by snapping or one its definition reads. */
 internal fun Session.constructionLinked(feature: FeatureId): Boolean =
     part.linksOf(feature).isNotEmpty() || document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty()
 
-/** Whether [mover] is construction, which makes no volume: it is neither scaled nor given an origin apart from its place. */
+/** Whether [mover] is construction or an image, which makes no volume: it is neither scaled nor given an origin apart from its place. */
 internal fun Session.isConstruction(mover: Mover): Boolean =
-    mover is Mover.Volume && part.featureOrNull(mover.feature)?.definition is ConstructionFeature
+    mover is Mover.Volume && part.featureOrNull(mover.feature)?.definition?.datum != null
 
 /** What moves volume [body]: the composite it is one solid of, the instance it stands in, or the feature that makes it. */
 private fun Session.moverOf(body: BodyId): Mover = compositeOf(body)?.let { Mover.Element(it) }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Widgets
@@ -80,7 +81,6 @@ import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.ViewCubeSize
 import com.isycat.compose.ditto.floating
 import dittocad.model.document.AssemblyId
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembly
@@ -446,6 +446,7 @@ private fun AddMenu(session: Session) {
                     MenuItem(ADD_PART_TITLE, Icons.Outlined.ViewInAr) { session.addPart() },
                     MenuItem(ADD_ASSEMBLY_TITLE, Icons.Outlined.Widgets) { session.addAssembly() },
                     MenuItem(IMPORT_FROM_FILE, DittoIcons.FolderOpen) { files?.request(FileRequest.ImportDocument(session)) },
+                    MenuItem(Language.spoken.importImage2(), Icons.Outlined.Image) { files?.request(FileRequest.ImportImage(session)) },
                 )
             }
         }
@@ -576,10 +577,10 @@ internal fun menuGroups(workspace: Workspace): List<List<Command>> {
     val view = workspace.front?.view
     val onItem = view != null && (view.selection != Selection.Empty || view.sketch.feature != null)
     val void = listOf(VOID_VIEW, VOID_CREATE).map { group -> group.mapNotNull { id -> workspace.commandsById[id] } }
-    val construction = workspace.front?.let {
+    val picked = workspace.front?.let {
         (it.view.selection as? Selection.Feature)?.id?.let(it.part::featureOrNull)
-    }?.definition is ConstructionFeature
-    val groups = if (onItem) menuOrder(workspace.selectionActions(), construction) else void
+    }?.definition
+    val groups = if (onItem) menuOrder(workspace.selectionActions(), leadingOn(picked)) else void
     return groups.map { group -> group.filter { it.available(workspace) } }.filter { it.isNotEmpty() }
 }
 

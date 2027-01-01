@@ -90,3 +90,5 @@ words-sketch-circular-pattern = 원형 배열 | 방사형 패턴
 words-sketch-mirror = 대칭 | 미러
 words-tool-apply = 확인 | 수락 | 승인
 words-tool-cancel = 취소 | 중단
+words-document-import-image = 이미지 삽입 | 그림 | 사진 | 참조 이미지
+words-image-scale-by-line = 두 점으로 배율 조정 | 보정 | 축척 설정

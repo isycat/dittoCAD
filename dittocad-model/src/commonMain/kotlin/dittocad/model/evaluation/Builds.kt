@@ -1,7 +1,6 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.topology.FaceName
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
@@ -54,7 +53,7 @@ internal class HowBuilt(private val part: Part, private val alsoNeeds: (Feature)
         private val named = LinkedHashMap<FeatureId, Builds>().apply {
             feature.builds().forEach { (way, ids) -> ids.forEach { if (it !in this) put(it, way) } }
             alsoNeeds(feature).forEach { id ->
-                if (id !in this) put(id, if (feature.definition is ConstructionFeature) Builds.LIES_ON else Builds.DRAWN_ON)
+                if (id !in this) put(id, if (feature.definition.datum != null) Builds.LIES_ON else Builds.DRAWN_ON)
             }
         }
         private val faces: Set<FaceReference> by lazy {

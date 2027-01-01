@@ -62,11 +62,11 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
     override suspend fun pick(): OpenedFile? =
         dialog.ask(FileQuestion(Language.spoken.pickerOpen(), FileWork.Open, listOf(OPENED)))?.let { read(it.path.toString()) }
 
-    override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
+    override suspend fun pickFile(title: String, kind: String, extensions: List<String>): PickedFile? {
         val file = dialog.ask(FileQuestion(title, FileWork.Open, listOf(FileType(kind, extensions))))?.path?.toFile() ?: return null
         return withContext(offWindowFiles) {
             try {
-                PickedText(file.name, fileText(file.readBytes()))
+                PickedFile(file.name, file.readBytes())
             } catch (failed: IOException) {
                 throw FileFailure(Language.spoken.pickerCouldNotBeRead(file.path, failed.message.orEmpty()), failed)
             }

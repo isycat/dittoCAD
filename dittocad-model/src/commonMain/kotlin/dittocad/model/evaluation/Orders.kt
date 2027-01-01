@@ -13,6 +13,7 @@ import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
@@ -209,6 +210,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
         is Datum.Line -> copy(datum = placed.copy(origin = emptyList(), angle = ""))
         is Datum.Point -> copy(datum = placed.copy(origin = emptyList(), share = ""))
     }
+    is ImageFeature -> copy(width = "", height = "", origin = emptyList())
     else -> this
 }
 

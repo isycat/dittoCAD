@@ -9,6 +9,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Located
 import dittocad.model.document.PartId
 import dittocad.model.document.standsAsMade
@@ -108,11 +109,12 @@ internal fun Session.originOf(mover: Mover, document: Document = this.document):
 }
 
 /**
- * The point construction [thing] is drawn at by its own numbers, in its own coordinates, which is its origin: what moves
- * it moves that. Null for anything else, and for construction with no such point ([originOf]).
+ * The point an image or construction [thing] is drawn at by its own numbers, in its own coordinates, which is its origin:
+ * what moves it moves that. Null for anything else, and for construction with no such point ([originOf]).
  */
-private fun Session.constructionPointOf(thing: Located): Vec3? = ((thing as? Feature)?.definition as? ConstructionFeature)
-    ?.let(::originOf)?.let { Locating.vectorOf(it, Dimension.LENGTH, evaluation.parameters.inScope) }
+private fun Session.constructionPointOf(thing: Located): Vec3? = (thing as? Feature)?.definition
+    ?.let { (it as? ImageFeature)?.origin ?: (it as? ConstructionFeature)?.let(::originOf) }
+    ?.let { Locating.vectorOf(it, Dimension.LENGTH, evaluation.parameters.inScope) }
 
 /** The element or volume [mover] is, in [document]'s part being edited; null for a part, or one not there. */
 internal fun Session.locatedOf(document: Document, mover: Mover): Located? {

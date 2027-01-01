@@ -223,3 +223,5 @@ explains-group-select = Wählt aus, was Gruppe { $number } enthält
 explains-group-add = Fügt das Gewählte zu Gruppe { $number } hinzu
 explains-group-set = Macht das Gewählte zu Gruppe { $number }
 explains-quick-list = Öffnet Schnellliste { $number }
+explains-document-import-image = Legt eine Bilddatei flach ins Teil, zum Darüberzeichnen und Messen
+explains-image-scale-by-line = Bringt das gewählte Bild mit einer darauf gezeichneten Linie und ihrer echten Länge auf Größe

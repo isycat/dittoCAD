@@ -18,6 +18,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemIsPastTheHighestNumber(a[0]) },
     "rounds that run into each other across {}, whose width changes along it, are not built yet" to
         { s, a -> s.problemRoundsThatRunIntoEachOther(a[0]) },
+    "the image has no size" to
+        { s, a -> s.problemTheImageHasNoSize() },
+    "give it a width or a height above nothing" to
+        { s, a -> s.problemGiveItAWidthOrAHeight() },
     "the corner of the walls behind {} and {} does not end on the seam beside it" to
         { s, a -> s.problemTheCornerOfTheWalls(a[0], a[1]) },
     "the face {} offset this far crosses itself" to
@@ -1224,7 +1228,7 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
     "the fillet is too large for this edge: its ball reaches {} edge(s) beside it" to
         { s, a -> s.problemTheFilletIsTooLarge(a[0]) },
     "the fillet leaves a side of its cutter folded back against the solid" to
-        { s, _ -> s.problemTheFilletLeavesASide() },
+        { s, a -> s.problemTheFilletLeavesASide() },
     "the fillet passes over {} onto {}, a smaller round, which goes on after it" to
         { s, a -> s.problemTheFilletPassesOverOnto(a[0], a[1]) },
     "the fillet runs on into a round of {}, no wider than the fillet, and cannot end there" to

@@ -152,6 +152,7 @@ private const val LINE_NEAR_MOST = 0.5f
 /** How far past a line's width its strip reaches each side, in pixels: room for its edge to fade over, and to spare. */
 private const val LINE_FADE = 2f
 internal const val SHEET_COLOUR = "uSheet"
+internal const val SHEET_PICTURE = "tSheetPicture"
 
 /** Which of a body's edges a line mesh draws: all of them, those behind its faces, or those in front. */
 internal enum class EdgeLayer(val code: Float) { ALL(0f), BEHIND(1f), IN_FRONT(2f) }
@@ -321,6 +322,12 @@ internal object LineQuad : Struct("LineQuad", MemoryLayout.TightlyPacked) {
 /** A corner of a sheet: its place. */
 internal object SheetCorner : Struct("SheetCorner", MemoryLayout.TightlyPacked) {
     val position = float3("attrPosition")
+}
+
+/** A corner of a sheet showing a picture: its place, and where in the picture it is, as shares of it from its top left. */
+internal object ImageCorner : Struct("ImageCorner", MemoryLayout.TightlyPacked) {
+    val position = float3("attrPosition")
+    val at = float2("attrAt")
 }
 
 /**
@@ -913,6 +920,36 @@ internal fun sheetShader() = KslShader(
     fragmentStage {
         main {
             colorOutput(colour.rgb * colour.a, colour.a)
+        }
+    }
+}
+
+/**
+ * A sheet showing a picture, [SHEET_PICTURE], as it is, unlit and from both sides, [SHEET_COLOUR] laid over it by its
+ * alpha: in depth with the model, or before all of it where [overFaded].
+ */
+internal fun imageShader(overFaded: Boolean) = KslShader(
+    "dittoCAD images",
+    PipelineConfig(
+        blendMode = BlendMode.BLEND_PREMULTIPLIED_ALPHA,
+        cullMethod = CullMethod.NO_CULLING,
+        depthTest = if (overFaded) DepthCompareOp.ALWAYS else PipelineConfig().depthTest,
+        isWriteDepth = false,
+    ),
+) {
+    val colour = uniformFloat4(SHEET_COLOUR)
+    val picture = texture2d(SHEET_PICTURE)
+    val at = interStageFloat2("at")
+    vertexStage {
+        main {
+            at.input set vertexAttrib(ImageCorner.at)
+            outPosition set cameraData().viewProjMat * float4Value(vertexAttrib(ImageCorner.position), 1f.const)
+        }
+    }
+    fragmentStage {
+        main {
+            val seen = float4Var(picture.sample(at.output))
+            colorOutput(mix(seen.rgb, colour.rgb * seen.a, colour.a), seen.a)
         }
     }
 }

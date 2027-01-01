@@ -776,3 +776,5 @@ problem-the-bevel-gear-needs-a = Det koniska kugghjulet behöver en positiv hål
 problem-the-bore-reaches-the-tooth = Hålet når kuggrötterna vid den lilla änden
 problem-the-bevel-teeth-close-up = Det koniska kugghjulets kuggar går ihop vid topparna eller överlappar vid rötterna
 problem-the-curve-has-no-finite = Kurvan har ingen ändlig sträcka från sin beröringspunkt
+problem-the-image-has-no-size = bilden har ingen storlek
+problem-give-it-a-width-or-a-height = ge den en bredd eller höjd över noll

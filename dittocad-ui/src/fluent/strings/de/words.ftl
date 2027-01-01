@@ -90,3 +90,5 @@ words-sketch-circular-pattern = Polares Array | Radiales Muster
 words-sketch-mirror = Spiegeln | Symmetrie
 words-tool-apply = OK | Annehmen | Bestätigen
 words-tool-cancel = Verwerfen | Abbrechen
+words-document-import-image = Bild einfügen | Foto | Referenzbild
+words-image-scale-by-line = Nach 2 Punkten skalieren | Kalibrieren | Maßstab festlegen

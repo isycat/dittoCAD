@@ -48,8 +48,8 @@ fun iconOf(datum: Datum): ImageVector = when (datum) {
  */
 fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
     val view = session.view
-    // Looked at whole, every part's show while a pattern or a mirror of parts waits for its plane or line.
-    if (!view.inPart) return if (view.pickingForParts != null) session.assemblyDatums() else emptyMap()
+    // Looked at whole, every part's show while a pattern or a mirror of parts waits for its plane or line, else its images.
+    if (!view.inPart) return if (view.pickingForParts != null) session.assemblyDatums() else session.assemblyImages()
     val part = session.part
     val around = listOf(null) + view.editing?.let { listOf(it) + part.ancestors(it) }.orEmpty()
     val selected = session.selectedDatums()
@@ -84,7 +84,9 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     val drawn = Drawn(reach) { point -> camera().project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val scene = session.view.shown
     val sections = remember(scene, datums) {
-        datums.mapNotNull { (id, geometry) -> (geometry as? DatumGeometry.Plane)?.let { id to sectionOf(it, scene) } }
+        datums.mapNotNull { (id, geometry) ->
+            (geometry as? DatumGeometry.Plane)?.takeIf { it.image == null }?.let { id to sectionOf(it, scene) }
+        }
     }
     Canvas(Modifier.fillMaxSize()) {
         // A cutting plane, shown only while selected, in the colour of a cut; else picked or under the pointer, in the
@@ -125,6 +127,9 @@ fun sheetColour(lit: Boolean, colors: DittoColors, cuts: Boolean = false, ghost:
     lit -> colors.primary.copy(alpha = SHEET_LIT)
     else -> colors.primary.copy(alpha = SHEET)
 }.let { if (ghost) it.copy(alpha = it.alpha * HIDDEN_ALPHA) else it }.toArgb()
+
+/** The colour laid over an image: none, or as light as a plane's where it is [lit], so what it shows stays readable. */
+internal fun imageTint(lit: Boolean, colors: DittoColors): Int = if (lit) sheetColour(lit = false, colors) else 0
 
 /** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */
 internal fun sectionOf(plane: DatumGeometry.Plane, scene: Scene): List<Pair<Vec3, Vec3>> {

@@ -207,7 +207,7 @@ object SketchCommands {
         flatFaceOf(view.selection)?.let { face -> return { newSketch(faceLink = linkTo(BodyId(face.body), face.name)) } }
         // Any construction plane, however it is placed: by a principal plane, three points or a face.
         val feature = (view.selection as? Selection.Feature)?.id ?: return null
-        return if (evaluation.datums[feature] is DatumGeometry.Plane) ({ newSketch(on = feature) }) else null
+        return if (evaluation.datums[feature] is DatumGeometry.Plane) ({ newSketchOnPlane(feature) }) else null
     }
 
     /** The flat face picked in the part in front, outside a sketch, to extrude. */

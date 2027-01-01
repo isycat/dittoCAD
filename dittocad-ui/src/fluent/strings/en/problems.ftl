@@ -776,3 +776,5 @@ problem-the-bevel-gear-needs-a = the bevel gear needs a positive bore radius or 
 problem-the-bore-reaches-the-tooth = the bore reaches the tooth roots at the small end
 problem-the-bevel-teeth-close-up = the bevel teeth close up at the tips or overlap at the roots
 problem-the-curve-has-no-finite = the curve has no finite span from its touching point
+problem-the-image-has-no-size = the image has no size
+problem-give-it-a-width-or-a-height = give it a width or a height above nothing

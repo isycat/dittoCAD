@@ -1,10 +1,12 @@
 package dittocad.ui
 
+import dittocad.exchange.picture.Picture
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ProjectFiles
@@ -114,6 +116,16 @@ class CadGitMapperTest {
         assertTrue(namesOf(diff).none { '[' in it || '.' in it }, "${namesOf(diff)}")
         assertEquals(emptyList(), CadGitMapper.diffCadYaml(afterYaml, afterYaml))
         assertEquals(emptyList(), CadGitMapper.diffCadYaml("not: [valid: yaml", null))
+    }
+
+    @Test
+    fun anImagesPictureIsToldByItsSizeNotItsBytes() {
+        fun with(picture: ByteArray) = DocumentFormat.encode(
+            Document.of(Part(name = "Bracket").adding("plan", ImageFeature(checkNotNull(Picture.of(picture)), "40 mm")).first),
+        )
+        val change = CadGitMapper.diffCadYaml(with(pngOf(1, 1)), with(pngOf(3, 2))).single()
+        assertEquals("1 × 1, 1 kB" to "3 × 2, 1 kB", change.before to change.after)
+        assertEquals(listOf("Image"), namesOf(listOf(change)))
     }
 
     @Test

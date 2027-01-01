@@ -776,3 +776,5 @@ problem-the-bevel-gear-needs-a = 锥齿轮需要正的孔半径，或以零表�
 problem-the-bore-reaches-the-tooth = 孔在小端触及齿根
 problem-the-bevel-teeth-close-up = 锥齿轮的齿在齿顶处闭合或在齿根处重叠
 problem-the-curve-has-no-finite = 曲线从其接触点起没有有限的跨度
+problem-the-image-has-no-size = 图像没有大小
+problem-give-it-a-width-or-a-height = 请给它大于零的宽度或高度

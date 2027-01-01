@@ -92,6 +92,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImageFeature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Link
 import dittocad.model.document.LoftFeature
@@ -912,7 +913,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is PlaneCutFeature -> (definition.plane as? PlaneReference.Construction)?.let { "${datums[it.feature]}" }
             is DraftFeature -> (definition.plane as? PlaneReference.Construction)?.let { "${datums[it.feature]}" }
             // A cutting plane splits where it lies.
-            is ConstructionFeature -> "${datums[feature.id]}"
+            is ConstructionFeature, is ImageFeature -> "${datums[feature.id]}"
             else -> null
         }
 
@@ -1134,12 +1135,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         parameters: Map<String, Quantity>,
         placements: Placements,
     ): Map<FeatureId, Pair<DatumGeometry?, Problem?>> = part.features.filterNot { it.suppressed }.mapNotNull { feature ->
-        val datum = (feature.definition as? ConstructionFeature)?.datum ?: return@mapNotNull null
+        val datum = feature.definition.datum ?: return@mapNotNull null
         feature.id to runCatching<Pair<DatumGeometry?, Problem?>> {
             val (x, y, z) = datum.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
             val origin = Vec3(x, y, z)
             val geometry = when (datum) {
-                is Datum.Plane -> DatumGeometry.Plane(frameOn(datum.plane, origin))
+                is Datum.Plane -> DatumGeometry.Plane(frameOn(datum.plane, origin), (feature.definition as? ImageFeature)?.laid(parameters))
                 is Datum.Line -> AXES.getValue(datum.axis).let { axis ->
                     when (datum.runs) {
                         Direction.BOTH -> DatumGeometry.Line(origin, axis)
@@ -1347,7 +1348,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun Ledger.again(id: FeatureId, run: Run) {
         // A construction is taken up where it is placed in its step, from its face or its numbers: one that could not be
         // placed says why where it applies ([applying]), and one links hold is solved again from where its numbers put it.
-        if (run.feature(id).definition is ConstructionFeature) run.placed[id]?.let { run.datums[id] = it }
+        if (run.feature(id).definition.datum != null) run.placed[id]?.let { run.datums[id] = it }
         run.solver.solvedAmong(run.feature(id), bodies.laidOutView())?.takeIf { !it.unplacedIn(run) }?.let { after(it, run, Outside.NONE) }
     }
 
@@ -1697,7 +1698,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             turning.folded(feature, solids, tolerance, own)
         }
             .let { folded ->
-                if (!feature.moved || feature.definition is ConstructionFeature) {
+                if (!feature.moved || feature.definition.datum != null) {
                     folded
                 } else {
                     folded.carriedBy(feature, { feature.ownMotionIn(place, parameters, linkable, run.datums) }) {
@@ -1736,8 +1737,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is PatternFeature -> pattern(definition)
             is MirrorFeature -> mirror(definition)
             is PlaneCutFeature -> planeCut(definition)
-            is ConstructionFeature ->
-                construction(feature, run, bodies)
+            is ConstructionFeature, is ImageFeature -> construction(feature, run, bodies)
             is ImportedFeature -> if (definition.fromFile) imported(definition, feature.id, moved(definition)) else shaped(definition)
         }
 
@@ -2551,10 +2551,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /** A cutting plane splits the volumes where its links place it. */
     private fun construction(feature: Feature, run: Run, bodies: Map<BodyId, Body>): Computed {
-        val definition = feature.definition as ConstructionFeature
         val (part, at) = run.part to run.datums[feature.id]
         val solved = at?.carried(part.feature(feature.id), feature, run.placements.of(part.standsIn(feature)), run.parameters)
-        if (definition.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = solved)
+        if (feature.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = solved)
         return cuttingPlane(feature, solved ?: at, bodies, tolerance, part).placed(solved)
     }
 
@@ -3230,7 +3229,7 @@ private class Prepared(
      * was here: a sketch or a construction.
      */
     fun preparesBefore(edited: FeatureId?, now: Part): Boolean {
-        val prepares = { feature: Feature? -> feature?.definition.let { it is SketchFeature || it is ConstructionFeature } }
+        val prepares = { feature: Feature? -> feature?.definition.let { it is SketchFeature || it?.datum != null } }
         return edited != null && (prepares(now.featureOrNull(edited)) || prepares(part.featureOrNull(edited)))
     }
 
@@ -3245,7 +3244,7 @@ private class Prepared(
         val sketchOutcomes = sketches.mapValues { (id, sketch) ->
             sketch.problem?.let { FeatureOutcome.Failed(it.copy(feature = id)) } ?: FeatureOutcome.Done()
         }
-        val datumOutcomes = part.features.filter { it.definition is ConstructionFeature && !it.suppressed }.associate { feature ->
+        val datumOutcomes = part.features.filter { it.definition.datum != null && !it.suppressed }.associate { feature ->
             feature.id to (problems.firstOrNull { it.feature == feature.id }?.let(FeatureOutcome::Failed) ?: FeatureOutcome.Done())
         }
         return Begun(
@@ -3733,10 +3732,10 @@ private val Feature.solvedFirstHere: Boolean get() = definition is SketchFeature
 
 /** Whether this is a construction placed before any step: by its numbers, splitting nothing. */
 private val Feature.placedFirst: Boolean
-    get() = (definition as? ConstructionFeature)?.let { it.cutting == null } == true
+    get() = definition.datum != null && cutting == null
 
 /** Whether this, a construction, could not be placed in [run]: not on a face, and placed by its numbers nowhere. */
-private fun Feature.unplacedIn(run: PartEvaluator.Run) = definition is ConstructionFeature && id !in run.datums
+private fun Feature.unplacedIn(run: PartEvaluator.Run) = definition.datum != null && id !in run.datums
 
 /** What a run placed, the construction [datums] and the elements it [made], and what the links holding its steps [solved]. */
 private class Placed(val datums: Map<FeatureId, DatumGeometry>, val made: Map<ElementId, Model>, val solved: SolvedSoFar)
@@ -3766,7 +3765,7 @@ private fun ScopeOrder.neededBy(after: List<OrderStep>, run: PartEvaluator.Run):
     // An element taken in reads where the constructions it needs stand, through the links holding what is within it.
     after.filterIsInstance<OrderStep.Include>().forEach { step ->
         needs[step].orEmpty().filterIsInstance<OrderStep.Apply>()
-            .filter { run.part.featureOrNull(it.feature)?.definition is ConstructionFeature }
+            .filter { run.part.featureOrNull(it.feature)?.definition?.datum != null }
             .forEach { neededBy.getOrPut(it.feature, ::ArrayList) += FeatureId(step.element.value) }
     }
     // One it waits for by no name or place of its own is among those it needs only where it moves a face it reads.

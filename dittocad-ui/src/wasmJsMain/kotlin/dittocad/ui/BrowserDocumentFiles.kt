@@ -4,7 +4,6 @@ package dittocad.ui
 
 import com.isycat.compose.web.BrowserFiles
 import com.isycat.compose.web.BrowserHttp
-import dittocad.exchange.fileText
 
 /**
  * Parts' files in the browser: opened through its file picker and saved as downloads, which the browser lets the user
@@ -16,12 +15,12 @@ class BrowserDocumentFiles : DocumentFiles {
             OpenedFile.of(file.name, file.bytes, place = null)
         }
 
-    override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? = BrowserFiles.pick(
+    override suspend fun pickFile(title: String, kind: String, extensions: List<String>): PickedFile? = BrowserFiles.pick(
         extensions.joinToString(",") {
             ".$it"
         },
         multiple = false,
-    ).firstOrNull()?.let { PickedText(it.name, fileText(it.bytes)) }
+    ).firstOrNull()?.let { PickedFile(it.name, it.bytes) }
 
     override suspend fun fetch(url: String): OpenedFile {
         val name = LoadLink.fileNameOf(url)

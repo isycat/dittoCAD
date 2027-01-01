@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.exchange.picture.Picture
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.io.encoding.Base64
 
 /**
  * Pure CAD-semantic translation for Git paths, YAML attribute diffs, and topological commit-graph lanes.
@@ -82,11 +84,12 @@ object CadGitMapper {
         return keys.mapNotNull { key ->
             val before = beforeFlat[key]
             val after = afterFlat[key]
+            val (was, now) = before?.let { said(key, it) } to after?.let { said(key, it) }
             when {
-                before == null && after != null -> CadPropertyChange(key, null, after, PropertyChangeKind.ADDED)
-                before != null && after == null -> CadPropertyChange(key, before, null, PropertyChangeKind.REMOVED)
-                before != after -> CadPropertyChange(key, before, after, PropertyChangeKind.MODIFIED)
-                else -> null
+                before == after -> null
+                before == null -> CadPropertyChange(key, null, now, PropertyChangeKind.ADDED)
+                after == null -> CadPropertyChange(key, was, null, PropertyChangeKind.REMOVED)
+                else -> CadPropertyChange(key, was, now, PropertyChangeKind.MODIFIED)
             }
         }
     }
@@ -276,6 +279,16 @@ object CadGitMapper {
     }
 
     private fun parseTree(text: String): JsonObject? = runCatching { DocumentFormat.parse(text) }.getOrNull()
+
+    /** [value] as a person reads it: an image's picture by its size, never its file's bytes. */
+    private fun said(key: String, value: String): String {
+        if (!key.endsWith(PICTURE)) return value
+        val picture = runCatching { Base64.Mime.decode(value) }.getOrNull()?.let(Picture::of) ?: return value
+        return "${picture.wide} × ${picture.high}, ${(picture.bytes.size + KILOBYTE - 1) / KILOBYTE} kB"
+    }
+
+    private const val PICTURE = "definition.picture"
+    private const val KILOBYTE = 1000
 
     private fun flatten(element: JsonElement, prefix: String, out: LinkedHashMap<String, String>) {
         when (element) {
