@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.model.evaluation.edited
 import kotlinx.serialization.Serializable
 
 /**
@@ -21,6 +22,35 @@ data class DocumentLink(
 @Serializable
 data class BoardLink(val board: String, val variant: String? = null, val component: String? = null)
 
+/** Only membership changes invalidate a file's watch. A component moving within its board keeps the same index. */
+internal class ImportedParts(private val members: Map<String, Map<PartId, Unit>>) {
+    val files by lazy { members.keys.toList() }
+
+    operator fun get(file: String): Set<PartId> = members[file].orEmpty().keys
+
+    fun withSource(id: PartId, before: String?, after: String?): ImportedParts {
+        if (before == after) return this
+        val changes = buildMap<String, Map<PartId, Unit>?> {
+            if (before != null) {
+                val left = members.getValue(before).edited(mapOf(id to null))
+                put(before, left.takeIf { it.isNotEmpty() })
+            }
+            if (after != null) put(after, members[after].orEmpty().edited(mapOf(id to Unit)))
+        }
+        return ImportedParts(members.edited(changes))
+    }
+
+    companion object {
+        fun of(parts: List<Part>): ImportedParts {
+            val files = mutableMapOf<String, MutableMap<PartId, Unit>>()
+            parts.forEach { part ->
+                part.from?.let { files.getOrPut(it.file) { mutableMapOf() }[part.id] = Unit }
+            }
+            return ImportedParts(files)
+        }
+    }
+}
+
 /**
  * The document with part [part] of [source], the document in [file], imported into [assembly] as a part of its own kept
  * linked to it: made as the source part is made, with the source document's parameters it reads given to it as its own.
@@ -40,8 +70,9 @@ fun Document.importingPart(file: String, source: Document, part: PartId, assembl
  */
 fun Document.refreshingImports(file: String, source: Document): Pair<Document, List<PartId>> {
     val gone = mutableListOf<PartId>()
-    val refreshed = parts.fold(this) { document, part ->
-        val link = part.from?.takeIf { it.file == file && it.board == null } ?: return@fold document
+    val refreshed = importsByFile[file].fold(this) { document, id ->
+        val part = part(id)
+        val link = part.from?.takeIf { it.board == null } ?: return@fold document
         val found = source.partFor(link) ?: return@fold document.also { gone += part.id }
         val made = source.madeOf(found.id) ?: return@fold document.also { gone += part.id }
         document.updatingPart(part.id) { it.takingFrom(made, link.copy(part = found.id, name = found.name)) }
@@ -60,9 +91,9 @@ private fun Document.partFor(link: DocumentLink): Part? {
 }
 
 /** The document with every part imported from [file] imported from [moved] instead, the same file found at another place. */
-fun Document.relinkingImports(file: String, moved: String): Document = copy(
-    parts = parts.map { part -> part.from?.takeIf { it.file == file }?.let { part.copy(from = it.copy(file = moved)) } ?: part },
-)
+fun Document.relinkingImports(file: String, moved: String): Document = importsByFile[file].fold(this) { document, id ->
+    document.updatingPart(id) { part -> part.copy(from = requireNotNull(part.from).copy(file = moved)) }
+}
 
 /**
  * The document with each of [parts] imported from another document made a part of this one's own: it keeps everything it
