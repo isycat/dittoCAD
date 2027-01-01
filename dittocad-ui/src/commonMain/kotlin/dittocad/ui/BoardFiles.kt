@@ -18,7 +18,7 @@ fun interface BoardReader {
 }
 
 internal suspend fun DocumentFiles.readBoards(file: OpenedFile, selection: List<BoardLink>): List<BoardSource> {
-    val reader = boards ?: throw FileFailure("Cannot read ${file.name} here")
+    val reader = boards ?: throw FileFailure("Cannot read ${file.fileName} here")
     return withContext(offWindow) {
         try {
             val bytes = requireNotNull(file.bytes?.takeIf { file.form == FileForm.TRACE }) { "Expected a dittoTRACE project" }
@@ -27,7 +27,7 @@ internal suspend fun DocumentFiles.readBoards(file: OpenedFile, selection: List<
             require(if (selection.isEmpty()) keys.size == 1 else keys == selection) { "The boards in the project have changed" }
             result
         } catch (failed: IllegalArgumentException) {
-            throw FileFailure("${file.name}: ${failed.message}", failed)
+            throw FileFailure("${file.fileName}: ${failed.message}", failed)
         }
     }
 }

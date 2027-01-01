@@ -35,6 +35,7 @@ import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.ReadSketch
 import dittocad.model.exchange.SketchDxf
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -42,6 +43,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import toolkit.files.FilePath
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
@@ -110,13 +113,24 @@ enum class FileForm(
  * A part's file as read: its name without the extension, its text, its place where the platform can find it again, and
  * the [form] it is in.
  */
-class OpenedFile(val name: String, val text: String, val place: String?, val form: FileForm = FileForm.PART, val bytes: ByteArray? = null) {
+class OpenedFile(
+    val name: String,
+    val text: String,
+    val place: String?,
+    val form: FileForm = FileForm.PART,
+    val bytes: ByteArray? = null,
+    val fileName: String = "$name.${form.extension}",
+) {
     companion object {
         /** The file [bytes] are, named [name] with its extension: a binary form's kept as bytes, any other's as its text. */
         fun of(name: String, bytes: ByteArray, place: String?): OpenedFile {
             val form = FileForm.of(name)
             val base = name.substringBeforeLast('.')
-            return if (form.binary) OpenedFile(base, "", place, form, bytes) else OpenedFile(base, fileText(bytes), place, form)
+            return if (form.binary) {
+                OpenedFile(base, "", place, form, bytes, name)
+            } else {
+                OpenedFile(base, fileText(bytes), place, form, fileName = name)
+            }
         }
     }
 }
@@ -790,12 +804,15 @@ class PartFiles(
      * project's own file, its project read from the files under it; a piece of a project, an assembly's or a part's or
      * an element's file, that piece by itself, read from its files and those it names alone.
      */
-    private suspend fun documentOf(file: OpenedFile): Pair<Document, String?> {
-        val tree = readable(file) { DocumentFormat.parse(file.text) }
-        return when {
-            ProjectFiles.isRoot(tree) -> placeOf(file).let { root -> projectAt(root) to root }
-            !DocumentFormat.isDocument(tree) -> pieceOf(file, rootOfPiece(file)) to file.place
-            else -> readable(file) { DocumentFormat.decodeTree(tree) }.openingBoardPaths(file.place) to file.place
+    private suspend fun documentOf(file: OpenedFile, reader: CoroutineContext = offWindow): Pair<Document, String?> {
+        val window = coroutineContext.minusKey(Job)
+        return withContext(reader) {
+            val tree = readable(file) { DocumentFormat.parse(file.text) }
+            when {
+                ProjectFiles.isRoot(tree) -> withContext(window) { placeOf(file).let { root -> projectAt(root) to root } }
+                !DocumentFormat.isDocument(tree) -> withContext(window) { pieceOf(file, rootOfPiece(file)) to file.place }
+                else -> readable(file) { DocumentFormat.decodeTree(tree) }.resolvingBoardPaths(file.place) to file.place
+            }
         }
     }
 
@@ -963,13 +980,13 @@ class PartFiles(
      * reading read. A .step carrying a document asks whether it opens as that document unless [asking] is false, which
      * opens it so; null where the user cancels.
      */
-    private suspend fun documentRead(file: OpenedFile, asking: Boolean = true): DocumentRead? {
+    private suspend fun documentRead(file: OpenedFile, asking: Boolean = true, reader: CoroutineContext = offWindow): DocumentRead? {
         var notice: String? = null
         // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
         var solids: Evaluator? = null
         var imported = false
         val (document, place) = when (file.form) {
-            FileForm.PART -> documentOf(file)
+            FileForm.PART -> documentOf(file, reader)
             FileForm.TRACE -> throw FileFailure("Open ${file.name} in dittoTRACE")
             FileForm.DXF -> {
                 val read = readDxf(file.text, "${file.name}.${file.form.extension}", SketchDefinition())
@@ -1021,9 +1038,9 @@ class PartFiles(
      * read as Open reads it: what the editor module host opens as a document ([DocumentType]); null where the user cancels.
      * A crash copy ([kept]) is dittoCAD's own and is read as the document it carries, never asked about.
      */
-    internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false): Session? {
+    internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false, reader: CoroutineContext = offWindow): Session? {
         val asked = TimeSource.Monotonic.markNow()
-        val opened = documentRead(file, asking = !kept) ?: return null
+        val opened = documentRead(file, asking = !kept, reader = reader) ?: return null
         val (document, place, notice, solids) = opened
         return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
             .also { session ->

@@ -10,12 +10,14 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.linkedBoards
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import toolkit.files.FilePath
 import toolkit.files.shown
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -79,6 +81,9 @@ class BoardImportUiTest {
         }
         val failure = assertFailsWith<FileFailure> { damaged.readBoards(picked, emptyList()) }
         assertEquals("$file: Missing outline", failure.message)
+        val named = OpenedFile.of("power.revB.DITTOtrace", checkNotNull(picked.bytes), place = null)
+        val browserFailure = assertFailsWith<FileFailure> { damaged.readBoards(named, emptyList()) }
+        assertEquals("power.revB.DITTOtrace: Missing outline", browserFailure.message)
         val stopped = object : DocumentFiles by files {
             override val boards = BoardReader { _, _ -> throw CancellationException("Import cancelled") }
         }
@@ -200,6 +205,28 @@ class BoardImportUiTest {
         assertSame(detached, session.document)
         assertTrue(detached.linkedBoards(file).isEmpty())
         assertEquals(1.0, depthOf(anchor), 1e-9)
+    }
+
+    @Test
+    fun oneReadResolvesTheBoardRegardlessOfOtherParts() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        partFiles.perform(FileRequest.ImportDocument(session, at = "/box/$file"))
+        val saved = session.saving().savingBoardPaths("/box/case.dittocad")
+        val target = FilePath.of("/moved/$file").shown
+        for (size in listOf(10, 1_000)) {
+            val others = List(size) { Part(PartId("other$it"), "Other $it") }
+            val bytes = documentBytes(saved.copy(parts = saved.parts + others), "case", FileForm.PART).first
+            val input = OpenedFile.of("case.dittocad", bytes, "/moved/case.dittocad")
+            var reads = 0
+            val reader = Executor { work ->
+                reads++
+                work.run()
+            }.asCoroutineDispatcher()
+            val opened = assertNotNull(partFiles.sessionOf(input, kept = true, reader = reader))
+            assertEquals(1, reads)
+            assertEquals(listOf(target), opened.document.importedFiles)
+            assertEquals(listOf(control), opened.document.linkedBoards(target))
+        }
     }
 
     @Test

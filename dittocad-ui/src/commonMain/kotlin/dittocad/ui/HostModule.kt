@@ -41,6 +41,7 @@ import toolkit.files.FilePath
 import toolkit.files.FileStore
 import toolkit.files.shown
 import toolkit.ui.model.DocumentHistory
+import kotlin.coroutines.coroutineContext
 
 /**
  * dittoCAD as a module of the editor module host: the `.dittocad` file type, its documents opened, saved, saved as and
@@ -82,9 +83,10 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
 
     override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
         val opened = OpenedFile.of(file.name, context.files.read(file), file.shown)
+        val reader = coroutineContext.minusKey(Job)
         val session = onInterface(context) {
             try {
-                files.sessionOf(opened)
+                files.sessionOf(opened, reader = reader)
             } catch (unreadable: FileFailure) {
                 throw IllegalArgumentException(unreadable.message, unreadable)
             }
