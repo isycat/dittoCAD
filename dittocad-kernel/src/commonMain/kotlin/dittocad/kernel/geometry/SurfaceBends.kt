@@ -151,7 +151,8 @@ internal class SurfaceBends private constructor(
      * curvature as offset, rising with it, at an end of its bounds; each piece's points lie within the distance of its box, and its pieces are halved until its bend as offset is near what is found on
      * them as offset.
      */
-    fun offset(by: Double): SurfaceBends = SurfaceBends(pieces, Offset(pieces.piecing, by), ownClosings, into)
+    fun offset(by: Double, nearBounds: Boolean = false): SurfaceBends =
+        SurfaceBends(pieces, Offset(pieces.piecing, by, nearBounds), ownClosings, into)
 
     /**
      * The bends of the surface moved by [move], read of the same pieces, or null where the move reflects it: moved
@@ -336,7 +337,7 @@ private fun BendWalk.most(piece: Piece, p: Vec3, reach: Double, best: Double): D
         tightenPiece(piece, p)
         return best
     }
-    return if (reading.settled(piece) || piece.size <= reach) bend else min(bend, mostOfHalves(piece, p, reach, best))
+    return if (piece.size <= reach || reading.settledNear(piece, bend)) bend else min(bend, mostOfHalves(piece, p, reach, best))
 }
 
 /** The larger of [best] and the most of [piece]'s halves' settled pieces ([most]), the more sharply bent read first. */
@@ -352,13 +353,17 @@ private fun BendWalk.mostOfHalves(piece: Piece, p: Vec3, reach: Double, best: Do
  * fits is not halved, nor one no wider than the reach, and of two halves the more sharply bent is asked first, which
  * fails soonest where either does.
  */
-private fun BendWalk.fitsIn(piece: Piece, p: Vec3, reach: Double, fits: ValueTest): Boolean = when {
-    reading.clear(piece, p, reach) || fits.holds(reading.bend(piece)) -> true
-    reading.settled(piece) || piece.size <= reach -> false
-    else -> {
-        val halves = halves(piece)
-        val sharper = if (halves[1].found > halves[0].found) 1 else 0
-        fitsIn(halves[sharper], p, reach, fits) && fitsIn(halves[1 - sharper], p, reach, fits)
+private fun BendWalk.fitsIn(piece: Piece, p: Vec3, reach: Double, fits: ValueTest): Boolean {
+    if (reading.clear(piece, p, reach)) return true
+    val bend = reading.bend(piece)
+    return when {
+        fits.holds(bend) -> true
+        piece.size <= reach || reading.settledNear(piece, bend) -> false
+        else -> {
+            val halves = halves(piece)
+            val sharper = if (halves[1].found > halves[0].found) 1 else 0
+            fitsIn(halves[sharper], p, reach, fits) && fitsIn(halves[1 - sharper], p, reach, fits)
+        }
     }
 }
 

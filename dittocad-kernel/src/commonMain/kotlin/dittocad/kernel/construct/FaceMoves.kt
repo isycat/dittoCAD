@@ -80,52 +80,39 @@ internal object FaceMoves {
     }
 
     private fun moveAt(move: Move, ready: Ready): Body = with(move) {
-        val made = chamfersRiding(body, face, distance, tolerance, ready, going)
+        val made = chamfersRiding(ready)
         val ridden = RoundedChamfers.ridden(body, face, tolerance, made) { sharp ->
-            chamfersRiding(sharp, face, distance, tolerance, going = going)
+            Move(sharp, face, distance, tolerance, going).chamfersRiding(Ready())
         }
         (ridden ?: made).closedUp(body)
     }
 
-    private fun chamfersRiding(
-        body: Body,
-        face: FaceName,
-        distance: Double,
-        tolerance: Tolerance,
-        ready: Ready = Ready(),
-        going: () -> Boolean,
-    ): Body {
-        val made = unchamfered(body, face, distance, tolerance, ready, going)
+    private fun Move.chamfersRiding(ready: Ready): Body {
+        val made = unchamfered(ready)
         // The chamfers round the face's rim ride along at their width, as a fillet does: taken off, the
         // face moved on the sharp body, and cut again. Tried once the face is known to move at all, so that a move refused
         // costs no second try, and only where the move without them leaves them chamfers still.
         val ridden = ChamferedSlabs.laidBack(body, face, tolerance, kept = made) { sharp ->
-            outcomeOf { unchamfered(sharp, face, distance, tolerance) { going() } }.orNull()
+            outcomeOf { Move(sharp, face, distance, tolerance, going).unchamfered(Ready()) }.orNull()
         }
         return ridden ?: made
     }
 
-    private fun unchamfered(
-        body: Body,
-        face: FaceName,
-        distance: Double,
-        tolerance: Tolerance,
-        ready: Ready = Ready(),
-        going: () -> Boolean,
-    ): Body = try {
+    private fun Move.unchamfered(ready: Ready): Body = try {
         refusingFaults(face) {
             movedLand(body, face, distance, tolerance)?.let { return@refusingFaults it }
             val reach = body.runOnReach(distance)
             val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
+            val move = if (laid === body) this else Move(laid, face, distance, tolerance, going, this)
             // A round that fills the whole way between two walls moves with them ([Slots.slotRound]).
             if (Slots.slotRound(laid, face, tolerance.over(laid))) {
-                movedSlot(Move(laid, face, distance, tolerance, going), ready)
+                movedSlot(move, ready)
             } else {
-                movedSo(Move(laid, face, distance, tolerance, going), ready)
+                movedSo(move, ready)
             }
         }
     } catch (refused: FailureException) {
-        recoverMove(Move(body, face, distance, tolerance, going), refused, ready)
+        recoverMove(this, refused, ready)
     }
 
     private fun recoverMove(move: Move, refused: FailureException, ready: Ready): Body = with(move) {
@@ -154,19 +141,20 @@ internal object FaceMoves {
 
     private fun preBoundaryMove(move: Move, refused: FailureException, unsupported: Boolean): Body? = with(move) {
         body.faceCalled(face)?.let { ArmRunAnew(body, it, tolerance).moved(distance) }
-            ?: strokePassed()
+            ?: stroke
             ?: pastTheEdge()
+            ?: trimmed(refused, unsupported)
             ?: steppedPlane(unsupported)
             ?: arranged(move, refused)
             ?: steppedRound(unsupported)
             ?: sector(refused)
     }
 
-    private fun Move.strokePassed(): Body? {
-        val picked = body.faceCalled(face)?.takeIf { it.surface is BSplineSurface } ?: return null
+    private fun Move.trimmed(refused: FailureException, unsupported: Boolean): Body? {
+        if (!unsupported || refused.failure.message != OffsetMove.FOLDS || distance >= 0.0) return null
+        val picked = body.faceCalled(face) ?: return null
         whileWanted(going)
-        val made = outcomeOf { StrokePassed(body, picked, tolerance).moved(distance) }.orNull()
-        return made?.takeIf { FaceOffsets.sound(it, body, tolerance) }
+        return outcomeOf { trimmedOffset(body, picked, distance, tolerance) }.orNull()
     }
 
     private fun Move.pastTheEdge(): Body? {
@@ -251,7 +239,8 @@ internal object FaceMoves {
         fun meridian() = outcomeOf { MeridianSteps(body, tolerance).moved(face, distance) }.orNull()
         fun projected() = outcomeOf { ProjectedBands(body, picked, tolerance).moved(distance) }.orNull()
         return when (picked.surface) {
-            is BSplineSurface -> outcomeOf { ExtrudedSteps(body, picked, tolerance).supported(distance) }.orNull()
+            is BSplineSurface -> FaceVanishing.strip(body, picked, distance, tolerance)
+                ?: outcomeOf { ExtrudedSteps(body, picked, tolerance).supported(distance) }.orNull()
             is Plane -> CrossedTeeth(body, tolerance).moved(picked, distance)
                 ?: outcomeOf { CrossingStrips(body, picked, tolerance).moved(distance) }.orNull()
                 ?: outcomeOf { TrimmedBevels(body, picked, tolerance).moved(distance) }.orNull()
@@ -588,6 +577,8 @@ internal object FaceMoves {
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
         ChamferMoves.movedAlone(body, face, distance, tolerance)
             ?: SweptVolumes.movedOrNull(body, face, distance, tolerance)
+            // Once the strip passes the opposite wall, its own end normals bound the sweep.
+            ?: stroke
             ?: SweptSlabs.moved(body, face, tolerance) { passingThrough(move) }
             ?: pinMoved(move, ready)
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
@@ -620,7 +611,32 @@ internal object FaceMoves {
     }
 
     /** A move asked for: [face] of [body] by [distance]. */
-    private class Move(val body: Body, val face: FaceName, val distance: Double, val tolerance: Tolerance, val going: () -> Boolean) {
+    private class Move(
+        val body: Body,
+        val face: FaceName,
+        val distance: Double,
+        val tolerance: Tolerance,
+        val going: () -> Boolean,
+        original: Move? = null,
+    ) {
+        // The swept strip uses the original edges, even when the walls beside it run on.
+        private val passed: Lazy<Body?> = original?.passed ?: lazy {
+            val picked = body.faceCalled(face)?.takeIf { it.surface is BSplineSurface } ?: return@lazy null
+            if (!runsOnAtBothEnds(picked)) return@lazy null
+            whileWanted(going)
+            val made = outcomeOf { StrokePassed(body, picked, tolerance).moved(distance) }.orNull()
+            made?.takeIf { FaceOffsets.sound(it, body, tolerance) }
+        }
+        val stroke by passed
+
+        /** Whether the strip's two straight end edges each run on smoothly into a neighbour: a wall that ends at a sharp corner is swept by slabs. */
+        private fun runsOnAtBothEnds(picked: Face): Boolean {
+            val uprights = picked.edges.filter { it.curve is Line }
+            return uprights.size >= 2 && uprights.all { edge ->
+                body.facesOn(edge).any { other -> other !== picked && smoothAlong(edge, picked, other, tolerance) }
+            }
+        }
+
         /** This move, going no further than where the chamfer it pulls [closes]: past that its edge stays sharp (KB-30). */
         fun upTo(closes: Double?) = if (closes == null || distance <= closes) this else Move(body, face, closes, tolerance, going)
     }

@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.CheckWork
@@ -15,6 +16,7 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
@@ -116,18 +118,21 @@ class StrokePassedTest {
 
     @Test
     fun movingAMixedRimChecksOnlyTheChangedFaces() {
+        val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
+        assertLocalChecks(mixedRims(raised, high = true), -1.2, -quarterRing)
+    }
+
+    private fun assertLocalChecks(part: Body, distance: Double, gained: Double) {
         val counts = listOf(10, 1000).map { count ->
-            val raised = Booleans.union(plate(), letter(above = 2.0, minor = minorRadius), tolerance).orFail()
-            val part = mixedRims(raised, high = true)
             val boxes = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (30.0 + 2.0 * it), "far$it").faces }
             val stock = Body(part.faces + boxes)
             val name = part.outer().name
             forgetLately()
             val before = CheckWork.faces
-            val made = Shells.moveFace(stock, name, -1.2).orFail()
+            val made = Shells.moveFace(stock, name, distance).orFail()
             val checks = CheckWork.faces - before
             assertTrue(checks > 0)
-            assertEquals(quarterRing, MassProperties.taken(stock, made, part.bounds), tolerance.linear)
+            assertEquals(gained, MassProperties.taken(made, stock, part.bounds), tolerance.linear)
             checks
         }
         assertEquals(counts.first(), counts.last())
@@ -143,6 +148,69 @@ class StrokePassedTest {
     fun aSunkStrokePassedIsFilledBetweenTheWallsAtItsEnds() {
         val sunk = Booleans.subtract(plate(), letter(above = 1.6), tolerance).orFail()
         assertEquals(bend, grownBy(sunk, 0.8), 1e-6)
+    }
+
+    private fun sunkChannel(): Body {
+        fun bend(from: Vec3, control: Vec3, to: Vec3): Segment {
+            val curve = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), listOf(from, control, to))
+            return Segment.CurveTo(Vec2(to.x, to.y), curve)
+        }
+        val right = Vec3(1.0, 0.25, 0.0)
+        val left = Vec3(-1.0, 0.25, 0.0)
+        val start = Vec2(-2.0, -0.25)
+        val sides = listOf(
+            Segment.LineTo(Vec2(2.0, -0.25)),
+            Segment.LineTo(Vec2(2.0, 1.25)),
+            bend(Vec3(2.0, 1.25, 0.0), Vec3(1.5, 0.5, 0.0), right),
+            bend(right, Vec3(0.0, -0.25, 0.0), left),
+            bend(left, Vec3(-1.5, 0.5, 0.0), Vec3(-2.0, 1.25, 0.0)),
+            Segment.LineTo(start),
+        )
+        val frame = Frame.WORLD.copy(origin = Vec3(1.0, 1.0, 1.6))
+        val cut = Solids.extrude(Profile(ProfileLoop.Path(start, sides)), frame, 0.4, "channel", tolerance).orFail()
+        return Booleans.subtract(plate(), cut, tolerance).orFail()
+    }
+
+    @Test
+    fun aStripAcrossAGapLeavesItsTangentNeighboursInPlace() {
+        val part = sunkChannel()
+        val pick = part.outer()
+        val made = Shells.moveFace(part, pick.name, 0.75).orFail()
+        assertTrue(BodyCheck.findings(made).isEmpty())
+        // The area below y = x²/4 down to y = -1/4 is 2/3 inside [-1, 1], plus 1/8 between the two end normals.
+        val gained = (2.0 / 3.0 + 1.0 / 8.0) * 0.4
+        assertEquals(gained, made.properties.volume - part.properties.volume, tolerance.linear)
+        assertEquals(2, made.faces.count { it.surface is BSplineSurface })
+        assertLocalChecks(part, 0.75, gained)
+    }
+
+    @Test
+    fun theEndWallsOfAPassedStripAreEachAddressedByTheirOwnUpperEdge() {
+        val part = sunkChannel()
+        val pick = part.outer()
+        val cap = part.faces.filter { it.surface is Plane && part.facesBeside(pick).contains(it) }.maxBy { it.bounds.center.z }
+        assertEquals(1, Blends.edgesBetween(part, pick.name, cap.name).size)
+        val made = Shells.moveFace(part, pick.name, 0.75).orFail()
+        // The strip's own edge is gone: no edge between the picked name and the cap is left to blend again.
+        assertEquals(0, Blends.edgesBetween(made, pick.name, cap.name).size)
+        val walls = made.faces.filter { it.name.value.startsWith(pick.name.value + "~through") }
+        assertEquals(2, walls.size)
+        assertTrue(walls.all { it.surface is Plane })
+        // Each end wall meets the cap along one edge that can be picked alone: the walls hold only their own origins.
+        walls.forEach { wall -> assertEquals(1, Blends.edgesBetween(made, wall.name, cap.name).size) }
+        assertTrue(walls.none { pick.name in it.origins })
+    }
+
+    @Test
+    fun theEndWallsOfTwoMovesInARowAnswerToNoNameInCommon() {
+        val part = sunkChannel()
+        val first = Shells.moveFace(part, part.outer().name, 0.75).orFail()
+        val second = Shells.moveFace(first, first.outer().name, 0.25).orFail()
+        val walls = second.faces.filter { Regex("~through\\.side\\d$").containsMatchIn(it.name.value) }
+        assertTrue(walls.size >= 2)
+        // Two walls that come of different moves are never taken for the pieces of one face.
+        assertEquals(walls.size, walls.map { it.origins.first() }.distinct().size)
+        assertEquals(walls.size, walls.map { it.name }.distinct().size)
     }
 
     @Test

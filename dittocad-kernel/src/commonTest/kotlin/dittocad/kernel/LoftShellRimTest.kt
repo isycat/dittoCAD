@@ -38,7 +38,7 @@ class LoftShellRimTest {
     fun openingKeepsAFlatRimAcrossTangentCorners() {
         val part = loft()
         val slope = (12.0 - 8.0) / 20.0
-        for (wall in listOf(2.0, 1.5)) {
+        for (wall in listOf(0.7, 1.5, 2.0, 2.5, 3.0)) {
             val hollow = Shells.shell(part, wall, setOf(end), "shell").orThrow()
             val cap = hollow.facesCalled(end).single()
             assertEquals(11, hollow.faces.size)

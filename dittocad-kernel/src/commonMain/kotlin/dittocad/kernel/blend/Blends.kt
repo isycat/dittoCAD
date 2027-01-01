@@ -99,16 +99,16 @@ object Blends {
         corner: BlendCorner = BlendCorner.TOOL_ACCURATE,
     ): Outcome<Body> = body.editedOn(body.facesOnAll(edges), tolerance, Failure::isOfLooseEdges) { near ->
         val picked = edges.map(near::edge)
-        // Two distances no further apart than two points may be and still be one are one distance.
-        val other = if (abs(second - distance) <= tolerance.linear) distance else second
-        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, other, along, corner), name, chain) }
+        near.orWithSidesJoined(picked) { chamfered(it, picked, Section.Flat(distance, second, along, corner), name, chain) }
     }
 
-    private fun chamfered(on: NearEdit, edges: List<Edge>, section: Section.Flat, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
+    private fun chamfered(on: NearEdit, edges: List<Edge>, asked: Section.Flat, name: String, chain: Boolean): Outcome<Body> = outcomeOf {
         val (body, tolerance) = on.body to on.tolerance
-        val (distance, second) = section.distance to section.second
-        if (distance == 0.0 || second == 0.0) return@outcomeOf body
-        requirePositive(section)
+        requireDistances(asked)
+        val distance = asked.distance
+        if (distance == 0.0 || asked.second == 0.0) return@outcomeOf body
+        val section = if (abs(asked.second - distance) <= tolerance.linear) asked.copy(second = distance) else asked
+        val second = section.second
         val within = { smoothWithin(minOf(distance, second), tolerance.over(body)) }
         val chained = if (chain) tangentChains(body, edges, { true }, within()) else edges
         val picked = sharp(body, chained, tolerance)
@@ -150,8 +150,9 @@ object Blends {
             ?: direct.orHollowBevelled(body, picked, section, name, tolerance).orFail()
     }
 
-    private fun requirePositive(section: Section.Flat) {
-        if (section.distance < 0.0 || section.second < 0.0) {
+    private fun requireDistances(section: Section.Flat) {
+        fun valid(distance: Double) = distance.isFinite() && distance >= 0.0
+        if (!valid(section.distance) || !valid(section.second)) {
             fail(FailureKind.INVALID_INPUT, ZERO_CHAMFER, remedy = "use a positive distance")
         }
     }
@@ -392,7 +393,8 @@ object Blends {
         val radius = section.radius
         val (body, tolerance) = on.body to on.tolerance
         if (radius == 0.0) return@outcomeOf body
-        val chained = filletEdges(body, edges, radius, chain, tolerance)
+        val run = filletEdges(body, edges, radius, chain, tolerance)
+        val chained = filletedEdges(body, run, radius, tolerance).ifEmpty { return@outcomeOf body }
         if (!resized) ThinRib(body, chained, radius, tolerance.over(body)).requireRoom()
         roundedCorners(body, chained, section, name, tolerance)?.let { return@outcomeOf it }
         val ends = MadeUpEnds(body, chained, radius, name, tolerance)
@@ -400,7 +402,7 @@ object Blends {
         if (joined is Outcome.Failed && joined.failure.isUnliftableByPieceSplit()) throw FailureException(joined.failure)
         joined?.orNull()?.let(ends::offOrGoneOn)
             ?.takeUnless(ends.checks::folded)?.let { return@outcomeOf it.closedUp(body) }
-        val made = filletAsCut(ends.checks, chained, radius, tolerance)
+        val made = cutPicked(ends.checks, chained, radius, tolerance)
         ends.finished(made) { cutWhole(body, chained, radius, name, tolerance) }.closedUp(body)
     }
 
@@ -408,13 +410,15 @@ object Blends {
     private fun filletJoined(body: Body, edges: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Outcome<Body>? =
         body.withPiecesJoined(edges, tolerance)?.let { filletAsCut(CutterChecks(it.body, name), it.edges, radius, tolerance) }
 
-    /** [filletMade] of [chained], what its cutter left of its own ends still standing. */
-    private fun filletAsCut(checks: CutterChecks, chained: List<Edge>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
+    private fun filletAsCut(checks: CutterChecks, edges: List<Edge>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
+        val picked = filletedEdges(checks.body, edges, radius, tolerance).ifEmpty { return@outcomeOf checks.body }
+        cutPicked(checks, picked, radius, tolerance).orFail()
+    }
+
+    private fun cutPicked(checks: CutterChecks, picked: List<Edge>, radius: Double, tolerance: Tolerance): Outcome<Body> = outcomeOf {
         val body = checks.body
         val name = checks.name
         val fit = tolerance.over(body)
-        val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
-        if (picked.isEmpty()) return@outcomeOf body
         acrossSteps(body, picked.associateWith { radius }, name, tolerance)?.let { met ->
             return@outcomeOf onwards(met) { on, left -> filletMade(on, left, radius, name, tolerance).orFail() }
         }
@@ -437,12 +441,11 @@ object Blends {
     }
 
     /**
-     * The fillet of [chained], convex edges, refused as too large for the faces it rests on, cut off in one piece where it
+     * The fillet of [picked], convex edges, refused as too large for the faces it rests on, cut off in one piece where it
      * runs out past the far border of one ([BlendTool]). Null where that is no sound fillet of them.
      */
-    private fun cutWhole(body: Body, chained: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+    private fun cutWhole(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
         BlendWork.cutWholeTry()
-        val picked = chained - smoothAlongNoRound(body, chained, radius, tolerance)
         val section = Section.Round(radius)
         if (pastItsFaces(body, picked, section, beyond = Beyond.WIDE_FACE) != null) return null
         val within = tolerance.meeting(body)
@@ -627,31 +630,6 @@ object Blends {
      */
     fun sharp(body: Body, edges: List<Edge>, tolerance: Tolerance = Tolerance.DEFAULT): List<Edge> =
         smoothOf(body, edges, tolerance).map { it.first }.toSet().let { smooth -> edges.filter { it !in smooth } }
-
-    /**
-     * Those of [edges] whose two faces run smoothly into each other along them, each with those faces: an edge a round
-     * leaves where it meets the face it rounds into, drawn as a line though there is no corner there.
-     */
-    private fun smoothOf(body: Body, edges: List<Edge>, tolerance: Tolerance): List<Pair<Edge, List<Face>>> =
-        edges.distinct().mapNotNull { edge ->
-            body.facesOn(edge).takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
-        }
-
-    /**
-     * Those of [edges] a fillet of [radius] leaves as they are: with no corner, and along no round it would size anew
-     * ([rounder]). A full round has no radius apart from its walls ([FullRounds]), so none is sized through its edge.
-     */
-    private fun smoothAlongNoRound(body: Body, edges: List<Edge>, radius: Double, tolerance: Tolerance): Set<Edge> {
-        val smooth = smoothOf(body, edges, tolerance).ifEmpty { return emptySet() }
-        return smooth.mapNotNullTo(LinkedHashSet()) { (edge, faces) ->
-            val onSizedRound = faces.any { face ->
-                face.surface !is Plane && Rounds.roundOf(body, face.name, tolerance)?.let {
-                    edge in it.rails && abs(it.radius - radius) > tolerance.linear && !FullRounds.isFull(body, it.face, tolerance)
-                } == true
-            }
-            edge.takeUnless { onSizedRound }
-        }
-    }
 
     /**
      * [body] with the round each of [smooth] runs along made anew at [radius], with the whole chain it runs on into
@@ -852,6 +830,35 @@ private fun tightCorner(body: Body, edges: List<Edge>, section: Section, toleran
         beside,
         Message.say("use a ${section.noun} of {} or less, or round that corner by more first", Message.Size.Length(radius)),
     )
+}
+
+/**
+ * Those of [edges] whose two faces run smoothly into each other along them, each with those faces: an edge a round
+ * leaves where it meets the face it rounds into, drawn as a line though there is no corner there.
+ */
+private fun smoothOf(body: Body, edges: List<Edge>, tolerance: Tolerance): List<Pair<Edge, List<Face>>> =
+    edges.distinct().mapNotNull { edge ->
+        body.facesOn(edge).takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
+    }
+
+/** Edges that need a corner rounded or an existing round resized, before grouping corners. */
+fun filletedEdges(body: Body, edges: List<Edge>, radius: Double, tolerance: Tolerance): List<Edge> =
+    edges - smoothAlongNoRound(body, edges, radius, tolerance)
+
+/**
+ * Those of [edges] a fillet of [radius] leaves as they are: with no corner, and along no round it would size anew
+ * ([Blends.rounder]). A full round has no radius apart from its walls ([FullRounds]), so none is sized through its edge.
+ */
+private fun smoothAlongNoRound(body: Body, edges: List<Edge>, radius: Double, tolerance: Tolerance): Set<Edge> {
+    val smooth = smoothOf(body, edges, tolerance).ifEmpty { return emptySet() }
+    return smooth.mapNotNullTo(LinkedHashSet()) { (edge, faces) ->
+        val onSizedRound = faces.any { face ->
+            face.surface !is Plane && Rounds.roundOf(body, face.name, tolerance)?.let {
+                edge in it.rails && abs(it.radius - radius) > tolerance.linear && !FullRounds.isFull(body, it.face, tolerance)
+            } == true
+        }
+        edge.takeUnless { onSizedRound }
+    }
 }
 
 internal fun filletEdges(body: Body, edges: List<Edge>, radius: Double, chain: Boolean, tolerance: Tolerance): List<Edge> {

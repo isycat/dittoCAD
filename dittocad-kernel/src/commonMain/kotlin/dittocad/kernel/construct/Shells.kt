@@ -57,8 +57,10 @@ object Shells {
      * a fillet into the sharp edge it rounded, a hole filled, a pin gone. An offset that would close a flat face up or
      * turn the body inside out is not built yet.
      */
-    fun offset(body: Body, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { Resurfacing(body, OffsetMove({ distance }, tolerance, closing = true), tolerance).result() }
+    fun offset(body: Body, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+        if (!distance.isFinite()) fail(FailureKind.INVALID_INPUT, "an offset needs a finite distance")
+        if (distance == 0.0) body else Resurfacing(body, OffsetMove({ distance }, tolerance, closing = true), tolerance).result()
+    }
 
     /**
      * [body] with its faces named [faces] drafted by [angle] radians for pulling from a mould along [neutral]'s normal:
@@ -91,7 +93,7 @@ object Shells {
     }
 
     private fun checkDraftInputs(body: Body, faces: Set<FaceName>, angle: Double) {
-        if (angle < 0.0 || angle >= PI / 2) {
+        if (!angle.isFinite() || angle < 0.0 || angle >= PI / 2) {
             fail(FailureKind.INVALID_INPUT, "a draft's angle lies between nothing and a right angle", remedy = "give it a few degrees")
         }
         val missing = faces.filter { body.facesCalled(it).isEmpty() }
@@ -228,7 +230,8 @@ object Shells {
         body.editedOn(body.facesCalled(face), tolerance, { it.kind != FailureKind.INVALID_INPUT }) { near ->
             outcomeOf {
                 if (body.facesCalled(face).isEmpty()) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
-                if (abs(angle) >= PI / 2) {
+                if (angle == 0.0) return@outcomeOf near.body
+                if (!angle.isFinite() || abs(angle) >= PI / 2) {
                     fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
                 }
                 val direct = outcomeOf { Resurfacing(near.body, TurnMove(face, hinge, angle, near.tolerance), near.tolerance).result() }
@@ -319,7 +322,7 @@ object Shells {
     private const val KEPT = "kept"
 
     private fun checkOpening(body: Body, thickness: Double, open: Set<FaceName>, tolerance: Tolerance) {
-        if (thickness <= tolerance.linear) {
+        if (!thickness.isFinite() || thickness <= tolerance.linear) {
             fail(FailureKind.INVALID_INPUT, "a shell's walls need a thickness", remedy = "give the walls a thickness")
         }
         val missing = open.filter { body.faceCalled(it) == null }
@@ -357,13 +360,13 @@ object Shells {
      * ([FaceSlabs.fill]). Walls grown outward round the body are [OutwardShells]'.
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+        val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
+        if (valid is Outcome.Failed) return valid
         val freed = StudOpening(body, thickness, tolerance).opened(open, name)
         return checkedShell(body, freed?.let { Outcome.Done(it) } ?: shellResult(body, thickness, open, name, tolerance))
     }
 
     private fun shellResult(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance): Outcome<Body> {
-        val valid = outcomeOf { checkOpening(body, thickness, open, tolerance) }
-        if (valid is Outcome.Failed) return valid
         val picked = open.singleOrNull()?.let { body.facesCalled(it).singleOrNull() }
         val covered = picked?.takeIf { CoveredRound(thickness, tolerance, body::facesOn).covers(it) }
         return covered?.let { coveredShell(body, thickness, it, name, tolerance) } ?: walledShell(body, thickness, open, name, tolerance)

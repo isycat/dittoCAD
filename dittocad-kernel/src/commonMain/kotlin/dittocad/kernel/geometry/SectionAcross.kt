@@ -115,6 +115,20 @@ class SectionAcross internal constructor(
             .plus(sequenceOf(span.start, span.endInclusive))
     }
 
+    // A crossing changes spline span where the cutter meets the ruling at a knot.
+    internal fun pieces(a: Double, b: Double): List<Double> {
+        val edge = spline?.edge as? BSplineCurve ?: return listOf(a, b)
+        if (cutter !is Cylinder || from == to) return listOf(a, b)
+        val knots = edge.pieces(low ?: return listOf(a, b), high ?: return listOf(a, b)).drop(1).dropLast(1)
+        val cuts = knots.flatMap { u ->
+            val start = surface.point(Vec2(u, from))
+            val span = surface.point(Vec2(u, to)) - start
+            if (span.length == 0.0) return@flatMap emptyList()
+            throughRound(Line(start, span.normalized()), cutter, Tolerance.DEFAULT).map { it / span.length }
+        }.filter { it > minOf(a, b) && it < maxOf(a, b) }.distinct()
+        return listOf(a) + (if (a < b) cuts.sorted() else cuts.sortedDescending()) + b
+    }
+
     override fun point(t: Double): Vec3 = surface.point(at(t))
 
     /** Across the section, less the drift along the blend that keeps the point on the cutter. */

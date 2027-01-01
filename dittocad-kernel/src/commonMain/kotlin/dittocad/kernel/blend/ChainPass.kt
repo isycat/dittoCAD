@@ -54,7 +54,11 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
     private class Chain(val first: Face, val second: Face, val seam: Edge, val at: Vertex)
 
     /** A pass from one face of a chain onto the next: where the ball touches the seam, its centre, and its foot on the face across. */
-    private class Pass(val onSeam: Vertex, val centre: Vec3, val across: Vertex)
+    private class Pass(val onSeam: Vertex, val centre: Vec3, val across: Vertex) {
+        fun meets(other: Pass, precision: Double): Boolean = centre.distanceTo(other.centre) <= precision &&
+            onSeam.position.distanceTo(other.across.position) <= precision &&
+            across.position.distanceTo(other.onSeam.position) <= precision
+    }
 
     companion object {
         /** The passes among [chosen], each blended to [radiusOf] (null for one that is not a round), on [body], read at [fit]. */
@@ -225,7 +229,9 @@ internal class ChainPass private constructor(val b: Edge?, val seams: Set<Edge>,
             val fits = listOf(run.chainA.first, run.chainB.second).all { it.surface.fitsOffset(offset * if (it.forward) 1.0 else -1.0) }
             // Onto B2 first: the ball on the seam B1|B2 touches A1, and the one on the seam A1|A2 touches B2.
             val ontoB = if (fits) passOver(run.chainB, run.chainA.first, offset, fit) else null
-            val ontoA = ontoB?.let { passOver(run.chainA, run.chainB.second, offset, fit) } ?: return null
+            val ontoA = ontoB?.let { passOver(run.chainA, run.chainB.second, offset, fit) }
+            // The ordinary joint shares one arc when the ball crosses both seams at the same place.
+            if (ontoA == null || (run.b == null && ontoA.meets(ontoB, minOf(fit.linear, Tolerance.DEFAULT.linear)))) return null
             val path = middlePath(run, offset, ontoB.centre, ontoA.centre, fit) ?: return null
             val reference = run.chainA.first.surface
             val probe = Pipe(path, radius, reference, -PI)

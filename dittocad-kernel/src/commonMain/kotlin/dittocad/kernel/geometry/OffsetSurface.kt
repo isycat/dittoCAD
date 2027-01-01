@@ -211,7 +211,10 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     private fun grown(box: Aabb): Aabb = abs(distance).let { Vec3(it, it, it) }.let { Aabb(box.min - it, box.max + it) }
 
     /** How sharply the offset bends, proven: its base's bends offset ([SurfaceBends.offset]). */
-    internal val bends: SurfaceBends by lazy { base.bends.offset(distance) }
+    internal val bends: SurfaceBends by lazy { base.bends.offset(distance, trimmed) }
+
+    /** Set before [bends] is read where the offset is made to trim a face's rim: its folds then count only near the part traced. */
+    internal var trimmed: Boolean = false
 
     /** The bound [bends] takes for the offset's bends within [reach] of [p]. */
     internal fun bendBound(p: Vec3, reach: Double): Double = bends.bound(p, reach)

@@ -2,18 +2,24 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.MoveWork
+import dittocad.kernel.construct.ReimprintWork
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.reimprinted
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.acos
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** A face carried whole across its body, the faces round it meeting it anew: a hole moved across its plate, or made wider. */
 class ShiftFaceTest {
@@ -99,5 +105,69 @@ class ShiftFaceTest {
         val plate = Booleans.union(holed(), box(10.0, 10.0, 10.0, Vec3(30.0, 15.0, 20.0), "boss")).orThrow()
         val hole = plate.faces.single { it.surface is Cylinder }
         assertIs<Outcome.Failed>(Shells.shiftFace(plate, hole.name, Vec3(10.0, 0.0, 0.0)), "the boss would close its mouth")
+    }
+
+    private fun within(radius: Double, inside: Double): Double = when {
+        inside <= -radius -> 0.0
+        inside >= radius -> PI * radius * radius
+        else -> radius * radius * acos(-inside / radius) + inside * sqrt(radius * radius - inside * inside)
+    }
+
+    @Test
+    fun aThroughHoleAndAPocketLeaveThePlateAtExternalTangency() {
+        val pocket = cylinder(5.0, 20.0, Frame.WORLD.copy(origin = Vec3(20.0, 20.0, 10.0)))
+        val blind = Booleans.subtract(box(60.0, 40.0, 20.0), pocket).orThrow()
+        for ((plate, depth) in listOf(holed() to 20.0, blind to 10.0)) {
+            val wall = plate.hole().name
+            for (step in 1..29) {
+                val moved = Shells.shiftFace(plate, wall, -Vec3.Y * step.toDouble()).orThrow()
+                val volume = 60.0 * 40.0 * 20.0 - depth * within(5.0, 20.0 - step)
+                assertNear(volume, checkedProperties(moved).volume, what = "depth $depth at $step")
+                if (step >= 25) assertEquals(6, moved.faces.size)
+            }
+        }
+    }
+
+    @Test
+    fun bothHalvesOfAHoleCanLeaveThroughASideOrACorner() {
+        val hole = cylinder(8.0, 40.0, Frame.WORLD.copy(origin = Vec3(70.0, 20.0, -10.0)))
+        val plate = box(70.0, 40.0, 20.0)
+        val block = box(40.0, 40.0, 20.0, Vec3.X * 70.0)
+        sweepHalf(plate, hole, Vec3.X)
+        sweepHalf(block, hole, -Vec3.X)
+    }
+
+    private fun sweepHalf(stock: Body, hole: Body, outward: Vec3) {
+        val part = Booleans.subtract(stock, hole).orThrow()
+        val wall = part.hole().name
+        val volume = checkedProperties(stock).volume
+        for (step in 1..29) {
+            val along = within(8.0, 20.0 - step) / 2
+            val offsets = listOf(outward to within(8.0, -step.toDouble()), Vec3.Y to along, -Vec3.Y to along)
+            for ((direction, area) in offsets) {
+                val moved = Shells.shiftFace(part, wall, direction * step.toDouble()).orThrow()
+                assertNear(volume - 20.0 * area, checkedProperties(moved).volume, what = "$direction at $step")
+                if (area == 0.0) assertEquals(6, moved.faces.size)
+            }
+        }
+    }
+
+    @Test
+    fun aTangentHoleOnlyReachesItsOwnPlate() {
+        val part = holed()
+        val picked = part.hole()
+        fun work(count: Int): Pair<Long, Long> {
+            val far = (1..count).flatMap { box(1.0, 1.0, 1.0, Vec3.X * (100.0 + it * 2.0), "other$it").faces }
+            val group = Body(part.faces + far)
+            val measured = ReimprintWork.measured
+            val reached = ReimprintWork.reachedAsked
+            val moved = assertNotNull(reimprinted(group, picked, -Vec3.Y * 25.0, Tolerance.DEFAULT))
+            assertEquals(6 + far.size, moved.faces.size)
+            assertSame(far.last(), moved.faceCalled(far.last().name))
+            return (ReimprintWork.measured - measured) to (ReimprintWork.reachedAsked - reached)
+        }
+        val small = work(10)
+        assertTrue(small.first > 0)
+        assertEquals(small, work(1000))
     }
 }

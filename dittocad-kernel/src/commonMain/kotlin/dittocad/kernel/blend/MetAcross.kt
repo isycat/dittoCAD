@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -99,15 +100,27 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
 
     private val blendEdgeTree: BoxTree by lazy { BoxTree(blendEdges.map(Edge::box)) }
 
+    // A contact can turn back along an existing rim from the corner it just reached.
+    private val rims = moved.flatMap(body::edgesEnding).filter { it.curve is Line }.toSet() - blendEdges.toSet()
+
+    private fun follows(rim: Edge, contact: Edge): Boolean {
+        if (contact.curve !is Line) return false
+        val from = corner(rim.startVertex)
+        val to = corner(rim.endVertex)
+        return listOf(corner(contact.startVertex), corner(contact.endVertex)).any { it === from || it === to }
+    }
+
     /**
      * [edge] in pieces at each corner of another blend edge along it: where one blend's contact runs on past the
      * end of another's along the same line, as a full round's along the wall a fillet runs on beside after it, the
      * two share only that part. Each piece runs between corners as they now are.
      */
-    private val pieces: Map<Edge, List<Edge>> = blendEdges.associateWith { edge ->
+    private val pieces: Map<Edge, List<Edge>> = (blendEdges + rims).associateWith { edge ->
         val nearby = blendEdgeTree.overlapping(edge.box, tolerance.linear)
-        val inner = nearby.map(blendEdges::get).filter { other -> other !== edge && at(edge, other.midpoint) != null }
-            .flatMap { listOf(it.startVertex, it.endVertex) }.map(::corner).distinct()
+        val contacts = nearby.map(blendEdges::get).filter { other ->
+            other !== edge && (edge !in rims || follows(edge, other)) && at(edge, other.midpoint) != null
+        }
+        val inner = contacts.flatMap { listOf(it.startVertex, it.endVertex) }.map(::corner).distinct()
             .filter { it !== corner(edge.startVertex) && it !== corner(edge.endVertex) }
             .mapNotNull { v -> at(edge, v.position)?.let { it to v } }
             .filter { (t, v) ->

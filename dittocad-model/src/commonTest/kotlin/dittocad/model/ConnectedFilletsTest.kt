@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.kernel.blend.BlendCorner
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.mesh.Tessellator
@@ -7,11 +8,14 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.changesNothing
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -69,5 +73,43 @@ class ConnectedFilletsTest {
         val evaluation = Evaluator().evaluate(filleted(listOf("3 mm", "3 mm", "3 mm"), listOf(2, 0, 1)))
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
         assertEquals(1, evaluation.solids.values.single().faces.count { it.surface is Sphere }, "one ball at the corner")
+    }
+
+    private fun roundedBlock(): Part = Part()
+        .adding("block", block).first
+        .adding(
+            "end",
+            ExtrudeFeature(
+                ProfileDefinition.Circle("15 mm"),
+                "20 mm",
+                origin = listOf("40 mm", "15 mm", "0 mm"),
+                operation = Operation.Add(),
+            ),
+        ).first
+
+    @Test
+    fun aSmoothEdgeInAConnectedFilletLeavesTheCornersToMeetInABall() {
+        val smooth = EdgeReference(FaceReference("F1.side0"), FaceReference("F2.side0"))
+        val corner = listOf("F1.top" to "F1.side0", "F1.top" to "F1.side3", "F1.side0" to "F1.side3")
+            .map { (a, b) -> EdgeReference(FaceReference(a), FaceReference(b)) }
+        val part = roundedBlock()
+            .adding("first", BlendFeature(listOf(corner[0], smooth), "3 mm")).first
+            .adding("second", BlendFeature(listOf(corner[1]), "3 mm")).first
+            .adding("third", BlendFeature(listOf(corner[2]), "3 mm")).first
+        val evaluation = Evaluator().evaluate(part)
+        assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
+        assertEquals(1, evaluation.solids.values.single().faces.count { it.surface is Sphere }, "one ball at the corner")
+    }
+
+    @Test
+    fun aSmoothOnlyEvenFilletBesideASharpOneChangesNothing() {
+        val smooth = EdgeReference(FaceReference("F1.side0"), FaceReference("F2.side0"))
+        val topBeside = EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0"))
+        val (withSmooth, idle) = roundedBlock().adding("smooth", BlendFeature(listOf(smooth), "3 mm", corner = BlendCorner.EVEN))
+        val (both, sharp) = withSmooth.adding("sharp", BlendFeature(listOf(topBeside), "3 mm", corner = BlendCorner.EVEN))
+        val evaluation = Evaluator().evaluate(both)
+        assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
+        assertTrue(evaluation.changesNothing(both.feature(idle)), "the smooth edge changes nothing")
+        assertFalse(evaluation.changesNothing(both.feature(sharp)), "the sharp edge beside it is rounded")
     }
 }

@@ -1,5 +1,6 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.geometry.endTangent
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -126,7 +127,7 @@ object EdgeChains {
      */
     private fun leaving(edge: Edge, corner: Vertex): Vec3 {
         val atStart = edge.startVertex === corner
-        val way = edge.curve.derivative(if (atStart) edge.start else edge.end).normalized()
+        val way = edge.curve.endTangent(if (atStart) edge.start else edge.end)
         val points = edge.samples(LEAVING_STEPS)
         val (end, next) = if (atStart) points[0] to points[1] else points[LEAVING_STEPS] to points[LEAVING_STEPS - 1]
         return if (way dot (next - end) < 0) -way else way

@@ -42,6 +42,26 @@ internal object FaceVanishing {
         val picked = body.faceNamed(face)?.takeIf {
             canVanish(body, it, distance, worked) && !patched(body, it, worked) && plain(it)
         } ?: return null
+        return healed(body, picked, distance, tolerance, worked)
+    }
+
+    @Suppress("ReturnCount")
+    fun strip(body: Body, picked: Face, distance: Double, tolerance: Tolerance): Body? {
+        val surface = picked.surface as? BSplineSurface ?: return null
+        val worked = tolerance.over(body)
+        if (distance <= worked.linear) return null
+        val walls = stripWalls(body, picked) ?: return null
+        val pull = StripPull(walls, if (picked.forward) distance else -distance, worked.linear)
+        if (!pull.clears(surface)) return null
+        if (Rounds.roundOf(body, picked.name, worked) != null || ChamferMoves.isolatedOf(body, picked.name, tolerance) != null) return null
+        val made = healed(body, picked, distance, tolerance, worked) ?: return null
+        val left = made.faceNamed(walls.first().name) ?: return null
+        val right = made.faceNamed(walls.last().name) ?: return null
+        return made.takeIf { left.edges.any { edge -> right in made.facesOn(edge) && body.facesOn(edge).isEmpty() } }
+    }
+
+    private fun healed(body: Body, picked: Face, distance: Double, tolerance: Tolerance, worked: Tolerance): Body? {
+        val face = picked.name
         val deleted = withRoundTries { it.deleted(body, face, tolerance) } ?: return null
         // Faces the delete ran on till they meet on one surface are one face again, as the face they were before it.
         val changes = BoundaryChanges(body)

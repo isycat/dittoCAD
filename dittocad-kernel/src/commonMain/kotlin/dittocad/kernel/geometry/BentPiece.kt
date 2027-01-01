@@ -50,7 +50,7 @@ internal class Piecing(val precision: Double, val flat: Double) {
  * principal curvature κ, signed along the normal, made κ / (1 − d κ) ([Curvatures.offset]), without bound where d κ may
  * come to one; and a piece settled where that is near what is found on it, as offset, which [piecing] says how near.
  */
-internal class Offset(private val piecing: Piecing, val distance: Double) {
+internal class Offset(private val piecing: Piecing, val distance: Double, private val nearBounds: Boolean = false) {
     /** How far the offset lies off the surface, either side. */
     val reach = abs(distance)
 
@@ -78,6 +78,19 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
      */
     fun settled(piece: Piece): Boolean = piece.fixed || piece.settled(distance, work)
 
+    // A fold can settle the span at infinity yet lie outside the ball being traced: asked only of a trimmed offset ([nearBounds]).
+    fun settledNear(piece: Piece, bend: Double): Boolean = when {
+        !settled(piece) -> false
+        !nearBounds -> true
+        piece.fixed || distance == 0.0 || bend.isFinite() || piece.size <= piecing.precision -> true
+        else -> piece.seen?.let { seen ->
+            (0 until seen.size / 2).all { sharpest(seen, it) * piecing.precision >= 1.0 }
+        } ?: false
+    }
+
+    private fun sharpest(seen: DoubleArray, index: Int): Double =
+        max(abs(offsetBy(distance, seen[2 * index])), abs(offsetBy(distance, seen[2 * index + 1])))
+
     /** [worked], made once: a lambda made at each piece asked about was about 1.8 GB in 40 s of the RC buggy's collision search. */
     private val work: (Piece) -> Boolean = ::worked
 
@@ -86,7 +99,7 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
         var least = Double.POSITIVE_INFINITY
         var most = 0.0
         for (k in 0 until seen.size / 2) {
-            val sharper = max(abs(offsetBy(distance, seen[2 * k])), abs(offsetBy(distance, seen[2 * k + 1])))
+            val sharper = sharpest(seen, k)
             least = min(least, sharper)
             most = max(most, sharper)
         }

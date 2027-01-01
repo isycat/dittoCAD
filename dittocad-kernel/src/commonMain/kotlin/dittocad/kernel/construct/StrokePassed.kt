@@ -74,7 +74,7 @@ internal class StrokePassed(private val body: Body, private val face: Face, priv
     private fun named(made: Body, left: List<Face>): Body {
         if (left.isEmpty()) return made
         val replaced = left.associateWith { side ->
-            listOf(Face(side.surface, side.forward, side.loops, FaceName(face.name.value + side.name.value), side.origins + face.name))
+            listOf(Face(side.surface, side.forward, side.loops, FaceName(face.name.value + side.name.value)))
         }
         return if (made.motion == null) {
             carriedBody(made, replaced, emptyList())
