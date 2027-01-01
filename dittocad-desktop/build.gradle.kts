@@ -162,6 +162,9 @@ tasks.processResources {
 }
 
 tasks.test {
+    val sample = trace.dir("dittotrace-app/samples/blinking-light")
+    inputs.dir(sample)
+    systemProperty("dittocad.traceSample", sample.asFile.absolutePath)
     // Off-screen rendering only: the tests draw into images and never open a window.
     systemProperty("java.awt.headless", "true")
     // The off-screen UI check's edits (OwnModelEditsTest) hold the sample model and every edit's own documents at once.

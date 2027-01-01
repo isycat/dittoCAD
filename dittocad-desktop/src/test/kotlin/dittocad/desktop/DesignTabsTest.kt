@@ -21,16 +21,19 @@ import dittotrace.app.DesignDocument
 import dittotrace.app.DesignType
 import dittotrace.app.TraceModule
 import dittotrace.project.Project
+import dittotrace.project.ProjectHead
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import toolkit.files.filePath
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -54,6 +57,19 @@ class DesignTabsTest {
         recovery = copies,
         platform = DesktopHost(Dispatchers.Unconfined),
     ).also { window = it }
+
+    @Test
+    fun theBlinkingLightSchematicAndItsNineComponentsShareOneProject() {
+        val sample = Path.of(checkNotNull(System.getProperty("dittocad.traceSample")))
+        val documents = host()
+        documents.open(sample.resolve(ProjectHead.FILE).filePath)
+        val project = assertIs<DesignDocument>(documents.front).project
+        assertNotNull(project.loadSchematic())
+        val source = TraceBoards.read(project.toFile(), emptyList()).single()
+        val names = source.components.keys.map { source.document.part(it).name }
+        assertEquals(listOf("C1", "C2", "C3", "D1", "J1", "R1", "R2", "R3", "U1"), names.sorted())
+        assertEquals(9, source.components.values.toSet().size)
+    }
 
     @Test
     fun aDesignNamedWithAPartOpensBesideItAndADropShowsThatSameTab() {

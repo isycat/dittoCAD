@@ -30,6 +30,15 @@ import kotlin.test.assertTrue
 
 class TraceBoardsTest {
     @Test
+    fun anOutlineWithMeasuredHeightSuppliesTheMissingBody() {
+        val design = Project.empty("Example").withNewBoard("Main", board("U1", hasModel = false))
+        val source = TraceBoards.read(design.toFile(), emptyList()).single()
+        val component = source.document.part(source.components.keys.single())
+        assertEquals("U1", component.name)
+        assertTrue(component.features.isNotEmpty())
+    }
+
+    @Test
     fun aSavedDesignCarriesTheSameComponentThroughRenumberingAndRemoval() {
         val file = "Example.dittotrace"
         val first = TraceBoards.read(project("U1").toFile(), emptyList()).single()
@@ -64,7 +73,7 @@ class TraceBoardsTest {
     private fun project(reference: String? = null, x: Int = 5_000_000) =
         Project.empty("Example").withNewBoard("Main", board(reference, x))
 
-    private fun board(reference: String? = null, x: Int = 5_000_000) = Board().edited {
+    private fun board(reference: String? = null, x: Int = 5_000_000, hasModel: Boolean = true) = Board().edited {
         add(rectangle(Uuid(1, 1), Point(20_000_000, 10_000_000), Layer.EDGE_CUTS))
         if (reference != null) {
             val text = StyledText(reference, TextFormat(Point(500_000, 500_000)))
@@ -78,7 +87,8 @@ class TraceBoardsTest {
                     transform = Transform(offset = Point(x, 4_000_000)),
                     fields = listOf(FootprintField(FootprintField.REFERENCE, label)),
                     drawings = listOf(drawing),
-                    models = listOf(ExtrudedModel(Uuid(1, 5), 1_000_000)),
+                    height = 1_000_000,
+                    models = if (hasModel) listOf(ExtrudedModel(Uuid(1, 5), 1_000_000)) else emptyList(),
                 ),
             )
         }
