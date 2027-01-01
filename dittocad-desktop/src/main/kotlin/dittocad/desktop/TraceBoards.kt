@@ -12,11 +12,13 @@ import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.StepDocuments
 import dittocad.revision.BUILD_LABEL
 import dittocad.ui.BoardReader
+import dittotrace.board.ExtrudedModel
 import dittotrace.board.Footprint
 import dittotrace.board.fabrication.ExportStamp
 import dittotrace.board.fabrication.step.ModelSource
 import dittotrace.board.fabrication.step.StepOptions
 import dittotrace.board.fabrication.step.boardStepFile
+import dittotrace.board.rules.RuleBook
 import dittotrace.board.view.BoardView
 import dittotrace.board.view.FootprintItem
 import dittotrace.expressions.Surroundings
@@ -48,8 +50,9 @@ internal object TraceBoards : BoardReader {
         require(variant.isEmpty() || variant == board.scope.variant || variant in opened.board.variants) {
             "${board.name} has no variant $variant"
         }
+        val components = opened.board.all<Footprint>()
         val step = boardStepFile(
-            opened.rules,
+            opened.rules.withBodies(components),
             StepOptions(hasUnfitted = false, hasViaHoles = true),
             ExportStamp(Instant.now().toString(), BUILD_LABEL, application = "dittoCAD"),
             ModelSource { path -> files[path.removePrefix("\${KIPRJMOD}/")] },
@@ -59,9 +62,20 @@ internal object TraceBoards : BoardReader {
         }
         val base = "${opened.texts.project.name}_PCB"
         val uses = StepSplit.of(step.file.content.decodeToString(), board.name)
-        val components = opened.board.all<Footprint>()
         return boardSource(board, variant, base, uses, components, opened.rules.facts.view)
     }
+}
+
+private fun RuleBook.withBodies(parts: List<Footprint>): RuleBook {
+    val plain = parts.filter { it.models.isEmpty() && it.height > 0 }
+    if (plain.isEmpty()) return this
+    val board = facts.board
+    val raised = board.edited {
+        plain.forEach { part ->
+            this[board.handles.getValue(part.id)] = part.copy(models = listOf(ExtrudedModel(part.id, part.height)))
+        }
+    }
+    return after(raised)
 }
 
 private fun boardSource(
