@@ -82,6 +82,8 @@ internal class FileCarry(
         return if (carried?.refused == true || (files.isEmpty() && what.kinds.isEmpty())) DropEffect.NONE else DropEffect.COPY
     }
 
+    private fun opens(file: FilePath) = workspace.documentFiles?.opensDropped(file.name) == true
+
     private fun unnamed() = if (session == null) Language.spoken.newDocumentWithImage() else Language.spoken.placeInTheDocument()
 
     private fun refused(at: Offset, kind: String) =
@@ -126,8 +128,6 @@ internal class FileCarry(
 }
 
 private fun isImage(file: FilePath) = file.extension.lowercase() in Picture.EXTENSIONS
-
-private fun opens(file: FilePath) = file.extension.lowercase() in FileForm.OPENED
 
 /**
  * The empty dashed frame of an image held over [session]'s model, where and as large as it would land, with what

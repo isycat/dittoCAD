@@ -1,0 +1,105 @@
+package dittocad.desktop
+
+import com.isycat.editormodule.Log
+import com.isycat.editormodule.frame.EditorRun
+import com.isycat.editormodule.host.DesktopHost
+import com.isycat.editormodule.host.DocumentRecovery
+import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.HostExtensions
+import com.isycat.editormodule.host.HostRecovery
+import com.isycat.editormodule.host.Runs
+import com.isycat.editormodule.host.SessionHome
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
+import dittocad.model.document.Part
+import dittocad.ui.DesktopFiles
+import dittocad.ui.DittoCadModule
+import dittocad.ui.DocumentType
+import dittocad.ui.HostedDocument
+import dittocad.ui.Workspace
+import dittotrace.app.DesignDocument
+import dittotrace.app.DesignType
+import dittotrace.app.TraceModule
+import dittotrace.project.Project
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import toolkit.files.filePath
+import java.nio.file.Files
+import kotlin.io.path.writeText
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class DesignTabsTest {
+    private val folder = Files.createTempDirectory("design-tabs")
+    private val files = DesktopFiles()
+    private var window: HostDocuments? = null
+    private val workspace = Workspace(documentFiles = files, sharedDocuments = { window })
+
+    @AfterTest
+    fun removeFiles() {
+        folder.toFile().deleteRecursively()
+    }
+
+    private fun host(copies: DocumentRecovery? = null) = HostDocuments(
+        "dittoCAD",
+        HostExtensions.of(listOf(DittoCadModule(workspace, sharedGeneral = true), TraceModule())),
+        Log(),
+        files.dialog,
+        CoroutineScope(Dispatchers.Unconfined),
+        recovery = copies,
+        platform = DesktopHost(Dispatchers.Unconfined),
+    ).also { window = it }
+
+    @Test
+    fun aDesignNamedWithAPartOpensBesideItAndADropShowsThatSameTab() {
+        val part = folder.resolve("mount.dittocad")
+        part.writeText(DocumentFormat.encode(Document.of(Part(name = "Mount"))))
+        val file = Files.write(folder.resolve("power supply.dittotrace"), Project.empty("Supply").toFile())
+        val args = arrayOf(part.toString(), file.toString())
+        val run = checkNotNull(EditorRun.of(Launch.of(args).hostedFiles().toTypedArray()))
+        assertEquals(listOf(part, file), run.files)
+        assertTrue(Launch.of(arrayOf(part.toString())).hostedFiles().isEmpty())
+        val documents = host()
+        run.files.forEach { documents.open(it.filePath) }
+        val design = assertIs<DesignDocument>(documents.front)
+        assertEquals("Supply", design.project.head.name)
+        val mount = assertIs<HostedDocument>(documents.documents.first())
+        documents.show(mount)
+        assertTrue(documents.dropped(listOf(file.filePath)))
+        assertSame(design, documents.front)
+        assertEquals(2, documents.documents.size)
+        assertSame(mount.session, workspace.documents.single())
+    }
+
+    @Test
+    fun aRelaunchRestoringThePartStillOffersTheDesignFromThatRun() = runBlocking {
+        val store = folder.resolve("files")
+        val old = HostRecovery(store.filePath)
+        val run = Files.createDirectories(store.resolve(old.own.name))
+        val part = run.resolve("1.dittocad")
+        part.writeText(DocumentFormat.encode(Document.of(Part(name = "Mount"))))
+        old.noted(part.filePath, null, "Mount", DocumentType.ID)
+        val design = Files.write(run.resolve("2.dittotrace"), Project.empty("Supply").toFile())
+        old.noted(design.filePath, null, "Supply", DesignType.id)
+        val ending = object : Runs {
+            override val own = "next"
+            override val started: String? = null
+
+            override suspend fun running(name: String, started: String?) = name == old.own.name
+        }
+        val next = HostRecovery(store.filePath, runs = ending)
+        assertTrue(next.claimRestored(old.own.name).isEmpty())
+        val offered = SessionHome(null, next, null).afterRestoring(old.own.name)
+        val documents = host(offered.recovery)
+        assertEquals("Supply", documents.leftUnsaved.single().title)
+        documents.openLeftUnsaved()
+        val recovered = assertIs<DesignDocument>(documents.front)
+        assertTrue(recovered.untitled)
+        assertEquals("Supply", recovered.project.head.name)
+    }
+}

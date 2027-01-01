@@ -32,14 +32,14 @@ fun git(vararg args: String): String = providers.exec {
     commandLine("git", *args)
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim()
-for (submodule in listOf("kotl")) {
+for (submodule in listOf("kotl", "dittoTRACE")) {
     val dev = git("rev-parse", "-q", "--verify", "origin/dev:$submodule").takeIf { it.isNotEmpty() } ?: continue
     val checkedOut = git("-C", submodule, "rev-parse", "HEAD")
     val behind = checkedOut != dev && providers.exec {
         commandLine("git", "-C", submodule, "merge-base", "--is-ancestor", checkedOut, dev)
         isIgnoreExitValue = true
     }.result.get().exitValue == 0
-    check(!behind) { "$submodule is checked out at $checkedOut, behind dev's pin $dev: run `git submodule update --init $submodule`" }
+    check(!behind) { "$submodule is checked out at $checkedOut, behind dev's pin $dev: run `git submodule update --init --recursive $submodule`" }
 }
 
 // kotl, the reference Kotlin interpreter (a fork of Kotlite), runs Kotlin scripts in the app on every platform. It is a
@@ -59,6 +59,20 @@ includeBuild("kool") {
     dependencySubstitution {
         substitute(module("de.fabmax.kool:kool-core")).using(project(":kool-core"))
         substitute(module("de.fabmax.kool:kool-backend-wgpu4k")).using(project(":kool-backend-wgpu4k"))
+    }
+}
+
+// dittoTRACE includes its own design kernel. Only the desktop uses its editors.
+check(file("dittoTRACE/kernel/settings.gradle.kts").isFile) {
+    "dittoTRACE or its kernel isn't checked out: run `git submodule update --init --recursive dittoTRACE`"
+}
+val traceKernel = git("-C", "dittoTRACE", "rev-parse", "-q", "--verify", "HEAD:kernel")
+check(traceKernel.isNotEmpty() && git("-C", "dittoTRACE/kernel", "rev-parse", "HEAD") == traceKernel) {
+    "dittoTRACE needs its pinned kernel $traceKernel: run `git submodule update --init --recursive dittoTRACE`"
+}
+includeBuild("dittoTRACE") {
+    dependencySubstitution {
+        substitute(module("dittoTRACE:dittotrace-app")).using(project(":dittotrace-app"))
     }
 }
 

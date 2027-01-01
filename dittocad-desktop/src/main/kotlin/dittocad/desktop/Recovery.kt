@@ -1,10 +1,13 @@
 package dittocad.desktop
 
 import com.isycat.editormodule.host.DocumentRecovery
+import com.isycat.editormodule.host.SessionHome
 import com.isycat.editormodule.host.systemRuns
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.DocumentFormat
+import dittocad.ui.DocumentType
 import dittocad.ui.Evaluations
+import dittocad.ui.FileForm
 import dittocad.ui.Notice
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -24,7 +27,25 @@ import java.util.Properties
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal suspend fun DocumentRecovery.claimRestored(run: String): List<DocumentRecovery.Kept> = claim(leftBy(run))
+private val DocumentRecovery.Kept.inManifest: Boolean
+    get() = type?.let { it == DocumentType.ID } ?: (copy.extension.lowercase() in FileForm.SAVED_AS_EXTENSIONS)
+
+// Claim and release move whole directories. Leave mixed ones for the host to offer the other editors' work.
+internal suspend fun DocumentRecovery.claimRestored(run: String): List<DocumentRecovery.Kept> =
+    claim(leftBy(run).groupBy { it.copy.parent }.values.filter { group -> group.all { it.inManifest } }.flatten())
+
+internal fun SessionHome.afterRestoring(run: String?): SessionHome {
+    val copies = recovery ?: return this
+    if (run == null) return this
+    val offered = object : DocumentRecovery by copies {
+        override suspend fun left(): List<DocumentRecovery.Kept> {
+            val other = copies.leftBy(run).filterNot { it.inManifest }
+            val mixed = other.mapTo(hashSetOf()) { it.copy.parent }
+            return copies.left().filterNot { it.copy.parent in mixed } + other
+        }
+    }
+    return SessionHome(preferences, offered, log)
+}
 
 /**
  * The window made again after a failure that ended it, in its composition, an effect or a scope (Compose keeps no way

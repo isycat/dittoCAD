@@ -25,6 +25,7 @@ class HeldPieces private constructor(
 
     /** What the answers were found for: the document's joints, patterns and places, its values and what its parts were made as. */
     private class Read(document: Document, val parameters: Map<String, Quantity>, val made: Map<PartId, *>?) {
+        private val boards = document.knownBoards
         val joints: List<Joint> = document.joints
         val patterns: List<PartPattern> = document.patterns
         val places: List<PartPlace> = document.places
@@ -32,7 +33,8 @@ class HeldPieces private constructor(
 
         /** The parts placed otherwise or made anew in [document] since; null where that is not known, or anything else changed. */
         fun changedIn(document: Document, parameters: Map<String, Quantity>, now: Map<PartId, *>?): Set<PartId>? {
-            if (document.joints !== joints || document.patterns !== patterns || parameters != this.parameters) return null
+            if (document.knownBoards !== boards || document.joints !== joints || document.patterns !== patterns) return null
+            if (parameters != this.parameters) return null
             val moved = if (document.places === places) emptySet() else document.placesByPart.changedFrom(placesByPart) ?: return null
             val remade = now?.let { made?.let(now::changedFrom) } ?: return null
             return moved + remade

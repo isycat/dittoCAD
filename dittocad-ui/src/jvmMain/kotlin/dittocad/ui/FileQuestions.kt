@@ -15,6 +15,7 @@ import com.isycat.compose.ditto.FilePicker
 import com.isycat.compose.ditto.FileWork
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.SwitchRow
+import com.isycat.editormodule.extension.SaveType
 import com.isycat.editormodule.host.HostDialogs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -23,11 +24,13 @@ import kotlinx.coroutines.withContext
 import toolkit.files.FilePath
 import toolkit.files.filePath
 import toolkit.files.path
+import toolkit.text.loc
 import toolkit.ui.dittoWords
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 import com.isycat.compose.ditto.Field as SharedField
+import com.isycat.editormodule.host.SaveChoice as HostSaveChoice
 
 /**
  * A type of file the file dialog offers, by its [name] and the [extensions] (no dot) its files end in; with none it is a
@@ -154,6 +157,13 @@ class FileQuestions(
 
     override suspend fun saveFile(title: String, suggested: FilePath, patterns: List<String>, description: String): FilePath? =
         ask(FileQuestion(title, FileWork.Save, typesOf(patterns, description), suggested.name, suggested.parent?.path))?.path?.filePath
+
+    override suspend fun saveAs(title: String, suggested: FilePath, types: List<SaveType>, type: SaveType): HostSaveChoice? {
+        val options = types.sortedBy { it != type }.associateBy { FileType(it.name.loc, it.extensions, it.about.loc) }
+        val request = FileQuestion(title, FileWork.Save, options.keys.toList(), suggested.name, suggested.parent?.path)
+        val answer = ask(request) ?: return null
+        return HostSaveChoice(answer.path.filePath, options.getValue(checkNotNull(answer.type)))
+    }
 
     override suspend fun chooseDirectory(title: String, directory: FilePath?): FilePath? =
         ask(FileQuestion(title, FileWork.Directory, start = directory?.path))?.path?.filePath

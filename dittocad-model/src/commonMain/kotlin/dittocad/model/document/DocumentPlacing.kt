@@ -78,6 +78,19 @@ fun Document.joining(added: List<Joint>): Document {
     return next
 }
 
+/** Changing a joint leaves part membership and placements intact. */
+fun Document.withJoints(now: List<Joint>): Document = when {
+    now === joints -> this
+    now.size > joints.size && now.subList(0, joints.size) == joints -> joining(now.drop(joints.size))
+    else -> copy(joints = now).also { next ->
+        carryPartsTo(next)
+        carryPlacesTo(next)
+        next.jointsCarried = null
+        next.jointsTaken = null
+        next.jointsAddedTo = null
+    }
+}
+
 /** Carries to [next], made from this document with its places as they are, its places by part and where each stands. */
 internal fun Document.carryPlacesTo(next: Document) {
     next.placesByPartCarried = placesByPart
@@ -89,12 +102,13 @@ internal fun Document.carryPartsTo(next: Document) {
     if (partsMapped) next.partsCarried = partsById
     next.placesCarried = partPlaces
     next.levelsCarried = parametersByLevel
-    next.holdingCarried = holding
+    next.holdingCarried = knownHolding
     carryIndexesTo(next)
 }
 
 /** Carries to [next], made from this document, the joints by part, the copies' patterns and the parts linked to each found already. */
 internal fun Document.carryIndexesTo(next: Document) {
+    if (parts === next.parts) next.boardsCarried = knownBoards
     if (jointsFound) next.jointsCarried = joints to jointsByPart
     next.jointsTaken = jointsTaken
     next.jointsAddedTo = jointsAddedTo

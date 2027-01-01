@@ -1,7 +1,5 @@
 package dittocad.model.evaluation
 
-import dittocad.code.Checked
-import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.constraints.AngleLimit
 import dittocad.constraints.Assembly
@@ -10,18 +8,11 @@ import dittocad.constraints.LinearLimit
 import dittocad.constraints.Motion
 import dittocad.constraints.Placement
 import dittocad.constraints.Reference
-import dittocad.constraints.Relation
-import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Face
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.Joint
-import dittocad.model.document.JointKind
-import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPlace
 import dittocad.model.document.placing
@@ -42,6 +33,9 @@ data class Joined(
 ) {
     /** The pieces the joints were placed in, each on its own, to place again only those of parts placed anew; null where they collide. */
     internal var pieces: JointPieces? = null
+
+    /** Parts reached by the joints, including the rest of each rigid board they hold. */
+    val reached: Set<PartId> get() = pieces?.reached ?: (placements as? JointPlaces)?.reached ?: placements.keys
 
     /** How many parts' places this placing set: every part's where all were placed, else those of the pieces placed again. */
     var partsPlaced: Int = placements.size
@@ -92,24 +86,30 @@ object Joining {
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
     ): Joined {
         val made = Made(bodiesOf, originOf, parameters)
-        val start = startOf(document)
+        val start = JointPlaces(document, emptyMap())
         val problems = mutableMapOf<Int, Problem>()
         val holds = JointHolds(made, problems)
         val relations = holds.relationsOf(document, start)
         // Stops hold nothing where the parts stand; only whether they can be made is told here.
         holds.stopsOf(document, start)
-        if (relations.isEmpty()) return Joined(start, problems, 0).also { it.pieces = JointPieces.none(document) }
-        val grounded = groundedOf(document, relations, null)
-        JointPieces.placed(document, start, relations, grounded, problems)?.let { return it }
-        val assembly = Assembly(start.mapKeys { Placed(it.key.value) }, grounded, relations.map { it.second })
+        if (relations.isEmpty()) return Joined(start, problems, 0).also {
+            it.pieces = JointPieces.none(document)
+            it.partsPlaced = 0
+        }
+        JointPieces.placed(document, start, relations, problems)?.let { return it }
+        val parts = relations.flatMap { (_, relation) -> relation.references.map { PartId(it.part.value) } }
+        val all = document.boardRelations(parts) + relations.map { it.second }
+        val reached = all.flatMapTo(linkedSetOf()) { relation -> relation.references.map { it.part } }
+        val first = reached.minBy { document.partPlaces.getValue(PartId(it.value)) }
+        val assembly = Assembly(reached.associateWith { start.getValue(PartId(it.value)) }, setOf(first), all)
         return when (val placement = AssemblySolver(TOLERANCE).place(assembly)) {
             is Placement.Solved -> Joined(
-                placement.placements.mapKeys { PartId(it.key.value) },
+                JointPlaces(document, placement.placements.mapKeys { PartId(it.key.value) }),
                 problems,
                 placement.freedom,
                 placement.motions.mapKeys { PartId(it.key.value) },
                 relations.filter { it.second in placement.redundant }.map { it.first }.toSet(),
-            )
+            ).also { it.partsPlaced = reached.size }
             is Placement.Conflict -> {
                 val colliding = relations.filter { it.second in placement.conflicting }.map { it.first }
                 val names = colliding.map { document.joints[it].name }
@@ -121,7 +121,7 @@ object Joining {
                         remedy = "change or remove one of ${wordList(names)}",
                     )
                 }
-                Joined(start, problems, 0)
+                Joined(start, problems, 0).also { it.partsPlaced = 0 }
             }
         }
     }
@@ -218,17 +218,26 @@ object Joining {
     internal const val TOLERANCE = 1e-9
 }
 
-/** Where each of [document]'s parts is placed. */
-internal fun startOf(document: Document) = document.parts.associate { part -> part.id to Joining.placementOf(document, part.id) }
+/** Read placements by id. Only a reader asking for the whole map needs them in document order. */
+internal class JointPlaces(document: Document, private val solved: Map<PartId, Transform>) : AbstractMap<PartId, Transform>() {
+    private val indices = document.partPlaces
+    private val places = document.placesByPart
+    private val count = document.parts.size
 
-/**
- * The parts that stay where they are while the joints are solved: every part but [moving], which goes as its joints
- * let it; with nothing moved, those no joint holds and the first part one does, as it stands now, for the others to
- * be placed from.
- */
-internal fun groundedOf(document: Document, relations: List<Pair<Int, Relation>>, moving: PartId?): Set<Placed> {
-    val all = document.parts.map { Placed(it.id.value) }
-    if (moving != null) return all.filter { it.value != moving.value }.toSet()
-    val joined = relations.flatMap { (_, relation) -> relation.references.map { it.part } }.toSet()
-    return all.filter { it !in joined || it == all.firstOrNull { held -> held in joined } }.toSet()
+    val reached: Set<PartId> get() = solved.keys
+
+    override val size: Int get() = indices.size
+
+    override fun containsKey(key: PartId): Boolean = key in indices
+
+    override fun get(key: PartId): Transform? = when {
+        key !in indices -> null
+        else -> solved[key] ?: places[key]?.let { Joining.transformOf(it.origin, it.x, it.y) } ?: Transform.IDENTITY
+    }
+
+    override val entries: Set<Map.Entry<PartId, Transform>> by lazy {
+        val order = arrayOfNulls<PartId>(count)
+        indices.forEach { (part, at) -> order[at] = part }
+        order.filterNotNull().associateWith { getValue(it) }.entries
+    }
 }

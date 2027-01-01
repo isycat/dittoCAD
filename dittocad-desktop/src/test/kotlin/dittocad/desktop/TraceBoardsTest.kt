@@ -1,0 +1,88 @@
+package dittocad.desktop
+
+import dittocad.model.document.BoardLink
+import dittocad.model.document.Document
+import dittocad.model.document.importingBoard
+import dittocad.model.document.refreshingBoard
+import dittocad.model.evaluation.Joining
+import dittotrace.board.Board
+import dittotrace.board.BoardShape
+import dittotrace.board.BoardText
+import dittotrace.board.ExtrudedModel
+import dittotrace.board.Footprint
+import dittotrace.board.FootprintField
+import dittotrace.drawing.Figure
+import dittotrace.drawing.Graphic
+import dittotrace.drawing.StyledText
+import dittotrace.drawing.TextFormat
+import dittotrace.geometry.Point
+import dittotrace.geometry.Transform
+import dittotrace.model.Layer
+import dittotrace.model.LibraryId
+import dittotrace.model.Uuid
+import dittotrace.project.Project
+import dittotrace.project.withNewBoard
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class TraceBoardsTest {
+    @Test
+    fun aSavedDesignCarriesTheSameComponentThroughRenumberingAndRemoval() {
+        val file = "Example.dittotrace"
+        val first = TraceBoards.read(project("U1").toFile(), emptyList()).single()
+        val document = Document().importingBoard(file, "Main", first).first
+        val part = document.parts.single { it.name == "U1" }
+        val selection = listOf(BoardLink(first.board))
+        val moved = TraceBoards.read(project("U2", 7_000_000).toFile(), selection).single()
+        val (updated, removed) = document.refreshingBoard(file, moved)
+        assertTrue(removed.isEmpty())
+        assertEquals("U2", updated.part(part.id).name)
+        assertEquals(5.0, Joining.placementOf(document, part.id).translation.x)
+        assertEquals(7.0, Joining.placementOf(updated, part.id).translation.x)
+        assertNotEquals(part.features, updated.part(part.id).features)
+        val bare = TraceBoards.read(project().toFile(), selection).single()
+        val (last, gone) = updated.refreshingBoard(file, bare)
+        assertEquals(listOf(part.id), gone)
+        assertEquals("Main", last.parts.single { it.from?.board != null }.name)
+    }
+
+    @Test
+    fun anExplicitBoardSurvivesAnotherBoardJoiningTheFile() {
+        val original = project("U1")
+        val key = BoardLink(original.head.boards.single().file)
+        val bytes = original.withNewBoard("Other", board()).toFile()
+        assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, emptyList()) }
+        val main = TraceBoards.read(bytes, listOf(key)).single()
+        assertEquals(key.board, main.board)
+        assertEquals("U1", main.document.part(main.components.keys.single()).name)
+        assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, listOf(BoardLink("missing"))) }
+    }
+
+    private fun project(reference: String? = null, x: Int = 5_000_000) =
+        Project.empty("Example").withNewBoard("Main", board(reference, x))
+
+    private fun board(reference: String? = null, x: Int = 5_000_000) = Board().edited {
+        add(rectangle(Uuid(1, 1), Point(20_000_000, 10_000_000), Layer.EDGE_CUTS))
+        if (reference != null) {
+            val text = StyledText(reference, TextFormat(Point(500_000, 500_000)))
+            val label = BoardText(Uuid(1, 3), text, Point.ZERO, Layer.FRONT_SILK)
+            val drawing = rectangle(Uuid(1, 4), Point(1_000_000, 2_000_000), Layer.FRONT_FABRICATION)
+            add(
+                Footprint(
+                    Uuid(1, 2),
+                    LibraryId("test", "case"),
+                    Layer.FRONT_COPPER,
+                    transform = Transform(offset = Point(x, 4_000_000)),
+                    fields = listOf(FootprintField(FootprintField.REFERENCE, label)),
+                    drawings = listOf(drawing),
+                    models = listOf(ExtrudedModel(Uuid(1, 5), 1_000_000)),
+                ),
+            )
+        }
+    }
+
+    private fun rectangle(id: Uuid, end: Point, layer: Layer) = BoardShape(id, Graphic(Figure.Rectangle(Point.ZERO, end)), layer)
+}

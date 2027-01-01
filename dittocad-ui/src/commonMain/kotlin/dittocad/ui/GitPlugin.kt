@@ -32,7 +32,7 @@ class CadGitModule(private val workspace: Workspace) : EditorExtension {
                 Language.spoken.gitScopeWhen(),
                 Icons.Outlined.AccountTree,
             ),
-        ) { git.activeForFront() != null }
+        ) { workspace.cadActive && git.activeForFront() != null }
 
         host.gitCommand(Language.spoken.gitCmdCommit(), Language.spoken.gitCmdCommitDesc()) {
             git.selectedTab = GitTab.CHANGES
@@ -65,6 +65,6 @@ class CadGitModule(private val workspace: Workspace) : EditorExtension {
     }
 
     private fun EditorExtensionHost.gitCommand(title: String, description: String, run: () -> Unit) {
-        command(ExtensionCommand(title, description) { if (workspace.git.activeForFront() != null) run() })
+        command(ExtensionCommand(title, description) { if (workspace.cadActive && workspace.git.activeForFront() != null) run() })
     }
 }

@@ -6,7 +6,6 @@ import dittocad.constraints.AssemblySolver
 import dittocad.constraints.Placement
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.PartId
@@ -17,9 +16,11 @@ import dittocad.model.evaluation.Made
 import dittocad.model.evaluation.NO_ORIGINS
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Volume
-import dittocad.model.evaluation.groundedOf
-import dittocad.model.evaluation.startOf
+import dittocad.model.evaluation.boardRelations
+import dittocad.model.evaluation.movingWith
 import dittocad.constraints.PartId as Placed
+
+private fun startOf(document: Document) = document.parts.associate { it.id to Joining.placementOf(document, it.id) }
 
 /**
  * A drag step as it was before it was narrowed to the part's piece (PERF-60): every part placed, every joint related,
@@ -39,16 +40,18 @@ internal object WholeDragging {
         val start = startOf(document)
         val holds = JointHolds(made)
         val relations = holds.relationsOf(document, start)
-        val held = relations.any { (_, relation) -> relation.references.any { it.part.value == part.value } }
+        val moving = document.movingWith(part)
+        val held = relations.any { (_, relation) -> relation.references.any { PartId(it.part.value) in moving } }
         if (!held) {
             val at = start.getValue(part)
-            return start + (part to (Transform.translation(target - at.point(grabbed)) after at))
+            val shift = Transform.translation(target - at.point(grabbed))
+            return start + moving.associateWith { shift after start.getValue(it) }
         }
         val stops = holds.stopsOf(document, start)
         val assembly = Assembly(
             start.mapKeys { Placed(it.key.value) },
-            groundedOf(document, relations, part),
-            relations.map { it.second },
+            start.keys.filterNot { it in moving }.mapTo(linkedSetOf()) { Placed(it.value) },
+            document.boardRelations(start.keys) + relations.map { it.second },
             stops.turns,
             stops.slides,
         )
@@ -70,8 +73,11 @@ internal fun wholePlaced(document: Document, bodiesOf: (PartId) -> Collection<Vo
     val relations = holds.relationsOf(document, start)
     holds.stopsOf(document, start)
     if (relations.isEmpty()) return Joined(start, holds.problems, 0)
-    val assembly =
-        Assembly(start.mapKeys { Placed(it.key.value) }, groundedOf(document, relations, null), relations.map { it.second })
+    val all = document.boardRelations(start.keys) + relations.map { it.second }
+    val related = all.flatMapTo(mutableSetOf()) { relation -> relation.references.map { it.part } }
+    val parts = start.mapKeys { Placed(it.key.value) }
+    val first = parts.keys.first { it in related }
+    val assembly = Assembly(parts, parts.keys.filter { it !in related || it == first }.toSet(), all)
     val placement = AssemblySolver(Joining.TOLERANCE).place(assembly) as Placement.Solved
     return Joined(
         placement.placements.mapKeys { PartId(it.key.value) },

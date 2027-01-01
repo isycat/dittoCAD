@@ -53,7 +53,8 @@ class OwnLookOnHostTest {
         val pages = showing(HOST_PAGES)
         assertTrue(windows.size >= 2, "the desktop window and the test screen show the host's editor: $windows")
         assertTrue(pages.isNotEmpty(), "the browser page shows the host's editor")
-        val bare = windows.filter { "DittoOnHost {" !in it.readText() } + showing(HOST_RUNNERS)
+        val wrapper = Regex("""\bDittoOnHost(?:\(state\))?\s*\{""")
+        val bare = windows.filterNot { wrapper.containsMatchIn(it.readText()) } + showing(HOST_RUNNERS)
         assertEquals(emptyList(), bare.map { it.path }, "shows the host's editor without the look on Material's parts")
         val outside = pages.filter { "DittoOnHost" in it.readText() }
         assertEquals(

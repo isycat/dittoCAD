@@ -1,0 +1,145 @@
+package dittocad.ui
+
+import dittocad.model.document.BoardLink
+import dittocad.model.document.BoardSource
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Part
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.linkedBoards
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class BoardImportUiTest {
+    private class Projects(private val file: String) : PlacedFiles {
+        private val contents = byteArrayOf(-1, 0)
+        var sources = emptyList<BoardSource>()
+        val requests = mutableListOf<List<BoardLink>>()
+        override val boards = BoardReader { bytes, selection ->
+            assertContentEquals(contents, bytes)
+            requests += selection
+            sources
+        }
+
+        override suspend fun pick(): OpenedFile? = null
+
+        override suspend fun pickImport() = read(file)
+
+        override suspend fun read(place: String) = OpenedFile.of(place.substringAfterLast('/'), contents, place)
+
+        override suspend fun choose(name: String, forms: List<FileForm>, onGitHub: Boolean): SaveChoice? = null
+
+        override suspend fun chooseFolder(title: String): String? = null
+
+        override fun placeIn(folder: String, name: String, form: FileForm): String = "$folder/$name.${form.extension}"
+
+        override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? = null
+    }
+
+    private val file = "controller.dittotrace"
+    private val files = Projects(file)
+    private val start = Document()
+    private val session = Session(start, "assembly")
+    private val workspace = Workspace(session, RunPreferences(), files)
+    private val partFiles = checkNotNull(workspace.files)
+    private val control = BoardLink("control")
+    private val small = BoardLink("control", "small")
+
+    private fun board(depth: String, link: BoardLink = control): BoardSource {
+        val base = PartId("P1")
+        val plug = PartId("P2")
+        val outline = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "5 mm"), depth)
+        val plate = Part(base, "Board").adding("Outline", outline).first
+        val source = Document(parts = listOf(plate, Part(plug, "Plug")), nextPart = 3)
+        return BoardSource(link.board, link.variant, source, base, mapOf(plug to "plug-id"))
+    }
+
+    private fun depthOf(id: PartId) = session.resultOf(id).evaluation.bodies.values.single().bounds.let { it.maxZ - it.minZ }
+
+    @Test
+    fun importAndRefreshEachUndoAsOneBoard() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        partFiles.perform(FileRequest.ImportDocument(session))
+        val imported = session.document
+        val assembly = imported.assemblies.single()
+        assertEquals(Selection.Assembly(assembly.id), session.view.selection)
+        val anchor = imported.parts.single { it.from?.board == control }.id
+        val plug = imported.parts.single { it.from?.board == control.copy(component = "plug-id") }.id
+        assertEquals(file, imported.part(anchor).from?.file)
+        assertEquals(assembly.id, imported.part(plug).assembly)
+        assertTrue(files.requests.single().isEmpty())
+        assertEquals(1.0, depthOf(anchor), 1e-9)
+        session.changeDocument(imported.removingPart(plug))
+        assertSame(imported, session.document)
+
+        files.sources = listOf(board("2 mm"))
+        partFiles.perform(FileRequest.RefreshImports(session))
+        val refreshed = session.document
+        assertEquals(listOf(control), files.requests.last())
+        assertEquals(2.0, depthOf(anchor), 1e-9)
+        assertEquals(imported.part(plug), refreshed.part(plug))
+        session.undo()
+        assertEquals(imported, session.document)
+        assertEquals(1.0, depthOf(anchor), 1e-9)
+        session.undo()
+        assertEquals(start, session.document)
+        assertFalse(session.canUndo)
+        session.redo(2)
+        assertEquals(refreshed, session.document)
+    }
+
+    @Test
+    fun lostVariantKeepsTheWholeBoardAndFindFileRelinksItInOneStep() = runBlocking {
+        files.sources = listOf(board("1 mm", small))
+        partFiles.perform(FileRequest.ImportDocument(session, at = file, board = small))
+        assertEquals(listOf(small), files.requests.single())
+        val before = session.document
+        val anchor = before.parts.single { it.from?.board == small }.id
+
+        files.sources = listOf(board("2 mm"))
+        partFiles.perform(FileRequest.RefreshImports(session))
+        assertSame(before, session.document)
+        assertNotNull(session.importFailureOf(before.part(anchor), partFiles.unreadable) {})
+        val moved = "folder/controller.dittotrace"
+        files.sources = listOf(board("3 mm", small))
+        partFiles.perform(FileRequest.FindImport(session, file, moved))
+        assertTrue(partFiles.unreadable.isEmpty())
+        assertTrue(session.document.linkedBoards(file).isEmpty())
+        assertEquals(listOf(small), session.document.linkedBoards(moved))
+        assertEquals(3.0, depthOf(anchor), 1e-9)
+        session.undo()
+        assertEquals(before, session.document)
+    }
+
+    @Test
+    fun oneReadUpdatesBothPlacementsOfTheSameBoard() = runBlocking {
+        files.sources = listOf(board("1 mm"))
+        repeat(2) { partFiles.perform(FileRequest.ImportDocument(session, at = file, board = control)) }
+        val before = session.document
+        val anchors = before.parts.filter { it.from?.board == control }.map { it.id }
+        assertEquals(2, anchors.size)
+        files.requests.clear()
+        files.sources = listOf(board("2 mm"))
+        partFiles.perform(FileRequest.RefreshImports(session))
+        assertEquals(listOf(control), files.requests.single())
+        anchors.forEach { assertEquals(2.0, depthOf(it), 1e-9) }
+        session.undo()
+        assertEquals(before, session.document)
+    }
+
+    @Test
+    fun ambiguousImportLeavesTheAssemblyAndUndoHistoryAlone() = runBlocking {
+        files.sources = listOf(board("1 mm"), board("2 mm", small))
+        partFiles.perform(FileRequest.ImportDocument(session))
+        assertTrue(assertNotNull(workspace.notices.of(workspace.shown)).failed)
+        assertEquals(start, session.document)
+        assertFalse(session.canUndo)
+    }
+}
