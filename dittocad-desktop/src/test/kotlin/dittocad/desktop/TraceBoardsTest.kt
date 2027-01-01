@@ -8,6 +8,9 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.importingBoard
 import dittocad.model.document.refreshingBoard
 import dittocad.model.evaluation.Joining
+import dittocad.ui.FileRequest
+import dittocad.ui.Session
+import dittocad.ui.Workspace
 import dittotrace.board.Board
 import dittotrace.board.BoardShape
 import dittotrace.board.BoardText
@@ -29,13 +32,42 @@ import dittotrace.model.LibraryId
 import dittotrace.model.Uuid
 import dittotrace.project.Project
 import dittotrace.project.withNewBoard
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TraceBoardsTest {
+    @Test
+    fun aMissingFileKeepsItsLastAssemblyAndTheNextSaveMovesTheSamePart() = runBlocking {
+        val path = Files.createTempFile("controller", ".dittotrace")
+        val file = path.toString()
+        val session = Session(Document(), "Case")
+        val files = checkNotNull(Workspace(session, documentFiles = ThumbnailCachingFiles()).files)
+        try {
+            Files.write(path, project("U1").toFile())
+            files.perform(FileRequest.ImportDocument(session, at = file))
+            val saved = session.document
+            val part = saved.parts.single { it.name == "U1" }
+            assertEquals(5.0, Joining.placementOf(saved, part.id).translation.x)
+            Files.delete(path)
+            files.perform(FileRequest.RefreshImports(session, file))
+            assertSame(saved, session.document)
+            assertTrue(file in files.unreadable)
+            Files.write(path, project("U2", 7_000_000).toFile())
+            files.perform(FileRequest.RefreshImports(session, file))
+            assertTrue(files.unreadable.isEmpty())
+            assertEquals("U2", session.document.part(part.id).name)
+            assertEquals(7.0, Joining.placementOf(session.document, part.id).translation.x)
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
     @Test
     fun aMovedViaKeepsItsWallButAReplacementAtTheSamePointDoesNot() {
         fun wall(x: Int, id: Uuid): String {
