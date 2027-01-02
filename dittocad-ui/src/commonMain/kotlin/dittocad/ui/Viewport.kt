@@ -529,7 +529,7 @@ private fun SizesAndHandles(
             },
             // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
             opened = {
-                session.typed.begin()
+                session.typed.beginSize()
                 session.view.images.scaling?.opened()
             },
             closed = session.typed::end,

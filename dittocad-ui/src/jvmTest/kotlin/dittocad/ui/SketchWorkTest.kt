@@ -55,10 +55,10 @@ class SketchWorkTest {
         rectangle()
         val marks = constraintMarks(definition(), solved())
         val kinds = marks.map { it.kind }.toSet()
-        assertTrue(
-            ConstraintKind.HORIZONTAL in kinds && ConstraintKind.VERTICAL in kinds,
-            "a rectangle's sides show level and upright: $kinds",
-        )
+        assertTrue(ConstraintKind.HORIZONTAL in kinds && ConstraintKind.VERTICAL !in kinds)
+        assertEquals(4, marks.count { it.corner != null })
+        assertEquals(2, solved().freedom.count)
+        assertTrue(solved().redundant.all { definition().rectangleCorner(it) })
         val level = marks.first { it.kind == ConstraintKind.HORIZONTAL }
         val before = definition().constraints.size
         part.view.sketch.pick(SketchItem.Constraint(level.index), adding = false)

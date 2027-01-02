@@ -251,7 +251,8 @@ internal fun constraintItem(
     editable: Boolean = true,
 ): ListItem<Int> {
     val constraint = sketch.constraints[index]
-    val size = sizeOf(constraint).takeIf { editable }
+    val sector = sectorOf(constraint, sketch, solved)
+    val size = sizeOf(constraint)?.takeIf { editable }?.let(sector::displayed)
     return ListItem(
         index,
         wordOf(constraint),
@@ -259,7 +260,7 @@ internal fun constraintItem(
         about = names.subject(constraint).takeIf { size != null }.orEmpty(),
         icon = kindOf(constraint).icon,
         color = if (solved?.conflicting?.contains(index) == true) Ditto.colors.error else Color.Unspecified,
-        wrong = if (solved?.redundant?.contains(index) == true) Language.spoken.repeatsOthers() else "",
+        wrong = if (solved?.redundant?.contains(index) == true && !sketch.rectangleCorner(index)) Language.spoken.repeatsOthers() else "",
         tip = names.constraint(constraint),
         look = NameLook.Strong,
         modifier = Modifier.testTag(CONSTRAINT_ROW),
@@ -269,7 +270,8 @@ internal fun constraintItem(
                 val check = expressionCheck(session.evaluation.parameters.inScope, dimension)
                 ValueField(holdsOf(constraint), it, check, { typed ->
                     session.editSketch(feature) { sketch ->
-                        sketch.resizedAt(index, typed, session.evaluation.sketches[feature], session.evaluation.parameters.inScope)
+                        val values = session.evaluation.parameters.inScope
+                        if (typed == size) sketch else sketch.resizedAt(index, sector.converted(typed), solved, values)
                     }
                 }, Modifier.weight(1f))
             }

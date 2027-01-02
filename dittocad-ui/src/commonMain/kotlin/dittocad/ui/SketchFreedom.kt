@@ -66,7 +66,8 @@ fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = M
     val mode = session.view.sketch
     val colors = Ditto.colors
     val free = freeItems(session, solved)
-    val troubled = solved.conflicting.ifEmpty { solved.redundant }
+    val sketch = sketchOf(session, mode.feature)
+    val troubled = solved.conflicting.ifEmpty { solved.redundant.filterNotTo(mutableSetOf()) { sketch?.rectangleCorner(it) == true } }
     val colour = when {
         solved.conflicting.isNotEmpty() -> colors.error
         free.isEmpty() -> colors.onSurfaceVariant
@@ -86,7 +87,7 @@ fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = M
                 Box(Modifier.size(FREEDOM_RING).border(2.dp, colour, CircleShape))
                 Column {
                     Text(freedomText(solved), style = Ditto.type.body)
-                    if (solved.conflicting.isEmpty() && solved.redundant.isNotEmpty()) Caption(repeatsText(solved.redundant.size))
+                    if (solved.conflicting.isEmpty() && troubled.isNotEmpty()) Caption(repeatsText(troubled.size))
                 }
             }
             when {

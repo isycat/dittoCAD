@@ -54,16 +54,36 @@ fun SketchDefinition.withRectangle(
     val (withC, c) = withB.pointAt(second)
     val (withD, d) = withC.pointAt(up)
     val corners = listOf(a, b, c, d)
-    return (0 until RECTANGLE_SIDES).fold(withD) { sketch, side ->
+    val (drawn, sides) = corners.indices.fold(withD to emptyList<SketchCurveId>()) { (sketch, ids), side ->
         val (from, to) = corners[side] to corners[(side + 1) % RECTANGLE_SIDES]
-        val there = sketch.curves.filterIsInstance<SketchCurve.Line>().any { setOf(it.start, it.end) == setOf(from, to) }
-        if (there) {
-            sketch
-        } else {
-            sketch.addingCurve { SketchCurve.Line(it, from, to) }.let { (next, line) ->
-                next.constrained(if (side % 2 == 0) SketchConstraint.Horizontal(line) else SketchConstraint.Vertical(line))
-            }
+        val there = linesBetween[setOf(from, to)]
+        val (next, line) = there?.let { sketch to it } ?: sketch.addingCurve { SketchCurve.Line(it, from, to) }
+        next to ids + line
+    }
+    val level = SketchConstraint.Horizontal(sides.first())
+    val rectangle = if (level in constraints) drawn else drawn.constrained(level)
+    return sides.indices.fold(rectangle) { sketch, side ->
+        val a = sides[side]
+        val b = sides[(side + 1) % RECTANGLE_SIDES]
+        if (b in rightAngles[a].orEmpty()) sketch else sketch.constrained(SketchConstraint.Perpendicular(a, b))
+    }
+}
+
+internal fun SketchDefinition.rectangleCorner(index: Int): Boolean {
+    val angle = constraints.getOrNull(index) as? SketchConstraint.Perpendicular ?: return false
+    val a = curvesById[angle.a] as? SketchCurve.Line ?: return false
+    val b = curvesById[angle.b] as? SketchCurve.Line ?: return false
+    val vertex = a.ends.intersect(b.ends.toSet()).singleOrNull() ?: return false
+    fun opposite(line: SketchCurve.Line): Set<SketchPointId> {
+        val end = line.ends.single { it != vertex }
+        return rightAngles[line.id].orEmpty().mapNotNullTo(mutableSetOf()) { id ->
+            curvesById[id]?.ends?.takeIf { end in it }?.singleOrNull { it != end && it != vertex }
         }
+    }
+    return opposite(a).intersect(opposite(b)).any { corner ->
+        val c = linesBetween[(a.ends - vertex + corner).toSet()]
+        val d = linesBetween[(b.ends - vertex + corner).toSet()]
+        c != null && d != null && d in rightAngles[c].orEmpty()
     }
 }
 

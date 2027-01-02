@@ -817,11 +817,13 @@ class PartView(internal val session: Session) {
         set(value) {
             if (value == null) {
                 opening = null
+                addedDimension = null
                 if (editingSizeNow != null) sketch.closeSize()
             }
             editingSizeNow = value
         }
     private var editingSizeNow: String? by mutableStateOf(null)
+    internal var addedDimension: Session.Step? = null
 
     /** The value what was just made is made around, open for typing until it is taken or let go; null while none is. */
     var opening: Opening? by mutableStateOf(null)

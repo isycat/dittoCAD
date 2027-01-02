@@ -298,7 +298,8 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
  */
 fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<String, Quantity>): List<Pair<Int, DrivenSize>> =
     sketch.constraints.mapIndexedNotNull { index, constraint ->
-        val expression = sizeOf(constraint)?.takeIf { shownOnce(sketch, index) } ?: return@mapIndexedNotNull null
+        val written = sizeOf(constraint)?.takeIf { shownOnce(sketch, index) } ?: return@mapIndexedNotNull null
+        val expression = sectorOf(constraint, sketch, solved).displayed(written)
         // A radius reads "R", as the radius it measures does before it is a dimension.
         val text = labelOf(expression, parameters).let { if (constraint is SketchConstraint.Radius) "R $it" else it }
         val dimension = if (constraint is SketchConstraint.Angle || constraint is SketchConstraint.CircularPattern) {

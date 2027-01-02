@@ -555,6 +555,17 @@ class Session(
             from = Triple(document, past.lastOrNull(), future)
         }
 
+        internal fun beginSize() {
+            val added = view.addedDimension
+            view.addedDimension = null
+            if (added != null && past.lastOrNull() === added) {
+                val redo = cleared?.takeIf { it.first === added }?.second ?: future
+                from = Triple(added.document, past.getOrNull(past.lastIndex - 1), redo)
+            } else {
+                begin()
+            }
+        }
+
         /**
          * Goes back to the document as the box opened, where a value it takes is the whole of what the box does rather
          * than a step past the last: a turn typed is taken live as 9, then as 90, and turns 90 from where it began, not

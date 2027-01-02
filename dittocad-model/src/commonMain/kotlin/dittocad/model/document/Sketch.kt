@@ -417,6 +417,16 @@ data class SketchDefinition(
         }.toMap()
     }
 
+    val linesBetween: Map<Set<SketchPointId>, SketchCurveId> by lazy {
+        curves.filterIsInstance<SketchCurve.Line>().associate { setOf(it.start, it.end) to it.id }
+    }
+
+    val rightAngles: Map<SketchCurveId, Set<SketchCurveId>> by lazy {
+        constraints.filterIsInstance<SketchConstraint.Perpendicular>()
+            .flatMap { listOf(it.a to it.b, it.b to it.a) }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+    }
+
     /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
     fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {
         val id = "T$nextId"

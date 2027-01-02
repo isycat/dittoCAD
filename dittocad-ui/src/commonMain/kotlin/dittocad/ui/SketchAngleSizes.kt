@@ -8,6 +8,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.AngleArms
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.angleArms
+import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.lifted
 import dittocad.viewport.Annotation
 
@@ -36,6 +37,39 @@ internal fun angleVertex(angle: SketchConstraint.Angle, sketch: SketchDefinition
     return spaceVertex(a, b, solved)?.let { solved.frame.toLocal(it) }?.let { Vec2(it.x, it.y) }
 }
 
+internal class AngleSector(val firstBack: Boolean, val secondBack: Boolean, val reflex: Boolean) {
+    private val total = when {
+        reflex -> "360°"
+        firstBack != secondBack -> "180°"
+        else -> null
+    }
+
+    fun converted(value: String): String = total?.let { "$it - ($value)" } ?: value
+
+    fun displayed(value: String): String {
+        val written = converted(value)
+        if (total == null || !isPlainAsShown(value)) return written
+        return evaluateExpression(written, emptyMap()).valueOrNull()?.let { startingAngle(it.value) } ?: written
+    }
+}
+
+private val inside = AngleSector(firstBack = false, secondBack = false, reflex = false)
+
+private fun sector(arms: AngleArms, put: Vec2?, corner: Boolean): AngleSector {
+    if (put == null || arms.vertex == null) return inside
+    val first = (put cross arms.second) * arms.turn < 0
+    val second = (arms.first cross put) * arms.turn < 0
+    return if (corner) AngleSector(firstBack = false, secondBack = false, reflex = first || second) else AngleSector(first, second, false)
+}
+
+internal fun sectorOf(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch?): AngleSector {
+    val put = (constraint as? SketchConstraint.Angle)?.shownAt ?: return inside
+    val (a, b) = linesOf(constraint, sketch) ?: return inside
+    if (solved == null || (a.ends + b.ends).any { sketch.pointsById[it]?.free == true }) return inside
+    val arms = armsOf(a, b, solved) ?: return inside
+    return sector(arms, Vec2(put.x, put.y), a.ends.any { it in b.ends })
+}
+
 /**
  * An angle between two lines, reading [text]: an arc from where their lines meet, between their arms, reaching
  * [ARC_REACH] of the way to the nearer of their far ends, or, dragged, as far as its text was put, the text there;
@@ -58,7 +92,16 @@ internal fun angleOf(angle: SketchConstraint.Angle, sketch: SketchDefinition, so
             val put = angle.shownAt?.let { Vec2(it.x, it.y) }?.takeIf { it.length > 0.0 }
             val at = lifted(frame, vertex)
             val (first, second) = (lifted(frame, vertex + arms.first) - at) to (lifted(frame, vertex + arms.second) - at)
-            Annotation.Angle(at, first, second, put?.length ?: (far * ARC_REACH), text, put?.let { lifted(frame, vertex + it) })
+            val sector = sector(arms, put, a.ends.any { it in b.ends })
+            Annotation.Angle(
+                at,
+                if (sector.firstBack) -first else first,
+                if (sector.secondBack) -second else second,
+                put?.length ?: (far * ARC_REACH),
+                text,
+                put?.let { lifted(frame, vertex + it) },
+                about = sector.takeIf { it.reflex }?.let { if (arms.turn > 0) -frame.z else frame.z },
+            )
         }
     }
 }

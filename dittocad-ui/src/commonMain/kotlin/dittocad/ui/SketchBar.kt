@@ -97,6 +97,19 @@ internal fun sweepIcon(sweep: Sweep): ImageVector = SWEEP_BUTTONS.first { it.fir
 /** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
     val sketch = sketchOf(this, feature) ?: return
+    if (sizeOf(constraint) != null) {
+        val target = itemsOf(constraint).toSet()
+        val found = sketch.constraints.indexOfFirst { it::class == constraint::class && itemsOf(it).toSet() == target }
+        val index = if (found >= 0) found else sketch.constraints.size
+        val before = past.lastOrNull()
+        if (found < 0) editSketch(feature) { it.constrained(constraint) }
+        view.sketch.arm(null)
+        view.sketch.pick(null, adding = false)
+        view.sketch.added = index.takeIf { found < 0 }
+        view.editingSize = sizeKey(index)
+        view.addedDimension = past.lastOrNull()?.takeUnless { it === before }
+        return
+    }
     val axis = constraint as? SketchConstraint.Horizontal
     val old = axis?.let { sketch.axisHolds[it.line] }
     editSketch(feature) { if (axis != null) turnedLine(it, axis, old) else it.constrained(constraint) }
