@@ -517,7 +517,7 @@ object SketchCommands {
         }
     } + SketchTool.entries.filter { it.commanded }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
-            checkNotNull(it.front).view.sketch.choose(tool)
+            checkNotNull(it.front).chooseSketchTool(tool)
         }
     } + ConstraintKind.entries.map { kind ->
         // Offered whatever is picked: what is picked made the constraint at once, else the tool waits for the rest (report 351).

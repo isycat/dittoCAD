@@ -51,7 +51,8 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Equal -> ConstraintKind.EQUAL to listOf(curveAt(constraint.a), curveAt(constraint.b))
             // Touching stands where the curves touch; concentric at the centre they share.
-            is SketchConstraint.Tangent -> ConstraintKind.TANGENT to listOf(touchOf(constraint.line, constraint.curve))
+            is SketchConstraint.Tangent ->
+                ConstraintKind.TANGENT to listOf(constraint.at?.let(points::get) ?: touchOf(constraint.line, constraint.curve))
             is SketchConstraint.RoundsTouching -> ConstraintKind.TANGENT to listOf(touchOf(constraint.a, constraint.b))
             is SketchConstraint.Concentric ->
                 ConstraintKind.CONCENTRIC to listOf(sketch.curveOf(constraint.a)?.centre?.let(points::get))
@@ -67,6 +68,28 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             -> return@flatMapIndexed emptyList()
         }
         places.filterNotNull().map { ConstraintMark(index, kind, it) }
+    }
+}
+
+internal fun List<CornerCut>.tangentContacts(): List<Vec2> = flatMap { cut ->
+    if (cut.centre == null) emptyList() else listOf(cut.a, cut.b)
+}
+
+@Composable
+private fun PreviewTangencies(corners: SketchCorners, project: (Vec2) -> Vec2?) {
+    val kind = ConstraintKind.TANGENT
+    val lift = with(LocalDensity.current) { MARK_LIFT.toPx() }
+    val step = with(LocalDensity.current) { MARK_STEP.toPx() }
+    corners.cuts.tangentContacts().forEach { contact ->
+        val pixel = project(contact) ?: return@forEach
+        val x = (pixel.x + lift).roundToInt()
+        val y = (pixel.y - lift - step).roundToInt()
+        Box(
+            Modifier.offset { IntOffset(x, y) }.size(MARK)
+                .background(Ditto.colors.surfaceHigh, RoundedCornerShape(8.dp)).padding(MARK_PADDING),
+        ) {
+            Icon(kind.icon, kind.title, size = MARK - MARK_PADDING * 2, tint = Ditto.colors.onSurfaceVariant)
+        }
     }
 }
 
@@ -88,6 +111,9 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
     val solved = session.evaluation.sketches[feature] ?: return
+    mode.corners?.let { corners ->
+        PreviewTangencies(corners) { camera().project(lifted(solved.frame, it), width, height)?.pixel }
+    }
     val colors = Ditto.colors
     val density = LocalDensity.current
     val step = with(density) { MARK_STEP.toPx() }

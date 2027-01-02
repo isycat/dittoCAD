@@ -217,6 +217,7 @@ private fun keyOf(selection: Selection): Any = when (selection) {
 @NonRestartableComposable
 private fun PanelStack.Inspected(session: Session, selection: Selection) {
     SideEffect { PanelWork.seen(Language.spoken.inspected()) }
+    session.view.sketch.corners?.let { return CornerPanel(session, it) }
     // The tool open is what the inspector shows first until it is applied or cancelled.
     // Read by value: an edit that leaves the tool open as it was composes none of the inspector again from here.
     when (val open = watched(session) { session.openTool() }) {
@@ -229,8 +230,9 @@ private fun PanelStack.Inspected(session: Session, selection: Selection) {
     }
     PlacingPanel(session)
     // What a tool picks is its own: the panel stays the tool's, never what was clicked as if out of it.
-    if (!watched(session) { session.inspectsPicks }) return
-    if (session.view.sketch.feature?.let { SketchInspected(session, it) } != true) Selected(session, selection)
+    if (watched(session) { session.inspectsPicks }) {
+        if (session.view.sketch.feature?.let { SketchInspected(session, it) } != true) Selected(session, selection)
+    }
 }
 
 /** The sketch [open] as the first panel, with how defined it is, and under it what is picked in it; false where the part has none such. */
@@ -370,7 +372,7 @@ private fun RowsInspector(session: Session, selection: Selection.Rows) {
     session.pickedCollision()?.let {
         ReadRow(
             Language.spoken.overlap(),
-            if (it.volume.isNaN()) Language.spoken.beingMeasured() else "${Units.written.length(it.volume)}³",
+            if (it.volume.isNaN()) Language.spoken.beingMeasured() else "${Units.written.length(it.volume)}Â³",
         )
     }
     VolumeReading(session)
@@ -701,7 +703,7 @@ private fun PanelStack.FeatureInspector(session: Session, id: FeatureId, above: 
     val marks: @Composable RowScope.() -> Unit = {
         head.copied?.let { (source, name) -> InstanceMark(session, Selection.Feature(source), name) }
     }
-    // Controls before calculations (docs/ux-standards.md §13): what it reads, under all that edits it, in the last panel.
+    // Controls before calculations (docs/ux-standards.md Â§13): what it reads, under all that edits it, in the last panel.
     val last = watched(session, id) { session.lastPartOf(id, head.links, declared.value) }
     val readings: @Composable ColumnScope.() -> Unit = {
         FeatureReadingsOf(session, id)
@@ -1402,7 +1404,7 @@ private val TOTAL_LENGTH: String get() = Language.spoken.totalLength()
 private val CENTRE: String get() = Language.spoken.centre()
 
 // What a reading shows while it is still being measured.
-private const val MEASURING = "…"
+private const val MEASURING = "â€¦"
 private val LOCAL_NORMAL: String get() = Language.spoken.normalToItsSketch()
 private val NORMAL: String get() = Language.spoken.normal()
 private val PLANE_NORMAL: String get() = Language.spoken.planeNormal()
@@ -1419,7 +1421,7 @@ private fun MixedInspector(session: Session, selection: Selection.Mixed) {
 @Composable
 internal fun ReadRow(label: String, value: String) = PropertyRow(label, Modifier.testTag(READING)) { ReadValue(value) }
 
-/** Marks each value the inspector shows to read, which comes under every control (docs/ux-standards.md §13). */
+/** Marks each value the inspector shows to read, which comes under every control (docs/ux-standards.md Â§13). */
 const val READING = "reading"
 
 // A face's own sizes, in the order its main sizes come.

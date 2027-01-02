@@ -169,6 +169,8 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var tool: SketchTool by mutableStateOf(SketchTool.SELECT)
         private set
 
+    internal var corners by mutableStateOf<SketchCorners?>(null)
+
     /** How the tool in use was taken (docs/ux-standards.md §2): for one use, while its key is held, or until another is. */
     var taking: Taking by mutableStateOf(Taking.KEPT)
         private set
@@ -270,6 +272,8 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var listingFreedom by mutableStateOf(false)
 
     // What is picked, as [picked] sets it.
+    internal var pickedAt: Map<SketchCurveId, Vec2> = emptyMap()
+        private set
     private var pickedNow: List<SketchItem> by mutableStateOf(emptyList())
 
     /** What is picked in the sketch; each change of it, as opening a sketch, is a step to come back to. */
@@ -277,6 +281,10 @@ class SketchMode(private val changed: () -> Unit = {}) {
         get() = pickedNow
         set(items) {
             pickedNow = items
+            if (pickedAt.isNotEmpty()) {
+                val kept = items.filterIsInstance<SketchItem.Curve>().mapTo(HashSet()) { it.id }
+                pickedAt = pickedAt.filterKeys { it in kept }
+            }
             changed()
         }
 
@@ -338,6 +346,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Draws with [next] from here on, from its first click, as [taking] says: until another tool is taken unless it says otherwise. */
     fun use(next: SketchTool, taking: Taking = Taking.KEPT) {
         stopTyping()
+        corners = null
         offsetting?.let {
             offsetting = null
             it.finish()
@@ -401,13 +410,14 @@ class SketchMode(private val changed: () -> Unit = {}) {
     }
 
     /** Picks [item], or with [adding] adds it to what is picked or takes it out; null picks nothing. */
-    fun pick(item: SketchItem?, adding: Boolean) {
+    fun pick(item: SketchItem?, adding: Boolean, at: Vec2? = null) {
         closed = null
         picked = when {
             item == null -> if (adding) picked else emptyList()
             adding -> if (item in picked) picked - item else picked + item
             else -> listOf(item)
         }
+        if (item is SketchItem.Curve && at != null && item in picked) pickedAt = pickedAt + (item.id to at)
     }
 }
 
@@ -445,7 +455,7 @@ fun curvePoints(curve: SketchCurve, solved: SolvedSketch): List<Vec2> {
 }
 
 /** An arc's run counterclockwise from [start] to [end] around [centre], in short steps; nothing where a point is missing. */
-private fun arcPoints(centre: Vec2?, start: Vec2?, end: Vec2?, radius: Double): List<Vec2> {
+internal fun arcPoints(centre: Vec2?, start: Vec2?, end: Vec2?, radius: Double): List<Vec2> {
     if (centre == null || start == null || end == null) return emptyList()
     val from = atan2(start.y - centre.y, start.x - centre.x)
     val to = atan2(end.y - centre.y, end.x - centre.x).let { if (it <= from) it + 2 * PI else it }

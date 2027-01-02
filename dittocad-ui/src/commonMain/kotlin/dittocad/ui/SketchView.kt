@@ -102,6 +102,10 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
         }
         val pickedHeld = held(mode.picked)
         val hoveredHeld = held(listOfNotNull(mode.hovered))
+        val corners = mode.corners
+        val trims = corners?.cuts.orEmpty().flatMap { cut ->
+            listOf(cut.corner.first to cut.a, cut.corner.second to cut.b)
+        }.associate { (side, point) -> (side.line.id to side.replaced) to point }
         sketch.curves.forEach { curve ->
             val item = SketchItem.Curve(curve.id)
             val state = when {
@@ -110,10 +114,14 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
                 else -> SketchState.DEFINED
             }
             sketchCurve(
-                curvePoints(curve, solved).mapNotNull(screen),
+                if (curve is SketchCurve.Line && trims.isNotEmpty()) {
+                    curve.points.mapNotNull { trims[curve.id to it] ?: solved.geometry.points[it] }.mapNotNull(screen)
+                } else {
+                    curvePoints(curve, solved).mapNotNull(screen)
+                },
                 colors,
                 state,
-                picked = item in mode.picked || item in pickedHeld,
+                picked = item in mode.picked || item in pickedHeld || curve.id == corners?.first?.line?.id,
                 hovered = item == mode.hovered || item in hoveredHeld,
                 construction = curve.construction,
             )
@@ -144,6 +152,20 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             val centre = screen(at) ?: return@forEach
             ways.forEach { way -> screen(at + way)?.let { toward -> sketchWay(centre, toward - centre, colors) } }
         }
+        corners?.cuts?.forEach { cut ->
+            listOfNotNull(cut.a, cut.b, cut.centre).mapNotNull(screen).forEach { at ->
+                sketchPoint(at, colors, SketchState.FREE, picked = false, hovered = false)
+            }
+            sketchCurve(
+                cut.run.mapNotNull(screen),
+                colors,
+                SketchState.DEFINED,
+                picked = true,
+                hovered = corners.lit == cut.corner,
+                construction = false,
+            )
+        }
+        corners?.proposed?.let { sketchPreview(it.run.mapNotNull(screen), colors, true) }
         preview(mode, screen, colors)
         tangentArcPreview(mode, sketch, solved)?.let { sketchPreview(it.mapNotNull(screen), colors) }
         // With the trim tool, the piece a click would take is shown in the error colour, bold.
@@ -564,6 +586,10 @@ class SketchPointer(
     fun hover(at: Offset) {
         if (drawsInSpace) return space.hover(at)
         mode.spaceAim = null
+        mode.corners?.let {
+            mode.hovered = cornerItem(at)
+            return it.hover(mode.hovered, onPlane(at))
+        }
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
         mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
@@ -585,12 +611,31 @@ class SketchPointer(
         if (drawsInSpace) space.click(at, adding) else planeClick(at, adding)
     }
 
+    private fun cornerItem(at: Offset): SketchItem? = pointAt(at)?.let(SketchItem::Point) ?: curveAt(at)?.let(SketchItem::Curve)
+
+    private fun pickCorner(corners: SketchCorners, at: Offset) {
+        val item = cornerItem(at)
+        val hit = corners.cuts.mapNotNull { cut ->
+            cut.run.mapNotNull(::screen).zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }
+                ?.takeIf { it <= reach }?.let { it to cut.corner }
+        }.minByOrNull { it.first }
+        if (hit != null && item !is SketchItem.Point) corners.remove(hit.second) else corners.pick(item, onPlane(at))
+    }
+
     private fun planeClick(at: Offset, adding: Boolean) {
+        mode.corners?.let { return pickCorner(it, at) }
         if (session.placeOnClick()) return
         // A size waiting to be typed waits no more once anything else is clicked.
         mode.sizing = null
-        mode.arming?.let { return armedClick(it, at) }
-        if (mode.tool in PICKING) return pickOrOffset(at, adding)
+        val armed = mode.arming
+        when {
+            armed != null -> armedClick(armed, at)
+            mode.tool in PICKING -> pickOrOffset(at, adding)
+            else -> drawAt(at)
+        }
+    }
+
+    private fun drawAt(at: Offset) {
         val placed = placedAt(at) ?: return
         if (mode.drawingInput?.blank == true) mode.stopTyping()
         if (mode.drawingInput == null) {
@@ -752,14 +797,9 @@ class SketchPointer(
             ?: return onPlane(at)?.let { session.refuse(noCorner(lifted(solved.frame, it), mode.tool)) } ?: Unit
         session.view.refused = null
         val fillet = mode.tool == SketchTool.FILLET
-        val size = if (fillet) startingRadius(solved, corner) else startingChamfer(solved, corner)
-        draw { drawn ->
-            if (fillet) {
-                drawn.filleted(solved, corner, size, startingSize(size)) ?: drawn
-            } else {
-                drawn.chamfered(solved, corner, size, startingSize(size)) ?: drawn
-            }
-        }
+        val size = corner.starting(mode.tool)
+        val cut = corner.cut(mode.tool, size) ?: return
+        draw { it.withCorners(listOf(cut), startingSize(size)) }
         val sized: (SketchConstraint) -> Boolean = { if (fillet) it is SketchConstraint.Radius else it is SketchConstraint.Distance }
         mode.sizing = this.sketch?.constraints?.indexOfLast(sized)?.takeIf { it >= 0 }
     }
@@ -835,7 +875,7 @@ class SketchPointer(
     private fun pickOrOffset(at: Offset, adding: Boolean) = when (mode.tool) {
         SketchTool.OFFSET -> offsetAt(at)
         SketchTool.USE_EDGE -> useEdgeAt(at)
-        else -> mode.pick(itemAt(at), adding)
+        else -> mode.pick(itemAt(at), adding, onPlane(at))
     }
 
     /**

@@ -1,52 +1,80 @@
 package dittocad.ui
 
+import dittocad.kernel.math.Vec2
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
-import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.document.SketchPointId
 
-/**
- * [this] sketch with [corner] cut off [distance] back along each line, written as [written]: each line ends there, a
- * line across joins the two ends, and the corner stays as a construction point the two construction legs run to, held
- * on their lines and of one length, that length a dimension. Null where the cut does not fit: past a line's far end.
- */
-fun SketchDefinition.chamfered(solved: SolvedSketch, corner: FilletCorner, distance: Double, written: String): SketchDefinition? {
-    val points = solved.geometry.points
-    val at = points.getValue(corner.corner)
-    val towardsFirst = points.getValue(corner.first.far(corner.corner)) - at
-    val towardsSecond = points.getValue(corner.second.far(corner.corner)) - at
-    if (distance <= 0.0 || distance >= towardsFirst.length || distance >= towardsSecond.length) return null
-    val cutFirst = at + towardsFirst * (distance / towardsFirst.length)
-    val cutSecond = at + towardsSecond * (distance / towardsSecond.length)
-    val (withFirst, onFirst) = addingPoint(cutFirst.x, cutFirst.y)
-    val (withSecond, onSecond) = withFirst.addingPoint(cutSecond.x, cutSecond.y)
-    val (withCut, _) = withSecond.addingCurve { SketchCurve.Line(it, onFirst, onSecond) }
-    val (withLegA, legA) = withCut.addingCurve { SketchCurve.Line(it, corner.corner, onFirst, construction = true) }
-    val (withLegs, legB) = withLegA.addingCurve { SketchCurve.Line(it, corner.corner, onSecond, construction = true) }
-    val moved = withLegs.copy(
-        curves = withLegs.curves.map { curve ->
-            when (curve.id) {
-                corner.first.id -> corner.first.endingAt(corner.corner, onFirst)
-                corner.second.id -> corner.second.endingAt(corner.corner, onSecond)
-                else -> curve
-            }
-        },
+private typealias End = Pair<SketchCurveId, SketchPointId>
+
+internal fun List<CornerCut>.compatible(): Boolean {
+    val touched = mutableMapOf<End, Vec2>()
+    fun accepts(side: CornerSide, at: Vec2): Boolean {
+        val line = side.line
+        if (touched.put(line.id to side.replaced, at) != null) return false
+        val far = if (line.start == side.replaced) line.end else line.start
+        val other = touched[line.id to far] ?: return true
+        return ((other - at) dot side.towards) > 0.0
+    }
+    return all { accepts(it.corner.first, it.a) && accepts(it.corner.second, it.b) }
+}
+
+internal fun SketchDefinition.withCorners(cuts: List<CornerCut>, written: String, construction: Boolean = false): SketchDefinition {
+    val ends = mutableMapOf<End, SketchPointId>()
+    val additions = cuts.runningFold(SketchDefinition(nextId = nextId)) { previous, cut ->
+        val sketch = SketchDefinition(nextId = previous.nextId)
+        val (withFirst, first) = sketch.addingPoint(cut.a.x, cut.a.y)
+        val (withBoth, second) = withFirst.addingPoint(cut.b.x, cut.b.y)
+        val corner = cut.corner
+        ends[corner.first.line.id to corner.first.replaced] = first
+        ends[corner.second.line.id to corner.second.replaced] = second
+        if (cut.centre == null) {
+            withBoth.chamfered(corner, first, second, written)
+        } else {
+            withBoth.filleted(cut, first, second, written)
+        }
+    }
+    val trimmed = curves.map { curve ->
+        if (curve !is SketchCurve.Line) return@map curve
+        val a = ends[curve.id to curve.start]
+        val b = ends[curve.id to curve.end]
+        if (a == null && b == null) curve else curve.copy(start = a ?: curve.start, end = b ?: curve.end)
+    }
+    val drawn = additions.flatMap { it.curves }
+    val made = copy(
+        curves = trimmed + if (construction) drawn.map { it.asConstruction(true) } else drawn,
+        points = points + additions.flatMap { it.points },
+        constraints = constraints + additions.flatMap { it.constraints },
+        nextId = additions.last().nextId,
     )
-    return moved
-        .constrained(SketchConstraint.Collinear(corner.first.id, legA))
-        .constrained(SketchConstraint.Collinear(corner.second.id, legB))
+    val retired = ends.keys.map { it.second }.toMutableSet()
+    made.curves.forEach { retired.removeAll(it.points) }
+    made.texts.forEach { retired.remove(it.anchor) }
+    retired.remove(SketchPointId.ORIGIN)
+    return if (retired.isEmpty()) made else made.without(retired.map(SketchItem::Point))
+}
+
+private fun SketchDefinition.filleted(cut: CornerCut, a: SketchPointId, b: SketchPointId, written: String): SketchDefinition {
+    val centre = checkNotNull(cut.centre)
+    val (withCentre, middle) = addingPoint(centre.x, centre.y)
+    val (start, end) = if (cut.forward) a to b else b to a
+    val (withArc, arc) = withCentre.addingCurve { SketchCurve.Arc(it, middle, start, end, cut.size) }
+    return withArc
+        .constrained(SketchConstraint.Tangent(cut.corner.first.line.id, arc, at = a))
+        .constrained(SketchConstraint.Tangent(cut.corner.second.line.id, arc, at = b))
+        .constrained(SketchConstraint.Radius(arc, written))
+}
+
+private fun SketchDefinition.chamfered(corner: FilletCorner, a: SketchPointId, b: SketchPointId, written: String): SketchDefinition {
+    val (base, at) = corner.shared?.let { this to it } ?: addingPoint(corner.at.x, corner.at.y)
+    val (withCut, _) = base.addingCurve { SketchCurve.Line(it, a, b) }
+    val (withLegA, legA) = withCut.addingCurve { SketchCurve.Line(it, at, a, construction = true) }
+    val (withLegs, legB) = withLegA.addingCurve { SketchCurve.Line(it, at, b, construction = true) }
+    return withLegs
+        .constrained(SketchConstraint.Collinear(corner.first.line.id, legA))
+        .constrained(SketchConstraint.Collinear(corner.second.line.id, legB))
         .constrained(SketchConstraint.Equal(legA, legB))
-        .constrained(SketchConstraint.Distance(corner.corner, onFirst, written))
+        .constrained(SketchConstraint.Distance(at, a, written))
 }
-
-/** [this] line with its end at [corner] moved to [point]. */
-private fun SketchCurve.Line.endingAt(corner: dittocad.model.document.SketchPointId, point: dittocad.model.document.SketchPointId) =
-    if (start == corner) copy(start = point) else copy(end = point)
-
-/** How far back a chamfer starts at [corner]: a quarter of the shorter line, so it always fits. */
-fun startingChamfer(solved: SolvedSketch, corner: FilletCorner): Double {
-    val at = solved.geometry.points.getValue(corner.corner)
-    return listOf(corner.first, corner.second).minOf { (solved.geometry.points.getValue(it.far(corner.corner)) - at).length } / QUARTER
-}
-
-private const val QUARTER = 4.0

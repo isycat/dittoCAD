@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
@@ -67,11 +68,36 @@ class CornerSizeTypedTest {
     }
 
     @Test
+    fun aFilletKeepsOneTouchAtEachEndThroughResizeUndoAndSave() {
+        rectangle()
+        part.view.sketch.use(SketchTool.FILLET)
+        click(30.0, 20.0)
+        type("4")
+        val arc = definition().curves.filterIsInstance<SketchCurve.Arc>().single()
+        val touches = definition().constraints.filterIsInstance<SketchConstraint.Tangent>()
+        assertEquals(2, touches.size)
+        assertEquals(setOf(arc.start, arc.end), touches.mapNotNull { it.at }.toSet())
+        touches.forEach {
+            assertEquals(arc.id, it.curve)
+            assertTrue(checkNotNull(it.at) in definition().curvesById.getValue(it.line).points)
+        }
+        val marks = constraintMarks(definition(), solved()).filter { it.kind == ConstraintKind.TANGENT }
+        assertEquals(touches.map { solved().geometry.points.getValue(checkNotNull(it.at)) }, marks.map { it.at })
+        part.undo()
+        part.redo()
+        val read = Session(DocumentFormat.decode(DocumentFormat.encode(part.document)), "reopened")
+        val reopened = (read.part.feature(sketch).definition as SketchFeature).sketch
+        assertEquals(touches, reopened.constraints.filterIsInstance<SketchConstraint.Tangent>())
+        assertEquals(emptySet(), read.evaluation.sketches.getValue(sketch).conflicting)
+    }
+
+    @Test
     fun aChamfersDistanceIsTypedStraightAfterItsCorner() {
         rectangle()
         part.view.sketch.use(SketchTool.CHAMFER)
         click(30.0, 20.0)
         type("4")
+        assertTrue(definition().constraints.none { it is SketchConstraint.Tangent })
         assertEquals("4 mm", definition().constraints.filterIsInstance<SketchConstraint.Distance>().last().value)
         assertEquals(emptySet(), solved().conflicting)
     }
