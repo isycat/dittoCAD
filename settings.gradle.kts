@@ -62,7 +62,7 @@ includeBuild("kool") {
     }
 }
 
-// dittoTRACE includes its own design kernel. Only the desktop uses its editors.
+// dittoTRACE includes its own design kernel. The desktop links its editors and the browser loads its page on demand.
 check(file("dittoTRACE/kernel/settings.gradle.kts").isFile) {
     "dittoTRACE or its kernel isn't checked out: run `git submodule update --init --recursive dittoTRACE`"
 }

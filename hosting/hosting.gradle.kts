@@ -155,6 +155,7 @@ val hostedStartCheck by tasks.registering(Exec::class) {
         layout.buildDirectory.dir("hosted").get().asFile,
         layout.buildDirectory.dir("start-check").get().asFile,
         file("samples/sample-model.dittocad"),
+        file("dittoTRACE/dittotrace-app/samples/blinking-light"),
     )
 }
 

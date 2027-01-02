@@ -49,7 +49,13 @@ fun main() {
     var documents: HostDocuments? = null
     // The app's mark, fetched from beside the page before the interface shows, so no other icon ever stands for it.
     lateinit var icon: Painter
-    val program = dittoProgram("dittocad", { icon }, licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
+    val circuits = CircuitEditor()
+    val program = dittoProgram(
+        "dittocad",
+        { icon },
+        licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() },
+        editor = circuits.editor,
+    ) { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
     val store = Preferences.shared()
     val settings = dittoHostSettings(store, program)
@@ -82,7 +88,7 @@ fun main() {
     if (!window.navigator.platform.startsWith("Mac")) {
         document.addEventListener("keydown", { event ->
             val keys = altLetter(event.unsafeCast<KeyboardEvent>())
-            if (keys != null && UndeliveredKeys.deliver(keys)) {
+            if (keys != null && !circuits.holds(documents?.front) && UndeliveredKeys.deliver(keys)) {
                 event.preventDefault()
                 event.stopPropagation()
             }
@@ -95,7 +101,7 @@ fun main() {
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
     // The host's theme is the base; dittoCAD's own colours go on it inside the host's theme, where its editor module is drawn ([DittoLocals]).
-    val modules = listOf(DittoCadModule(workspace))
+    val modules = listOf(DittoCadModule(workspace), circuits)
     MainScope().launch {
         icon = appIconPainter(Image.makeFromEncoded(BrowserHttp.get(APP_ICON)).toComposeImageBitmap())
         PageInterface(workspace) {

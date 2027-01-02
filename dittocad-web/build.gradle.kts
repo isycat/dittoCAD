@@ -1,5 +1,8 @@
 import dittocad.packing.gitHubSignIn
 import dittocad.packing.licences
+import dittocad.packing.traceNotices
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.attributes.Attribute
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -20,6 +23,8 @@ kotlin {
     }
 
     sourceSets {
+        // Only the file choices belong to the window. The editor runs in its own Wasm program.
+        wasmJsMain { kotlin.srcDir(rootProject.file("dittoTRACE/dittotrace-app/src/design/kotlin")) }
         wasmJsMain.dependencies {
             implementation(project(":dittocad-ui"))
             // Which build this is, for a bug report to name.
@@ -75,13 +80,35 @@ dependencies {
     pageSkiko(libs.skiko.web)
 }
 
-// What the site is packed with that others made, for the app's About dialog, which fetches it from beside the page.
-val packedLicences = licences(configurations["wasmJsRuntimeClasspath"], pageLibraries) { also.add("file:jetbrains-mono") }
+// Resolve the guest's libraries for About without linking them into the CAD program.
+val circuitLibraries by configurations.creating {
+    isCanBeConsumed = false
+    val wasm = configurations["wasmJsRuntimeClasspath"].attributes
+    fun <T : Any> copyAttribute(key: Attribute<T>) {
+        attributes.attribute(key, checkNotNull(wasm.getAttribute(key)))
+    }
+    wasm.keySet().forEach { copyAttribute(it) }
+}
+dependencies { circuitLibraries("dittoTRACE:dittotrace-app") }
+
+val trace = rootProject.layout.projectDirectory.dir("dittoTRACE")
+val traceBuild = gradle.includedBuild("dittoTRACE")
+val packedLicences = licences(configurations["wasmJsRuntimeClasspath"], circuitLibraries, pageLibraries) {
+    also.addAll("file:jetbrains-mono", "file:trace-mark")
+    traceNotices(trace)
+}
+
+fun Configuration.browserHost() = incoming.artifacts.resolvedArtifacts.map { artifacts ->
+    val modules = artifacts.mapNotNull { it.id.componentIdentifier as? ModuleComponentIdentifier }
+        .associate { "${it.group}:${it.module}" to it.version }
+    val frame = modules.getValue("com.isycat:editor-module-frame-wasm-js")
+    val skiko = modules.getValue("org.jetbrains.skiko:skiko-wasm-js")
+    "host $frame and Skiko $skiko"
+}
 
 val site = layout.buildDirectory.dir("site")
 
-// `gradlew :dittocad-web:site`: the page, the app's optimised module, the STEP worker's, Skia, js-joda, and compose-lib's fonts at the
-// paths the app fetches them from, in build/site.
+// The CAD page, circuit editor and STEP worker share one set of browser libraries and fonts.
 val siteTask = tasks.register<Sync>("site") {
     description = "Builds the browser app into build/site"
     group = "build"
@@ -98,7 +125,32 @@ val siteTask = tasks.register<Sync>("site") {
     dependsOn(worker.tasks.named("wasmJsProductionExecutableCompileSync"))
     from(worker.layout.buildDirectory.dir("$executable/optimized")) { include("*.wasm") }
     from(worker.layout.buildDirectory.dir("$executable/kotlin")) { include("*.mjs") }
-    from(pageSkiko.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) { include("skiko.mjs", "skiko.wasm") }
+    val windowHost = configurations["wasmJsRuntimeClasspath"].browserHost()
+    val guestHost = circuitLibraries.browserHost()
+    inputs.property("windowHost", windowHost)
+    inputs.property("guestHost", guestHost)
+    doFirst {
+        check(windowHost.get() == guestHost.get()) {
+            "dittoCAD uses ${windowHost.get()}, dittoTRACE uses ${guestHost.get()}. Both must use the same versions."
+        }
+    }
+    dependsOn(traceBuild.task(":dittotrace-desktop:page"))
+    from(trace.dir("dittotrace-desktop/build/page")) {
+        into("circuits")
+        include("*.mjs", "*.wasm", "custom-formatters.js")
+        exclude("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs")
+        filesMatching("*.mjs") {
+            // Workers resolve imports beside their program without the page's import map.
+            filter { line ->
+                line.replace("./js-joda/js-joda.esm.js", "../js-joda/js-joda.esm.js")
+                    .replace("./skiko.mjs", "../skiko.mjs")
+                    .replace("./js-reexport-symbols.mjs", "../js-reexport-symbols.mjs")
+            }
+        }
+    }
+    from(pageSkiko.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
+        include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs")
+    }
     from(pageLibraries.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
         include("META-INF/resources/webjars/js-joda__core/*/dist/js-joda.esm.js")
         eachFile { if (relativePath.segments.contains("webjars")) path = "js-joda/$name" }
@@ -141,17 +193,19 @@ tasks.register<Exec>("startCheck") {
         site.get().asFile,
         layout.buildDirectory.dir("start-check").get().asFile,
         rootProject.file("samples/sample-model.dittocad"),
+        rootProject.file("dittoTRACE/dittotrace-app/samples/blinking-light"),
     )
 }
 
-// `gradlew :dittocad-web:link`: what the landing check builds of the browser app. The app and its STEP worker linked,
+// `gradlew :dittocad-web:link`: what the landing check builds of the browser app. Both editors and the STEP worker link
 // in the development build: half the time of the production link (68 s to 139 s for the app), and no optimising step
 // (Binaryen's wasm-opt), which takes minutes of every core. The site, deploys and the daily check build production.
 tasks.register("link") {
-    description = "Links the browser app and its STEP worker, development build"
+    description = "Links the browser app, circuit editor and STEP worker, development build"
     group = "verification"
     dependsOn("compileDevelopmentExecutableKotlinWasmJs")
     dependsOn(project(":dittocad-exchange-worker").tasks.named("compileDevelopmentExecutableKotlinWasmJs"))
+    dependsOn(traceBuild.task(":dittotrace-desktop:compileDevelopmentExecutableKotlinWasmJs"))
 }
 
 // `gradlew :dittocad-web:serve`: the site at http://localhost:8080 through the JDK's own file server, with the types
