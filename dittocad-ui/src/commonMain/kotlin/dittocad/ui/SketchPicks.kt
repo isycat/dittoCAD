@@ -262,7 +262,7 @@ internal fun constraintItem(
         wrong = if (solved?.redundant?.contains(index) == true) Language.spoken.repeatsOthers() else "",
         tip = names.constraint(constraint),
         look = NameLook.Strong,
-        modifier = Modifier.testTag(CONSTRAINT_ROW),
+        modifier = Modifier.testTag(CONSTRAINT_ROW).lightsSketchItem(session.view.sketch, feature, SketchItem.Constraint(index)),
         field = size?.let {
             {
                 val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
@@ -281,6 +281,17 @@ internal fun constraintItem(
             }, size = IconSize.Small)
         },
     )
+}
+
+internal fun Modifier.lightsSketchItem(mode: SketchMode, feature: FeatureId, item: SketchItem): Modifier {
+    if (mode.feature != feature) return this
+    return pointerPresses(mode to item) { step ->
+        when (step.kind) {
+            StepKind.ENTER -> mode.hovered = item
+            StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
+            else -> Unit
+        }
+    }
 }
 
 /** What [constraint] is called in its list: a dimension by what it sizes, any other by its kind. */

@@ -250,8 +250,7 @@ internal sealed interface ListRow {
         override fun folding(open: Boolean) = copy(fold = open)
     }
 
-    /** A curve or a constraint, [item], the open sketch [sketch] is drawn of, listed under its row: picked in the drawing. */
-    data class OfLine(val sketch: FeatureId, val item: SketchItem, override val depth: Int) : ListRow {
+    data class OfLine(val sketch: FeatureId, val item: SketchItem.Curve, override val depth: Int) : ListRow {
         override val key = "line:${sketch.value}:$item"
         override val stands: Selection? get() = null
         override val fold: Boolean? get() = null
@@ -483,11 +482,9 @@ private fun Session.halfRows(id: FeatureId, depth: Int): List<ListRow> {
     }
 }
 
-/** What sketch [id] is drawn of, its curves and then its constraints, [depth] deep, where it is the sketch open. */
 private fun Session.lineRows(id: FeatureId, depth: Int): List<ListRow> {
     val sketch = id.takeIf { it == view.sketch.feature }?.let { sketchOf(this, it) } ?: return emptyList()
-    return sketch.curves.map { ListRow.OfLine(id, SketchItem.Curve(it.id), depth) } +
-        sketch.constraints.indices.map { ListRow.OfLine(id, SketchItem.Constraint(it), depth) }
+    return sketch.curves.map { ListRow.OfLine(id, SketchItem.Curve(it.id), depth) }
 }
 
 /**

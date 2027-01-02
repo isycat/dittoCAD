@@ -10,17 +10,11 @@ import dittocad.model.document.SketchCurve
 const val SKETCH_ELEMENT_ROW = "sketch-element"
 
 /** What the row of [item], which sketch [sketch] is drawn of, says: null where it is no longer there. */
-internal fun Session.lineLook(sketch: FeatureId, item: SketchItem): LineLook? {
+internal fun Session.lineLook(sketch: FeatureId, item: SketchItem.Curve): LineLook? {
     val definition = sketchOf(this, sketch) ?: return null
     val solved = evaluation.sketches[sketch]
     val names = SketchNames(definition, solved)
-    return when (item) {
-        is SketchItem.Curve -> definition.curvesById[item.id]?.let { LineLook(iconOf(it), names.curve(item.id), conflict = false) }
-        is SketchItem.Constraint -> definition.constraints.getOrNull(item.index)?.let {
-            LineLook(kindOf(it).icon, names.constraint(it), conflict = item.index in solved?.conflicting.orEmpty())
-        }
-        else -> null
-    }
+    return definition.curvesById[item.id]?.let { LineLook(iconOf(it), names.curve(item.id)) }
 }
 
 private fun iconOf(curve: SketchCurve): ImageVector = when (curve) {
@@ -30,8 +24,7 @@ private fun iconOf(curve: SketchCurve): ImageVector = when (curve) {
     is EquationCurve, is SketchCurve.Spline -> EQUATION_ICON
 }
 
-/** A row of a sketch's elements: its icon and its text, and whether it cannot hold with the rest. */
-internal data class LineLook(val icon: ImageVector, val text: String, val conflict: Boolean)
+internal data class LineLook(val icon: ImageVector, val text: String)
 
 /** The kind of constraint [constraint] is, for its icon: a size of any sort is a dimension. */
 internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constraint) {

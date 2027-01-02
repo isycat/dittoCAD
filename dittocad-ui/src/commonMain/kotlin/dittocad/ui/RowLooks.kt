@@ -133,8 +133,7 @@ internal class RowLooks(
             is ListRow.OfElement -> elementLook(row)
             is ListRow.OfVolume -> volumeLook(row)
             is ListRow.OfLine -> session.lineLook(row.sketch, row.item)?.let { line ->
-                val color = if (line.conflict) colors.error else Color.Unspecified
-                RowLook("LineRow", "$SKETCH_ELEMENT_ROW:${row.item}", valueText(line.text).text, line.icon, color, troubled = line.conflict)
+                RowLook("LineRow", "$SKETCH_ELEMENT_ROW:${row.item}", valueText(line.text).text, line.icon)
             }
             is ListRow.OfPieces -> pieceLook(row, row.name, Icons.Outlined.Category)
             is ListRow.OfPiece -> pieceLook(row, row.name, Icons.Outlined.ViewInAr)

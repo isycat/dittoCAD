@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class SketchElementsTest {
     @Test
-    fun anOpenSketchListsItsCurvesAndConstraintsAndAClickPicksOne() = uiTest {
+    fun anOpenSketchListsTheCircleOnceAndAClickPicksIt() = uiTest {
         val session = Session(Part(), "bracket")
         session.newSketch()
         val sketch = FeatureId("F1")
@@ -25,7 +25,7 @@ class SketchElementsTest {
         session.editSketch(sketch) { it.constrained(SketchConstraint.Radius(circle.id, "5 mm")) }
         setContent { Column { ElementsContent(session) } }
         val radius = sketchOf(session, sketch)!!.constraints.last { it is SketchConstraint.Radius }
-        onNodeWithText(drawn("Radius 5 mm of circle R 5 mm")).assertExists("the radius is named by what it holds")
+        onNodeWithText(drawn("Radius 5 mm of circle R 5 mm")).assertDoesNotExist()
         assertEquals(ConstraintKind.DIMENSION, kindOf(radius))
         onNodeWithTag("$SKETCH_ELEMENT_ROW:${SketchItem.Curve(circle.id)}").performClick()
         waitForIdle()

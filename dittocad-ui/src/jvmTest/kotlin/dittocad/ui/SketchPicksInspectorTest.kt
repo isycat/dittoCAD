@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -86,6 +87,26 @@ class SketchPicksInspectorTest {
         onNode(namedAction(SUPPRESS) and inInspector()).assertExists()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertDoesNotExist()
         assertEquals(drawn().constraints.size, onAllNodes(hasTestTag(CONSTRAINT_ROW)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun constraintsCanBePickedInTheInspectorWithoutAddingRowsToTheRectangle() = uiTest {
+        rectangle()
+        val mode = part.view.sketch
+        mode.picked = emptyList()
+        fun rows() = part.view.folds.let { folds ->
+            part.listRows(folds.opened, folds.folded, folds.openedIn).filterIsInstance<ListRow.OfLine>().map { it.item }
+        }
+        val rectangle = drawn().curves.map { SketchItem.Curve(it.id) }
+        assertEquals(4, rectangle.size)
+        assertEquals(rectangle, rows())
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        onAllNodes(hasTestTag(CONSTRAINT_ROW))[0].performClick()
+        waitForIdle()
+        assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), mode.picked)
+        part.editSketch(sketch) { it.copy(constraints = emptyList()) }
+        assertEquals(rectangle, rows())
     }
 
     @Test
