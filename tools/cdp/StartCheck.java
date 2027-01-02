@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -20,10 +21,14 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 
 /**
- * Opens the browser app's folder in a headless browser and fails unless it starts: java StartCheck.java SITE WORK DOCUMENT.
+ * Opens the browser app's folder in a headless browser: java StartCheck.java SITE WORK DOCUMENT DESIGN_DIRECTORY.
+ * Only dropping a design may fetch the circuit editor. Two designs share it and the keyboard follows the active tab.
  * The app has started once it has drawn on the page; an uncaught error before that, such as a Wasm module whose imports
  * are missing, fails it with the browser's own message; so does a pinch, of a touchpad or of two fingers, left to the browser; so does a page that does not fetch its own font (ditto-fonts/roboto-flex.ttf) or a console that
  * says a font is missing. It is opened
@@ -40,6 +45,7 @@ public class StartCheck {
 
     public static void main(String[] args) throws Exception {
         Path site = Path.of(args[0]).toRealPath();
+        Path design = Path.of(args[3]).toRealPath();
         Path work = Files.createDirectories(Path.of(args[1]));
         Path profile = Files.createTempDirectory(work, "profile-");
         HttpServer server = serve(site, Path.of(args[2]).toRealPath());
@@ -47,7 +53,7 @@ public class StartCheck {
         Process browser = new ProcessBuilder(command(profile)).redirectErrorStream(true).redirectOutput(work.resolve("browser.log").toFile()).start();
         String failure;
         try {
-            failure = CompletableFuture.supplyAsync(() -> open(url, browser, profile, work)).get(LIMIT_SECONDS, TimeUnit.SECONDS);
+            failure = CompletableFuture.supplyAsync(() -> open(url, browser, profile, work, design)).get(LIMIT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
             failure = "in " + LIMIT_SECONDS + " s the app did not " + awaited + ": see the pictures in " + work;
         } finally {
@@ -66,7 +72,7 @@ public class StartCheck {
     static final long LIMIT_SECONDS = 180;
 
     /** Opens the app at [url], both ways: null once it has done what it must each time, or what stopped it. */
-    static String open(String url, Process browser, Path profile, Path work) {
+    static String open(String url, Process browser, Path profile, Path work, Path design) {
         try {
             Path portFile = profile.resolve("DevToolsActivePort");
             while (!Files.exists(portFile) || Files.readAllLines(portFile).isEmpty()) {
@@ -145,9 +151,94 @@ public class StartCheck {
                 String parted = parted(y);
                 if (parted != null) return parted;
             }
-            return error.isDone() ? "with two fingers on it, " + error.join() : null;
+            if (error.isDone()) return "with two fingers on it, " + error.join();
+            designs(design, profile, error, work);
+            return error.isDone() ? "with circuit documents, " + error.join() : fonts(work);
         } catch (Exception e) {
             return "the check could not run: " + e;
+        }
+    }
+
+    // A one-file design is the project directory zipped. Chromium takes a real file path on drop.
+    static void pack(Path design, Path file) throws IOException {
+        try (Stream<Path> paths = Files.walk(design); ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+            for (Path path : paths.filter(Files::isRegularFile).sorted().toList()) {
+                ZipEntry entry = new ZipEntry(design.relativize(path).toString().replace(File.separatorChar, '/'));
+                byte[] contents = Files.readAllBytes(path);
+                CRC32 crc = new CRC32();
+                crc.update(contents);
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(contents.length);
+                entry.setCrc(crc.getValue());
+                zip.putNextEntry(entry);
+                zip.write(contents);
+                zip.closeEntry();
+            }
+        }
+    }
+
+    static final String GUEST = "document.querySelector('[data-ditto-guest]')";
+    static final List<String> circuits = new CopyOnWriteArrayList<>();
+    static final LongAdder circuitBytes = new LongAdder();
+
+    static void designs(Path design, Path profile, CompletableFuture<String> error, Path work) throws Exception {
+        Path first = profile.resolve("first-design.dittotrace"), second = profile.resolve("second-design.dittotrace");
+        pack(design, first);
+        Files.copy(first, second);
+        Drive.send("Emulation.setTouchEmulationEnabled", "{\"enabled\":false}");
+        if (!circuits.isEmpty()) throw new IOException("Opening only CAD documents fetched circuit files: " + circuits);
+        for (Path file : List.of(first, second)) {
+            awaited = "open " + file.getFileName() + " in the circuit editor";
+            evaluate("delete window.droppedAt; window.addEventListener('drop', () => { window.droppedAt = performance.now(); },"
+                + " { capture: true, once: true })");
+            for (String action : List.of("dragEnter", "dragOver", "drop")) {
+                String answer = Drive.send("Input.dispatchDragEvent", "{\"type\":\"" + action + "\",\"x\":640,\"y\":450,"
+                    + "\"data\":{\"items\":[],\"files\":[" + Drive.q(file.toAbsolutePath().toString()) + "],\"dragOperationsMask\":1}}");
+                if (answer.contains("\"error\"")) throw new IOException("Cannot drop " + file + ": " + answer);
+            }
+            String tab = file.getFileName().toString().replace(".dittotrace", "");
+            waitFor("(() => { const stage = " + GUEST + "; return stage && stage.clientWidth && stage.clientHeight"
+                + " && getComputedStyle(stage).visibility === 'visible' && stage.contains(document.activeElement)"
+                + " && " + PLACE.formatted(tab) + "; })()", error, work);
+            report(tab + " drop to focused tab (ms)", "window.readyAt - window.droppedAt");
+            if (file.equals(first)) evaluate("window.firstGuest = " + GUEST);
+            else if (!evaluate(PLACE.formatted("first-design")).contains("\"type\":\"string\""))
+                throw new IOException(kept(work, "Opening the second design lost the first tab"));
+            if (!evaluate("document.querySelectorAll('[data-ditto-guest]').length === 1 && " + GUEST + " === window.firstGuest")
+                .contains("\"value\":true")) throw new IOException(kept(work, "The circuit editor was created twice"));
+            if (java.util.Collections.frequency(circuits, "/circuits/dittotrace.mjs") != 1
+                || circuits.stream().filter(path -> path.matches("/circuits/dittotrace(?:\\.[0-9a-f]+)?\\.wasm")).count() != 1)
+                throw new IOException("Expected one circuit editor download, got " + circuits);
+            System.out.println(tab + " cumulative circuit response bytes: " + circuitBytes.sum() + ", files: " + circuits);
+            memory(tab);
+            checkKey("design", work);
+            awaited = "return to the CAD model after " + tab;
+            Matcher model = Pattern.compile("\"value\":\"(\\d+),(\\d+)\"").matcher(evaluate(PLACE.formatted("start-check")));
+            if (!model.find()) throw new IOException(kept(work, "The CAD tab disappeared"));
+            click(model);
+            waitFor("getComputedStyle(window.firstGuest).visibility === 'hidden' && !window.firstGuest.contains(document.activeElement)"
+                + " && document.activeElement !== document.body && " + PLACE.formatted("model view"), error, work);
+            checkKey("model", work);
+        }
+    }
+
+    static void checkKey(String editor, Path work) throws Exception {
+        awaited = "deliver a key to the " + editor;
+        evaluate("window.heardBy = null; window.addEventListener('keydown', e => { if (e.key === 'Escape')"
+            + " window.heardBy = e.composedPath().includes(window.firstGuest) ? 'design' : 'model'; }, { capture: true, once: true })");
+        Drive.key("Escape", 0);
+        String heard = evaluate("window.heardBy");
+        if (!heard.contains("\"value\":\"" + editor + "\"")) throw new IOException(kept(work, "Wrong keyboard focus: " + heard));
+    }
+
+    static void waitFor(String condition, CompletableFuture<String> error, Path work) throws Exception {
+        String check = "new Promise(resolve => { const check = () => { if (" + condition
+            + ") { window.readyAt = performance.now(); resolve(true); } else requestAnimationFrame(check); }; check(); })";
+        try {
+            String answer = Drive.send("Runtime.evaluate", "{\"awaitPromise\":true,\"expression\":" + Drive.q(check) + "}");
+            if (!answer.contains("\"value\":true")) throw new IOException("Could not " + awaited + ": " + answer);
+        } catch (TimeoutException timeout) {
+            throw new IOException(kept(work, "The app did not " + awaited + ": " + error.getNow("no script error")), timeout);
         }
     }
 
@@ -447,12 +538,14 @@ public class StartCheck {
         server.createContext("/", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
+                if (path.startsWith("/circuits/")) circuits.add(path);
                 served.add(path);
                 Path file = path.equals(DOCUMENT) ? document : site.resolve(path.substring(1)).normalize();
                 if (!(file.equals(document) || file.startsWith(site)) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
                 String name = file.getFileName().toString();
                 exchange.getResponseHeaders().set("Content-Type", TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream"));
                 long size = Files.size(file);
+                if (path.startsWith("/circuits/")) circuitBytes.add(size);
                 bytes.add(size);
                 if (name.endsWith(".wasm")) wasmBytes.add(size);
                 exchange.sendResponseHeaders(200, size);
