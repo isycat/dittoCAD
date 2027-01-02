@@ -29,11 +29,11 @@ internal fun sidesOf(session: Session, body: String, names: Set<FaceName>): List
 }
 
 /** The side of its volume the face [link] finds is on, as [sideOf] says it, where it is drawn now; null otherwise. */
-internal fun Session.sideOf(link: FaceLink): String? =
+internal fun Session.PartResult.sideOf(link: FaceLink): String? =
     scene.facesOf(link.body.value).firstOrNull { baseOf(it.name).value == link.made }?.let(::sideOf)
 
 /** The sides of the faces [links] find, each once, in [SIDES]'s order. */
-internal fun Session.sidesOf(links: List<FaceLink>): List<String> {
+internal fun Session.PartResult.sidesOf(links: List<FaceLink>): List<String> {
     val sides = links.mapNotNull { sideOf(it) }.toSet()
     return SIDES.map { it.word }.filter { it in sides }
 }

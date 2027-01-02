@@ -18,6 +18,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.extrudingFace
 import dittocad.model.evaluation.isWithin
 import dittocad.model.evaluation.levelFor
@@ -112,9 +113,14 @@ fun Session.sweptBy(feature: FeatureId): ProfileDefinition.Frozen? = (evaluation
  * What a link names, in the part's own words: the face that [link]'s maker made, and the body it lies on, each by the
  * name of the feature that made it.
  */
-fun Session.describe(link: FaceLink): String {
+fun Session.describe(link: FaceLink): String = resultOf(active).describe(link)
+
+internal fun Session.PartResult.linkedBodyName(id: BodyId): String? =
+    part.featureOrNull(id.creator)?.let { Names.ofBody(part, id, evaluation.derived, evaluation) }
+
+internal fun Session.PartResult.describe(link: FaceLink): String {
     val maker = part.featureOrNull(makerOf(FaceName(link.made)))?.name
-    val body = part.featureOrNull(link.body.creator)?.let { bodyName(this, link.body.value) }
+    val body = linkedBodyName(link.body)
     // Named by its side where it has one, as a person says it: "the top face of plate".
     val face = sideOf(link)?.let { Language.spoken.theFace(it) } ?: Language.spoken.aFace()
     return when {

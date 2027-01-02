@@ -201,7 +201,11 @@ private class Remaking(private val document: Document, private val previous: Eva
     private val parts = LinkedHashMap<PartId, Session.PartResult?>()
 
     /** What [part]'s result is now: made again, or as it was. */
-    fun resultOf(part: PartId): Session.PartResult? = if (parts.containsKey(part)) parts[part] else previous.resultOf(part)
+    fun resultOf(part: PartId): Session.PartResult? = when {
+        part in parts -> parts[part]
+        part in document.partsById -> previous.resultOf(part)
+        else -> null
+    }
 
     /**
      * Makes the parts [reached] again, those that read links across parts reading them where [placed] puts each part,
