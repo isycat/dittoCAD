@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -18,10 +19,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.DarkColors
 import com.isycat.editormodule.Command
+import com.isycat.editormodule.LetGo
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.FileDocumentType
+import com.isycat.editormodule.extension.SaveType
 import com.isycat.editormodule.host.ActionBarPiece
 import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.HostDialogs
@@ -111,6 +114,45 @@ class HostModuleTest {
         pages = { dittoPreferencesPages(workspace).take(1) },
         keepBars = {},
     )
+
+    @Test
+    fun aBrowserDropOpensEachDesignOnceBesideTheParts() {
+        val page = Workspace(documentFiles = object : DocumentFiles by DesktopFiles() {}, sharedDocuments = ::sharedDocuments)
+        val carry = FileCarry(page, null, { error("Only images need a picture") }, null) {}
+        val type = withDesigns {}.fileType
+        var reads = 0
+        documents.extensions.files(
+            object : FileDocumentType by type {
+                override val saveTypes = listOf(SaveType("Project directory", emptyList()))
+
+                override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
+                    reads++
+                    return Design(file)
+                }
+            },
+        )
+        val part = fileOf("bracket", "Bracket").filePath
+        assertTrue(carry.dropped(LetGo(listOf(part)), Offset.Zero))
+        assertIs<HostedDocument>(documents.front)
+        val directory = Files.createDirectory(folder.resolve("project")).filePath
+        assertTrue(carry.dropped(LetGo(emptyList(), directories = listOf(directory)), Offset.Zero))
+        assertEquals(directory, assertIs<Design>(documents.front).file)
+        var tabs = 0
+        for (size in listOf(10, 1_000)) {
+            for (index in tabs until size) documents.show(Design(FilePath.of("/file-$index.design")))
+            tabs = size
+            val design = folder.resolve("board-$size.design").also { it.writeText("board") }.filePath
+            val before = reads
+            assertTrue(carry.dropped(LetGo(listOf(design)), Offset.Zero))
+            assertEquals(design, assertIs<Design>(documents.front).file)
+            assertTrue(carry.dropped(LetGo(listOf(part)), Offset.Zero))
+            assertIs<HostedDocument>(documents.front)
+            assertTrue(carry.dropped(LetGo(listOf(design, FilePath.of("/plan.png"))), Offset.Zero))
+            assertEquals(design, assertIs<Design>(documents.front).file)
+            assertEquals(1, reads - before)
+        }
+        assertFalse(carry.dropped(LetGo(listOf(FilePath.of("/unknown.xyzzy"))), Offset.Zero))
+    }
 
     @Test
     fun anotherEditorKeepsTheKeyboardAndLeavesTheLastPartReady() {

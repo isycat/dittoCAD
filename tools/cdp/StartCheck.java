@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -95,6 +96,9 @@ public class StartCheck {
             if (fonts != null) return fonts;
             String pinched = pinched();
             if (pinched != null) return pinched;
+            report("First contentful paint (ms)", FIRST_PAINT);
+            System.out.println("Cold start page: " + bytes.sum() + " response body bytes, " + wasmBytes.sum() + " Wasm bytes");
+            memory("Cold start");
             // Through a blank page, so the app's page is loaded anew.
             Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
             String noAdapter = Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + NO_ADAPTER + "\"}");
@@ -112,12 +116,13 @@ public class StartCheck {
             if (!script.find()) return "the browser did not name the script it was given: " + noAdapter;
             Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
             Drive.send("Page.removeScriptToEvaluateOnNewDocument", "{\"identifier\":\"" + script.group(1) + "\"}");
-            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"" + STANDS_IN + "\"}");
+            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + Drive.q(STANDS_IN + FIRST_MODEL) + "}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
             for (String until : List.of(PRESENTED, LOSE, DRAWN_AGAIN)) {
                 if (until.equals(LOSE)) {
                     String first = firstStart(error);
                     if (first != null) return first;
+                    report("Sample navigation to first model frame (ms)", "window.firstModel");
                     String title = titleBar(error, work);
                     if (title != null) return title;
                 }
@@ -130,6 +135,10 @@ public class StartCheck {
             byte[] picture = picture();
             if (picture != null) Files.write(work.resolve("graphics-again.png"), picture);
             if (error.isDone()) return "with its graphics taken away, " + error.join();
+            memory("Model after graphics recovery");
+            evaluate(WHEEL_FRAME);
+            Drive.send("Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",\"x\":640,\"y\":450,\"deltaX\":0,\"deltaY\":-120}");
+            report("Wheel event to next model frame (ms)", "window.wheelFrame");
             for (int y : PARTED_AT) {
                 String parted = parted(y);
                 if (parted != null) return parted;
@@ -142,6 +151,7 @@ public class StartCheck {
 
     /** The paths the site served, as the browser asked for them. */
     static final java.util.Set<String> served = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static final LongAdder bytes = new LongAdder(), wasmBytes = new LongAdder();
 
     /** What the console said about a font that could not be had: an error, or a warning, naming a font. */
     static final java.util.List<String> missingFont = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -257,7 +267,26 @@ public class StartCheck {
     static final String FIRST_ANSWER = "Clicky";
 
     static String evaluate(String expression) throws Exception {
-        return Drive.send("Runtime.evaluate", "{\"expression\":\"" + expression + "\"}");
+        return Drive.send("Runtime.evaluate", "{\"expression\":" + Drive.q(expression) + "}");
+    }
+
+    static void memory(String when) throws Exception {
+        String heap = Drive.send("Runtime.getHeapUsage", "{}");
+        if (!heap.contains("\"usedSize\"")) throw new IOException("Cannot read page memory: " + heap);
+        System.out.println(when + " V8 (bytes): " + heap);
+    }
+
+    static void report(String label, String expression) throws Exception {
+        awaited = "measure " + label;
+        String answer;
+        try {
+            answer = Drive.send("Runtime.evaluate", "{\"awaitPromise\":true,\"expression\":" + Drive.q(expression) + "}");
+        } catch (TimeoutException timeout) {
+            throw new IOException("Timed out waiting for " + label, timeout);
+        }
+        Matcher number = Pattern.compile("\"value\":([0-9.eE+-]+)").matcher(answer);
+        if (!number.find()) throw new IOException("No measurement for " + label + ": " + answer);
+        System.out.println(label + ": " + number.group(1));
     }
 
     /** What is clicked in the title bar, what must then be shown, and the key that puts it away. */
@@ -312,6 +341,25 @@ public class StartCheck {
 
     /** Whether the model has been drawn. */
     static final String PRESENTED = "devices.length == 1 && +(document.getElementById('dittocad-model')?.dataset.presents || 0) > 0";
+
+    static final String FIRST_PAINT = "new Promise(resolve => {"
+        + " const paints = new PerformanceObserver(entries => {"
+        + " const first = entries.getEntriesByName('first-contentful-paint')[0];"
+        + " if (first) { paints.disconnect(); resolve(first.startTime); } });"
+        + " paints.observe({ type: 'paint', buffered: true }); })";
+
+    // Measure the app's own presentation signal in the page, independently of how often the check polls.
+    static final String FIRST_MODEL = "window.firstModel = new Promise(resolve => {"
+        + " const frames = new MutationObserver(records => {"
+        + " if (records.some(r => r.target.id === 'dittocad-model' && +r.target.dataset.bodyDraws > 0)) {"
+        + " frames.disconnect(); resolve(performance.now()); } });"
+        + " frames.observe(document, { subtree: true, attributeFilter: ['data-presents'] }); });";
+
+    static final String WHEEL_FRAME = "window.wheelFrame = new Promise(resolve => {"
+        + " window.addEventListener('wheel', () => { const start = performance.now();"
+        + " const frames = new MutationObserver(() => { frames.disconnect(); resolve(performance.now() - start); });"
+        + " frames.observe(document.getElementById('dittocad-model'), { attributeFilter: ['data-presents'] });"
+        + " }, { capture: true, once: true }); })";
 
     /** Takes the graphics away, the model's and the interface's. */
     static final String LOSE = "(() => { const before = contexts.length; window.lost = before; devices[0].destroy();"
@@ -395,7 +443,10 @@ public class StartCheck {
                 if (!(file.equals(document) || file.startsWith(site)) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
                 String name = file.getFileName().toString();
                 exchange.getResponseHeaders().set("Content-Type", TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream"));
-                exchange.sendResponseHeaders(200, Files.size(file));
+                long size = Files.size(file);
+                bytes.add(size);
+                if (name.endsWith(".wasm")) wasmBytes.add(size);
+                exchange.sendResponseHeaders(200, size);
                 Files.copy(file, exchange.getResponseBody());
             }
         });

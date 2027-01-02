@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
 import com.isycat.editormodule.frame.BrowserEditor
+import com.isycat.editormodule.host.HostDocuments
 import dittocad.github.BrowserPages
 import dittocad.github.BrowserRandomness
 import dittocad.github.Connection
@@ -45,6 +46,7 @@ import dittocad.github.BrowserHttp as GitHubHttp
 @OptIn(ExperimentalWasmJsInterop::class)
 fun main() {
     lateinit var workspace: Workspace
+    var documents: HostDocuments? = null
     // The app's mark, fetched from beside the page before the interface shows, so no other icon ever stands for it.
     lateinit var icon: Painter
     val program = dittoProgram("dittocad", { icon }, licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
@@ -66,6 +68,7 @@ fun main() {
         hostKeymap = settings.keymap,
         panelsBefore = overPanelsPlaces(store),
         interfaceSettings = settings.interfaceSettings,
+        sharedDocuments = { documents },
         gitHub = gitHub(),
     )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
@@ -96,7 +99,11 @@ fun main() {
     MainScope().launch {
         icon = appIconPainter(Image.makeFromEncoded(BrowserHttp.get(APP_ICON)).toComposeImageBitmap())
         PageInterface(workspace) {
-            CompositionLocalProvider(LocalAppIcon provides icon) { BrowserEditor(program, modules, settings) }
+            CompositionLocalProvider(LocalAppIcon provides icon) {
+                BrowserEditor(program, modules, settings, makeDocuments = { session ->
+                    session.standardDocuments().also { documents = it }
+                })
+            }
         }.show()
     }
 }

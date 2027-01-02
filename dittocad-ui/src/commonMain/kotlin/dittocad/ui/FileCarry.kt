@@ -73,13 +73,21 @@ internal class FileCarry(
         val carried = when {
             images.isNotEmpty() -> CarriedFiles(at, picture, Language.spoken.newDocumentWithImage().takeIf { session == null })
             files.isNotEmpty() -> if (files.any(::opens)) null else refused(at, files.first().extension)
-            // A browser says of what kind the files are, and no more, until they are let go.
-            else -> what.kinds.firstOrNull { it.startsWith(IMAGE_KIND) }?.removePrefix(IMAGE_KIND)?.let { kind ->
-                if (kind in READ_KINDS) CarriedFiles(at, said = unnamed()) else refused(at, kind)
-            }
+            else -> browserImage(what, at)
         }
         shows(carried)
-        return if (carried?.refused == true || (files.isEmpty() && what.kinds.isEmpty())) DropEffect.NONE else DropEffect.COPY
+        val unnamedFiles = what.files == null && !what.text && what.count != 0
+        return if (carried?.refused == true || (!unnamedFiles && files.isEmpty())) DropEffect.NONE else DropEffect.COPY
+    }
+
+    // A project may have no MIME type and the browser hides its name until drop.
+    private fun browserImage(what: Carried, at: Offset): CarriedFiles? {
+        val images = what.kinds.filter { it.startsWith(IMAGE_KIND) }.map { it.removePrefix(IMAGE_KIND) }
+        return when {
+            images.any { it in READ_KINDS } -> CarriedFiles(at, said = unnamed())
+            images.isNotEmpty() && images.size == (what.count ?: what.kinds.size) -> refused(at, images.first())
+            else -> null
+        }
     }
 
     private fun opens(file: FilePath) = workspace.documentFiles?.opensDropped(file.name) == true
@@ -112,18 +120,30 @@ internal class FileCarry(
     override fun dropped(what: LetGo, at: Offset): Boolean {
         left()
         val files = workspace.files ?: return false
-        if (workspace.picking || what.files.isEmpty()) return true
+        if (workspace.picking) return true
         val (images, others) = what.files.partition(::isImage)
         if (images.isNotEmpty()) {
             files.request(FileRequest.ImportImage(session, images.map { { PickedFile(it.name, read(it)) } }, at))
         }
-        val placed = workspace.documentFiles is PlacedFiles
-        if (placed) {
+        return if (workspace.documentFiles is PlacedFiles) {
             files.openDropped(others.map { it.shown })
-        } else if (images.isNotEmpty()) {
-            others.filter(::opens).forEach { workspace.host?.open(it) }
+            true
+        } else {
+            openInWindow(others, what.directories, images.isNotEmpty())
         }
-        return placed || images.isNotEmpty()
+    }
+
+    private fun openInWindow(files: List<FilePath>, directories: List<FilePath>, hasImages: Boolean): Boolean {
+        val window = workspace.sharedDocuments()
+        if (window == null) {
+            if (hasImages) files.filter(::opens).forEach { workspace.host?.open(it) }
+            return hasImages
+        }
+        val projects = directories.isNotEmpty() && window.extensions.files.any { type -> type.saveTypes.any { it.directory } }
+        if (projects) directories.forEach(window::open)
+        val taken = hasImages || projects
+        if (taken) files.filter { window.extensions.typesFor(it).isNotEmpty() }.forEach(window::open)
+        return taken || (files.isNotEmpty() && window.openDropped(files) > 0)
     }
 }
 
