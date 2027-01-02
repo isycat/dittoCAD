@@ -263,7 +263,12 @@ class TraceBoardsTest {
         val main = TraceBoards.read(bytes, listOf(key)).single()
         assertEquals(key.board, main.board)
         assertEquals("U1", main.document.part(main.components.keys.single()).name)
-        assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, listOf(BoardLink("missing"))) }
+        val gone = BoardLink("missing")
+        val snapshot = TraceBoards.snapshotAt(null, bytes, listOf(gone, key))
+        assertEquals(original.head.name, snapshot.absent?.project)
+        assertEquals(setOf(gone), snapshot.absent?.links)
+        assertEquals(key.board, snapshot.sources.single().board)
+        assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, listOf(gone)) }
     }
 
     private fun project(reference: String? = null, x: Int = 5_000_000) = Project.empty("Example").withNewBoard("Main", board(reference, x))

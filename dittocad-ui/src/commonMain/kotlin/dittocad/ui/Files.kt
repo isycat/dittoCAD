@@ -145,7 +145,7 @@ class PickedText(val name: String, val text: String)
 class PickedFile(val name: String, val bytes: ByteArray)
 
 /** Why a file could not be read or written, in words for the user. */
-class FileFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
+class FileFailure(message: String, cause: Throwable? = null, val missing: Boolean = false) : Exception(message, cause)
 
 /** The platform's own ways to open and save files: the desktop's dialogs, or the browser's picker and downloads. */
 interface DocumentFiles {
@@ -876,7 +876,8 @@ class PartFiles(
             try {
                 refreshSource(session, file, file, placed.read(file)).also { unreadable -= file }
             } catch (failed: FileFailure) {
-                unreadable += file to failed.message.orEmpty()
+                val detail = failed.message.takeUnless { failed.missing && FileForm.of(file) == FileForm.TRACE }
+                unreadable += file to detail.orEmpty()
                 emptyList()
             }
         }

@@ -3,6 +3,7 @@ package dittocad.desktop
 import dittocad.model.document.BoardLink
 import dittocad.model.document.BoardSource
 import dittocad.ui.BoardReader
+import dittocad.ui.BoardSnapshot
 import dittocad.ui.DesktopFiles
 import dittotrace.project.ProjectHead
 import dittotrace.project.isHeadFile
@@ -17,12 +18,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.nio.file.Path
 
-internal class TraceLinks : BoardReader by TraceBoards {
+internal class TraceLinks : BoardReader {
     private val projects = MutableStateFlow(Links())
 
-    override fun readAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> {
+    override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = TraceBoards.read(bytes, selection)
+
+    override fun snapshotAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): BoardSnapshot {
         if (place == null || !isHeadFile(bytes)) {
-            return read(bytes, selection).also {
+            return TraceBoards.snapshotAt(place, bytes, selection).also {
                 if (place != null) projects.update { links -> links.without(place) }
             }
         }

@@ -5,6 +5,7 @@ import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
+import dittocad.model.document.boardAnchor
 import dittocad.model.document.importingDocument
 import dittocad.model.document.importsWithin
 import dittocad.model.document.makingImportsLocal
@@ -58,17 +59,39 @@ internal fun Session.makeImportsLocal(parts: Collection<PartId>) = changeDocumen
  * not be read, and why: the file is found again by [request]ing it, or the part made this document's own.
  */
 internal fun Session.importFailureOf(part: Part, unreadable: Map<String, String>, request: (FileRequest) -> Unit): Failure? {
-    val from = part.from ?: return null
-    val why = unreadable[from.file] ?: return null
-    return Failure(
-        "$IMPORT_NOT_REFRESHED ${from.name}",
-        why,
-        hint = Language.spoken.findTheFileWhereItIs(part.name),
-        fixes = listOf(
-            Fix(FIND_FILE) { request(FileRequest.FindImport(this, from.file)) },
-            Fix(MAKE_INDEPENDENT_TITLE) { makeImportsLocal(listOf(part.id)) },
-        ),
-    )
+    val anchor = part.assembly?.takeIf { part.from?.board != null }?.let(document::boardAnchor) ?: part
+    val from = anchor.from ?: return null
+    val why = unreadable[from.file]
+    val missing = absentBoards[from.file]?.takeIf { from.board in it.links }
+    if (why == null && missing == null) return null
+    val independent = Fix(MAKE_INDEPENDENT_TITLE) { makeImportsLocal(listOf(anchor.id)) }
+    return if (why != null) {
+        val project = if (from.board == null) from.name else boardProjectTitle(from.file)
+        Failure(
+            "$IMPORT_NOT_REFRESHED $project",
+            why.ifEmpty { null },
+            hint = Language.spoken.findTheFileWhereItIs(if (from.board == null) part.name else project),
+            fixes = listOf(Fix(FIND_FILE) { request(FileRequest.FindImport(this, from.file)) }, independent),
+        )
+    } else {
+        val project = requireNotNull(missing).project
+        Failure(
+            Language.spoken.boardNoLongerIn(from.name, project),
+            null,
+            hint = Language.spoken.pickAnotherBoardOrMakeIndependent(project),
+            fixes = listOf(independent),
+        )
+    }
+}
+
+internal fun boardProjectTitle(place: String): String {
+    val path = place.replace('\\', '/')
+    val parent = path.substringBeforeLast('/', "")
+    return if (parent.isNotEmpty() && path.substringAfterLast('/') == "project.${FileForm.TRACE.extension}") {
+        parent.substringAfterLast('/')
+    } else {
+        projectTitleOf(place)
+    }
 }
 
 /** Opens the document at a file's place in a tab of its own, as an imported part's mark asks. */

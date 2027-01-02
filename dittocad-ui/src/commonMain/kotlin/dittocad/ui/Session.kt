@@ -218,6 +218,8 @@ class Session(
 
     var document: Document by mutableStateOf(opened)
         private set
+    internal var absentBoards: Map<String, AbsentBoards> by mutableStateOf(emptyMap())
+
     var title: String by mutableStateOf(title)
         private set
     var place: String? by mutableStateOf(place)

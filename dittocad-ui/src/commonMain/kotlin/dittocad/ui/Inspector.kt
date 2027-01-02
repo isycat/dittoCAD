@@ -99,6 +99,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.boardAnchor
 import dittocad.model.document.locationsHeld
 import dittocad.model.document.rotationsHeld
 import dittocad.model.document.snapLinksOf
@@ -392,11 +393,11 @@ private fun PanelStack.PartInspector(session: Session, part: PartId) {
     }
     MainPanel(session, shown.name, iconOf(session, Selection.Part(part)), marks, Selection.Part(part)) {
         // Imported from another file, which alone changes it; a file that could not be read is said here, with the ways out.
-        if (shown.from != null) {
-            val files = LocalPartFiles.current
-            session.importFailureOf(shown, files?.unreadable.orEmpty()) { files?.request(it) }?.let { FailureCard(it, inline = true) }
-        }
-        if (source != null || shown.from != null) {
+        val files = LocalPartFiles.current
+        val problem = session.importFailureOf(shown, files?.unreadable.orEmpty()) { files?.request(it) }
+        if (problem != null) {
+            FailureCard(problem, inline = true)
+        } else if (source != null || shown.from != null) {
             ActionRow(listOf(independentAction(session, session.document.whyNotUnlinkable(part).takeIf { shown.from == null })))
         }
         // Where it stands among the document's parts, each instance on its own: its location and rotation.
@@ -437,9 +438,14 @@ private fun PanelStack.AssemblyInspector(session: Session, assembly: AssemblyId)
     val marks: @Composable RowScope.() -> Unit = { source?.let { InstanceMark(session, Selection.Assembly(it.id), it.name) } }
     MainPanel(session, shown.name, iconOf(session, Selection.Assembly(assembly)), marks, Selection.Assembly(assembly)) {
         // Imported from another file, its parts are made this document's own.
-        val imported = source == null && session.importsWithin(assembly).isNotEmpty()
-        if (source != null || imported) {
-            ActionRow(listOf(independentAction(session, session.document.whyNotUnlinkableAssembly(assembly).takeUnless { imported })))
+        val anchor = session.document.boardAnchor(assembly)
+        val files = LocalPartFiles.current
+        val problem = anchor?.let { session.importFailureOf(it, files?.unreadable.orEmpty()) { request -> files?.request(request) } }
+        if (problem != null) {
+            FailureCard(problem, inline = true)
+        } else if (source != null || anchor != null || session.importsWithin(assembly).isNotEmpty()) {
+            val reason = source?.let { session.document.whyNotUnlinkableAssembly(assembly) }
+            ActionRow(listOf(independentAction(session, reason)))
         }
         // Every part in it, at any depth, ignores its overlaps while this is on; one it is in holds it on (report 624).
         val held = shown.parent?.let { session.ignoringAssemblyAbove(it) }

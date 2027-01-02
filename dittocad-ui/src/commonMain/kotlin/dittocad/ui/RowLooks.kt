@@ -31,7 +31,9 @@ import dittocad.model.document.DocumentLink
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.boardAnchor
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.sourceOf
 
@@ -155,7 +157,7 @@ internal class RowLooks(
     private fun partLook(row: ListRow.OfPart): RowLook {
         val shown = session.view.shownBy(Selection.Part(row.id))
         // Imported from a file that could not be read, it shows failed as a feature that failed does, the inspector saying why.
-        val unread = row.imported?.let { from -> files?.unreadable?.get(from.file)?.let { "$IMPORT_NOT_REFRESHED ${from.name}: $it" } }
+        val unread = row.imported?.let { importProblem(session.document.partsById[row.id]) }
         return RowLook(
             "PartRow",
             PART_ROW,
@@ -176,6 +178,11 @@ internal class RowLooks(
         )
     }
 
+    private fun importProblem(part: Part?): String? {
+        val problem = part?.let { session.importFailureOf(it, files?.unreadable.orEmpty()) {} } ?: return null
+        return listOfNotNull(problem.what, problem.why).joinToString(": ")
+    }
+
     private fun assemblyLook(row: ListRow.OfAssembly): RowLook = RowLook(
         "AssemblyRow",
         ASSEMBLY_ROW,
@@ -184,6 +191,11 @@ internal class RowLooks(
         if (row.editing) colors.primary else Color.Unspecified,
         ASSEMBLY_KIND,
         hidden = session.view.isHidden(session.view.shownBy(Selection.Assembly(row.id))),
+        wrong = if (files?.unreadable.isNullOrEmpty() && session.absentBoards.isEmpty()) {
+            ""
+        } else {
+            importProblem(session.document.boardAnchor(row.id)).orEmpty()
+        },
         signs = listOfNotNull(row.source?.let(RowSign::Instance)),
         edits = row.stands.takeIf { !row.editing },
     )

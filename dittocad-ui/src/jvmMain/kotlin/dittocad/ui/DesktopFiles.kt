@@ -80,7 +80,7 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
 
     override suspend fun read(place: String): OpenedFile = withContext(offWindowFiles) {
         val file = File(place)
-        if (!file.isFile) throw FileFailure(Language.spoken.pickerNotThereAnyMore(file.path))
+        if (!file.isFile) throw FileFailure(Language.spoken.pickerNotThereAnyMore(file.path), missing = true)
         try {
             OpenedFile.of(file.name, file.readBytes(), file.path)
         } catch (failed: IOException) {

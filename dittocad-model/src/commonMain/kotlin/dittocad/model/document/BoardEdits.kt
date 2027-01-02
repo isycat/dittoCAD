@@ -7,6 +7,10 @@ import dittocad.model.evaluation.changedFrom
 /** One entry per board and variant in the file, however many times each is placed. */
 fun Document.linkedBoards(file: String): List<BoardLink> = boardIndex.placements[file].orEmpty().keys.toList()
 
+fun Document.boardAnchor(assembly: AssemblyId): Part? = boardIndex.members[assembly]?.get(null)?.let(partsById::get)
+
+fun Document.hasBoardFrom(file: String): Boolean = file in boardIndex.placements
+
 /** A cached joint solution still holds the same sets of parts rigidly together. */
 fun Document.sameBoardGroups(before: Document): Boolean {
     if (parts === before.parts || (knownBoards != null && knownBoards === before.knownBoards)) return true
