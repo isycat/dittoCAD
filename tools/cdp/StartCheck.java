@@ -125,7 +125,7 @@ public class StartCheck {
             if (!script.find()) return "the browser did not name the script it was given: " + noAdapter;
             Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
             Drive.send("Page.removeScriptToEvaluateOnNewDocument", "{\"identifier\":\"" + script.group(1) + "\"}");
-            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + Drive.q(STANDS_IN + FIRST_MODEL) + "}");
+            Drive.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + Drive.q(STANDS_IN + FIRST_MODEL + SEARCH_KEYS) + "}");
             Drive.send("Page.navigate", "{\"url\":\"" + url + "/index.html#load=" + url + DOCUMENT + "\"}");
             for (String until : List.of(PRESENTED, LOSE, DRAWN_AGAIN)) {
                 if (until.equals(LOSE)) {
@@ -237,10 +237,13 @@ public class StartCheck {
         + " while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;"
         + " return !!at && (at.matches('input, textarea') || at.isContentEditable); })()";
 
+    // The host stops a shortcut in window capture, so observe its target before the host starts.
+    static final String SEARCH_KEYS = "window.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space')"
+        + " window.heardBy = e.composedPath().includes(window.firstGuest) ? 'design' : 'model'; }, true);";
+
     static void checkSearch(String editor, CompletableFuture<String> error, Path work) throws Exception {
         awaited = "keep every letter in quick search from the " + editor;
-        evaluate("window.heardBy = null; window.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space')"
-            + " window.heardBy = e.composedPath().includes(window.firstGuest) ? 'design' : 'model'; }, { capture: true, once: true })");
+        evaluate("window.heardBy = null");
         String query = "filletzzq";
         Drive.key("Space", 2);
         for (char key : query.toCharArray()) Drive.key(String.valueOf(key), 0);
@@ -567,7 +570,7 @@ public class StartCheck {
         String destination = exchange.getRequestHeaders().getFirst("Sec-Fetch-Dest");
         circuitRequests.add(destination + " " + path + (cached ? " 304" : " 200"));
         exchange.getResponseHeaders().set("ETag", tag);
-        exchange.getResponseHeaders().set("Cache-Control", path.matches(".*\\.[0-9a-f]+\\.wasm")
+        exchange.getResponseHeaders().set("Cache-Control", path.endsWith(".wasm")
             ? "public, max-age=31536000, immutable" : "no-cache");
         if (cached) exchange.sendResponseHeaders(304, -1);
         else {
