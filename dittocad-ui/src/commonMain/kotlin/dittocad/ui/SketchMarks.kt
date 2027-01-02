@@ -51,7 +51,8 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.Perpendicular -> ConstraintKind.PERPENDICULAR to listOf(curveAt(constraint.a), curveAt(constraint.b))
             is SketchConstraint.Equal -> ConstraintKind.EQUAL to listOf(curveAt(constraint.a), curveAt(constraint.b))
             // Touching stands where the curves touch; concentric at the centre they share.
-            is SketchConstraint.Tangent -> ConstraintKind.TANGENT to listOf(touchOf(constraint.line, constraint.curve))
+            is SketchConstraint.Tangent ->
+                ConstraintKind.TANGENT to listOf(constraint.at?.let(points::get) ?: touchOf(constraint.line, constraint.curve))
             is SketchConstraint.RoundsTouching -> ConstraintKind.TANGENT to listOf(touchOf(constraint.a, constraint.b))
             is SketchConstraint.Concentric ->
                 ConstraintKind.CONCENTRIC to listOf(sketch.curveOf(constraint.a)?.centre?.let(points::get))

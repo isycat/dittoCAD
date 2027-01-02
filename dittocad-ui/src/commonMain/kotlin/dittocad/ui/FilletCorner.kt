@@ -69,8 +69,8 @@ fun SketchDefinition.filleted(solved: SolvedSketch, fillet: FilletCorner, radius
         },
     )
     val rounded = moved
-        .constrained(SketchConstraint.Tangent(fillet.first.id, arc))
-        .constrained(SketchConstraint.Tangent(fillet.second.id, arc))
+        .constrained(SketchConstraint.Tangent(fillet.first.id, arc, at = onFirst))
+        .constrained(SketchConstraint.Tangent(fillet.second.id, arc, at = onSecond))
         .constrained(SketchConstraint.Radius(arc, written))
     val used = rounded.curves.flatMap(SketchCurve::points).toSet()
     return if (fillet.corner in used) rounded else rounded.without(listOf(SketchItem.Point(fillet.corner)))
