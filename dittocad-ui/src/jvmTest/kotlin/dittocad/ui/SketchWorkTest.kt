@@ -489,9 +489,12 @@ class SketchWorkTest {
         assertEquals(8, definition().curves.size, "a second rectangle")
         val pasted = part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
         assertEquals(4, pasted.size, "what was pasted is picked")
-        assertTrue(
-            definition().constraints.count { it is SketchConstraint.Horizontal && it.line in pasted } == 2,
-            "the copy keeps its sides level",
+        val holds = definition().constraints
+        assertEquals(1, holds.count { it is SketchConstraint.Horizontal && it.line in pasted })
+        assertEquals(
+            4,
+            holds.count { it is SketchConstraint.Perpendicular && it.a in pasted && it.b in pasted },
+            "the copy keeps its four square corners",
         )
         val copy = definition().curves.filter { it.id in pasted }.flatMap(SketchCurve::points).map { solved().geometry.points.getValue(it) }
         val middle = copy.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / copy.size)

@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ConstraintBothOrdersTest {
-    /** A sketch of two slanted lines and two circles, none touching, open with nothing picked. */
+    /** A sketch of three slanted lines and two circles, none touching, open with nothing picked. */
     private class Drawing {
         val part = Session(Part(), "bracket")
         val workspace = Workspace(part)
@@ -51,6 +51,7 @@ class ConstraintBothOrdersTest {
             part.newSketch()
             line(10.0 to 10.0, 50.0 to 20.0)
             line(10.0 to 40.0, 45.0 to 60.0)
+            line(-50.0 to 10.0, -40.0 to 50.0)
             circle(80.0 to 30.0, 90.0 to 30.0)
             circle(80.0 to 70.0, 88.0 to 70.0)
             assertTrue(mode.picked.isEmpty() && mode.tool == SketchTool.SELECT)
@@ -74,6 +75,7 @@ class ConstraintBothOrdersTest {
     // Where to click on each: a line at its middle, a circle on its rim, a point on itself.
     private val lineA = 30.0 to 15.0
     private val lineB = 27.5 to 50.0
+    private val steepLine = -45.0 to 30.0
     private val circleC = 80.0 to 40.0
     private val circleD = 88.0 to 70.0
     private val startA = 10.0 to 10.0
@@ -84,7 +86,7 @@ class ConstraintBothOrdersTest {
     /** What each kind is given, in a meaningful order, and what it makes of it. */
     private val cases: List<Triple<ConstraintKind, List<Pair<Double, Double>>, KClass<out SketchConstraint>>> = listOf(
         Triple(ConstraintKind.HORIZONTAL, listOf(lineA), SketchConstraint.Horizontal::class),
-        Triple(ConstraintKind.VERTICAL, listOf(lineA), SketchConstraint.Vertical::class),
+        Triple(ConstraintKind.HORIZONTAL, listOf(steepLine), SketchConstraint.Vertical::class),
         Triple(ConstraintKind.PARALLEL, listOf(lineA, lineB), SketchConstraint.Parallel::class),
         Triple(ConstraintKind.COLLINEAR, listOf(lineA, lineB), SketchConstraint.Collinear::class),
         Triple(ConstraintKind.SYMMETRIC, listOf(startB, endB, lineA), SketchConstraint.Symmetric::class),
@@ -100,7 +102,10 @@ class ConstraintBothOrdersTest {
     )
 
     @Test
-    fun everyKindIsCovered() = assertEquals(ConstraintKind.entries.toSet(), cases.map { it.first }.toSet())
+    fun everyToolIsCovered() {
+        assertEquals(ConstraintKind.entries.toSet() - ConstraintKind.VERTICAL, constraintTools.toSet())
+        assertEquals(constraintTools.toSet(), cases.map { it.first }.toSet())
+    }
 
     @Test
     fun picksFirstThenTheButtonAddsTheConstraintAtOnce() = cases.forEach { (kind, picks, made) ->
@@ -126,7 +131,12 @@ class ConstraintBothOrdersTest {
             if (index < picks.size - 1) assertEquals(index + 1, drawing.mode.picked.size, "$kind takes each pick")
         }
         assertTrue(made.isInstance(drawing.constraints().singleOrNull()), "$kind made ${drawing.constraints()}")
-        assertEquals(kind, drawing.mode.arming, "$kind still waits for the next")
+        if (kind == ConstraintKind.DIMENSION) {
+            assertNull(drawing.mode.arming)
+            assertEquals(sizeKey(0), drawing.part.view.editingSize)
+        } else {
+            assertEquals(kind, drawing.mode.arming, "$kind still waits for the next")
+        }
         assertTrue(drawing.mode.picked.isEmpty(), "$kind lets go of its picks")
         drawing.workspace.runKeys("Escape")
         assertNull(drawing.mode.arming, "Escape ends $kind")
