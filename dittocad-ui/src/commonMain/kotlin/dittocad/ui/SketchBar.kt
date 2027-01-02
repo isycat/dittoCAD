@@ -1,15 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CropFree
-import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
-import androidx.compose.material.icons.outlined.LineStyle
-import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -55,10 +50,10 @@ internal fun sketchTools(workspace: Workspace, session: Session): List<List<Tool
     val looking = listOf(
         run(SketchCommands.DRAW_3D, "3D: draw lines off the plane", Icons.Outlined.ViewInAr, mode.threeD),
         run(SketchCommands.LOOK_AT_PLANE, "Look at plane", Icons.Outlined.CropFree, mode.lookedFrom != null),
-        run(SketchCommands.CONSTRUCTION, "Construction", Icons.Outlined.LineStyle, mode.construction),
+        run(SketchCommands.CONSTRUCTION, "Construction", Glyphs.Construction, mode.construction),
     )
     val copying = listOf(
-        SketchCommands.OFFSET to Icons.Outlined.FilterNone,
+        SketchCommands.OFFSET to Glyphs.Offset,
         SketchCommands.MIRROR to Icons.Outlined.Flip,
     ).map { (id, icon) ->
         val command = workspace.commandsById[id]
@@ -86,10 +81,10 @@ internal fun sketchTools(workspace: Workspace, session: Session): List<List<Tool
 
 /** What a sketch makes a volume by, on its bar: the way, its command and its icon, as the action bar shows them. */
 private val SWEEP_BUTTONS = listOf(
-    Triple(Sweep.EXTRUDE, SketchCommands.EXTRUDE, Icons.Outlined.Upload),
+    Triple(Sweep.EXTRUDE, SketchCommands.EXTRUDE, Glyphs.Extrude),
     Triple(Sweep.CUT, SketchCommands.CUT, Icons.Outlined.ContentCut),
-    Triple(Sweep.REVOLVE, SketchCommands.REVOLVE, Icons.Outlined.Autorenew),
-    Triple(Sweep.SWEEP, SketchCommands.SWEEP, Icons.Outlined.Timeline),
+    Triple(Sweep.REVOLVE, SketchCommands.REVOLVE, Glyphs.Revolve),
+    Triple(Sweep.SWEEP, SketchCommands.SWEEP, Glyphs.Sweep),
 )
 
 /** What [sweep] is drawn with, as its button is. */

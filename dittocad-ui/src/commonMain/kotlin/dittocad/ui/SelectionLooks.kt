@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdsClick
-import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCut
@@ -11,8 +10,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.SquareFoot
-import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Widgets
@@ -51,9 +48,9 @@ internal val OpenTool.icon: ImageVector get() = when (this) {
 
 /** What the tool that makes the feature it has open in [session] is drawn with, as its button is; null for one drawn as what it makes. */
 internal fun OpenTool.Operation.iconIn(session: Session): ImageVector? = when (val made = session.part.featureOrNull(feature)?.definition) {
-    is ExtrudeFeature -> if (made.operation is Operation.Cut) Icons.Outlined.ContentCut else Icons.Outlined.Upload
-    is RevolveFeature -> Icons.Outlined.Autorenew
-    is SweepFeature -> Icons.Outlined.Timeline
+    is ExtrudeFeature -> if (made.operation is Operation.Cut) Icons.Outlined.ContentCut else Glyphs.Extrude
+    is RevolveFeature -> Glyphs.Revolve
+    is SweepFeature -> Glyphs.Sweep
     is LoftFeature -> Icons.Outlined.Layers
     is PatternFeature -> Icons.Outlined.ViewWeek
     is MirrorFeature -> Icons.Outlined.Flip
