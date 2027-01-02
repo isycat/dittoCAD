@@ -38,35 +38,6 @@ fun SketchDefinition.withLine(from: Placed, to: Placed, angle: String? = null): 
     return (levelOrUpright(line, to.at - from.at)?.let(withLine::constrained) ?: withLine) to end
 }
 
-/**
- * A rectangle with opposite corners at [first] and [second], and its other two at [across] and [up], each on a point of
- * the sketch where one is there; its sides held level and upright. A side the sketch already has, between the same two
- * points, is not drawn again.
- */
-fun SketchDefinition.withRectangle(
-    first: Placed,
-    second: Placed,
-    across: Placed = Placed.Free(Vec2(second.at.x, first.at.y)),
-    up: Placed = Placed.Free(Vec2(first.at.x, second.at.y)),
-): SketchDefinition {
-    val (withA, a) = pointAt(first)
-    val (withB, b) = withA.pointAt(across)
-    val (withC, c) = withB.pointAt(second)
-    val (withD, d) = withC.pointAt(up)
-    val corners = listOf(a, b, c, d)
-    return (0 until RECTANGLE_SIDES).fold(withD) { sketch, side ->
-        val (from, to) = corners[side] to corners[(side + 1) % RECTANGLE_SIDES]
-        val there = sketch.curves.filterIsInstance<SketchCurve.Line>().any { setOf(it.start, it.end) == setOf(from, to) }
-        if (there) {
-            sketch
-        } else {
-            sketch.addingCurve { SketchCurve.Line(it, from, to) }.let { (next, line) ->
-                next.constrained(if (side % 2 == 0) SketchConstraint.Horizontal(line) else SketchConstraint.Vertical(line))
-            }
-        }
-    }
-}
-
 internal fun SketchDefinition.heldOn(placed: Placed, curve: SketchCurveId): SketchDefinition {
     if (placed is Placed.Free) return this
     val (withPoint, point) = pointAt(placed)
@@ -196,12 +167,11 @@ private fun levelOrUpright(line: SketchCurveId, along: Vec2): SketchConstraint? 
     }
 }
 
-// How near level or upright a line is held so, and a rectangle's sides.
+// How near level or upright a line is held so.
 private const val SNAP_DEGREES = 2.0
 private const val DEGREES = 180.0 / PI
 private const val QUARTER_TURN = 90.0
 private const val HALF_TURN = 180.0
-private const val RECTANGLE_SIDES = 4
 
 // How finely a slot's ends are drawn while it is placed.
 private const val SLOT_STEPS = 24

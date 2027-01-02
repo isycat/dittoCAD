@@ -7,11 +7,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.code.units.Dimension
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -97,7 +97,7 @@ class SketchAnglesTest {
         val label = angle.label
         setContent { DittoScreen(workspace) }
         assertEquals("Angle", label, "named by what it holds")
-        onNodeWithTag("$DRIVEN_SIZE:${angle.key}").performClick()
+        onNodeWithTag(SIZE_EDITOR).assertExists()
         onModel(label).performTextReplacement("30 deg")
         onModel(label).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -112,11 +112,57 @@ class SketchAnglesTest {
         assertTrue(workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION)))
         val angle = shown().single { it.shown.annotation is Annotation.Angle }
         val place = assertNotNull(angle.place, "an angle's text can be dragged")
-        part.editSketch(sketch) { place(it, dittocad.kernel.math.Vec2(20.0, 5.0)) }
+        part.editSketch(sketch) { place(it, Vec2(20.0, 5.0)) }
         val moved = assertIs<Annotation.Angle>(shown().single { it.shown.annotation is Annotation.Angle }.shown.annotation)
         assertEquals(0.0, assertNotNull(moved.label).distanceTo(Vec3(20.0, 5.0, 0.0)), 1e-9, "its text where it was put")
-        assertEquals(dittocad.kernel.math.Vec2(20.0, 5.0).length, moved.radius, 1e-9, "its arc through the text")
+        assertEquals(Vec2(20.0, 5.0).length, moved.radius, 1e-9, "its arc through the text")
         assertEquals(PI / 4, solvedAngle(), 1e-9, "the drawing is unchanged")
+    }
+
+    @Test
+    fun draggingOutsideACornerShowsTheReflexAngleWithoutMovingEitherLine() {
+        twoLinesPicked()
+        workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION))
+        fun arc() = shown().single { it.shown.annotation is Annotation.Angle }
+        val place = assertNotNull(arc().place)
+        part.editSketch(sketch) { place(it, Vec2(-5.0, 12.0)) }
+        val outside = assertIs<Annotation.Angle>(arc().shown.annotation)
+        assertEquals(7 * PI / 4, outside.turn, 1e-9)
+        assertEquals("315°", outside.text)
+        assertEquals(PI / 4, solvedAngle(), 1e-9)
+        part.editSketch(sketch) { place(it, Vec2(12.0, 5.0)) }
+        assertEquals("45 deg", arc().shown.expression)
+    }
+
+    @Test
+    fun aCrossingShowsTheAdjacentSectorAndKeepsTheOriginalSum() {
+        part.newSketch()
+        part.editSketch(sketch) { empty ->
+            val first = empty.withLine(Placed.Free(Vec2(-10.0, 0.0)), Placed.Free(Vec2(40.0, 0.0))).first
+            val both = first.withLine(Placed.Free(Vec2(-10.0, -10.0)), Placed.Free(Vec2(30.0, 30.0))).first
+            val (a, b) = both.curves
+            both.constrained(SketchConstraint.Angle(a.id, b.id, "90° / 2"))
+        }
+        fun arc() = shown().single { it.shown.annotation is Annotation.Angle }
+        val place = assertNotNull(arc().place)
+        part.editSketch(sketch) { place(it, Vec2(-5.0, 12.0)) }
+        val other = assertIs<Annotation.Angle>(arc().shown.annotation)
+        assertEquals(3 * PI / 4, other.turn, 1e-9)
+        assertEquals("180° - (90° / 2)", arc().shown.expression)
+        part.editSketch(sketch) { place(it, Vec2(12.0, 5.0)) }
+        assertEquals("90° / 2", arc().shown.expression)
+        assertEquals(PI / 4, solvedAngle(), 1e-9)
+    }
+
+    @Test
+    fun escapeAfterDimensionTakesBackOnlyTheNewDimension() = uiTest {
+        twoLinesPicked()
+        val before = definition()
+        workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION))
+        setContent { DittoScreen(workspace) }
+        onModel("Angle").performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(before, definition())
     }
 
     private fun ComposeUiTest.onModel(label: String) =

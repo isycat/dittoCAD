@@ -412,6 +412,26 @@ data class SketchDefinition(
     /** The texts by id, found once a sketch; the first of an id. */
     val textsById: Map<String, SketchText> by lazy { texts.asReversed().associateBy { it.id } }
 
+    val axisHolds: Map<SketchCurveId, Int> by lazy {
+        constraints.mapIndexedNotNull { index, hold ->
+            when (hold) {
+                is SketchConstraint.Horizontal -> hold.line to index
+                is SketchConstraint.Vertical -> hold.line to index
+                else -> null
+            }
+        }.toMap()
+    }
+
+    val linesBetween: Map<Set<SketchPointId>, SketchCurveId> by lazy {
+        curves.filterIsInstance<SketchCurve.Line>().associate { setOf(it.start, it.end) to it.id }
+    }
+
+    val rightAngles: Map<SketchCurveId, Set<SketchCurveId>> by lazy {
+        constraints.filterIsInstance<SketchConstraint.Perpendicular>()
+            .flatMap { listOf(it.a to it.b, it.b to it.a) }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+    }
+
     /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
     fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {
         val id = "T$nextId"

@@ -64,7 +64,7 @@ fun SketchDefinition.withArcThrough(start: Placed, end: Placed, via: Placed): Sk
 fun SketchDefinition.withCentreRectangle(centre: Placed, corner: Placed): SketchDefinition {
     val opposite = centre.at * 2.0 - corner.at
     val before = points.map { it.id }.toSet()
-    val drawn = withRectangle(Placed.Free(opposite), corner)
+    val drawn = withRectangle(corner, Placed.Free(opposite))
     val added = drawn.points.filter { it.id !in before }
     fun near(at: Vec2) = added.minByOrNull { Vec2(it.x, it.y).distanceTo(at) }?.id
     val from = near(opposite) ?: return drawn

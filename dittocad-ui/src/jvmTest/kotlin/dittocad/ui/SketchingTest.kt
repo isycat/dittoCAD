@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.viewport.Camera
@@ -67,16 +68,37 @@ class SketchingTest {
         assertTrue(workspace.runKeys("S"))
         pointer().click(pixel(15.0, 0.0), adding = false)
         assertTrue(workspace.runKeys("D"), "a dimension for the picked side")
+        assertEquals(sizeKey(drawn.constraints.size), part.view.editingSize)
+        part.view.editingSize = null
         pointer().click(pixel(30.0, 10.0), adding = false)
         assertTrue(workspace.runKeys("D"))
+        assertEquals(sizeKey(drawn.constraints.size + 1), part.view.editingSize)
+        part.view.editingSize = null
         assertEquals(listOf("30 mm", "20 mm"), definition().constraints.filterIsInstance<SketchConstraint.Distance>().map { it.value })
         assertEquals(0, solved().freedom.count, "fully defined")
+        val area = rectangleArea(drawn)
 
         assertTrue(workspace.runCommand(SketchCommands.EXTRUDE))
         part.typeDepth()
         val body = part.evaluation.solids.getValue(BodyId("F2"))
-        assertTrue(abs(MassProperties.of(body).volume - 30.0 * 20.0 * 10.0) < 1e-6, "30 by 20, 10 deep")
+        assertEquals(area * 10.0, MassProperties.of(body).volume, 1e-6, "30 by 20, 10 deep")
         assertEquals(null, part.view.sketch.feature, "extruding finishes the sketch")
+    }
+
+    private fun rectangleArea(drawn: SketchDefinition): Double {
+        val points = solved().geometry.points
+        val lines = drawn.curves.filterIsInstance<SketchCurve.Line>()
+        val sides = lines.map { points.getValue(it.end) - points.getValue(it.start) }
+        // The solver measures lengths in millimetres and right angles by their cosine.
+        val precision = 1e-9
+        assertEquals(30.0, sides.first().length, precision)
+        assertEquals(20.0, sides[1].length, precision)
+        assertEquals(0.0, sides.first().y, precision)
+        (sides + sides.first()).zipWithNext().forEach { (a, b) ->
+            assertEquals(0.0, (a dot b) / (a.length * b.length), precision)
+            assertTrue((a cross b) > 0.0)
+        }
+        return lines.sumOf { points.getValue(it.start) cross points.getValue(it.end) } / 2.0
     }
 
     @Test

@@ -91,7 +91,7 @@ private fun Session.unlockQuestion(offer: Unlocking) = Question(
         Answer(Language.spoken.dismiss(), escape = true) { view.unlockOffer = null },
         Answer(Language.spoken.unlock(), default = true) { unlock(offer) },
     ),
-    about = UNLOCK_DETAIL,
+    about = if (offer is Unlocking.OfDimension) Language.spoken.unlockInSketch() else UNLOCK_DETAIL,
     icon = Icons.Outlined.Lock,
 )
 

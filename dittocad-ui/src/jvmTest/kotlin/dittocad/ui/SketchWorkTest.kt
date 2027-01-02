@@ -55,10 +55,10 @@ class SketchWorkTest {
         rectangle()
         val marks = constraintMarks(definition(), solved())
         val kinds = marks.map { it.kind }.toSet()
-        assertTrue(
-            ConstraintKind.HORIZONTAL in kinds && ConstraintKind.VERTICAL in kinds,
-            "a rectangle's sides show level and upright: $kinds",
-        )
+        assertTrue(ConstraintKind.HORIZONTAL in kinds && ConstraintKind.VERTICAL !in kinds)
+        assertEquals(4, marks.count { it.corner != null })
+        assertEquals(2, solved().freedom.count)
+        assertTrue(solved().redundant.all { definition().rectangleCorner(it) })
         val level = marks.first { it.kind == ConstraintKind.HORIZONTAL }
         val before = definition().constraints.size
         part.view.sketch.pick(SketchItem.Constraint(level.index), adding = false)
@@ -489,9 +489,12 @@ class SketchWorkTest {
         assertEquals(8, definition().curves.size, "a second rectangle")
         val pasted = part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
         assertEquals(4, pasted.size, "what was pasted is picked")
-        assertTrue(
-            definition().constraints.count { it is SketchConstraint.Horizontal && it.line in pasted } == 2,
-            "the copy keeps its sides level",
+        val holds = definition().constraints
+        assertEquals(1, holds.count { it is SketchConstraint.Horizontal && it.line in pasted })
+        assertEquals(
+            4,
+            holds.count { it is SketchConstraint.Perpendicular && it.a in pasted && it.b in pasted },
+            "the copy keeps its four square corners",
         )
         val copy = definition().curves.filter { it.id in pasted }.flatMap(SketchCurve::points).map { solved().geometry.points.getValue(it) }
         val middle = copy.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / copy.size)

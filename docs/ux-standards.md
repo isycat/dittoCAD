@@ -555,8 +555,9 @@ Held by SelectionGroupTest, GroupContextTest and GroupSurvivesContextTest.
   Line tool and draws off the sketch's plane; looking straight at the plane, the view turns so depth can be seen, and
   the model stays in reach. There are two states, on the plane and in 3D: only 3D changes it, never a snap, a drag or
   an orbit, and while in 3D the view says "Drawing in 3D" at its top the whole time. 3D off turns the view square to
-  the sketch's own plane, whichever way it lies. Look at plane (Ctrl+8) turns it so at any time, and again goes back to
-  the view it had. Before each click the next segment shows dashed from the last point to where it would
+  the sketch's own plane, whichever way it lies. Frame all (F) faces the plane and frames the pick or everything shown.
+  Press it again without moving the view to return. In 3D it only frames.
+  Before each click the next segment shows dashed from the last point to where it would
   land, with its length, and a mark saying what holds it there: a ring and "On point" on a point of the sketch, its
   plane's points included; a square and "On corner" on the model's corner, fixed there; a diamond and "On edge" on an
   edge, held on its line or circle (fixed on a free-form one); a dot and "On face" on a face of any shape, held on it.

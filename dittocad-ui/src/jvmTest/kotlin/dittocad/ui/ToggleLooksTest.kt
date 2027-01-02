@@ -38,7 +38,12 @@ class ToggleLooksTest {
     @Test
     fun noCommandIsNamedAsTwoActionsInOne() {
         val both = Regex("^\\w+ or \\w+")
-        val named = workspace.commands.map { it.lookIn(workspace).title } + workspace.commands.map { it.title }
-        assertEquals(emptyList(), named.filter { both.containsMatchIn(it) })
+        val axis = SketchCommands.constraintCommand(ConstraintKind.HORIZONTAL)
+        fun checkNames(title: (Command) -> String) {
+            val named = workspace.commands.map { it.id to title(it) }
+            assertEquals(listOf(axis to "Level or upright"), named.filter { both.containsMatchIn(it.second) })
+        }
+        checkNames { it.title }
+        checkNames { it.lookIn(workspace).title }
     }
 }

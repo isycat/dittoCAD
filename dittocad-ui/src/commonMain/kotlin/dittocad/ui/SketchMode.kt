@@ -256,8 +256,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Clicks made on the open sketch before the evaluation that first solves it came, in order: given then ([giveHeld]). */
     internal var held: List<() -> Unit> = emptyList()
 
-    /** The view as it was before Look at plane turned it square to the sketch's plane, to go back to; null otherwise. */
-    var lookedFrom: dittocad.viewport.Camera? by mutableStateOf(null)
+    internal var framed: Pair<Camera, Camera>? = null
 
     /** In 3D, the point the line being drawn goes on from: the last clicked, until the line ends. */
     var chainedFrom: SketchPointId? by mutableStateOf(null)
@@ -334,7 +333,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
         picked = emptyList()
         construction = false
         threeD = false
-        lookedFrom = null
+        framed = null
     }
 
     /**

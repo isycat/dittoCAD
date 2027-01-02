@@ -2,6 +2,9 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -62,6 +67,7 @@ import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.LocalMaths
 import com.isycat.compose.ditto.OnModelField
+import com.isycat.compose.ditto.Tooltip
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -109,6 +115,8 @@ fun Dimensions(
     edit: (String?) -> Unit = {},
     items: SizeItems = SizeItems.NONE,
     passive: Boolean = false,
+    lock: (DrivenSize) -> Unlocking? = { null },
+    unlock: (Unlocking) -> Unit = {},
     typing: () -> Unit = {},
     escaped: () -> Unit = {},
     opened: () -> Unit = {},
@@ -144,17 +152,18 @@ fun Dimensions(
     }
     val currentLabels = all.mapTo(HashSet()) { it.text }
     looks.values.forEach { it.keep(currentLabels) }
-    val mark = with(density) { (SIZE_MARK + LINK_SPACE).roundToPx() }
+    val padding = with(density) { SIZE_PADDING.roundToPx() * 2 }
+    val mark = with(density) { SIZE_MARK.roundToPx() }
+    val space = with(density) { LINK_SPACE.roundToPx() }
+    val locks = remember(driven, lock) { driven.map(lock) }
+    val lockBox = with(density) { LOCK_BOX.roundToPx() }
     val sizes = all.mapIndexed { index, annotation ->
-        styles[index].size(annotation.text).let {
-            if (linked.getOrNull(index - shown.size) ==
-                true
-            ) {
-                IntSize(it.width + mark, it.height)
-            } else {
-                it
-            }
-        }
+        val textSize = styles[index].size(annotation.text)
+        if (index < shown.size) return@mapIndexed textSize
+        val link = linked[index - shown.size]
+        val before = if (link) mark + space else 0
+        val after = if (locks[index - shown.size] != null) lockBox else 0
+        IntSize(textSize.width + padding + before + after, maxOf(textSize.height, if (link) mark else 0, after))
     }
     val labels = all.mapIndexed { index, annotation ->
         val size = sizes[index]
@@ -203,13 +212,17 @@ fun Dimensions(
                         size.annotation.text,
                         styles[shown.size + index],
                         linked[index],
-                        Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
+                        locks[index],
+                        null,
+                        Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}"),
                     )
                 } else {
                     SizeText(
                         size.annotation.text,
                         styles[shown.size + index],
                         linked[index],
+                        locks[index],
+                        unlock,
                         Modifier.then(size.move?.let { dragged(size.key, it, camera, width to height) { centre } } ?: Modifier)
                             .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
                             .then(
@@ -225,8 +238,7 @@ fun Dimensions(
                             .clickable {
                                 items.pick(size)
                                 edit(size.key)
-                            }
-                            .padding(horizontal = 2.dp),
+                            },
                     )
                 }
             }
@@ -257,8 +269,8 @@ internal fun seenSquare(annotation: Annotation, facing: (Vec3) -> Vec3): Annotat
 
 /** A driven size's [text] in [style], after a link mark where it is [linked]: it follows a parameter or a link. */
 @Composable
-private fun SizeText(text: String, style: Style, linked: Boolean, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+private fun SizeText(text: String, style: Style, linked: Boolean, lock: Unlocking?, unlock: ((Unlocking) -> Unit)?, modifier: Modifier) {
+    Row(modifier.padding(horizontal = SIZE_PADDING), verticalAlignment = Alignment.CenterVertically) {
         if (linked) {
             Icon(
                 Icons.Outlined.Link,
@@ -270,6 +282,40 @@ private fun SizeText(text: String, style: Style, linked: Boolean, modifier: Modi
             Spacer(Modifier.width(LINK_SPACE))
         }
         OutlinedText(text, style.text)
+        if (lock != null) SizeLock(style.text.color, lock, unlock)
+    }
+}
+
+private val LOCK_BOX = 20.dp
+
+@Composable
+private fun SizeLock(colour: Color, lock: Unlocking, unlock: ((Unlocking) -> Unit)?) {
+    if (unlock == null) {
+        LockMark(colour, open = false, modifier = Modifier)
+    } else {
+        val source = remember { MutableInteractionSource() }
+        val over by source.collectIsHoveredAsState()
+        Tooltip(UNLOCK_TITLE) {
+            LockMark(
+                colour,
+                over,
+                Modifier.testTag(SIZE_LOCK).pointerHoverIcon(PointerIcon.Hand).hoverable(source).pointerTarget()
+                    .clickable { unlock(lock) },
+            )
+        }
+    }
+}
+
+internal const val SIZE_LOCK = "size-lock"
+
+@Composable
+private fun LockMark(colour: Color, open: Boolean, modifier: Modifier) {
+    val icon = if (open) Icons.Outlined.LockOpen else Icons.Outlined.Lock
+    Box(modifier.size(LOCK_BOX).padding(start = LINK_SPACE), contentAlignment = Alignment.CenterStart) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, null, size = SIZE_MARK + OVERLAY_OUTLINE * 2, tint = Color.Black)
+            Icon(icon, UNLOCK_TITLE, size = SIZE_MARK, tint = if (open) HANDLE_LIT else colour)
+        }
     }
 }
 
@@ -1095,6 +1141,7 @@ private val GAP_PAD = 4.dp
 
 // The link mark before a linked value, and the room after it.
 private val SIZE_MARK = 12.dp
+private val SIZE_PADDING = 2.dp
 private val LINK_SPACE = 2.dp
 
 /** The tag of a linked value's mark on the model. */

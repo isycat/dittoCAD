@@ -42,10 +42,17 @@ fun sketchSizesShown(sketch: SketchDefinition, solved: SolvedSketch, parameters:
         fun changed(definition: SketchDefinition, change: (SketchConstraint) -> SketchConstraint) =
             definition.copy(constraints = definition.constraints.mapIndexed { at, old -> if (at == index) change(old) else old })
         val middle = sizeMiddle(sketch.constraints[index], sketch, solved)
+        val sector = sectorOf(sketch.constraints[index], sketch, solved)
         SketchSize(
             size,
             on = measuredOn(sketch.constraints[index], sketch, solved),
-            set = { definition, expression -> definition.resizedAt(index, expression, solved, parameters) },
+            set = { definition, expression ->
+                if (expression == size.expression) {
+                    definition
+                } else {
+                    definition.resizedAt(index, sector.converted(expression), solved, parameters)
+                }
+            },
             place = middle?.let { from ->
                 { definition, at -> changed(definition) { shownAt(it, ShownAt(at.x - from.x, at.y - from.y)) } }
             },
@@ -91,13 +98,21 @@ fun SketchSize.dragged(session: Session, feature: FeatureId, frame: Frame): Driv
     return with(shown) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands) }
 }
 
+internal fun SketchDefinition.released(offer: Unlocking.OfDimension): SketchDefinition {
+    if (constraints.getOrNull(offer.index) != offer.constraint) return this
+    val free = copy(constraints = constraints.filterIndexed { index, _ -> index != offer.index })
+    val at = shownAtOf(offer.constraint) ?: return free
+    return sizedCurves(offer.constraint, this).fold(free) { sketch, curve -> sketch.measuredAt(curve, at) }
+}
+
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {
     val sized = sketch.constraints.flatMap { sizedCurves(it, sketch) }.toSet()
     val unsized = sketch.curves.filter { it.id !in sized }
     // A side is shown once: not again where a side the same way, sized or shown before it, has its length.
+    val holds = sketch.heldLines()
     val sizedLines = sketch.curves.filter { it.id in sized }
     val lines = unsized.filterIsInstance<SketchCurve.Line>().filterNot { line ->
-        repeats(line, sizedLines + unsized.takeWhile { it != line }, sketch, solved)
+        repeats(line, sizedLines + unsized.takeWhile { it != line }, holds, solved)
     }
     return lines.mapNotNull { measuredLength(it, sketch, solved) } + unsized.mapNotNull { measuredRadius(it, sketch, solved) }
 }
@@ -111,30 +126,37 @@ private fun sizedCurves(constraint: SketchConstraint, sketch: SketchDefinition):
         is SketchConstraint.Radius -> return listOf(constraint.curve)
         else -> return emptyList()
     }
-    return sketch.curves.filterIsInstance<SketchCurve.Line>().filter { setOf(it.start, it.end) == ends }.map { it.id }
+    return listOfNotNull(sketch.linesBetween[ends])
 }
 
 /**
  * Whether [line] is held level, or upright, and as long as another such line among [others]: a rectangle's opposite
  * side, whose size its first side already shows, measured or held by a dimension.
  */
-private fun repeats(line: SketchCurve.Line, others: List<SketchCurve>, sketch: SketchDefinition, solved: SolvedSketch): Boolean {
-    val held = heldAs(line.id, sketch) ?: return false
+private fun repeats(line: SketchCurve.Line, others: List<SketchCurve>, holds: Map<SketchCurveId, Held>, solved: SolvedSketch): Boolean {
+    val held = holds[line.id] ?: return false
     val length = lengthOf(line, solved) ?: return false
     return others.filterIsInstance<SketchCurve.Line>().any { other ->
-        heldAs(other.id, sketch) == held && lengthOf(other, solved)?.let { abs(it - length) <= SAME * maxOf(1.0, length) } == true
+        holds[other.id] == held && lengthOf(other, solved)?.let { abs(it - length) <= SAME * maxOf(1.0, length) } == true
     }
 }
 
 /** How a constraint holds a line: level or upright. */
 private enum class Held { LEVEL, UPRIGHT }
 
-/** Whether [line] is held level or upright, by a constraint the sketch has, or null for neither. */
-private fun heldAs(line: SketchCurveId, sketch: SketchDefinition): Held? = sketch.constraints.firstNotNullOfOrNull {
-    when {
-        it is SketchConstraint.Horizontal && it.line == line -> Held.LEVEL
-        it is SketchConstraint.Vertical && it.line == line -> Held.UPRIGHT
-        else -> null
+private fun SketchDefinition.heldLines(): Map<SketchCurveId, Held> = buildMap {
+    val pending = ArrayDeque<SketchCurveId>()
+    axisHolds.forEach { (line, index) ->
+        put(line, if (constraints[index] is SketchConstraint.Horizontal) Held.LEVEL else Held.UPRIGHT)
+        pending.addLast(line)
+    }
+    while (pending.isNotEmpty()) {
+        val line = pending.removeFirst()
+        val across = if (getValue(line) == Held.LEVEL) Held.UPRIGHT else Held.LEVEL
+        rightAngles[line].orEmpty().filterNot { it in this }.forEach {
+            put(it, across)
+            pending.addLast(it)
+        }
     }
 }
 
@@ -256,36 +278,6 @@ fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: S
         ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
         ?: (constraint as? SketchConstraint.CircularPattern)?.let { solved.geometry.points[it.centre] }
 
-/** Where a sizing constraint's size was dragged to, or null. */
-fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
-    is SketchConstraint.Distance -> constraint.shownAt
-    is SketchConstraint.HorizontalDistance -> constraint.shownAt
-    is SketchConstraint.VerticalDistance -> constraint.shownAt
-    is SketchConstraint.Radius -> constraint.shownAt
-    is SketchConstraint.Angle -> constraint.shownAt
-    is SketchConstraint.Offset -> constraint.shownAt
-    is SketchConstraint.PointGap -> constraint.shownAt
-    is SketchConstraint.CurveGap -> constraint.shownAt
-    is SketchConstraint.LinearPattern -> constraint.shownAt
-    is SketchConstraint.CircularPattern -> constraint.shownAt
-    else -> null
-}
-
-/** [constraint] with its size shown [at]; one with no size as it is. */
-fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when (constraint) {
-    is SketchConstraint.Distance -> constraint.copy(shownAt = at)
-    is SketchConstraint.HorizontalDistance -> constraint.copy(shownAt = at)
-    is SketchConstraint.VerticalDistance -> constraint.copy(shownAt = at)
-    is SketchConstraint.Radius -> constraint.copy(shownAt = at)
-    is SketchConstraint.Angle -> constraint.copy(shownAt = at)
-    is SketchConstraint.Offset -> constraint.copy(shownAt = at)
-    is SketchConstraint.PointGap -> constraint.copy(shownAt = at)
-    is SketchConstraint.CurveGap -> constraint.copy(shownAt = at)
-    is SketchConstraint.LinearPattern -> constraint.copy(shownAt = at)
-    is SketchConstraint.CircularPattern -> constraint.copy(shownAt = at)
-    else -> constraint
-}
-
 /**
  * A size the curve being drawn has so far, from [from] to [to] in the sketch's plane, reading [text]: a [radius] from
  * its centre, or a length, set off towards [away] where that is given.
@@ -310,6 +302,10 @@ private fun withSides(mode: SketchMode, size: LiveSize): LiveSize =
 fun liveSizes(mode: SketchMode): List<LiveSize> {
     mode.corners?.let { return listOfNotNull(it.cuts.firstOrNull()?.previewSize()) }
     val pointer = mode.previewPoint() ?: return emptyList()
+    return drawingSizes(mode, pointer).filter { shows(mode, it) }
+}
+
+private fun drawingSizes(mode: SketchMode, pointer: Vec2): List<LiveSize> {
     val placed = mode.placed.map { it.at }
     fun length(a: Vec2, b: Vec2) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)))
     fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Units.onModel.length(centre.distanceTo(rim))}", radius = true)
@@ -330,7 +326,7 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it * 2.0 - pointer, pointer) }.orEmpty()
         SketchTool.CIRCLE, SketchTool.POLYGON -> listOfNotNull(placed.firstOrNull()?.let { withSides(mode, radius(it, pointer)) })
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
-    }.filter { shows(mode, it) }
+    }
 }
 
 private fun CornerCut.previewSize(): LiveSize {

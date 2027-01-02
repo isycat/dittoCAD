@@ -4,11 +4,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.LockedThing
+import dittocad.model.document.SketchConstraint
 import dittocad.model.document.isLocked
 import dittocad.model.document.locking
 import dittocad.model.document.lockingContents
 import dittocad.model.document.lockingPart
+import dittocad.model.evaluation.lockedRound
 
 /**
  * What Lock or Unlock acts on: each element, volume and part selected, one or several (docs/ux-standards.md, "Every
@@ -90,6 +94,8 @@ sealed interface Unlocking {
 
     data class OfParameter(override val name: String) : Unlocking
 
+    data class OfDimension(val sketch: FeatureId, val index: Int, val constraint: SketchConstraint, override val name: String) : Unlocking
+
     data class OfThing(val thing: LockedThing) : Unlocking {
         override val name: String get() = thing.name
     }
@@ -100,11 +106,40 @@ fun Session.unlock(offer: Unlocking) {
     view.unlockOffer = null
     when (offer) {
         is Unlocking.OfParameter -> unlockParameter(offer.name)
+        is Unlocking.OfDimension -> editSketch(offer.sketch) { it.released(offer) }
         is Unlocking.OfThing -> when (val thing = offer.thing) {
             is LockedThing.OfElement -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
             is LockedThing.OfContents -> changeDocument(document.updatingPart(thing.part) { it.lockingContents(thing.id, false) })
             is LockedThing.OfVolume -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
             is LockedThing.OfPart -> changeDocument(document.lockingPart(thing.part, false))
         }
+    }
+}
+
+internal fun Session.locksForSizes(feature: Feature?): (DrivenSize) -> Unlocking? {
+    val sketch = view.sketch.feature
+    val definition = sketchOf(this, sketch)
+    if (sketch != null && definition != null) {
+        return { size ->
+            (size.stands as? SketchItem.Constraint)?.index?.let { index ->
+                definition.constraints.getOrNull(index)?.let { Unlocking.OfDimension(sketch, index, it, size.annotation.text) }
+            }
+        }
+    }
+    val lock = lockOn(feature)?.let { Unlocking.OfThing(it) }
+    val locked = lockedParameters()
+    return { size ->
+        lock ?: NAME.findAll(size.expression).firstOrNull { it.value in locked }?.let { Unlocking.OfParameter(it.value) }
+    }
+}
+
+private fun Session.lockOn(feature: Feature?): LockedThing? {
+    val parent = part.lockedRound(feature?.element, view.editing)?.let(part::element)
+    return when {
+        part.locked -> LockedThing.OfPart(part.id, part.name)
+        parent?.locked == true -> LockedThing.OfElement(part.id, parent.id, parent.name)
+        parent != null -> LockedThing.OfContents(part.id, parent.id, parent.name)
+        feature?.locked == true -> LockedThing.OfVolume(part.id, feature.id, feature.name)
+        else -> null
     }
 }

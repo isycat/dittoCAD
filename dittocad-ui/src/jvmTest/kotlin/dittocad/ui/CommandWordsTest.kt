@@ -47,7 +47,7 @@ class CommandWordsTest {
             "push pull" to Commands.PRESS_PULL,
             "replace face" to Commands.MAKE_COINCIDENT,
             "horizontal" to SketchCommands.constraintCommand(ConstraintKind.HORIZONTAL),
-            "vertical" to SketchCommands.constraintCommand(ConstraintKind.VERTICAL),
+            "vertical" to SketchCommands.constraintCommand(ConstraintKind.HORIZONTAL),
             "zoom to fit" to Commands.FRAME_ALL,
             "break link" to Commands.UNLINK,
             "array" to Commands.PATTERN,

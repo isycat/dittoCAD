@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -9,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -29,7 +32,17 @@ import kotlin.math.roundToInt
 const val CONSTRAINT_MARK = "constraint-mark"
 
 /** A constraint's mark on the drawing: which constraint, its kind, and where on the sketch's plane it stands. */
-class ConstraintMark(val index: Int, val kind: ConstraintKind, val at: Vec2)
+class ConstraintMark(val index: Int, val kind: ConstraintKind, val at: Vec2, val corner: Pair<Vec2, Vec2>? = null)
+
+private fun SketchConstraint.Perpendicular.corner(index: Int, sketch: SketchDefinition, solved: SolvedSketch): ConstraintMark? {
+    val first = sketch.curvesById[a] as? SketchCurve.Line ?: return null
+    val second = sketch.curvesById[b] as? SketchCurve.Line ?: return null
+    val point = first.ends.intersect(second.ends.toSet()).singleOrNull() ?: return null
+    val points = solved.geometry.points
+    val at = points[point] ?: return null
+    fun end(line: SketchCurve.Line) = line.ends.singleOrNull { it != point }?.let(points::get)
+    return end(first)?.let { p -> end(second)?.let { q -> ConstraintMark(index, ConstraintKind.PERPENDICULAR, at, p to q) } }
+}
 
 /**
  * Where [sketch]'s constraints stand on its drawing: a level or upright line's at its middle, those between two curves
@@ -42,6 +55,9 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
         sketch.curveOf(a)?.let { first -> sketch.curveOf(b)?.let { Nearest.between(first, it, solved) } }?.let { (p, q) -> (p + q) * HALF }
     }
     return sketch.constraints.flatMapIndexed { index, constraint ->
+        if (constraint is SketchConstraint.Perpendicular) {
+            constraint.corner(index, sketch, solved)?.let { return@flatMapIndexed listOf(it) }
+        }
         val (kind, places) = when (constraint) {
             is SketchConstraint.Horizontal -> ConstraintKind.HORIZONTAL to listOf(curveAt(constraint.line))
             is SketchConstraint.Vertical -> ConstraintKind.VERTICAL to listOf(curveAt(constraint.line))
@@ -128,23 +144,40 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
                 picked -> Picked
                 else -> colors.onSurfaceVariant
             }
-            val x = (pixel.x + lift + order * step).roundToInt()
-            val y = (pixel.y - lift - step).roundToInt()
-            Box(
-                Modifier.offset { IntOffset(x, y) }.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}")
-                    .background(if (item == mode.hovered || picked) colors.surfaceHighest else colors.surfaceHigh, RoundedCornerShape(8.dp))
-                    .pointerPresses(item) { step ->
-                        when (step.kind) {
-                            StepKind.ENTER -> mode.hovered = item
-                            StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
-                            StepKind.PRESS -> mode.pick(item, adding = step.keyboardModifiers.addsToSelection)
-                            else -> Unit
-                        }
-                    }.padding(MARK_PADDING),
-            ) {
-                Icon(mark.kind.icon, mark.kind.title, size = MARK - MARK_PADDING * 2, tint = tint)
+            val target = Modifier.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}").pointerPresses(item) { event ->
+                when (event.kind) {
+                    StepKind.ENTER -> mode.hovered = item
+                    StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
+                    StepKind.PRESS -> mode.pick(item, adding = event.keyboardModifiers.addsToSelection)
+                    else -> Unit
+                }
+            }
+            val corner = mark.corner
+            if (corner != null) {
+                CornerMark(target, tint, pixel, corner) { camera().project(lifted(solved.frame, it), width, height)?.pixel }
+            } else {
+                val x = (pixel.x + lift + order * step).roundToInt()
+                val y = (pixel.y - lift - step).roundToInt()
+                val plate = if (item == mode.hovered || picked) colors.surfaceHighest else colors.surfaceHigh
+                Box(Modifier.offset { IntOffset(x, y) }.then(target).background(plate, RoundedCornerShape(8.dp)).padding(MARK_PADDING)) {
+                    Icon(mark.kind.icon, mark.kind.title, size = MARK - MARK_PADDING * 2, tint = tint)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CornerMark(target: Modifier, tint: Color, vertex: Vec2, corner: Pair<Vec2, Vec2>, project: (Vec2) -> Vec2?) {
+    val reach = with(LocalDensity.current) { (MARK / 2).toPx() }
+    fun arm(point: Vec2) = project(point)?.minus(vertex)?.takeIf { it.length > 0.0 }?.let { it * (reach / it.length) }
+    val a = arm(corner.first) ?: return
+    val b = arm(corner.second) ?: return
+    val at = vertex + a + b
+    Canvas(Modifier.offset { IntOffset((at.x - reach).roundToInt(), (at.y - reach).roundToInt()) }.then(target)) {
+        val stroke = 1.2.dp.toPx()
+        drawLine(tint, center, center - Offset(a.x.toFloat(), a.y.toFloat()), stroke)
+        drawLine(tint, center, center - Offset(b.x.toFloat(), b.y.toFloat()), stroke)
     }
 }
 

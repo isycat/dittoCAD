@@ -1,48 +1,25 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
-import androidx.compose.material.icons.automirrored.outlined.ShowChart
-import androidx.compose.material.icons.outlined.Adjust
-import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Commit
-import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.CropFree
-import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.Hexagon
-import androidx.compose.material.icons.outlined.HorizontalRule
-import androidx.compose.material.icons.outlined.HorizontalSplit
-import androidx.compose.material.icons.outlined.LineStyle
-import androidx.compose.material.icons.outlined.LinearScale
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material.icons.outlined.Looks
-import androidx.compose.material.icons.outlined.NearMe
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SaveAs
-import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Start
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material.icons.outlined.TripOrigin
-import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material.icons.outlined.VerticalAlignCenter
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,7 +72,6 @@ object SketchCommands {
     const val UNLINK_CURVES = "sketch.unlink-curves"
     const val CONSTRUCTION = "sketch.construction"
     const val DRAW_3D = "sketch.3d"
-    const val LOOK_AT_PLANE = "sketch.look-at-plane"
     const val SPLIT = "sketch.split"
     const val SPLIT_BY_REGION = "sketch.split-by-region"
     const val IMPORT_DXF = "sketch.import-dxf"
@@ -282,7 +258,7 @@ object SketchCommands {
             EXTRUDE,
             Sweep.EXTRUDE.title,
             CREATE,
-            Icons.Outlined.Upload,
+            Glyphs.Extrude,
             forSelection = true,
             available = { it.sketchToSweep() != null || it.faceToExtrude() != null || it.profilesFor(Sweep.EXTRUDE) != null },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), Language.spoken.pickASketchOrAFlat())),
@@ -298,7 +274,7 @@ object SketchCommands {
             REVOLVE,
             Sweep.REVOLVE.title,
             CREATE,
-            Icons.Outlined.Autorenew,
+            Glyphs.Revolve,
             forSelection = true,
             available = { it.sketchToSweep() != null || it.faceToRevolve() != null || it.profilesFor(Sweep.REVOLVE) != null },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), PICK_SKETCH_OR_FACE)),
@@ -317,7 +293,7 @@ object SketchCommands {
             SWEEP,
             Sweep.SWEEP.title,
             CREATE,
-            Icons.Outlined.Timeline,
+            Glyphs.Sweep,
             forSelection = true,
             available = { workspace ->
                 workspace.sketchToSweep() != null || workspace.faceToSweepFrom() != null || workspace.profilesFor(Sweep.SWEEP) != null
@@ -392,15 +368,8 @@ object SketchCommands {
                 part.view.announce(DRAWING_ON_PLANE)
             }
         },
-        // Square to the sketch's own plane, whichever way it lies; again, back to the view as it was.
-        Command(LOOK_AT_PLANE, Language.spoken.lookAtPlane(), SKETCH, Icons.Outlined.CropFree, available = {
-            it.openSketch() != null
-        }) { workspace ->
-            val (part, sketch) = checkNotNull(workspace.openSketch())
-            part.lookAtPlane(sketch)
-        },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
-        Command(CONSTRUCTION, Language.spoken.construction(), SKETCH, Icons.Outlined.LineStyle, available = {
+        Command(CONSTRUCTION, Language.spoken.construction(), SKETCH, Glyphs.Construction, available = {
             it.openSketch() != null
         }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
@@ -423,7 +392,7 @@ object SketchCommands {
         },
         // The curves picked drawn again alongside, outward, held that far off them by one size; with none picked, the
         // offset tool, which offsets the chain or loop clicked.
-        Command(OFFSET, Language.spoken.offset(), SKETCH, Icons.Outlined.FilterNone, forSelection = true, available = {
+        Command(OFFSET, Language.spoken.offset(), SKETCH, Glyphs.Offset, forSelection = true, available = {
             it.openSketch() != null
         }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
@@ -519,29 +488,30 @@ object SketchCommands {
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).chooseSketchTool(tool)
         }
-    } + ConstraintKind.entries.map { kind ->
+    } + constraintTools.map { kind ->
         // Offered whatever is picked: what is picked made the constraint at once, else the tool waits for the rest (report 351).
-        Command(constraintCommand(kind), kind.title, SKETCH, kind.icon, available = { it.openSketch() != null }) { workspace ->
+        Command(constraintCommand(kind), kind.toolTitle, SKETCH, kind.toolIcon, available = { it.openSketch() != null }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
             part.constrainOrArm(kind, sketch)
         }
     }
 
     fun toolIcon(tool: SketchTool): ImageVector = when (tool) {
-        SketchTool.SELECT -> Icons.Outlined.NearMe
-        SketchTool.LINE -> Icons.AutoMirrored.Outlined.ShowChart
-        SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Icons.Outlined.CropSquare
+        SketchTool.SELECT -> Glyphs.Select
+        SketchTool.LINE -> Glyphs.Line
+        SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Glyphs.Rectangle
         SketchTool.POLYGON -> Icons.Outlined.Hexagon
-        SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS -> Icons.Outlined.RadioButtonUnchecked
-        SketchTool.ARC, SketchTool.ARC_3_POINTS, SketchTool.TANGENT_ARC -> Icons.Outlined.Looks
+        SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS -> Icons.Outlined.RadioButtonUnchecked
+        SketchTool.CIRCLE_3_POINTS -> Glyphs.Circle3
+        SketchTool.ARC, SketchTool.ARC_3_POINTS, SketchTool.TANGENT_ARC -> Glyphs.Arc
         SketchTool.SLOT -> Glyphs.Slot
         SketchTool.TEXT -> Icons.Outlined.TextFields
-        SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
-        SketchTool.SPLIT -> Icons.Outlined.HorizontalSplit
+        SketchTool.TRIM -> Glyphs.Trim
+        SketchTool.SPLIT -> Glyphs.Split
         SketchTool.EXTEND -> Icons.Outlined.Start
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner
         SketchTool.CHAMFER -> Glyphs.Chamfer
-        SketchTool.OFFSET -> Icons.Outlined.FilterNone
+        SketchTool.OFFSET -> Glyphs.Offset
         SketchTool.USE_EDGE -> Icons.Outlined.Link
     }
 
@@ -604,19 +574,19 @@ class Need(val points: Int = 0, val lines: Int = 0, val rounds: Int = 0, val cur
  * sketch's plane, so free points and lines can take it too (decision of 2026-11-30: the others hold flat points only).
  */
 enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVector, val needs: List<Need>, val inSpace: Boolean = false) {
-    HORIZONTAL({ Language.spoken.level() }, Icons.Outlined.HorizontalRule, listOf(Need(lines = 1))) {
+    HORIZONTAL({ Language.spoken.level() }, Glyphs.Level, listOf(Need(lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.oneLine()?.let { SketchConstraint.Horizontal(it.id) }
     },
-    VERTICAL({ Language.spoken.upright() }, Icons.Outlined.Height, listOf(Need(lines = 1))) {
+    VERTICAL({ Language.spoken.upright() }, Glyphs.Upright, listOf(Need(lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.oneLine()?.let { SketchConstraint.Vertical(it.id) }
     },
-    PARALLEL({ Language.spoken.parallel() }, Icons.Outlined.Pause, listOf(Need(lines = 2)), inSpace = true) {
+    PARALLEL({ Language.spoken.parallel() }, Glyphs.Parallel, listOf(Need(lines = 2)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Parallel(a.id, b.id) }
     },
-    COLLINEAR({ Language.spoken.inLine() }, Icons.Outlined.LinearScale, listOf(Need(lines = 2))) {
+    COLLINEAR({ Language.spoken.inLine() }, Glyphs.InLine, listOf(Need(lines = 2))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Collinear(a.id, b.id) }
     },
-    SYMMETRIC({ Language.spoken.mirroredAboutTheLine() }, Icons.Outlined.Compare, listOf(Need(points = 2, lines = 1))) {
+    SYMMETRIC({ Language.spoken.mirroredAboutTheLine() }, Glyphs.Symmetric, listOf(Need(points = 2, lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = if (picks.count == POINTS_AND_LINE && picks.points.size == 2 &&
             picks.lines.size == 1
         ) {
@@ -625,7 +595,7 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
             null
         }
     },
-    PERPENDICULAR({ Language.spoken.perpendicular() }, Icons.Outlined.SquareFoot, listOf(Need(lines = 2)), inSpace = true) {
+    PERPENDICULAR({ Language.spoken.perpendicular() }, Glyphs.Perpendicular, listOf(Need(lines = 2)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Perpendicular(a.id, b.id) }
     },
     EQUAL({ Language.spoken.equal() }, Icons.Outlined.DragHandle, listOf(Need(lines = 2), Need(rounds = 2)), inSpace = true) {
@@ -638,20 +608,20 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
     },
     COINCIDENT(
         { Language.spoken.coincident() },
-        Icons.Outlined.Adjust,
+        Glyphs.Coincident,
         listOf(Need(points = 2), Need(points = 1, curves = 1)),
         inSpace = true,
     ) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
             picks.count != 2 -> null
             picks.points.size == 2 -> SketchConstraint.Coincident(picks.points[0], picks.points[1])
-            // A point and a curve: the point on it, as "On the curve" holds it.
+            // A point can coincide with any curve.
             else -> ON_CURVE.of(picks, solved)
         }
     },
     TANGENT(
         { Language.spoken.touching() },
-        Icons.Outlined.RadioButtonChecked,
+        Glyphs.Tangent,
         listOf(Need(lines = 1, rounds = 1), Need(rounds = 2), Need(points = 1, rounds = 1)),
     ) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
@@ -665,12 +635,12 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
             else -> null
         }
     },
-    CONCENTRIC({ Language.spoken.concentric() }, Icons.Outlined.TripOrigin, listOf(Need(rounds = 2))) {
+    CONCENTRIC({ Language.spoken.concentric() }, Glyphs.Concentric, listOf(Need(rounds = 2))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.rounds.takeIf { picks.count == 2 && it.size == 2 }
             ?.takeIf { (a, b) -> a.centre != b.centre }
             ?.let { (a, b) -> SketchConstraint.Concentric(a.id, b.id) }
     },
-    ON_CURVE({ Language.spoken.onTheCurve() }, Icons.Outlined.Commit, listOf(Need(points = 1, curves = 1)), inSpace = true) {
+    ON_CURVE({ Language.spoken.onTheCurve() }, Glyphs.OnLine, listOf(Need(points = 1, curves = 1)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? {
             val curve = (if (picks.free) picks.lines else picks.lines + picks.rounds + picks.splines).singleOrNull()
             return if (picks.count == 2 && picks.points.size == 1 &&
@@ -682,7 +652,7 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
             }
         }
     },
-    MIDPOINT({ Language.spoken.halfwayAlongTheLine() }, Icons.Outlined.VerticalAlignCenter, listOf(Need(points = 1, lines = 1))) {
+    MIDPOINT({ Language.spoken.halfwayAlongTheLine() }, Glyphs.Halfway, listOf(Need(points = 1, lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = if (picks.count == 2 && picks.points.size == 1 && picks.lines.size == 1) {
             SketchConstraint.Midpoint(picks.points[0], picks.lines[0].id)
         } else {
@@ -729,7 +699,7 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
     fun on(picks: Picks, solved: SolvedSketch): SketchConstraint? = if (picks.free && !inSpace) null else of(picks, solved)
 
     /** What it takes, in words, each choice of [needs] in turn. */
-    fun wants(): String = needs.joinToString(", or ") { it.describe() }
+    fun wants(): String = if (this == ON_CURVE) Language.spoken.aPointAndALine() else needs.joinToString(", or ") { it.describe() }
 
     /** Whether more could be picked after [picks] to make a constraint of this kind. */
     fun wantsMore(picks: Picks): Boolean = needs.any { it.holds(picks) && it.size > picks.count }

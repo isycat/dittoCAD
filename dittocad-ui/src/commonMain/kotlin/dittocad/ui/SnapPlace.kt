@@ -155,7 +155,7 @@ internal fun Session.chooseInSketch(feature: FeatureId, item: SketchItem, adding
     val sketch = sketchOf(this, feature)
     val solved = evaluation.sketches[feature]
     val takes = item in mode.picked || (sketch != null && solved != null && kind.accepts(mode.picked + item, sketch, solved))
-    if (!takes) return refuse(Problem("${kind.title} takes ${kind.wants()}", remedy = "Pick ${kind.wants()}"))
+    if (!takes) return refuse(Problem("${kind.toolTitle} takes ${kind.wants()}", remedy = "Pick ${kind.wants()}"))
     mode.pick(item, adding = true)
     if (sketch != null && !kind.wantsMore(Picks(mode.picked, sketch))) constrainArmed(feature)
 }

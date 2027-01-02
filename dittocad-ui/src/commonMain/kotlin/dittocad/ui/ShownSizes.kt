@@ -19,7 +19,12 @@ import dittocad.viewport.annotate
  * The sizes on the model as one view sees them: [driven], those to edit where they are drawn, what setting one does,
  * [set], and [notes], those only read off the model.
  */
-internal class SizesSeen(val driven: List<DrivenSize>, val set: (DrivenSize, String) -> Unit, val notes: List<Annotation>)
+internal class SizesSeen(
+    val driven: List<DrivenSize>,
+    val set: (DrivenSize, String) -> Unit,
+    val notes: List<Annotation>,
+    val lock: (DrivenSize) -> Unlocking? = { null },
+)
 
 /**
  * The sizes [session]'s selection shows on the model, found again only where what they are found from changed: what
@@ -50,7 +55,9 @@ internal fun sizesFound(session: Session): ByView<SizesSeen> {
         return EMPTY_SIZES
     }
     val own = FaceSizesFound(session)
-    val listed = sizesListed(session, session.evaluation.parameters.inScope, own)
+    val feature = sizedFeature(session)
+    val listed = sizesListed(session, session.evaluation.parameters.inScope, own, feature)
+    val lock = session.locksForSizes(feature)
     val relations = relationSizes(session)
     val notes = notesFound(session, own)
     // The handles shown size a picked face's move, or the one tapped to type: asked of their own holder only then.
@@ -59,7 +66,7 @@ internal fun sizesFound(session: Session): ByView<SizesSeen> {
     return ByView { view ->
         val handles = if (handled) session.handlesKept.found?.seenBy(view.camera) else null
         val (sizes, set) = withRelationSizes(session, listed.at(view), relations, handles)
-        SizesSeen(sizes, set, notes.of(view, sizes))
+        SizesSeen(sizes, set, notes.of(view, sizes), lock)
     }.once()
 }
 
@@ -71,9 +78,9 @@ private fun sizesListed(
     session: Session,
     values: Map<String, Quantity>,
     own: FaceSizesFound,
+    feature: Feature?,
 ): ByView<Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>> {
     (openSketchSizes(session, values) ?: typedTurn(session))?.let { return it }
-    val feature = sizedFeature(session)
     // A selected face shows its own sizes; a selected feature all of them.
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
     // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.

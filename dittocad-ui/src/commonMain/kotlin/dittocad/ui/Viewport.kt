@@ -504,6 +504,8 @@ private fun SizesAndHandles(
             },
             liveField = { if (session.view.images.scaling == null) DrawingSizeField(session) else ScaleLengthField(session) },
             driven = driven,
+            lock = sized.lock,
+            unlock = { session.view.unlockOffer = it },
             check = { size ->
                 size.drive?.let(session::driveCheck)
                     ?: expressionCheck(values, size.dimension)
@@ -515,7 +517,7 @@ private fun SizesAndHandles(
             edit = { session.view.editingSize = it },
             items = sketchSizeItems(session, menu),
             // A constraint waiting for its picks takes the geometry, never a size drawn over it.
-            passive = session.view.sketch.let { it.feature != null && it.arming != null },
+            passive = session.view.sketch.let { it.feature != null && (it.arming != null || it.tool != SketchTool.SELECT) },
             typing = {
                 session.view.reaching = null
                 session.view.startingHold?.letGo()
@@ -527,7 +529,7 @@ private fun SizesAndHandles(
             },
             // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
             opened = {
-                session.typed.begin()
+                session.typed.beginSize()
                 session.view.images.scaling?.opened()
             },
             closed = session.typed::end,
