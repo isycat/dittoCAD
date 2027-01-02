@@ -354,17 +354,39 @@ internal fun aside(frame: dittocad.kernel.math.Frame, a: Vec2, b: Vec2, middle: 
     return lifted(frame, a + outward * (1 / length)) - lifted(frame, a)
 }
 
-/**
- * A circle's or an arc's radius, from its centre towards where it was dragged to, [shownAt], or else up and to the
- * right, off the level and upright sizes that meet at a centre.
- */
+/** A radius points to the drawn part of the circle, even when its label is dragged past an end. */
 internal fun radiusOf(curve: SketchCurve, solved: SolvedSketch, text: String, shownAt: ShownAt? = null): Annotation? {
     val centre = curve.centre?.let(solved.geometry.points::get) ?: return null
     val radius = solved.geometry.radii[curve.id] ?: return null
-    val toward = shownAt?.let { Vec2(it.x, it.y) }?.takeIf { it.x != 0.0 || it.y != 0.0 } ?: Vec2(1.0, 1.0)
-    val rim = centre + toward * (radius / sqrt(toward.x * toward.x + toward.y * toward.y))
-    val label = shownAt?.let { lifted(solved.frame, centre + Vec2(it.x, it.y)) }
-    return Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, rim), text, label)
+    val offset = shownAt?.let { Vec2(it.x, it.y) }
+    val toward = offset?.takeIf { it.length > 0.0 }
+    val way = if (curve is SketchCurve.Arc) {
+        val points = solved.geometry.points
+        arcDirection(points[curve.start], points[curve.end], centre, toward) ?: return null
+    } else {
+        toward ?: Vec2(1.0, 1.0)
+    }
+    val rim = centre + way * (radius / way.length)
+    val label = offset?.let { lifted(solved.frame, centre + it) }
+    return Annotation.Radius(lifted(solved.frame, centre), lifted(solved.frame, rim), text, label, onArc = curve is SketchCurve.Arc)
+}
+
+private fun arcDirection(from: Vec2?, to: Vec2?, centre: Vec2, toward: Vec2?): Vec2? {
+    if (from == null || to == null || from == centre || to == centre) return null
+    val first = from - centre
+    val last = to - centre
+    val start = directionOf(first)
+    val span = sweepOf(start, directionOf(last))
+    if (toward == null) {
+        val middle = start + span * HALF
+        return Vec2(cos(middle), sin(middle))
+    }
+    val angle = sweepOf(start, directionOf(toward))
+    return when {
+        angle <= span -> toward
+        angle - span < 2 * PI - angle -> last
+        else -> first
+    }
 }
 
 /** The expression a sizing constraint holds, or null for a constraint with no size. */

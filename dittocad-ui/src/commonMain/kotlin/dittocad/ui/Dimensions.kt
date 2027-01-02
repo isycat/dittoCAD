@@ -161,7 +161,8 @@ fun Dimensions(
         val size = sizes[index]
         LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
     }
-    val places = apart(labels, with(density) { APART.toPx() }, covered)
+    val ends = all.flatMap { arcEnds(it, project, density) }
+    val places = apart(labels, with(density) { APART.toPx() }, covered, ends)
     val active = liveEditing?.takeIf { it in live.indices }?.plus(annotations.size)
     // The size open for typing with nowhere to stand, under a panel or seen edge on, once the view is [still]: it is
     // [unplaced], so the value is typed somewhere it shows and the keyboard never goes nowhere.
@@ -367,22 +368,23 @@ internal fun badgesApart(centres: List<Offset?>, diameter: Int): List<Offset?> {
  * [step] pixels at a time beyond its own height, to the nearest place that is free, as far as it takes to come out from
  * under what covers it; where none is near, where it reads best.
  */
-private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>): List<LabelPlace?> {
+private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>, ends: List<Rect> = emptyList()): List<LabelPlace?> {
     val order = placings.indices.sortedBy { !placings[it].fixed }
-    return order.fold(emptyMap<Int, LabelPlace>() to covered) { (placed, taken), index ->
+    val reserved = covered + ends
+    return order.fold(emptyMap<Int, LabelPlace>() to reserved) { (placed, taken), index ->
         val placing = placings[index]
         val place = placing.place ?: return@fold placed to taken
         // Text lying in its plane stays there, unless it would stand over what covers the view there, as the move
         // handle: then it moves off it, upright, as other text does.
-        val printedClear = place.printed != null && covered.none { it.overlaps(boxOf(place, placing.size)) }
-        val chosen = if (placing.fixed || printedClear) {
+        val box = boxOf(place, placing.size)
+        val printedClear = place.printed != null && covered.none { it.overlaps(box) }
+        val chosen = if ((placing.fixed || printedClear) && ends.none { it.overlaps(box) }) {
             place
         } else {
             val radians = place.angle * PI.toFloat() / HALF_TURN
             val unit = placing.size.height + step
             val square = Offset(-sin(radians), cos(radians)) * unit
-            val box = boxOf(place, placing.size)
-            val tries = covered.filter { it.overlaps(box) }.maxOfOrNull { ceil(max(it.width, it.height) / unit).toInt() + 1 }
+            val tries = reserved.filter { it.overlaps(box) }.maxOfOrNull { ceil(max(it.width, it.height) / unit).toInt() + 1 }
                 ?.coerceAtLeast(TRIES) ?: TRIES
             (listOf(0) + (1..tries).flatMap { listOf(it, -it) }).asSequence()
                 .map {
@@ -394,10 +396,30 @@ private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>
                         LabelPlace(place.centre + square * it.toFloat(), place.angle, gap = false)
                     }
                 }
-                .firstOrNull { tried -> taken.none { it.overlaps(boxOf(tried, placing.size)) } } ?: place
+                .firstOrNull { tried ->
+                    val candidate = boxOf(tried, placing.size)
+                    taken.none { it.overlaps(candidate) }
+                } ?: outsideArrows(place, box, ends, step)
         }
         (placed + (index to chosen)) to (taken + boxOf(chosen, placing.size))
     }.first.let { placed -> placings.indices.map { placed[it] } }
+}
+
+private fun outsideArrows(place: LabelPlace, box: Rect, ends: List<Rect>, step: Float): LabelPlace {
+    if (ends.none { it.overlaps(box) }) return place
+    val top = ends.filter { it.left < box.right && box.left < it.right }.minOf { it.top }
+    return LabelPlace(place.centre + Offset(0f, top - box.bottom - step), place.angle, gap = false)
+}
+
+internal fun arcEnds(annotation: Annotation, project: (Vec3) -> Offset?, density: Density): List<Rect> {
+    if (annotation !is Annotation.Radius || !annotation.onArc) return emptyList()
+    val tip = project(annotation.to) ?: return emptyList()
+    val centre = project(annotation.centre) ?: return emptyList()
+    return with(density) {
+        val dot = (CENTRE_DOT + GAP_PAD).toPx()
+        val head = (ARROW_LENGTH + ARROW_HALF_WIDTH + GAP_PAD).toPx()
+        listOf(Rect(centre, dot), Rect(tip, head))
+    }
 }
 
 /** The screen's upright box round text [size] pixels at [place], turned as it is drawn. */
@@ -699,7 +721,7 @@ private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, densi
     val (start, end, side) = lineOf(annotation, project, density, clear.facing) ?: return null
     val along = end - start
     val length = along.getDistance()
-    if (length == 0f) return null
+    if (length == 0f) return collapsedArcLabel(annotation, end, size, density)
     val unit = along / length
     val angle = upright((atan2(along.y, along.x) * DEGREES_PER_RADIAN / PI).toFloat())
     val middle = (start + end) / 2f
@@ -717,6 +739,12 @@ private fun placeLabel(annotation: Annotation, project: (Vec3) -> Offset?, densi
         pastEnd(annotation, start, end, with(density) { (ARROW_LENGTH + OUTSIDE_TAIL).toPx() } + pad + half) to 0f
     }
     return LabelPlace(clear.along(at, unit, slide, half, size.height / 2f), angle, gap = false)
+}
+
+private fun collapsedArcLabel(annotation: Annotation, tip: Offset, size: IntSize, density: Density): LabelPlace? {
+    if (annotation !is Annotation.Radius || !annotation.onArc) return null
+    val reach = with(density) { (ARROW_LENGTH + OUTSIDE_TAIL + GAP_PAD).toPx() } + size.width / 2f
+    return LabelPlace(tip + Offset(reach, 0f), 0f, gap = false)
 }
 
 /** Where text goes past a short line's arrows, [reach] pixels on: past a radius's arc, or past a length's right-hand end. */
@@ -988,6 +1016,10 @@ private fun DrawScope.angle(angle: Annotation.Angle, project: (Vec3) -> Offset?,
 private fun DrawScope.radius(radius: Annotation.Radius, project: (Vec3) -> Offset?, gap: Gap?, style: Style, beyond: Gap?) {
     val centre = project(radius.centre) ?: return
     val to = project(radius.to) ?: return
+    if (radius.onArc) {
+        arcRadius(centre, to, gap, style, beyond)
+        return
+    }
     if ((to - centre).getDistance() < MIN_SPAN.toPx()) return
     drawCircle(style.line, CENTRE_DOT.toPx(), centre)
     if (beyond == null && !arrowsInside((to - centre).getDistance(), this)) {
@@ -1004,12 +1036,32 @@ private fun DrawScope.radius(radius: Annotation.Radius, project: (Vec3) -> Offse
     arrow(to, to - centre, style)
 }
 
+private fun DrawScope.arcRadius(centre: Offset, tip: Offset, gap: Gap?, style: Style, beyond: Gap?) {
+    drawCircle(style.line, CENTRE_DOT.toPx(), centre)
+    val length = (tip - centre).getDistance()
+    when {
+        length == 0f -> {
+            drawLine(style.line, tip, tip + Offset((ARROW_LENGTH + OUTSIDE_TAIL).toPx(), 0f), LINE.toPx())
+            arrow(tip, Offset(-1f, 0f), style)
+        }
+        !arrowsInside(length, this) -> pointingIn(tip, centre, style)
+        else -> {
+            gapped(centre, tip, gap, style)
+            arrow(tip, tip - centre, style)
+        }
+    }
+    beyond?.let { leader(tip, it.at, it.half, style) }
+}
+
 /** A line on from [line]'s nearer end to text [size] pixels at [at] dragged past it, stopping short of the text. */
 private fun DrawScope.beyond(line: SpanLine, at: Offset, size: IntSize, style: Style) {
     val end = listOf(line.start, line.end).minBy { (it - at).getDistance() }
+    leader(end, at, size.width / 2f + GAP_PAD.toPx(), style)
+}
+
+private fun DrawScope.leader(end: Offset, at: Offset, short: Float, style: Style) {
     val way = at - end
     val length = way.getDistance()
-    val short = size.width / 2f + GAP_PAD.toPx()
     if (length > short) drawLine(style.line, end, end + way * ((length - short) / length), LINE.toPx())
 }
 
