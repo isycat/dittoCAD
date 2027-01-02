@@ -42,7 +42,7 @@ private const val DEPTH_NEAR = 1e-6
 
 /**
  * `live-imports`: parts imported from other files, kept linked to them, in a folder of its own made for the check:
- * the hierarchy's plus lists Import from file… and the app menu lists it and Refresh imports; a .dittocad imported into
+ * the hierarchy's plus lists Import from file… and the app menu lists it and Reimport all; a .dittocad imported into
  * a new document follows its file as soon as the file is written, as a STEP file imported does; the document saved,
  * the source moved and the document opened again, its part shows a failure card with Find the file… and Make
  * independent; the file found where it went is read again; Make independent keeps the part as it stands, linked no more.
@@ -64,7 +64,7 @@ internal fun UiRun.liveImports(): String {
         fail("$name: the bracket imported is not ${FIRST_DEPTH}mm deep: ${measured(host, bracket)}")
     }
     writtenWatched(source, DocumentFormat.encode(block("Bracket", WRITTEN_DEPTH)))
-    if (!settles("the bracket refreshed from its file written") { deep(host, bracket, WRITTEN_DEPTH) }) {
+    if (!settles("the bracket reimported from its file written") { deep(host, bracket, WRITTEN_DEPTH) }) {
         fail("$name: the bracket's file written to ${WRITTEN_DEPTH}mm left it ${measured(host, bracket)}mm deep")
     }
 
@@ -74,7 +74,7 @@ internal fun UiRun.liveImports(): String {
         fail("$name: the STEP plate imported is not ${PLATE_DEPTH}mm deep: ${measured(host, plate)}")
     }
     writtenWatched(plateFile, plateStep(PLATE_WRITTEN_DEPTH))
-    val plateRefreshed = settles("the plate refreshed from its STEP file written") {
+    val plateRefreshed = settles("the plate reimported from its STEP file written") {
         deep(host, plate, PLATE_WRITTEN_DEPTH)
     }
     if (!plateRefreshed) fail("$name: the plate's STEP file written to ${PLATE_WRITTEN_DEPTH}mm left it ${measured(host, plate)}mm deep")
@@ -105,12 +105,12 @@ internal fun UiRun.liveImports(): String {
 
     backToTheRunsModel(before)
     folder.deleteRecursively()
-    return "Import from file… in the plus menu and the app menu; a .dittocad and a STEP file imported, each refreshed as " +
+    return "Import from file… in the plus menu and the app menu; a .dittocad and a STEP file imported, each reimported as " +
         "its file was written; the source moved: a failure card with $FIND_FILE, the file found and read again; " +
         "$MAKE_INDEPENDENT_TITLE kept the part as it stood"
 }
 
-/** The hierarchy's plus lists Import from file…, closed again with Escape; the app menu lists it and Refresh imports. */
+/** The hierarchy's plus lists Import from file…, closed again with Escape; the app menu lists it and Reimport all. */
 private fun UiRun.offered() {
     val plus = step("finding the plus") { nodesTagged(ADD_BUTTON).firstOrNull()?.boundsInRoot }
         ?: fail("$name: the hierarchy shows no plus")
@@ -121,7 +121,7 @@ private fun UiRun.offered() {
     key(KeyEvent.VK_ESCAPE, what = "Escape in the plus's menu")
     val menu = Commands.MENU.flatten()
     if (Commands.IMPORT_DOCUMENT !in menu || Commands.REFRESH_IMPORTS !in menu) {
-        fail("$name: the app menu lacks Import from file… or Refresh imports")
+        fail("$name: the app menu lacks Import from file… or Reimport all")
     }
 }
 

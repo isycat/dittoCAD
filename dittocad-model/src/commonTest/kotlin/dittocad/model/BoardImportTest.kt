@@ -29,8 +29,10 @@ import dittocad.model.document.refreshingBoard
 import dittocad.model.document.refreshingImports
 import dittocad.model.document.relinkingImports
 import dittocad.model.document.sameBoardGroups
+import dittocad.model.document.switchingBoard
 import dittocad.model.document.withJoints
 import dittocad.model.document.withSavedGroups
+import dittocad.model.evaluation.EditedList
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
@@ -185,6 +187,70 @@ class BoardImportTest {
         assertEquals(moved.part(moved.member(c, null)), updated.part(updated.member(c, null)))
         assertEquals(moved.part(moved.member(d, null)), updated.part(updated.member(d, null)))
         assertEquals(2, updated.parts.count { it.from?.board?.component == "power" })
+    }
+
+    @Test
+    fun switchingOnePlacementKeepsItsFrameAndItsSurvivingComponents() {
+        val source = board(listOf("left", "right"))
+        val next = board(listOf("power", "left"), x = 6.0)
+        val other = BoardSource("other", null, next.document, next.anchor, next.components)
+        val (one, a) = Document().importingBoard(file, "A", source)
+        val (two, b) = one.importingBoard(file, "B", source)
+        val (three, c) = two.importingBoard(file, "C", other)
+        val anchor = three.member(b, null)
+        val left = three.member(b, "left")
+        val right = three.member(b, "right")
+        val plug = Joint("Plug", PartFace.origin(base), PartFace.origin(right), JointKind.FIXED)
+        val moved = three.turning(b).joining(listOf(plug))
+        val switched = moved.switchingBoard(b, other)
+        assertEquals(anchor, switched.member(b, null))
+        assertEquals(Joining.placementOf(moved, anchor), Joining.placementOf(switched, anchor))
+        assertEquals(left, switched.member(b, "left"))
+        assertEquals(Vec3(10.0, 23.0, 0.0), Joining.placementOf(switched, left).translation)
+        assertNull(switched.partsById[right])
+        assertNotEquals(right, switched.member(b, "power"))
+        assertEquals(listOf(plug), switched.joints)
+        assertEquals(setOf(0), Joining.placed(switched, { emptyList() }, emptyMap()).problems.keys)
+        assertSame(moved.part(moved.member(a, "right")), switched.part(switched.member(a, "right")))
+        assertSame(moved.part(moved.member(c, "left")), switched.part(switched.member(c, "left")))
+        val saved = DocumentFormat.decode(DocumentFormat.encode(switched))
+        assertEquals(saved.boardIndex.placements, switched.boardIndex.placements)
+        assertEquals(saved.boardIndex.members, switched.boardIndex.members)
+        val both = switched.switchingBoard(a, other)
+        assertEquals(listOf(BoardLink("other")), both.linkedBoards(file))
+        assertSame(both, both.refreshingBoard(file, source).first)
+        val bare = board(emptyList())
+        val (refreshed, gone) = both.refreshingBoard(file, BoardSource("other", null, bare.document, bare.anchor, bare.components))
+        assertEquals(6, gone.size)
+        assertEquals(setOf(a, b, c), refreshed.boardIndex.members.keys)
+    }
+
+    @Test
+    fun switchingOneBoardReadsNoOtherPlacementsOfThatBoard() {
+        fun reads(size: Int): Pair<Int, Int> {
+            val old = BoardLink("control")
+            val parts = List(size + 1) { index ->
+                val link = DocumentLink(file, base, "Board", board = old)
+                Part(PartId("P$index"), assembly = AssemblyId("A$index"), from = link)
+            }
+            val document = Document(parts = EditedList.of(parts), nextPart = size + 1)
+            val indexed = CountedMap(parts.associateBy { it.id })
+            document.partsCarried = indexed
+            assertEquals(size + 1, document.partPlaces.size)
+            val index = BoardIndex.of(parts)
+            val placements = CountedMap(index.placements.getValue(file).getValue(old))
+            document.boardsCarried = BoardIndex(mapOf(file to mapOf(old to placements)), index.members)
+            val source = board(emptyList())
+            val other = BoardSource("other", null, source.document, source.anchor, source.components)
+            val switched = document.switchingBoard(AssemblyId("A0"), other)
+            val boards = switched.boardIndex.placements.getValue(file)
+            assertEquals(size, boards.getValue(old).size)
+            assertEquals(setOf(AssemblyId("A0")), boards.getValue(BoardLink("other")).keys)
+            return placements.reads to indexed.reads
+        }
+        val small = reads(10)
+        assertTrue(small.first > 0 && small.second > 0)
+        assertEquals(small, reads(1_000))
     }
 
     @Test
@@ -363,7 +429,7 @@ class BoardImportTest {
             }
             val document = Document(parts = parts)
             val index = BoardIndex.of(parts)
-            val files = CountedFiles(index.placements)
+            val files = CountedMap(index.placements)
             document.boardsCarried = BoardIndex(files, index.members)
             assertEquals(listOf(BoardLink("control")), document.linkedBoards(file))
             assertTrue(document.linkedBoards("absent").isEmpty())
@@ -373,12 +439,16 @@ class BoardImportTest {
         assertEquals(2, reads(1_000))
     }
 
-    private class CountedFiles<V>(private val files: Map<String, V>) : AbstractMap<String, V>() {
+    private class CountedMap<K, V>(private val valuesByKey: Map<K, V>) : AbstractMap<K, V>() {
         var reads = 0
 
-        override val entries: Set<Map.Entry<String, V>> get() = files.entries.also { reads += it.size }
+        override val size: Int get() = valuesByKey.size
 
-        override fun get(key: String): V? = files[key].also { reads++ }
+        override val entries: Set<Map.Entry<K, V>> get() = valuesByKey.entries.also { reads += it.size }
+
+        override fun containsKey(key: K): Boolean = (key in valuesByKey).also { reads++ }
+
+        override fun get(key: K): V? = valuesByKey[key].also { reads++ }
     }
 
     @Test

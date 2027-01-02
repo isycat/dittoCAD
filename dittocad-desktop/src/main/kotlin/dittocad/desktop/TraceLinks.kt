@@ -2,6 +2,7 @@ package dittocad.desktop
 
 import dittocad.model.document.BoardLink
 import dittocad.model.document.BoardSource
+import dittocad.ui.BoardProject
 import dittocad.ui.BoardReader
 import dittocad.ui.BoardSnapshot
 import dittocad.ui.DesktopFiles
@@ -23,15 +24,18 @@ internal class TraceLinks : BoardReader {
 
     override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = TraceBoards.read(bytes, selection)
 
-    override fun snapshotAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): BoardSnapshot {
+    override fun snapshotAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): BoardSnapshot =
+        projectAt(place, bytes).read(selection)
+
+    override fun projectAt(place: String?, bytes: ByteArray): BoardProject {
         if (place == null || !isHeadFile(bytes)) {
-            return TraceBoards.snapshotAt(place, bytes, selection).also {
+            return TraceBoards.projectAt(place, bytes).also {
                 if (place != null) projects.update { links -> links.without(place) }
             }
         }
         val file = Path.of(place).toAbsolutePath()
         require(file.fileName == Path.of(ProjectHead.FILE)) { "Select ${ProjectHead.FILE} in the project directory" }
-        return TraceBoards.from(selection) {
+        return TraceBoards.from {
             TraceDirectory(file.parent).snapshot { watch ->
                 projects.update { it.read(place, watch) }
             }

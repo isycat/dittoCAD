@@ -229,7 +229,7 @@ class DocumentImportUiTest {
         assertEquals("bracket.dittocad $PICK_AGAIN", webFiles.unreadable["bracket.dittocad"])
         assertNotNull(here.importFailureOf(here.document.part(id), webFiles.unreadable) {})
 
-        // Refresh imports asks for it, and reads it.
+        // Reimport all asks for it, and reads it.
         browser.picked = OpenedFile("bracket", bracket("20 mm"), place = null)
         assertTrue(web.runCommand(Commands.REFRESH_IMPORTS))
         webFiles.perform(FileRequest.RefreshImports(here, asked = true))

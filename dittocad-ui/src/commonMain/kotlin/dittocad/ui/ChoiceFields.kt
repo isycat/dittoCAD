@@ -49,6 +49,7 @@ fun <T> ListChoice(
     name: (T) -> String,
     pick: PickOnModel? = null,
     tag: String = "$SELECT_FIELD:$label",
+    placeholder: String = "",
     onChoose: (T) -> Unit,
 ) = PropertyRow(label) {
     val picking = pick?.takeIf { it.picking }
@@ -58,7 +59,7 @@ fun <T> ListChoice(
         onChoose,
         label,
         Modifier.weight(1f).testTag(tag),
-        placeholder = picking?.waiting.orEmpty(),
+        placeholder = picking?.waiting ?: placeholder,
         actions = listOfNotNull(pick?.let { MenuItem(it.title, Icons.Outlined.AdsClick) { if (!it.picking) it.toggle() } }),
     )
 }

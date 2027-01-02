@@ -32,7 +32,7 @@ class AppMenuTest {
         val rows = appMenuGroups(workspace).flatten()
         assertEquals(emptyList(), rows.filterNot { workspace.available(it.id) }.map { it.id }, "nothing shown greyed")
         val shown = titles(workspace)
-        listOf("Save", "Export…", PRINT_TITLE, "Close tab", "Refresh imports").forEach {
+        listOf("Save", "Export…", PRINT_TITLE, "Close tab", "Reimport all").forEach {
             assertTrue(it !in shown, "$it is not listed with no document: $shown")
         }
     }

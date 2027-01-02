@@ -22,6 +22,8 @@ data class DocumentLink(
 @Serializable
 data class BoardLink(val board: String, val variant: String? = null, val component: String? = null)
 
+fun Document.hasImportsFrom(file: String): Boolean = importsByFile[file].isNotEmpty()
+
 /** Only membership changes invalidate a file's watch. A component moving within its board keeps the same index. */
 internal class ImportedParts(private val members: Map<String, Map<PartId, Unit>>) {
     val files by lazy { members.keys.toList() }

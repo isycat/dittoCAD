@@ -16,6 +16,7 @@ import dittocad.exchange.sheet.SheetDxf
 import dittocad.exchange.sheet.SheetPdf
 import dittocad.exchange.sheet.SheetSvg
 import dittocad.exchange.step.StepException
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BoardLink
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -27,6 +28,7 @@ import dittocad.model.document.ProjectFiles
 import dittocad.model.document.ProjectPieces
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.hasImportsFrom
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshFiles
@@ -153,6 +155,8 @@ interface DocumentFiles {
 
     suspend fun pickImport(): OpenedFile? = pick()
 
+    suspend fun pickBoardProject(): OpenedFile? = pickImport()
+
     /** Asks for a part's file to open, in any [FileForm]; null when the user cancels. */
     suspend fun pick(): OpenedFile?
 
@@ -278,7 +282,7 @@ sealed interface FileRequest {
     data class OpenFrom(val url: String) : FileRequest
 
     /** The file at [place], as the system names it to open when the user double-clicks it. */
-    data class OpenAt(val place: String) : FileRequest
+    data class OpenAt(val place: String, val board: BoardLink? = null) : FileRequest
 
     /**
      * Saves [session] where it came from, or where the user chooses when [ask] or it has no place; then closes its tab if
@@ -307,13 +311,15 @@ sealed interface FileRequest {
      */
     data class ImportDocument(val session: Session, val at: String? = null, val board: BoardLink? = null) : FileRequest
 
+    data class SwitchBoard(val session: Session, val assembly: AssemblyId, val board: BoardLink) : FileRequest
+
     /** An image put in [session]'s document, or in a new one where null: the one the user picks, or those [let] go of at [at]. */
     data class ImportImage(val session: Session?, val let: List<suspend () -> PickedFile>? = null, val at: Offset? = null) : FileRequest
 
     /**
      * [session]'s parts imported from other files made again as those files now make them, from [file] alone where it is
      * given (report 516). Where the platform cannot read a file again by itself, as the browser cannot, each is picked
-     * again by the user where [asked], as Refresh imports asks, and otherwise said to need it.
+     * again by the user where [asked], as Reimport all asks, and otherwise said to need it.
      */
     data class RefreshImports(val session: Session, val file: String? = null, val asked: Boolean = false) : FileRequest
 
@@ -439,7 +445,7 @@ class PartFiles(
         private set
 
     /**
-     * Why each file that open documents import parts from could not be read when last refreshed, by its place: said on
+     * Why each file that open documents import parts from could not be read when last reimported, by its place: said on
      * each part from it until it is read again.
      */
     var unreadable: Map<String, String> by mutableStateOf(emptyMap())
@@ -494,13 +500,14 @@ class PartFiles(
             when (request) {
                 FileRequest.Open -> files.pick()?.let { show(it, TimeSource.Monotonic.markNow()) }
                 is FileRequest.OpenRecent -> openRecent(request.place, asked)
-                is FileRequest.OpenAt -> openAt(request.place, asked)
+                is FileRequest.OpenAt -> openAt(request.place, asked, request.board)
                 is FileRequest.OpenFrom -> show(files.fetch(request.url), asked)
                 is FileRequest.Save -> if (saved(request) && request.thenClose && !request.session.dirty) {
                     workspace.close(Tab.Part(request.session))
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
                 is FileRequest.ImportDocument -> importDocument(request.session, request.at, request.board)
+                is FileRequest.SwitchBoard -> request.applyTo(files)
                 is FileRequest.ImportImage -> importImage(request)
                 is FileRequest.RefreshImports -> refreshImports(request.session, request.file, request.asked)
                 is FileRequest.FindImport -> findImport(request.session, request.file, request.at)
@@ -525,7 +532,8 @@ class PartFiles(
     }
 
     /** The file at [place], shown in its tab where it is open already. */
-    private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
+    private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark, board: BoardLink? = null) {
+        if (board != null && FileForm.of(place) == FileForm.TRACE) return workspace.openBoard(FilePath.of(place), board.board)
         if (FileForm.of(place) == FileForm.TRACE) workspace.host?.let { return it.open(FilePath.of(place)) }
         val placed = storeOf(place) ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
@@ -764,8 +772,8 @@ class PartFiles(
         val picked = pickedOr(at) ?: return
         val place = linkable(picked, session)
         if (picked.form == FileForm.TRACE) {
-            val source = files.readBoards(picked, listOfNotNull(board)).single()
-            return session.importBoard(place, source)
+            val chosen = workspace.chooseBoard(files, picked, board) ?: return
+            return session.importBoard(linkable(chosen.file, session), chosen.snapshot.sources.single(), chosen.snapshot.choices)
         }
         session.importDocument(place, picked.name, sourceOf(picked))
     }
@@ -868,7 +876,7 @@ class PartFiles(
      * read is said on each part from it, which stays as it was.
      */
     private suspend fun refreshImports(session: Session, only: String?, asked: Boolean) {
-        val refreshed = session.importedFiles().filter { only == null || it == only }
+        val refreshed = if (only == null) session.importedFiles() else listOfNotNull(only.takeIf { session.document.hasImportsFrom(it) })
         val placed = files as? PlacedFiles ?: return refreshed.forEach { file ->
             if (asked) findImport(session, file, at = null) else unreadable += file to "$file $PICK_AGAIN"
         }

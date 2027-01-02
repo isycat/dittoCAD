@@ -435,15 +435,15 @@ private fun PanelStack.PartInspector(session: Session, part: PartId) {
 private fun PanelStack.AssemblyInspector(session: Session, assembly: AssemblyId) {
     val shown = session.document.assembliesById[assembly] ?: return
     val source = shown.link?.source?.let { linked -> session.document.assembliesById[linked] }
-    val marks: @Composable RowScope.() -> Unit = { source?.let { InstanceMark(session, Selection.Assembly(it.id), it.name) } }
+    val anchor = session.document.boardAnchor(assembly)
+    val marks: @Composable RowScope.() -> Unit = {
+        source?.let { InstanceMark(session, Selection.Assembly(it.id), it.name) }
+        anchor?.from?.let { BoardMark(it) }
+    }
     MainPanel(session, shown.name, iconOf(session, Selection.Assembly(assembly)), marks, Selection.Assembly(assembly)) {
-        // Imported from another file, its parts are made this document's own.
-        val anchor = session.document.boardAnchor(assembly)
-        val files = LocalPartFiles.current
-        val problem = anchor?.let { session.importFailureOf(it, files?.unreadable.orEmpty()) { request -> files?.request(request) } }
-        if (problem != null) {
-            FailureCard(problem, inline = true)
-        } else if (source != null || anchor != null || session.importsWithin(assembly).isNotEmpty()) {
+        if (anchor != null) {
+            BoardRows(session, assembly, anchor)
+        } else if (source != null || session.importsToDetach(assembly).isNotEmpty()) {
             val reason = source?.let { session.document.whyNotUnlinkableAssembly(assembly) }
             ActionRow(listOf(independentAction(session, reason)))
         }
@@ -955,7 +955,7 @@ private fun InstanceMark(session: Session, source: Selection, name: String) =
     InheritedMark(session, source, Icons.Outlined.Link, instanceCaption(name))
 
 /** Make independent, for the instance selected; why it cannot be stands in its own words (regression case 621). */
-private fun independentAction(session: Session, whyNot: String? = null) = Action(
+internal fun independentAction(session: Session, whyNot: String? = null) = Action(
     whyNot?.let { "$CANNOT_MAKE_INDEPENDENT: $it" } ?: MAKE_INDEPENDENT_TITLE,
     Icons.Outlined.LinkOff,
     enabled = whyNot == null && session.instanceSelected(),

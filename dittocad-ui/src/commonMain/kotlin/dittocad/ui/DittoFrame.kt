@@ -234,6 +234,7 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     GitHubOffer(workspace)
     workspace.gitHubConnecting?.let { GitHubDialog(it) }
     workspace.saveQuestion?.let { SaveQuestionDialog(it) }
+    workspace.boardQuestion?.let { BoardQuestionDialog(it) }
     workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
     FileRequests(workspace)
 }

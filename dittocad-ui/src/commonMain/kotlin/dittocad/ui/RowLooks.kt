@@ -108,8 +108,9 @@ internal class RowLooks(
         RowSign.Linked -> TreeMark(Icons.Outlined.Link, LINKED, Modifier.testTag(LINK_MARK))
         // Said, never a button, and never there for being picked: Lock and Unlock are on the menu, the action bar and Ctrl+L.
         RowSign.Locked -> TreeMark(Icons.Outlined.Lock, LOCKED_TIP, Modifier.testTag(LOCK_MARK))
-        is RowSign.Imported ->
-            TreeMark(Icons.AutoMirrored.Outlined.OpenInNew, sign.tip, Modifier.testTag(IMPORT_MARK)) { openFile(sign.from.file) }
+        is RowSign.Imported -> TreeMark(Icons.AutoMirrored.Outlined.OpenInNew, sign.tip, Modifier.testTag(IMPORT_MARK)) {
+            sign.from.openFromMark(files, openFile)
+        }
         is RowSign.Half -> TreeMark(
             if (sign.linked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
             if (sign.linked) Language.spoken.linkedToUnlinkToGiveIt(sign.name) else Language.spoken.itsOwnSizeLinkItTo(sign.name),
@@ -183,22 +184,24 @@ internal class RowLooks(
         return listOfNotNull(problem.what, problem.why).joinToString(": ")
     }
 
-    private fun assemblyLook(row: ListRow.OfAssembly): RowLook = RowLook(
-        "AssemblyRow",
-        ASSEMBLY_ROW,
-        row.name,
-        Icons.Outlined.Widgets,
-        if (row.editing) colors.primary else Color.Unspecified,
-        ASSEMBLY_KIND,
-        hidden = session.view.isHidden(session.view.shownBy(Selection.Assembly(row.id))),
-        wrong = if (files?.unreadable.isNullOrEmpty() && session.absentBoards.isEmpty()) {
-            ""
-        } else {
-            importProblem(session.document.boardAnchor(row.id)).orEmpty()
-        },
-        signs = listOfNotNull(row.source?.let(RowSign::Instance)),
-        edits = row.stands.takeIf { !row.editing },
-    )
+    private fun assemblyLook(row: ListRow.OfAssembly): RowLook {
+        val anchor = session.document.boardAnchor(row.id)
+        return RowLook(
+            "AssemblyRow",
+            ASSEMBLY_ROW,
+            row.name,
+            Icons.Outlined.Widgets,
+            if (row.editing) colors.primary else Color.Unspecified,
+            ASSEMBLY_KIND,
+            hidden = session.view.isHidden(session.view.shownBy(Selection.Assembly(row.id))),
+            wrong = importProblem(anchor).orEmpty(),
+            signs = listOfNotNull(
+                row.source?.let(RowSign::Instance),
+                anchor?.from?.let { RowSign.Imported(it, importCaption(it.name)) },
+            ),
+            edits = row.stands.takeIf { !row.editing },
+        )
+    }
 
     private fun elementLook(row: ListRow.OfElement): RowLook {
         val state = session.elementRowState(row.element.id)

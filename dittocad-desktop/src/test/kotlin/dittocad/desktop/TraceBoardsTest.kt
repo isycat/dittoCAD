@@ -259,6 +259,10 @@ class TraceBoardsTest {
         val original = project("U1")
         val key = BoardLink(original.head.boards.single().file)
         val bytes = original.withNewBoard("Other", board()).toFile()
+        val project = TraceBoards.projectAt(null, bytes)
+        assertEquals(listOf("Main", "Other"), project.choices.map { it.name })
+        val other = project.choices.last().link
+        assertEquals(other.board, project.read(listOf(other)).sources.single().board)
         assertFailsWith<IllegalArgumentException> { TraceBoards.read(bytes, emptyList()) }
         val main = TraceBoards.read(bytes, listOf(key)).single()
         assertEquals(key.board, main.board)

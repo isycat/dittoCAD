@@ -294,6 +294,7 @@ class Workspace(
 
     /** The question where a document is saved, while it waits: as a file, or into a repository on GitHub. */
     internal var saveQuestion: CompletableDeferred<SaveAnswer?>? by mutableStateOf(null)
+    internal var boardQuestion: BoardQuestion? by mutableStateOf(null)
 
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session

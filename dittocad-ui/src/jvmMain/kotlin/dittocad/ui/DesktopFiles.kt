@@ -67,6 +67,11 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
         return dialog.ask(FileQuestion(IMPORT_FROM_FILE, FileWork.Open, types))?.let { read(it.path.toString()) }
     }
 
+    override suspend fun pickBoardProject(): OpenedFile? {
+        val types = listOf(typeOf(FileForm.TRACE))
+        return dialog.ask(FileQuestion(Language.spoken.importBoard(), FileWork.Open, types))?.let { read(it.path.toString()) }
+    }
+
     override suspend fun pickFile(title: String, kind: String, extensions: List<String>): PickedFile? {
         val file = dialog.ask(FileQuestion(title, FileWork.Open, listOf(FileType(kind, extensions))))?.path?.toFile() ?: return null
         return withContext(offWindowFiles) {

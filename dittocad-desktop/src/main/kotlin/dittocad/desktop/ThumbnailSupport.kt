@@ -5,8 +5,10 @@ package dittocad.desktop
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.isycat.editormodule.extension.EditorDocument
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
+import dittocad.ui.BoardEditor
 import dittocad.ui.DesktopFiles
 import dittocad.ui.FileForm
 import dittocad.ui.PlacedFiles
@@ -18,6 +20,7 @@ import dittocad.viewport.InPart
 import dittocad.viewport.Look
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
+import dittotrace.app.DesignDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
@@ -163,8 +166,10 @@ fun writeThumbnail(request: Launch.Thumbnail): Nothing {
  * Wraps [DesktopFiles] so every saved `.dittocad`, `.step`, `.stp`, or `.stepx` file asynchronously warms
  * [CadThumbnailCache] in the background for instant Explorer/Finder/Nautilus thumbnails.
  */
-internal class ThumbnailCachingFiles(private val delegate: DesktopFiles = DesktopFiles()) : PlacedFiles by delegate {
+internal class ThumbnailCachingFiles(private val delegate: DesktopFiles = DesktopFiles()) : PlacedFiles by delegate, BoardEditor {
     override val boards = TraceLinks()
+
+    override fun showBoard(document: EditorDocument, board: String): Boolean = (document as? DesignDocument)?.showBoard(board) == true
 
     override fun changes(places: Set<String>) = boards.changes(delegate, places)
 

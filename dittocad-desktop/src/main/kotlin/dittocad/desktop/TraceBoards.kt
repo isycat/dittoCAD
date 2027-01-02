@@ -13,6 +13,8 @@ import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.StepDocuments
 import dittocad.revision.BUILD_LABEL
 import dittocad.ui.AbsentBoards
+import dittocad.ui.BoardChoice
+import dittocad.ui.BoardProject
 import dittocad.ui.BoardReader
 import dittocad.ui.BoardSnapshot
 import dittotrace.board.ExtrudedModel
@@ -40,30 +42,39 @@ import kotlin.random.Random
 internal object TraceBoards : BoardReader {
     override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = snapshotAt(null, bytes, selection).complete()
 
-    override fun snapshotAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): BoardSnapshot = from(selection) {
+    override fun snapshotAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): BoardSnapshot =
+        projectAt(place, bytes).read(selection)
+
+    override fun projectAt(place: String?, bytes: ByteArray): BoardProject = from {
         require(Project.isProject(bytes)) { "Expected a project saved as one file" }
         Project.read(bytes)
     }
 
-    fun from(selection: List<BoardLink>, snapshot: () -> Project): BoardSnapshot = try {
-        snapshot().sources(selection)
+    fun from(snapshot: () -> Project): BoardProject = reading {
+        val saved = snapshot()
+        val choices = saved.head.boards.map { BoardChoice(BoardLink(it.file, it.scope.variant.ifEmpty { null }), it.name) }
+        BoardProject(choices) { selection -> reading { saved.sources(selection, choices) } }
+    }
+
+    private fun <T> reading(read: () -> T): T = try {
+        read()
     } catch (failed: ProjectError) {
         throw IllegalArgumentException(failed.message, failed)
     } catch (failed: StepException) {
         throw IllegalArgumentException(failed.message, failed)
     }
 
-    private fun Project.sources(selection: List<BoardLink>): BoardSnapshot {
+    private fun Project.sources(selection: List<BoardLink>, choices: List<BoardChoice>): BoardSnapshot {
         if (selection.isEmpty()) {
             val board = requireNotNull(head.boards.singleOrNull()) { "Expected one board in ${head.name}" }
-            return BoardSnapshot(listOf(source(board, board.scope.variant)))
+            return BoardSnapshot(listOf(source(board, board.scope.variant)), choices = choices)
         }
         val byFile = head.boards.associateBy { it.file }
         val missing = selection.filterTo(mutableSetOf()) { it.board !in byFile }
         val available = selection.mapNotNull { key ->
             byFile[key.board]?.let { source(it, key.variant.orEmpty()) }
         }
-        return BoardSnapshot(available, missing.takeIf { it.isNotEmpty() }?.let { AbsentBoards(head.name, it) })
+        return BoardSnapshot(available, missing.takeIf { it.isNotEmpty() }?.let { AbsentBoards(head.name, it) }, choices)
     }
 
     private fun Project.source(board: ProjectBoard, variant: String): BoardSource {

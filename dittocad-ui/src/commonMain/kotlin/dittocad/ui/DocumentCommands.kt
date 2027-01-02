@@ -75,7 +75,7 @@ object DocumentCommands {
             forSelection = true,
             inBar = false,
             available = { it.files != null && it.front?.importedFrom() != null },
-        ) { checkNotNull(it.files).request(FileRequest.OpenAt(checkNotNull(it.session.importedFrom()))) },
+        ) { checkNotNull(it.files).request(checkNotNull(it.session.importedFrom()).openSource()) },
         Command(SAVE, Language.spoken.save(), FILE, Icons.Outlined.Save, available = { it.canSave() }) { it.save(ask = false) },
         Command(SAVE_AS, Language.spoken.saveAs(), FILE, Icons.Outlined.SaveAs, available = { it.canSave() }) { it.save(ask = true) },
         // Every other program's form is written through one dialog (report 296).

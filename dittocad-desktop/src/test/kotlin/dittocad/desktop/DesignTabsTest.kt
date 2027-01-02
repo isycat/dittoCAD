@@ -10,12 +10,14 @@ import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.HostRecovery
 import com.isycat.editormodule.host.Runs
 import com.isycat.editormodule.host.SessionHome
+import dittocad.model.document.BoardLink
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Part
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.DocumentType
+import dittocad.ui.FileRequest
 import dittocad.ui.HostedDocument
 import dittocad.ui.Workspace
 import dittotrace.app.DesignDocument
@@ -23,6 +25,7 @@ import dittotrace.app.DesignType
 import dittotrace.app.TraceModule
 import dittotrace.project.Project
 import dittotrace.project.ProjectHead
+import dittotrace.project.withNewBoard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +41,7 @@ import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -49,7 +53,7 @@ class DesignTabsTest {
     private val files = DesktopFiles()
     private val windowScope = CoroutineScope(Dispatchers.Unconfined)
     private var window: HostDocuments? = null
-    private val workspace = Workspace(documentFiles = files, sharedDocuments = { window })
+    private val workspace = Workspace(documentFiles = ThumbnailCachingFiles(files), sharedDocuments = { window })
 
     @AfterTest
     fun removeFiles() {
@@ -89,6 +93,31 @@ class DesignTabsTest {
         val linked = TraceLinks().readAt(head.toString(), Files.readAllBytes(head), emptyList()).single()
         assertEquals(source.board, linked.board)
         assertEquals(source.components.values.toSet(), linked.components.values.toSet())
+    }
+
+    @Test
+    fun anImportedBoardOpensByFileAndAnotherInTheSameProjectUsesItsTab() = runBlocking {
+        val project = Project.empty("Supply").withNewBoard("Control").withNewBoard("Power")
+        val file = Files.write(folder.resolve("supply.dittotrace"), project.toFile())
+        val documents = host()
+        val requests = assertNotNull(workspace.files)
+        val (first, second) = project.head.boards
+        val opening = launch(start = CoroutineStart.UNDISPATCHED) {
+            requests.perform(FileRequest.OpenAt(file.toString(), BoardLink(second.file)))
+        }
+        documents.finishOpening()
+        Snapshot.sendApplyNotifications()
+        opening.join()
+        val design = assertIs<DesignDocument>(documents.front)
+        assertEquals(second.file, design.board?.file)
+        requests.perform(FileRequest.OpenAt(file.toString(), BoardLink(first.file)))
+        assertSame(design, documents.front)
+        assertEquals(first.file, design.board?.file)
+        assertEquals(1, documents.documents.size)
+        requests.perform(FileRequest.OpenAt(file.toString(), BoardLink("boards/gone.dittotrace")))
+        assertNotNull(documents.problem)
+        assertEquals(first.file, design.board?.file)
+        assertFalse(design.dirty)
     }
 
     @Test

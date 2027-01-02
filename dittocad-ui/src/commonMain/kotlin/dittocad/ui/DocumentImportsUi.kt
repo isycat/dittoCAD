@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.staticCompositionLocalOf
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
+import dittocad.model.document.DocumentLink
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.boardAnchor
@@ -42,14 +43,21 @@ internal fun Session.relinkImports(file: String, moved: String, source: Document
 }
 
 /** The file the part or the assembly picked was imported from, to open it there and change it; null where it was not. */
-internal fun Session.importedFrom(): String? = when (val picked = view.selection) {
-    is Selection.Part -> document.partsById[picked.id]?.from?.file
-    is Selection.Assembly -> document.importsWithin(picked.id).firstNotNullOfOrNull { id -> document.part(id).from?.file }
+internal fun Session.importedFrom(): DocumentLink? = when (val picked = view.selection) {
+    is Selection.Part -> document.partsById[picked.id]?.from
+    is Selection.Assembly -> importsToDetach(picked.id).firstNotNullOfOrNull { id -> document.part(id).from }
     else -> null
 }
 
-/** The imported parts Make independent makes this document's own where [assembly] is picked: every one within it. */
-internal fun Session.importsWithin(assembly: AssemblyId): List<PartId> = document.importsWithin(assembly)
+internal fun DocumentLink.openSource() = FileRequest.OpenAt(file, board?.copy(component = null))
+
+internal fun DocumentLink.openFromMark(files: PartFiles?, openFile: (String) -> Unit) {
+    if (files != null && board != null) files.request(openSource()) else openFile(file)
+}
+
+/** Detaching the board's anchor detaches all its components with it. */
+internal fun Session.importsToDetach(assembly: AssemblyId): List<PartId> =
+    document.boardAnchor(assembly)?.let { listOf(it.id) } ?: document.importsWithin(assembly)
 
 /** Makes [parts], imported from other files, parts of this document's own, holding all they held. */
 internal fun Session.makeImportsLocal(parts: Collection<PartId>) = changeDocument(document.makingImportsLocal(parts))
