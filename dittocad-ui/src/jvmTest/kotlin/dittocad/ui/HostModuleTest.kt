@@ -87,7 +87,9 @@ class HostModuleTest {
 
     private fun partsIn(file: Path): List<String> = DocumentFormat.decode(file.readText()).parts.map { it.name }
 
-    private class Design(override val file: FilePath) : EditorDocument {
+    private class Design(private val path: FilePath, private val onPath: () -> Unit = {}) : EditorDocument {
+        override val file: FilePath get() = path.also { onPath() }
+
         override val title = "Design"
         override val dirty = false
         override val undo: DocumentHistory? = null
@@ -138,16 +140,28 @@ class HostModuleTest {
         assertTrue(carry.dropped(LetGo(emptyList(), directories = listOf(directory)), Offset.Zero))
         assertEquals(directory, assertIs<Design>(documents.front).file)
         var tabs = 0
+        var paths = 0
         for (size in listOf(10, 1_000)) {
-            for (index in tabs until size) documents.show(Design(FilePath.of("/file-$index.design")))
+            for (index in tabs until size) documents.show(Design(FilePath.of("/file-$index.design")) { paths++ })
             tabs = size
             val design = folder.resolve("board-$size.design").also { it.writeText("board") }.filePath
             val before = reads
+            paths = 0
             assertTrue(carry.dropped(LetGo(listOf(design)), Offset.Zero))
+            val fresh = paths
             assertEquals(design, assertIs<Design>(documents.front).file)
             assertTrue(carry.dropped(LetGo(listOf(part)), Offset.Zero))
             assertIs<HostedDocument>(documents.front)
+            paths = 0
+            documents.open(design)
+            val direct = paths
+            assertEquals(design, assertIs<Design>(documents.front).file)
+            documents.open(part)
+            assertIs<HostedDocument>(documents.front)
+            paths = 0
             assertTrue(carry.dropped(LetGo(listOf(design, FilePath.of("/plan.png"))), Offset.Zero))
+            println("Unrelated paths among $size tabs for new drop $fresh, direct reopen $direct, mixed drop $paths")
+            assertEquals(direct, paths)
             assertEquals(design, assertIs<Design>(documents.front).file)
             assertEquals(1, reads - before)
         }
