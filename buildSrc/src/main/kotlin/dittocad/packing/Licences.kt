@@ -8,9 +8,11 @@ import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.Directory
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.ProviderFactory
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
@@ -182,6 +184,56 @@ internal fun licencesIn(list: String): List<Pair<String, String>> =
     list.split(SEPARATOR).drop(1).map { it.substringBefore('\n') to it.substringAfter('\n').trimEnd('\n') }
 
 internal fun licence(name: String, text: String) = "$SEPARATOR$name\n$text\n"
+
+private fun ProviderFactory.revision(folder: File, ref: String) = exec {
+    commandLine("git", "-C", folder, "rev-parse", "--verify", ref)
+}.standardOutput.asText.map { it.trim() }
+
+private fun ProviderFactory.pinned(directory: Directory) = with(directory.asFile) {
+    revision(parentFile, "HEAD:$name").zip(revision(this, "HEAD")) { pin, head ->
+        check(pin == head) { "$name is at $head but the build needs $pin. Run git submodule update --init --recursive." }
+        pin
+    }
+}
+
+private fun traceLines(text: String, editor: String, kernel: String): List<String> {
+    val rows = text.lineSequence().filter { it.startsWith("part |") || it.startsWith("module |") }
+        .map { it.split('|').map(String::trim) }.toList()
+    fun notice(what: String, covers: String, name: String? = null, commit: String? = null): String {
+        val row = rows.single { it[1] == what && (name == null || it[2] == name) }
+        val files = row[6].split(' ').joinToString(" ") {
+            if (it == "LICENSE" || it.startsWith("kernel/")) it else "third-party/licenses/$it"
+        }
+        val source = row[5].split(' ').mapIndexed { index, url ->
+            if (index == 0 && commit != null) "$url/tree/$commit" else url
+        }.joinToString(" ")
+        return "$covers | ${row[2]}: ${row[3]} | ${row[4]} | $source | $files"
+    }
+    val renderer = "com.isycat:ditto3d-renderer*"
+    return listOf(
+        notice("this repository", "dittoTRACE:dittotrace-app dittoTRACE:dittotrace-painting", commit = editor),
+        notice("kernel/", "dittoTRACE:kernel:dittotrace-* kernel:dittotrace-* dittoTRACE-kernel:dittotrace-*", commit = kernel),
+        notice("dittotrace-desktop/icons/, TraceMark.kt", "file:trace-mark"),
+        notice(renderer, renderer),
+        notice("wgpu-native", "file:trace-rust", "Rust"),
+        notice("wgpu-native", "file:trace-packages", "Rust packages"),
+    )
+}
+
+/** Read the notices from the same checkout as the circuit editor and its kernel. */
+fun Licences.traceNotices(trace: Directory) {
+    val providers = project.providers
+    val commits = providers.pinned(trace).zip(providers.pinned(trace.dir("kernel"))) { editor, kernel -> editor to kernel }
+    val notices = providers.fileContents(trace.file("third-party/third-party.txt")).asText.zip(commits) { text, (editor, kernel) ->
+        traceLines(text, editor, kernel)
+    }
+    includedLines.addAll(notices)
+    includedTexts.from(
+        trace.asFileTree.matching {
+            include("LICENSE", "kernel/REUSE.toml", "kernel/LICENSES/*.txt", "third-party/licenses/**")
+        },
+    )
+}
 
 /** Registers `licences`, which writes the list of what [packed] resolves to into build/licences/licences.txt. */
 fun Project.licences(vararg packed: Configuration, more: Licences.() -> Unit = {}) = tasks.register("licences", Licences::class.java) {

@@ -16,6 +16,18 @@ class PackedLicencesTest {
     }
 
     @Test
+    fun `the circuit editor and its kernel each have their source revision and licence texts`() {
+        fun source(repository: String): String {
+            val link = Regex("""From: https://github\.com/isycat/$repository/tree/[a-f0-9]{40}\b""")
+            return licences.single { link.containsMatchIn(it.text) }.text
+        }
+        assertTrue("GNU AFFERO GENERAL PUBLIC LICENSE" in source("dittoTRACE"))
+        val kernel = source("dittoTRACE-kernel")
+        assertTrue("SPDX-FileCopyrightText" in kernel)
+        assertTrue("GNU GENERAL PUBLIC LICENSE" in kernel)
+    }
+
+    @Test
     fun `the libraries, the fonts, the Java runtime and the Rust libraries are all there`() {
         for (made in listOf("Skiko", "LWJGL", "JetBrains Mono", "Java runtime", "wgpu, with", "kool", "kotl", "compose-lib")) {
             assertTrue(licences.any { it.name.startsWith(made) }, "no $made among ${licences.map { it.name }}")
