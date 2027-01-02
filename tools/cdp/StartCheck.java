@@ -1,3 +1,4 @@
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -178,7 +179,9 @@ public class StartCheck {
     }
 
     static final String GUEST = "document.querySelector('[data-ditto-guest]')";
-    static final List<String> circuits = new CopyOnWriteArrayList<>();
+    static final int DRAG_COPY = 1, DRAG_LINK = 2, DRAG_MOVE = 16;
+    static final List<String> circuitRequests = new CopyOnWriteArrayList<>();
+    static final List<String> circuitBodies = new CopyOnWriteArrayList<>();
     static final LongAdder circuitBytes = new LongAdder();
 
     static void designs(Path design, Path profile, CompletableFuture<String> error, Path work) throws Exception {
@@ -186,30 +189,30 @@ public class StartCheck {
         pack(design, first);
         Files.copy(first, second);
         Drive.send("Emulation.setTouchEmulationEnabled", "{\"enabled\":false}");
-        if (!circuits.isEmpty()) throw new IOException("Opening only CAD documents fetched circuit files: " + circuits);
+        List<String> early = served.stream().filter(path -> path.startsWith("/circuits/")).toList();
+        if (!early.isEmpty()) throw new IOException("Opening only CAD documents fetched circuit files: " + early);
         for (Path file : List.of(first, second)) {
             awaited = "open " + file.getFileName() + " in the circuit editor";
             evaluate("delete window.droppedAt; window.addEventListener('drop', () => { window.droppedAt = performance.now(); },"
                 + " { capture: true, once: true })");
             for (String action : List.of("dragEnter", "dragOver", "drop")) {
                 String answer = Drive.send("Input.dispatchDragEvent", "{\"type\":\"" + action + "\",\"x\":640,\"y\":450,"
-                    + "\"data\":{\"items\":[],\"files\":[" + Drive.q(file.toAbsolutePath().toString()) + "],\"dragOperationsMask\":1}}");
+                    + "\"data\":{\"items\":[],\"files\":[" + Drive.q(file.toAbsolutePath().toString()) + "],\"dragOperationsMask\":"
+                    + (DRAG_COPY | DRAG_LINK | DRAG_MOVE) + "}}");
                 if (answer.contains("\"error\"")) throw new IOException("Cannot drop " + file + ": " + answer);
             }
             String tab = file.getFileName().toString().replace(".dittotrace", "");
             waitFor("(() => { const stage = " + GUEST + "; return stage && stage.clientWidth && stage.clientHeight"
                 + " && getComputedStyle(stage).visibility === 'visible' && stage.contains(document.activeElement)"
-                + " && " + PLACE.formatted(tab) + "; })()", error, work);
+                + " && " + PLACE.formatted("Close " + tab) + "; })()", error, work);
             report(tab + " drop to focused tab (ms)", "window.readyAt - window.droppedAt");
             if (file.equals(first)) evaluate("window.firstGuest = " + GUEST);
-            else if (!evaluate(PLACE.formatted("first-design")).contains("\"type\":\"string\""))
+            else if (!evaluate(PLACE.formatted("first-design") + " || " + PLACE.formatted("Close first-design"))
+                .contains("\"type\":\"string\""))
                 throw new IOException(kept(work, "Opening the second design lost the first tab"));
             if (!evaluate("document.querySelectorAll('[data-ditto-guest]').length === 1 && " + GUEST + " === window.firstGuest")
                 .contains("\"value\":true")) throw new IOException(kept(work, "The circuit editor was created twice"));
-            if (java.util.Collections.frequency(circuits, "/circuits/dittotrace.mjs") != 1
-                || circuits.stream().filter(path -> path.matches("/circuits/dittotrace(?:\\.[0-9a-f]+)?\\.wasm")).count() != 1)
-                throw new IOException("Expected one circuit editor download, got " + circuits);
-            System.out.println(tab + " cumulative circuit response bytes: " + circuitBytes.sum() + ", files: " + circuits);
+            checkDownloads(tab);
             memory(tab);
             checkSearch("design", error, work);
             awaited = "return to the CAD model after " + tab;
@@ -220,23 +223,29 @@ public class StartCheck {
                 + " && document.activeElement !== document.body && " + PLACE.formatted("model view"), error, work);
             checkSearch("model", error, work);
         }
+        checkDownloads("Back in the model");
+    }
+
+    static void checkDownloads(String stage) throws IOException {
+        System.out.println(stage + " cumulative circuit response bytes: " + circuitBytes.sum() + ", requests: " + circuitRequests);
+        if (java.util.Collections.frequency(circuitBodies, "/circuits/dittotrace.mjs") != 1
+            || circuitBodies.stream().filter(path -> path.matches("/circuits/dittotrace(?:\\.[0-9a-f]+)?\\.wasm")).count() != 1)
+            throw new IOException("Expected one circuit editor download, got " + circuitBodies);
     }
 
     static final String FIELD = "(() => { let at = document.activeElement;"
         + " while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;"
-        + " return !!at && at.matches('input, textarea, [contenteditable]'); })()";
+        + " return !!at && (at.matches('input, textarea') || at.isContentEditable); })()";
 
     static void checkSearch(String editor, CompletableFuture<String> error, Path work) throws Exception {
-        awaited = "open quick search from the " + editor;
+        awaited = "keep every letter in quick search from the " + editor;
         evaluate("window.heardBy = null; window.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space')"
             + " window.heardBy = e.composedPath().includes(window.firstGuest) ? 'design' : 'model'; }, { capture: true, once: true })");
+        String query = "filletzzq";
         Drive.key("Space", 2);
+        for (char key : query.toCharArray()) Drive.key(String.valueOf(key), 0);
         String heard = evaluate("window.heardBy");
         if (!heard.contains("\"value\":\"" + editor + "\"")) throw new IOException(kept(work, "Wrong keyboard focus: " + heard));
-        waitFor(FIELD, error, work);
-        awaited = "keep every letter in quick search from the " + editor;
-        String query = "filletzzq";
-        for (char key : query.toCharArray()) Drive.key(String.valueOf(key), 0);
         String empty = PLACE.formatted("Nothing matches “" + query + "”");
         waitFor(FIELD + " && " + empty, error, work);
         awaited = "clear the query in the " + editor;
@@ -550,19 +559,36 @@ public class StartCheck {
             .orElseThrow(() -> new IllegalStateException("No Chrome, Chromium or Edge found: name one in DITTOCAD_BROWSER"));
     }
 
+    // The board worker imports the same program as the page. Hosting keeps named binaries and revalidates modules.
+    static boolean unchanged(HttpExchange exchange, Path file, long size) throws IOException {
+        String path = exchange.getRequestURI().getPath();
+        String tag = "W/\"" + size + "-" + Files.getLastModifiedTime(file).toMillis() + "\"";
+        boolean cached = tag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"));
+        String destination = exchange.getRequestHeaders().getFirst("Sec-Fetch-Dest");
+        circuitRequests.add(destination + " " + path + (cached ? " 304" : " 200"));
+        exchange.getResponseHeaders().set("ETag", tag);
+        exchange.getResponseHeaders().set("Cache-Control", path.matches(".*\\.[0-9a-f]+\\.wasm")
+            ? "public, max-age=31536000, immutable" : "no-cache");
+        if (cached) exchange.sendResponseHeaders(304, -1);
+        else {
+            circuitBodies.add(path);
+            circuitBytes.add(size);
+        }
+        return cached;
+    }
+
     static HttpServer serve(Path site, Path document) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
-                if (path.startsWith("/circuits/")) circuits.add(path);
                 served.add(path);
                 Path file = path.equals(DOCUMENT) ? document : site.resolve(path.substring(1)).normalize();
                 if (!(file.equals(document) || file.startsWith(site)) || !Files.isRegularFile(file)) { exchange.sendResponseHeaders(404, -1); return; }
                 String name = file.getFileName().toString();
                 exchange.getResponseHeaders().set("Content-Type", TYPES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), "application/octet-stream"));
                 long size = Files.size(file);
-                if (path.startsWith("/circuits/")) circuitBytes.add(size);
+                if (path.startsWith("/circuits/") && unchanged(exchange, file, size)) return;
                 bytes.add(size);
                 if (name.endsWith(".wasm")) wasmBytes.add(size);
                 exchange.sendResponseHeaders(200, size);

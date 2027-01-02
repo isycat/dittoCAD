@@ -140,12 +140,9 @@ val siteTask = tasks.register<Sync>("site") {
         include("*.mjs", "*.wasm", "custom-formatters.js")
         exclude("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs")
         filesMatching("*.mjs") {
-            // Workers resolve imports beside their program without the page's import map.
-            filter { line ->
-                line.replace("./js-joda/js-joda.esm.js", "../js-joda/js-joda.esm.js")
-                    .replace("./skiko.mjs", "../skiko.mjs")
-                    .replace("./js-reexport-symbols.mjs", "../js-reexport-symbols.mjs")
-            }
+            // Workers use relative imports, but Wasm still requests the original module names.
+            val shared = Regex("""\bfrom\s+['"]\./(?:js-joda/js-joda\.esm\.js|skiko\.mjs|js-reexport-symbols\.mjs)['"]""")
+            filter { line -> shared.replace(line) { it.value.replaceFirst("./", "../") } }
         }
     }
     from(pageSkiko.elements.map { jars -> jars.map { archives.zipTree(it.asFile) } }) {
