@@ -164,7 +164,9 @@ fun writeThumbnail(request: Launch.Thumbnail): Nothing {
  * [CadThumbnailCache] in the background for instant Explorer/Finder/Nautilus thumbnails.
  */
 internal class ThumbnailCachingFiles(private val delegate: DesktopFiles = DesktopFiles()) : PlacedFiles by delegate {
-    override val boards get() = TraceBoards
+    override val boards = TraceLinks()
+
+    override fun changes(places: Set<String>) = boards.changes(delegate, places)
 
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val saved = delegate.write(bytes, name, place, form) ?: return null

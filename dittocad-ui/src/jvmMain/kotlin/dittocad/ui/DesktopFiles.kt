@@ -207,19 +207,27 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
      * its writes have paused for [SETTLED], so a file written in pieces, or beside itself and then moved over itself, is
      * read whole.
      */
-    override fun changes(places: Set<String>): Flow<String> {
-        if (places.isEmpty()) return emptyFlow()
-        val wanted = places.associateBy { File(it).absoluteFile.toPath() }
+    override fun changes(places: Set<String>): Flow<String> = changesTo(places.groupBy { File(it).absoluteFile.toPath() })
+
+    /** Several files may belong to one linked project. Settle writes together by source. */
+    fun changesTo(wanted: Map<Path, List<String>>, changedSinceRead: () -> Set<String> = { emptySet() }): Flow<String> {
+        if (wanted.isEmpty()) return emptyFlow()
         return callbackFlow {
             val service = FileSystems.getDefault().newWatchService()
-            val folders = wanted.keys.mapNotNull { it.parent }.distinct().filter { Files.isDirectory(it) }
+            val folders = wanted.keys.mapNotNullTo(linkedSetOf()) { it.parent }.filterTo(hashSetOf()) { Files.isDirectory(it) }
             folders.forEach { folder ->
-                folder.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY)
+                folder.register(
+                    service,
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_MODIFY,
+                    StandardWatchEventKinds.ENTRY_DELETE,
+                )
             }
             val watched = wanted.keys.filter { it.parent in folders }
             watch.watching(watched)
             // Waits on the system for as long as the files are watched: never counted as work off the window's thread.
             val watching = launch(Dispatchers.IO) {
+                changedSinceRead().forEach { send(it) }
                 while (isActive) {
                     val key = try {
                         service.take()
@@ -229,7 +237,7 @@ class DesktopFiles(val dialog: FileQuestions = FileQuestions(), turns: Path? = n
                     val folder = key.watchable() as Path
                     key.pollEvents().mapNotNull { (it.context() as? Path)?.let(folder::resolve) }.forEach { written ->
                         wanted[written]?.let {
-                            trySend(it)
+                            it.forEach { place -> send(place) }
                             watch.heard(written)
                         }
                     }

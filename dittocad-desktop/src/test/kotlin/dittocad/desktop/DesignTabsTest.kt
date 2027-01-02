@@ -85,6 +85,10 @@ class DesignTabsTest {
         val names = source.components.keys.map { source.document.part(it).name }
         assertEquals(listOf("C1", "C2", "C3", "D1", "J1", "R1", "R2", "R3", "U1"), names.sorted())
         assertEquals(9, source.components.values.toSet().size)
+        val head = sample.resolve(ProjectHead.FILE)
+        val linked = TraceLinks().readAt(head.toString(), Files.readAllBytes(head), emptyList()).single()
+        assertEquals(source.board, linked.board)
+        assertEquals(source.components.values.toSet(), linked.components.values.toSet())
     }
 
     @Test

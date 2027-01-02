@@ -36,9 +36,13 @@ import kotlin.random.Random
 
 /** Read a single saved snapshot. Models resolve inside that snapshot, never against the machine's files. */
 internal object TraceBoards : BoardReader {
-    override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = try {
+    override fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = from(selection) {
         require(Project.isProject(bytes)) { "Expected a project saved as one file" }
-        Project.read(bytes).sources(selection)
+        Project.read(bytes)
+    }
+
+    fun from(selection: List<BoardLink>, snapshot: () -> Project): List<BoardSource> = try {
+        snapshot().sources(selection)
     } catch (failed: ProjectError) {
         throw IllegalArgumentException(failed.message, failed)
     } catch (failed: StepException) {

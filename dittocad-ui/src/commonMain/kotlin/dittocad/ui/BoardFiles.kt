@@ -15,6 +15,8 @@ internal fun DocumentFiles.opensDropped(name: String): Boolean =
 /** An empty selection asks for the project's only board. */
 fun interface BoardReader {
     fun read(bytes: ByteArray, selection: List<BoardLink>): List<BoardSource>
+
+    fun readAt(place: String?, bytes: ByteArray, selection: List<BoardLink>): List<BoardSource> = read(bytes, selection)
 }
 
 internal suspend fun DocumentFiles.readBoards(file: OpenedFile, selection: List<BoardLink>): List<BoardSource> {
@@ -22,7 +24,7 @@ internal suspend fun DocumentFiles.readBoards(file: OpenedFile, selection: List<
     return withContext(offWindow) {
         try {
             val bytes = requireNotNull(file.bytes?.takeIf { file.form == FileForm.TRACE }) { "Expected a dittoTRACE project" }
-            val result = reader.read(bytes, selection)
+            val result = reader.readAt(file.place, bytes, selection)
             val keys = result.map { BoardLink(it.board, it.variant) }
             require(if (selection.isEmpty()) keys.size == 1 else keys == selection) { "The boards in the project have changed" }
             result

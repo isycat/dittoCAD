@@ -8,6 +8,7 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.importingBoard
 import dittocad.model.document.refreshingBoard
 import dittocad.model.evaluation.Joining
+import dittocad.ui.DesktopFiles
 import dittocad.ui.FileRequest
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -33,9 +34,18 @@ import dittotrace.model.LibraryId
 import dittotrace.model.Uuid
 import dittotrace.project.Project
 import dittotrace.project.ProjectError
+import dittotrace.project.ProjectHead
+import dittotrace.project.SAVE_FILE
+import dittotrace.project.SavingStep
+import dittotrace.project.savingSteps
 import dittotrace.project.withNewBoard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -44,6 +54,88 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TraceBoardsTest {
+    @Test
+    fun aSaveBetweenReadingAndWatchingIsNotLost() = inProjectFolder { root ->
+        val original = project("U1")
+        original.savingSteps(null).forEach(root::save)
+        val head = root.resolve(ProjectHead.FILE)
+        val file = head.toString()
+        val store = ThumbnailCachingFiles()
+        store.boards.readAt(file, Files.readAllBytes(head), emptyList())
+        project("U2").savingSteps(original).forEach(root::save)
+        assertEquals(file, store.changes(setOf(file)).first())
+    }
+
+    @Test
+    fun watchingABoardDoesNotIncludeFilesBesideTheProject() = inProjectFolder { root ->
+        val original = project("U1")
+        original.savingSteps(null).forEach(root::save)
+        fun watched(count: Int): Set<Path> {
+            repeat(count) { Files.writeString(root.resolve("unrelated-$it.txt"), "Other") }
+            var paths = emptySet<Path>()
+            TraceDirectory(root).snapshot { paths = it.paths }
+            return paths
+        }
+        val small = watched(10)
+        assertTrue(root.resolve(original.head.boards.single().file) in small)
+        assertTrue(root.resolve("unrelated-0.txt") !in small)
+        assertTrue(root.resolve(SAVE_FILE) in small)
+        assertEquals(small, watched(1_000))
+    }
+
+    @Test
+    fun onlyACompleteDirectorySaveMovesTheLinkedAssembly() = inProjectFolder { root ->
+        val original = project("U1")
+        original.savingSteps(null).forEach(root::save)
+        val file = root.resolve(ProjectHead.FILE).toString()
+        val session = Session(Document(), "Case")
+        val files = checkNotNull(Workspace(session, documentFiles = ThumbnailCachingFiles()).files)
+        files.perform(FileRequest.ImportDocument(session, at = file))
+        val saved = session.document
+        val part = saved.parts.single { it.name == "U1" }
+        val moved = project("U2", 7_000_000)
+        val steps = moved.savingSteps(original)
+        steps.dropLast(1).forEach(root::save)
+        files.perform(FileRequest.RefreshImports(session, file))
+        assertSame(saved, session.document)
+        assertTrue(file in files.unreadable)
+        root.save(steps.last())
+        files.perform(FileRequest.RefreshImports(session, file))
+        assertTrue(files.unreadable.isEmpty())
+        val updated = session.document
+        assertEquals("U2", updated.part(part.id).name)
+        assertEquals(7.0, Joining.placementOf(updated, part.id).translation.x)
+        val board = moved.head.boards.single().file
+        Files.delete(root.resolve(board))
+        files.perform(FileRequest.RefreshImports(session, file))
+        assertSame(updated, session.document)
+        assertTrue(board in files.unreadable.getValue(file))
+    }
+
+    @Test
+    fun aBoardWriteAndTheEndOfASaveBothNotifyTheLinkedProject() = inProjectFolder { root ->
+        val original = project("U1")
+        original.savingSteps(null).forEach(root::save)
+        val head = root.resolve(ProjectHead.FILE)
+        val file = head.toString()
+        val desktop = DesktopFiles()
+        val store = ThumbnailCachingFiles(desktop)
+        store.boards.readAt(file, Files.readAllBytes(head), emptyList())
+        val moved = project("U2", 7_000_000)
+        val board = original.head.boards.single().file
+        suspend fun expectChange(path: String, write: () -> Unit) = coroutineScope {
+            val event = async(Dispatchers.IO) { store.changes(setOf(file)).first() }
+            desktop.watch.awaitWatched(root.resolve(path).toFile())
+            write()
+            assertEquals(file, event.await())
+        }
+        expectChange(board) { Files.write(root.resolve(board), moved.toDirectory().getValue(board)) }
+        val steps = moved.savingSteps(original)
+        steps.dropLast(1).forEach(root::save)
+        assertFailsWith<IllegalArgumentException> { store.boards.readAt(file, Files.readAllBytes(head), emptyList()) }
+        expectChange(SAVE_FILE) { root.save(steps.last()) }
+    }
+
     @Test
     fun anIncompleteSaveKeepsTheProjectError() {
         val saved = project("U1").toFile()
@@ -198,4 +290,24 @@ class TraceBoardsTest {
     }
 
     private fun rectangle(id: Uuid, end: Point, layer: Layer) = BoardShape(id, Graphic(Figure.Rectangle(Point.ZERO, end)), layer)
+}
+
+private fun inProjectFolder(test: suspend (Path) -> Unit) = runBlocking {
+    val root = Files.createTempDirectory("controller")
+    try {
+        test(root)
+    } finally {
+        root.toFile().deleteRecursively()
+    }
+}
+
+private fun Path.save(step: SavingStep) {
+    val file = resolve(step.path)
+    when (step) {
+        is SavingStep.Write -> {
+            Files.createDirectories(file.parent)
+            Files.write(file, step.content)
+        }
+        is SavingStep.Remove -> Files.deleteIfExists(file)
+    }
 }
