@@ -5,6 +5,7 @@ import dittocad.model.document.EquationCurve
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.evaluation.SolvedSketch
 
 /** Marks each row of an open sketch's elements in the elements panel, by what it stands for. */
 const val SKETCH_ELEMENT_ROW = "sketch-element"
@@ -13,18 +14,29 @@ const val SKETCH_ELEMENT_ROW = "sketch-element"
 internal fun Session.lineLook(sketch: FeatureId, item: SketchItem.Curve): LineLook? {
     val definition = sketchOf(this, sketch) ?: return null
     val solved = evaluation.sketches[sketch]
-    val names = SketchNames(definition, solved)
-    return definition.curvesById[item.id]?.let { LineLook(iconOf(it), names.curve(item.id)) }
+    val curve = definition.curvesById[item.id] ?: return null
+    val detail = curve.measure(solved)?.let { Units.shown.length(it) }.orEmpty()
+    val label = when (curve) {
+        is EquationCurve -> SketchNames(definition, solved).curve(item.id)
+        else -> curve.kind().one()
+    }
+    return LineLook(sketchIcon(curve), label, detail)
 }
 
-private fun iconOf(curve: SketchCurve): ImageVector = when (curve) {
+internal fun SketchCurve.measure(solved: SolvedSketch?): Double? = when (this) {
+    is SketchCurve.Line -> solved?.geometry?.let { shape -> shape.at(start)?.let { a -> shape.at(end)?.distanceTo(a) } }
+    is SketchCurve.Arc, is SketchCurve.Circle -> solved?.geometry?.radii?.get(id)
+    is SketchCurve.Spline, is EquationCurve -> null
+}
+
+internal fun sketchIcon(curve: SketchCurve): ImageVector = when (curve) {
     is SketchCurve.Line -> SketchCommands.toolIcon(SketchTool.LINE)
     is SketchCurve.Circle -> SketchCommands.toolIcon(SketchTool.CIRCLE)
     is SketchCurve.Arc -> SketchCommands.toolIcon(SketchTool.ARC)
     is EquationCurve, is SketchCurve.Spline -> EQUATION_ICON
 }
 
-internal data class LineLook(val icon: ImageVector, val text: String)
+internal data class LineLook(val icon: ImageVector, val text: String, val detail: String)
 
 /** The kind of constraint [constraint] is, for its icon: a size of any sort is a dimension. */
 internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constraint) {

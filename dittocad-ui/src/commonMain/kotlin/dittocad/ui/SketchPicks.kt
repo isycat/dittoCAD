@@ -1,12 +1,15 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.NonRestartableComposable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -15,9 +18,9 @@ import com.isycat.compose.ditto.ActionRow
 import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
-import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.NameLook
 import dittocad.code.units.Dimension
@@ -42,19 +45,25 @@ const val CONSTRUCTION_SWITCH = "construction-switch"
 
 /**
  * What is picked in the open sketch [feature], in the inspector in place of the sketch's own: what can be done to it
- * first, then each point and curve with its values and its sizes to edit, then only the constraints that involve it.
+ * together, one row per curve when several are picked, then only the constraints that involve them.
  */
 @Composable
 @NonRestartableComposable
 internal fun PanelStack.SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDefinition, picked: List<SketchItem>) {
     val solved = session.evaluation.sketches[feature]
-    val names = SketchNames(sketch, solved)
-    val curves = picked.filterIsInstance<SketchItem.Curve>().mapTo(HashSet()) { it.id }
+    val curves = picked.filterIsInstance<SketchItem.Curve>().mapNotNull { sketch.curvesById[it.id] }
     val regions = picked.filterIsInstance<SketchItem.Region>().map { it.name }
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    val alone = picked.size == 1
-    val item = picked.singleOrNull()
-    InspectorSection(Panel.PICKED, picksTitle(sketch, solved, picked)) {
+    val index = remember(sketch.constraints) { SketchBindings(sketch.constraints) }
+    val values = PickValues(session, feature, sketch, solved, index)
+    val icon = curves.singleOrNull()?.takeIf { picked.size == 1 }?.let(::sketchIcon)
+    InspectorSection(Panel.PICKED, picksTitle(sketch, solved, picked), icon = icon) {
+        picked.forEach { item -> key(item) { values.Item(item, compact = picked.size > 1) } }
+        if (curves.isNotEmpty()) {
+            val all = curves.map { it.construction }.distinct().singleOrNull()
+            OnOffRow(Language.spoken.construction(), all, {
+                session.editSketch(feature) { it.asConstruction(curves.mapTo(HashSet()) { curve -> curve.id }) }
+            }, tag = CONSTRUCTION_SWITCH)
+        }
         // A region is what the curves round it enclose: it goes only with them.
         if (picked.any { it !is SketchItem.Region }) {
             ActionRow(
@@ -66,61 +75,11 @@ internal fun PanelStack.SketchPicksInspector(session: Session, feature: FeatureI
                 ),
             )
         }
-        if (curves.isNotEmpty()) {
-            val all = sketch.curves.filter { it.id in curves }.map { it.construction }.distinct().singleOrNull()
-            OnOffRow(Language.spoken.construction(), all, {
-                session.editSketch(feature) { it.asConstruction(curves) }
-            }, tag = CONSTRUCTION_SWITCH)
-        }
         if (solved != null && regions.isNotEmpty()) RegionRows(session, feature, solved, regions)
-        if (alone && item != null) {
-            PickedItem(session, feature, sketch, solved, item, length)
-        } else {
-            // Several, each by its name with its own values.
-            val named = picked.mapNotNull { each -> names.of(each)?.let { each to it } }
-            ItemList(
-                named.map { (each, name) ->
-                    ListItem(each, name, settings = { PickedItem(session, feature, sketch, solved, each, length) }, open = true)
-                },
-                picked = null,
-                onPick = {},
-            )
-        }
     }
-    // A size a picked curve shows as its own is edited there, not again among the constraints.
-    val fielded = sketch.curves.filter { it.id in curves }.mapNotNullTo(HashSet()) { sizingIndex(sketch, it) }
-    if (picked.any { it !is SketchItem.Region }) SketchConstraints(session, feature, sketch, constraintsInvolving(sketch, picked), fielded)
-}
-
-/** What [item] is called as one of several picked, or null for one with no values of its own. */
-private fun SketchNames.of(item: SketchItem): String? = when (item) {
-    is SketchItem.Point -> point(item.id)
-    is SketchItem.Curve -> curve(item.id)
-    is SketchItem.Text -> TEXT
-    is SketchItem.Constraint, is SketchItem.Region -> null
-}
-
-/** The values and sizes of [item], a point, a curve or a text of [sketch], to edit. */
-@Composable
-private fun PickedItem(
-    session: Session,
-    feature: FeatureId,
-    sketch: SketchDefinition,
-    solved: SolvedSketch?,
-    item: SketchItem,
-    length: (String) -> FieldCheck,
-) {
-    when (item) {
-        is SketchItem.Point -> PointSection(item.id, solved, sketch)
-        is SketchItem.Curve -> sketch.curvesById[item.id]?.let { curve ->
-            if (curve is EquationCurve) {
-                EquationCurveSection(session, feature, curve)
-            } else {
-                CurveSection(session, feature, sketch, solved, curve, length)
-            }
-        }
-        is SketchItem.Text -> sketch.textOf(item.id)?.let { TextSection(session, feature, it) }
-        is SketchItem.Constraint, is SketchItem.Region -> Unit
+    if (picked.any { it !is SketchItem.Region }) {
+        val fielded = curves.mapNotNullTo(HashSet(), index::sizing)
+        SketchConstraints(session, feature, sketch, index.involving(sketch, picked), fielded)
     }
 }
 
@@ -134,14 +93,8 @@ fun SketchDefinition.asConstruction(curves: Set<SketchCurveId>): SketchDefinitio
  * The places among [sketch]'s constraints of those that involve [picked]: a constraint picked itself, or one that
  * refers to a point or curve picked, or to a point a picked curve is drawn through, as a line's length spaces its ends.
  */
-fun constraintsInvolving(sketch: SketchDefinition, picked: List<SketchItem>): List<Int> {
-    val curves = picked.filterIsInstance<SketchItem.Curve>().mapTo(HashSet()) { it.id }
-    val items = picked.toSet() +
-        sketch.curves.filter { it.id in curves }.flatMap { curve -> curve.points.map { SketchItem.Point(it) } }
-    return sketch.constraints.indices.filter { index ->
-        SketchItem.Constraint(index) in picked || itemsOf(sketch.constraints[index]).any { it in items }
-    }
-}
+fun constraintsInvolving(sketch: SketchDefinition, picked: List<SketchItem>): List<Int> =
+    SketchBindings(sketch.constraints).involving(sketch, picked)
 
 /** What is picked in an open sketch, as the inspector is titled: the one thing by its name, or how many of each kind. */
 fun picksTitle(sketch: SketchDefinition, solved: SolvedSketch?, picked: List<SketchItem>): String {
@@ -149,89 +102,111 @@ fun picksTitle(sketch: SketchDefinition, solved: SolvedSketch?, picked: List<Ske
     picked.singleOrNull()?.let { item ->
         return when (item) {
             is SketchItem.Point -> names.point(item.id)
-            is SketchItem.Curve -> names.curve(item.id)
+            is SketchItem.Curve -> sketch.curvesById[item.id]?.let { it.kind().one() } ?: names.curve(item.id)
             is SketchItem.Constraint -> sketch.constraints.getOrNull(item.index)?.let(names::constraint) ?: CONSTRAINT
             is SketchItem.Region -> REGION
             is SketchItem.Text -> TEXT
         }
     }
-    val kinds = listOf(
-        POINT to picked.count { it is SketchItem.Point },
-        CURVE to picked.count { it is SketchItem.Curve },
-        CONSTRAINT to picked.count { it is SketchItem.Constraint },
-        REGION to picked.count { it is SketchItem.Region },
-        TEXT to picked.count { it is SketchItem.Text },
-    )
-    return kinds.filter { it.second > 0 }.joinToString { (word, count) -> "$count ${word.lowercase()}${if (count > 1) "s" else ""}" }
+    return sketch.counted(picked)
 }
 
 @Composable
-private fun PointSection(point: SketchPointId, solved: SolvedSketch?, sketch: SketchDefinition) {
+private fun PointSection(point: SketchPointId, solved: SolvedSketch?) {
     val at = if (point == SketchPointId.ORIGIN) Vec2(0.0, 0.0) else solved?.geometry?.points?.get(point)
     Column(Modifier.testTag(PICKED_ITEM), Arrangement.spacedBy(Ditto.sizes.gap)) {
-        if (solved != null) Caption(if (point in solved.freedom.points) FREE else DEFINED)
         at?.let {
             ReadRow("X", Units.shown.length(it.x))
             ReadRow("Y", Units.shown.length(it.y))
         }
-        val through = sketch.curves.filter { point in it.points }
-        if (through.isNotEmpty()) ReadRow(Language.spoken.curves(), "${through.size}")
     }
 }
 
-@Composable
-private fun CurveSection(
-    session: Session,
-    feature: FeatureId,
-    sketch: SketchDefinition,
-    solved: SolvedSketch?,
-    curve: SketchCurve,
-    length: (String) -> FieldCheck,
+private class PickValues(
+    val session: Session,
+    val feature: FeatureId,
+    val sketch: SketchDefinition,
+    val solved: SolvedSketch?,
+    val bindings: SketchBindings,
 ) {
-    val points = solved?.geometry?.points.orEmpty()
-    val radius = solved?.geometry?.radii?.get(curve.id)
-    Column(Modifier.testTag(PICKED_ITEM), Arrangement.spacedBy(Ditto.sizes.gap)) {
-        if (solved != null) Caption(if (curveIsFree(curve, solved)) FREE else DEFINED)
-        // A size held by a dimension edits it; one only measured becomes a dimension once typed, as on the model.
-        val sizing = sizingIndex(sketch, curve)
-        val commit = { expression: String ->
+    private val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+
+    @Composable
+    fun Item(item: SketchItem, compact: Boolean) {
+        when (item) {
+            is SketchItem.Point -> PointSection(item.id, solved)
+            is SketchItem.Curve -> sketch.curvesById[item.id]?.let { curve ->
+                if (curve is EquationCurve) EquationCurveSection(session, feature, curve) else Curve(curve, item, compact)
+            }
+            is SketchItem.Text -> sketch.textOf(item.id)?.let { TextSection(session, feature, it) }
+            is SketchItem.Constraint, is SketchItem.Region -> Unit
+        }
+    }
+
+    @Composable
+    private fun Curve(curve: SketchCurve, item: SketchItem.Curve, compact: Boolean) {
+        val mode = session.view.sketch
+        val background = if (mode.hovered == item) Ditto.colors.surfaceHighest else Color.Transparent
+        val row = Modifier.fillMaxWidth().background(background).lightsSketchItem(mode, feature, item).testTag(PICKED_ITEM)
+        val angle = (curve as? SketchCurve.Line)?.let { angleOf(it, solved) }
+        if (compact) {
+            Row(row, Arrangement.spacedBy(Ditto.sizes.gap), Alignment.CenterVertically) {
+                Icon(sketchIcon(curve), null, size = Ditto.sizes.smallIcon)
+                Text(curve.kind().one(), style = Ditto.type.body)
+                Size(curve, Modifier.weight(1f))
+                if (angle != null) Caption(angle)
+            }
+        } else {
+            Column(row, Arrangement.spacedBy(Ditto.sizes.gap)) {
+                Size(curve)
+                if (angle != null) ReadRow(Language.spoken.angle(), angle)
+                if (curve is SketchCurve.Circle || curve is SketchCurve.Arc) RoundDetails(curve, solved)
+            }
+        }
+    }
+
+    @Composable
+    private fun Size(curve: SketchCurve, inline: Modifier? = null) {
+        val sizing = bindings.sizing(curve)
+        val label = if (curve is SketchCurve.Line) LENGTH else RADIUS
+        val measured = curve.measure(solved)
+        val size = sizing?.let { sizeOf(sketch.constraints[it]) } ?: measured?.let(::startingSize) ?: return
+        val commit: (String) -> Unit = { expression ->
             session.editSketch(feature) { definition ->
                 sizing?.let { definition.resizedAt(it, expression, solved, session.evaluation.parameters.inScope) }
                     ?: definition.dimensioned(curve, expression)
             }
         }
-        when (curve) {
-            is SketchCurve.Line -> {
-                val (a, b) = points[curve.start] to points[curve.end]
-                val measured = if (a != null && b != null) a.distanceTo(b) else null
-                when {
-                    sizing != null -> NumberField(LENGTH, sizeOf(sketch.constraints[sizing]).orEmpty(), length, commit)
-                    sizedOtherwise(sketch, curve) -> measured?.let { ReadRow(LENGTH, Units.shown.length(it)) }
-                    measured != null -> NumberField(LENGTH, startingSize(measured), length, commit)
-                }
-                if (a != null && b != null) {
-                    ReadRow(Language.spoken.angle(), Units.shown.angle(directionOf(b - a)))
-                    ReadRow(Language.spoken.start(), Units.shown.coordinates(a.x, a.y))
-                    ReadRow(Language.spoken.end(), Units.shown.coordinates(b.x, b.y))
-                }
+        when {
+            sizing == null && measured != null && curve is SketchCurve.Line && bindings.sizedOtherwise(curve) -> {
+                val shown = Units.shown.length(measured)
+                if (inline == null) ReadRow(label, shown) else Caption(shown, inline)
             }
-            is SketchCurve.Circle, is SketchCurve.Arc -> {
-                when {
-                    sizing != null -> NumberField(RADIUS, sizeOf(sketch.constraints[sizing]).orEmpty(), length, commit)
-                    radius != null -> NumberField(RADIUS, startingSize(radius), length, commit)
-                }
-                curve.centre?.let(points::get)?.let { ReadRow(Language.spoken.centre(), Units.shown.coordinates(it.x, it.y)) }
-                if (curve is SketchCurve.Arc && radius != null) {
-                    val centre = points[curve.centre]
-                    val (start, end) = points[curve.start] to points[curve.end]
-                    if (centre != null && start != null && end != null) {
-                        val swept = sweepOf(directionOf(start - centre), directionOf(end - centre))
-                        ReadRow(Language.spoken.sweep(), Units.shown.angle(swept))
-                        ReadRow(LENGTH, Units.shown.length(swept * radius))
-                    }
-                }
-            }
-            is EquationCurve, is SketchCurve.Spline -> Unit
+            inline == null -> NumberField(label, size, length, commit)
+            else -> ValueField(label, size, length, commit, inline)
+        }
+    }
+}
+
+private fun angleOf(line: SketchCurve.Line, solved: SolvedSketch?): String? {
+    val points = solved?.geometry?.points.orEmpty()
+    val a = points[line.start] ?: return null
+    val b = points[line.end] ?: return null
+    return Units.shown.angle(directionOf(b - a))
+}
+
+@Composable
+private fun RoundDetails(curve: SketchCurve, solved: SolvedSketch?) {
+    val points = solved?.geometry?.points.orEmpty()
+    val centre = curve.centre?.let(points::get) ?: return
+    ReadRow(Language.spoken.centre(), Units.shown.coordinates(centre.x, centre.y))
+    if (curve is SketchCurve.Arc) {
+        val radius = curve.measure(solved)
+        val (start, end) = points[curve.start] to points[curve.end]
+        if (radius != null && start != null && end != null) {
+            val swept = sweepOf(directionOf(start - centre), directionOf(end - centre))
+            ReadRow(Language.spoken.sweep(), Units.shown.angle(swept))
+            ReadRow(LENGTH, Units.shown.length(swept * radius))
         }
     }
 }
@@ -311,22 +286,41 @@ internal fun holdsOf(constraint: SketchConstraint): String = when (constraint) {
     else -> Language.spoken.length()
 }
 
-/** The place of the dimension that holds [curve]'s own size: a line's length between its ends, a circle's or an arc's radius. */
-private fun sizingIndex(sketch: SketchDefinition, curve: SketchCurve): Int? = sketch.constraints.indexOfFirst { constraint ->
-    when (curve) {
-        is SketchCurve.Line -> constraint is SketchConstraint.Distance && setOf(constraint.a, constraint.b) == setOf(curve.start, curve.end)
-        else -> constraint is SketchConstraint.Radius && constraint.curve == curve.id
-    }
-}.takeIf { it >= 0 }
+/** Built once per set of constraints. A pick reads only its items and the points they use. */
+internal class SketchBindings(constraints: List<SketchConstraint>) {
+    private val byItem = constraints.indices.flatMap { index ->
+        itemsOf(constraints[index]).map { it to index }
+    }.groupBy({ it.first }, { it.second })
+    private val lengths = mutableMapOf<Set<SketchPointId>, Int>()
+    private val radii = mutableMapOf<SketchCurveId, Int>()
+    private val projected = mutableSetOf<Set<SketchPointId>>()
 
-/** Whether a level or upright distance between [line]'s ends sizes it, so a length typed for it could not hold with that. */
-private fun sizedOtherwise(sketch: SketchDefinition, line: SketchCurve.Line): Boolean = sketch.constraints.any { constraint ->
-    val ends = when (constraint) {
-        is SketchConstraint.HorizontalDistance -> setOf(constraint.a, constraint.b)
-        is SketchConstraint.VerticalDistance -> setOf(constraint.a, constraint.b)
-        else -> emptySet()
+    init {
+        constraints.forEachIndexed { index, constraint ->
+            when (constraint) {
+                is SketchConstraint.Distance -> lengths.getOrPut(setOf(constraint.a, constraint.b)) { index }
+                is SketchConstraint.HorizontalDistance -> projected += setOf(constraint.a, constraint.b)
+                is SketchConstraint.VerticalDistance -> projected += setOf(constraint.a, constraint.b)
+                is SketchConstraint.Radius -> radii.getOrPut(constraint.curve) { index }
+                else -> Unit
+            }
+        }
     }
-    ends == setOf(line.start, line.end)
+
+    fun sizing(curve: SketchCurve): Int? =
+        if (curve is SketchCurve.Line) lengths[setOf(curve.start, curve.end)] else radii[curve.id]
+
+    fun sizedOtherwise(line: SketchCurve.Line): Boolean = setOf(line.start, line.end) in projected
+
+    fun involving(sketch: SketchDefinition, picked: List<SketchItem>): List<Int> = buildSet<Int> {
+        picked.forEach { item ->
+            if (item is SketchItem.Constraint && item.index in sketch.constraints.indices) add(item.index)
+            addAll(byItem[item].orEmpty())
+            if (item is SketchItem.Curve) {
+                sketch.curvesById[item.id]?.points?.forEach { point -> addAll(byItem[SketchItem.Point(point)].orEmpty()) }
+            }
+        }
+    }.sorted()
 }
 
 /** [this] sketch with [curve]'s measured size made a dimension of [expression], shown where the measured size was. */
@@ -346,10 +340,6 @@ private fun sweepOf(start: Double, end: Double): Double = (end - start).let { if
 
 private val LENGTH: String get() = Language.spoken.length()
 private val RADIUS: String get() = Language.spoken.radius()
-private val FREE: String get() = Language.spoken.freeToMove()
-private val DEFINED: String get() = Language.spoken.fullyDefined()
-private val POINT: String get() = Language.spoken.point()
-private val CURVE: String get() = Language.spoken.curve()
 private val CONSTRAINT: String get() = Language.spoken.constraint()
 private val REGION: String get() = Language.spoken.region()
 private val TEXT: String get() = Language.spoken.text()

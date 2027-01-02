@@ -89,7 +89,7 @@ internal fun <T> keptWithParents(rows: List<T>, depth: (T) -> Int, found: (T) ->
 
 /** What [row] is called, as its row names it. */
 internal fun Session.nameOf(row: ListRow): String = when (row) {
-    is ListRow.OfLine -> lineLook(row.sketch, row.item)?.text.orEmpty()
+    is ListRow.OfLine -> lineLook(row.sketch, row.item)?.let { "${it.text} ${it.detail}" }.orEmpty()
     is ListRow.Proxied -> nameOf(row.shown)
     is ListRow.InPart -> document.partsById[document.sourceOf(row.part)]?.let { nameIn(it, row.row) }.orEmpty()
     else -> nameIn(part, row)
