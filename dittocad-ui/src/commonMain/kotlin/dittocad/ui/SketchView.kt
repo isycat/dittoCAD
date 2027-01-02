@@ -694,7 +694,7 @@ class SketchPointer(
         val item = armedAt(kind, at)
         if (item == null) {
             val under = pointAt(at) ?: curveAt(at)
-            if (under != null) return session.refuse(Problem("${kind.title} takes ${kind.wants()}", remedy = "Pick ${kind.wants()}"))
+            if (under != null) return session.refuse(Problem("${kind.toolTitle} takes ${kind.wants()}", remedy = "Pick ${kind.wants()}"))
             if (!session.constrainArmed(feature)) mode.stopTool()
             return
         }

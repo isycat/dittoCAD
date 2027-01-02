@@ -48,10 +48,24 @@ class CadKeys(
         }
 
     /** Every command's key, as the host's keymap and its keyboard page know them. */
-    val declarations: List<KeyDeclaration> get() = declared.all
+    val declarations: List<KeyDeclaration>
+        get() = if (keymap.chords(upright).isEmpty()) declared.all else declared.all + upright
+
+    private val upright by lazy {
+        val level = declared.byId.getValue(SketchCommands.constraintCommand(ConstraintKind.HORIZONTAL))
+        KeyDeclaration(
+            SketchCommands.constraintCommand(ConstraintKind.VERTICAL),
+            level.title,
+            level.explains,
+            level.context,
+            emptyList(),
+            scopes = level.scopes,
+            heading = level.heading,
+        )
+    }
 
     /** [command]'s key, or null for an id no command has. */
-    fun declarationOf(command: String): KeyDeclaration? = declared.byId[command]
+    fun declarationOf(command: String): KeyDeclaration? = declared.byId[command] ?: upright.takeIf { it.id == command }
 
     /** The chords that run [command] now, the first the one menus show. */
     fun chordsFor(command: String): List<KeyChord> =
@@ -82,7 +96,7 @@ class CadKeys(
                 scopesOf(declaration.id).filter(on::contains).minOfOrNull { it.ordinal }?.let { declaration to it }
             }
             .minByOrNull { it.second }
-            ?.first?.id
+            ?.first?.let { if (it == upright) SketchCommands.constraintCommand(ConstraintKind.HORIZONTAL) else it.id }
     }
 
     /** Binds [keys] to [command] alone, taking them from any command that had them where it acts. */
@@ -194,7 +208,6 @@ class CadKeys(
             SketchCommands.toolCommand(SketchTool.USE_EDGE) to "U",
             SketchCommands.CONSTRUCTION to "X",
             SketchCommands.DRAW_3D to "3",
-            SketchCommands.LOOK_AT_PLANE to "Ctrl+8",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             SketchCommands.LINEAR_PATTERN to "P",
             SketchCommands.CIRCULAR_PATTERN to "Shift+P",

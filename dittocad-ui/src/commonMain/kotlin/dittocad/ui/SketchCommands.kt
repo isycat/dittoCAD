@@ -4,7 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
@@ -73,7 +72,6 @@ object SketchCommands {
     const val UNLINK_CURVES = "sketch.unlink-curves"
     const val CONSTRUCTION = "sketch.construction"
     const val DRAW_3D = "sketch.3d"
-    const val LOOK_AT_PLANE = "sketch.look-at-plane"
     const val SPLIT = "sketch.split"
     const val SPLIT_BY_REGION = "sketch.split-by-region"
     const val IMPORT_DXF = "sketch.import-dxf"
@@ -370,13 +368,6 @@ object SketchCommands {
                 part.view.announce(DRAWING_ON_PLANE)
             }
         },
-        // Square to the sketch's own plane, whichever way it lies; again, back to the view as it was.
-        Command(LOOK_AT_PLANE, Language.spoken.lookAtPlane(), SKETCH, Icons.Outlined.CropFree, available = {
-            it.openSketch() != null
-        }) { workspace ->
-            val (part, sketch) = checkNotNull(workspace.openSketch())
-            part.lookAtPlane(sketch)
-        },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
         Command(CONSTRUCTION, Language.spoken.construction(), SKETCH, Glyphs.Construction, available = {
             it.openSketch() != null
@@ -497,9 +488,9 @@ object SketchCommands {
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.choose(tool)
         }
-    } + ConstraintKind.entries.map { kind ->
+    } + constraintTools.map { kind ->
         // Offered whatever is picked: what is picked made the constraint at once, else the tool waits for the rest (report 351).
-        Command(constraintCommand(kind), kind.title, SKETCH, kind.icon, available = { it.openSketch() != null }) { workspace ->
+        Command(constraintCommand(kind), kind.toolTitle, SKETCH, kind.toolIcon, available = { it.openSketch() != null }) { workspace ->
             val (part, sketch) = checkNotNull(workspace.openSketch())
             part.constrainOrArm(kind, sketch)
         }
@@ -624,7 +615,7 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
             picks.count != 2 -> null
             picks.points.size == 2 -> SketchConstraint.Coincident(picks.points[0], picks.points[1])
-            // A point and a curve: the point on it, as "On the curve" holds it.
+            // A point can coincide with any curve.
             else -> ON_CURVE.of(picks, solved)
         }
     },
@@ -708,7 +699,7 @@ enum class ConstraintKind(private val titleSaid: () -> String, val icon: ImageVe
     fun on(picks: Picks, solved: SolvedSketch): SketchConstraint? = if (picks.free && !inSpace) null else of(picks, solved)
 
     /** What it takes, in words, each choice of [needs] in turn. */
-    fun wants(): String = needs.joinToString(", or ") { it.describe() }
+    fun wants(): String = if (this == ON_CURVE) Language.spoken.aPointAndALine() else needs.joinToString(", or ") { it.describe() }
 
     /** Whether more could be picked after [picks] to make a constraint of this kind. */
     fun wantsMore(picks: Picks): Boolean = needs.any { it.holds(picks) && it.size > picks.count }

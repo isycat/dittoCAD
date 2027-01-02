@@ -3,12 +3,13 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Tool
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
@@ -21,14 +22,15 @@ const val SKETCH_BAR = "sketch-bar"
  * picked; and the ways out, each once: extruding it and cutting with it, where nothing or only regions are picked, and
  * finishing it. How defined it is stands in its inspector; splitting curves off is on their menu.
  */
+@Composable
 internal fun sketchTools(workspace: Workspace, session: Session): List<List<Tool>> {
     val mode = session.view.sketch
     val feature = mode.feature ?: return emptyList()
     fun run(id: String, title: String, icon: ImageVector, lit: Boolean = false, enabled: Boolean = true) =
         Tool(title, icon, keysFor(workspace, id), lit, enabled) { workspace.runCommand(id) }
-    val drawing = SketchTool.entries.filter { it.listed }.map { tool ->
+    fun button(tool: SketchTool): Tool {
         val ways = SketchWays.of(tool)
-        if (ways == null) {
+        return if (ways == null) {
             Tool(tool.title, SketchCommands.toolIcon(tool), keysFor(workspace, SketchCommands.toolCommand(tool)), mode.tool == tool) {
                 mode.choose(tool)
             }
@@ -38,19 +40,19 @@ internal fun sketchTools(workspace: Workspace, session: Session): List<List<Tool
             heldTool(workspace, ways, SketchCommands.toolIcon(tool), title, lit = mode.tool in SketchWays.tools(ways))
         }
     }
+    val (drawing, changing) = SketchTool.entries.filter { it.listed }.partition { it != SketchTool.TRIM && it != SketchTool.FILLET }
     // Lit while waiting for what it needs; never greyed out for want of picks (report 351).
-    val constraining = ConstraintKind.entries.map { kind ->
+    val constraining = constraintTools.map { kind ->
         run(
             SketchCommands.constraintCommand(kind),
-            kind.title,
-            kind.icon,
+            kind.toolTitle,
+            kind.toolIcon,
             mode.arming == kind,
         )
     }
     val looking = listOf(
-        run(SketchCommands.DRAW_3D, "3D: draw lines off the plane", Icons.Outlined.ViewInAr, mode.threeD),
-        run(SketchCommands.LOOK_AT_PLANE, "Look at plane", Icons.Outlined.CropFree, mode.lookedFrom != null),
         run(SketchCommands.CONSTRUCTION, "Construction", Glyphs.Construction, mode.construction),
+        run(SketchCommands.DRAW_3D, "3D: draw lines off the plane", Icons.Outlined.ViewInAr, mode.threeD),
     )
     val copying = listOf(
         SketchCommands.OFFSET to Glyphs.Offset,
@@ -75,8 +77,10 @@ internal fun sketchTools(workspace: Workspace, session: Session): List<List<Tool
     val making = SWEEP_BUTTONS.takeIf { mode.picked.all { it is SketchItem.Region } }.orEmpty().map { (sweep, id, icon) ->
         Tool(sweep.title, icon, keysFor(workspace, id)) { session.sweepSketch(feature, sweep) }
     }
-    val finish = Tool("Finish", Icons.Outlined.Check, keysFor(workspace, SketchCommands.FINISH)) { mode.open(null) }
-    return listOf(drawing, constraining + looking + copying + pointed, making + finish)
+    val finish = Tool("Finish", Icons.Outlined.Check, keysFor(workspace, SketchCommands.FINISH), color = Ditto.colors.success) {
+        mode.open(null)
+    }
+    return listOf(drawing.map(::button), changing.map(::button) + copying + pointed, constraining, looking, making + finish)
 }
 
 /** What a sketch makes a volume by, on its bar: the way, its command and its icon, as the action bar shows them. */
@@ -92,9 +96,11 @@ internal fun sweepIcon(sweep: Sweep): ImageVector = SWEEP_BUTTONS.first { it.fir
 
 /** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
-    val index = sketchOf(this, feature)?.constraints?.size ?: return
-    editSketch(feature) { it.constrained(constraint) }
-    view.sketch.added = index
+    val sketch = sketchOf(this, feature) ?: return
+    val axis = constraint as? SketchConstraint.Horizontal
+    val old = axis?.let { sketch.axisHolds[it.line] }
+    editSketch(feature) { if (axis != null) turnedLine(it, axis, old) else it.constrained(constraint) }
+    view.sketch.added = old ?: sketch.constraints.size
     view.sketch.pick(null, adding = false)
 }
 

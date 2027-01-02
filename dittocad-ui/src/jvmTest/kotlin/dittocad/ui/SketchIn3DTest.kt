@@ -74,11 +74,13 @@ class SketchIn3DTest {
     @Test
     fun oneKeyLooksSquareAtTheSketchsPlaneAndAgainGoesBack() {
         part.newSketch()
+        part.view.camera = camera
         val before = part.view.camera
-        assertTrue(workspace.runKeys("Ctrl+8"))
+        assertFalse(workspace.runKeys("Ctrl+8"))
+        assertTrue(workspace.runKeys("F"))
         val plane = checkNotNull(part.evaluation.sketches[checkNotNull(part.view.sketch.feature)]).frame
-        assertEquals(plane.z, part.view.turning)
-        assertTrue(workspace.runKeys("Ctrl+8"))
+        assertEquals(part.view.camera.turnedTo(plane.z, plane.x), part.view.camera)
+        assertTrue(workspace.runKeys("F"))
         assertEquals(before, part.view.camera, "back to the view it had")
     }
 

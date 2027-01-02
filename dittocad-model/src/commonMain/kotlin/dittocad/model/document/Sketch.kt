@@ -407,6 +407,16 @@ data class SketchDefinition(
     /** The texts by id, found once a sketch; the first of an id. */
     val textsById: Map<String, SketchText> by lazy { texts.asReversed().associateBy { it.id } }
 
+    val axisHolds: Map<SketchCurveId, Int> by lazy {
+        constraints.mapIndexedNotNull { index, hold ->
+            when (hold) {
+                is SketchConstraint.Horizontal -> hold.line to index
+                is SketchConstraint.Vertical -> hold.line to index
+                else -> null
+            }
+        }.toMap()
+    }
+
     /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
     fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {
         val id = "T$nextId"

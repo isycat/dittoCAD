@@ -14,7 +14,23 @@ fun PartView.frameAll() {
  * Frames what is picked, or everything shown where nothing is (report 497).
  */
 fun PartView.frame() {
+    val before = camera
+    val plane = sketch.feature?.takeUnless { sketch.threeD }?.let { session.evaluation.sketches[it]?.frame }
+    val previous = sketch.framed
+    sketch.framed = null
+    if (plane != null && previous != null && previous.second == before) {
+        camera = previous.first
+        return
+    }
     if (selection == Selection.Empty || pickedBounds(session, selection) == null) frameAll() else frameSelection()
+    if (plane != null) {
+        turning = null
+        turningRight = null
+        camera = camera.turnedTo(plane.z, plane.x)
+        sketch.framed = before to camera
+    } else if (sketch.feature != null && sketch.threeD) {
+        camera = before.copy(target = camera.target, distance = camera.distance)
+    }
 }
 
 /**

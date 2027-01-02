@@ -157,7 +157,6 @@ private val LINES: Map<String, (Strings) -> String> =
         "sketch.split" to Strings::explainsSketchSplit,
         "sketch.split-by-region" to Strings::explainsSketchSplitByRegion,
         "sketch.3d" to Strings::explainsSketch3d,
-        "sketch.look-at-plane" to Strings::explainsSketchLookAtPlane,
         "sketch.construction" to Strings::explainsSketchConstruction,
         "sketch.equation-curve" to Strings::explainsSketchEquationCurve,
         "sketch.offset" to Strings::explainsSketchOffset,

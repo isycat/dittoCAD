@@ -72,23 +72,6 @@ fun Session.openSketch(sketch: FeatureId) {
     }
 }
 
-/**
- * Turns the view square to [sketch]'s own plane, whichever way it lies, keeping the view it had; asked again while so,
- * back to that view.
- */
-fun Session.lookAtPlane(sketch: FeatureId) {
-    val mode = view.sketch
-    mode.lookedFrom?.let {
-        view.camera = it
-        mode.lookedFrom = null
-        return
-    }
-    val frame = evaluation.sketches[sketch]?.frame ?: return
-    mode.lookedFrom = view.camera
-    view.turningRight = frame.x
-    view.turning = frame.z
-}
-
 /** What sweeping a sketch makes: a new volume standing on it, a cut through the part from it, or a volume turned about an axis. */
 enum class Sweep(private val titleSaid: () -> String, val noun: String) {
     EXTRUDE({ Language.spoken.extrude() }, "extrusion"),
