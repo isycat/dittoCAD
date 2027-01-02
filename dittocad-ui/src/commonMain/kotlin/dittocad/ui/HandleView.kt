@@ -289,7 +289,7 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
         session.view.startingHold?.let { held ->
             val moves = (step.kind == StepKind.MOVE || step.kind == StepKind.ENTER) && !step.pressed && !step.buttons.areAnyPressed
             takesMoves = moves
-            if (moves) now?.let { held.on(step, it) } else held.pause()
+            if (moves) now?.let { held.on(step, it) }
             return@pointerSteps
         }
         // Only a handle shown now: those composed last stand until the next frame replaces them, however late it comes.

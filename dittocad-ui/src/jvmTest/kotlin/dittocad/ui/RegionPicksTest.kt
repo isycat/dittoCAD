@@ -100,6 +100,18 @@ class RegionPicksTest {
     }
 
     @Test
+    fun anOpenSketchExtrudesOnlyTheProfilePicked() {
+        val right = regionAt(55.0, 10.0)
+        part.openSketch(sketch)
+        part.view.sketch.picked = listOf(SketchItem.Region(right))
+        part.sweepSketch(sketch, Sweep.EXTRUDE)
+        val made = part.part.features.mapNotNull { it.definition as? ExtrudeFeature }.single()
+        val profile = assertIs<ProfileDefinition.Sketched>(made.profile)
+        assertEquals(listOf(right), profile.regions)
+        assertEquals(listOf(right), part.regionsIn(profile))
+    }
+
+    @Test
     fun eOnAPickedProfileExtrudesItWithItsDistanceTakingTheKeyboardAtOnce() = uiTest {
         val left = regionAt(15.0, 10.0)
         setContent { DittoScreen(workspace) }
