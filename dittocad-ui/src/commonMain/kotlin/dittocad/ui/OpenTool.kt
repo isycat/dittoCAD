@@ -193,7 +193,7 @@ internal fun Session.closesTool(command: String): Boolean {
  * Whether a tool is open whose Apply and Cancel Enter and Escape do: the move or the cut tool, or a feature open in its
  * own context with no sketch open in it.
  */
-internal val Session.toolOpen: Boolean get() = inTool || openTool() is OpenTool.Operation
+internal val Session.toolOpen: Boolean get() = view.sketch.corners != null || inTool || openTool() is OpenTool.Operation
 
 /** Whether what is open only waits for a pick on the model, a handle's reach, a face or a path: ended by a step back. */
 internal val Session.waitsForPick: Boolean get() = openTool().let {
@@ -208,7 +208,7 @@ internal val Session.waitsForPick: Boolean get() = openTool().let {
 internal val Session.undoLeavesTool: Boolean get() = when (openTool()) {
     is OpenTool.Awaiting -> true
     is OpenTool.Operation -> historyLength <= (operationFrom ?: 0)
-    else -> inTool
+    else -> view.sketch.corners != null || inTool
 }
 
 /** Whether undo does anything: an edit to undo, or a tool open to leave. */
@@ -216,6 +216,7 @@ val Session.undoes: Boolean get() = canUndo || toolOpen || waitsForPick
 
 /** Applies the tool open, as Enter or Apply does: its work becomes one edit; one waiting for a pick has nothing to make yet. */
 fun Session.applyTool() {
+    view.sketch.corners?.let { return it.apply() }
     view.startingHold?.letGo()
     when (openTool()) {
         is OpenTool.Move -> applyMove()
@@ -232,6 +233,10 @@ fun Session.applyTool() {
  * for a pick, the part back to plain picking.
  */
 fun Session.cancelTool() {
+    if (view.sketch.corners != null) {
+        view.sketch.stopTool()
+        return
+    }
     view.startingHold?.letGo()
     when (openTool()) {
         is OpenTool.Move -> cancelMove()

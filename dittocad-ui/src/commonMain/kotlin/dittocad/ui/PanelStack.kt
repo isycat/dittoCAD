@@ -134,7 +134,7 @@ internal fun PanelStack.WaitPanel(title: String, icon: ImageVector?, cancel: () 
 
 @Composable
 @NonRestartableComposable
-private fun PanelStack.AskingPanel(
+internal fun PanelStack.AskingPanel(
     title: String,
     icon: ImageVector?,
     apply: () -> Unit,

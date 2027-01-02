@@ -182,7 +182,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         val beforeEye = (maxWidth - places.eyeEdge() - (EYE_ROOM - EYE_EDGE)).coerceAtLeast(0.dp)
         val anchored = @Composable { side: Edge?, top: Boolean -> if (cube.at(side, top)) PlacedViewCube(session, spot) }
         // A tool that opens, and what is to take the keys in the inspector, show there even where the panels are hidden or folded.
-        val toolOpen = watched(session) { session.openTool() != null }
+        val toolOpen = watched(session) { session.view.sketch.corners != null || session.openTool() != null }
         LaunchedEffect(toolOpen) { if (toolOpen) places.hidden = false }
         val focusing = session.view.focusing != null
         LaunchedEffect(focusing) { if (focusing) places.show(Panel.INSPECTOR) }

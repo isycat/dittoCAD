@@ -217,6 +217,7 @@ private fun keyOf(selection: Selection): Any = when (selection) {
 @NonRestartableComposable
 private fun PanelStack.Inspected(session: Session, selection: Selection) {
     SideEffect { PanelWork.seen(Language.spoken.inspected()) }
+    session.view.sketch.corners?.let { return CornerPanel(session, it) }
     // The tool open is what the inspector shows first until it is applied or cancelled.
     // Read by value: an edit that leaves the tool open as it was composes none of the inspector again from here.
     when (val open = watched(session) { session.openTool() }) {

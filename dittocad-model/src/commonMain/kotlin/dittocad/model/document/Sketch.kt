@@ -404,6 +404,11 @@ data class SketchDefinition(
     /** The curves by id, found once a sketch; the first of an id. */
     val curvesById: Map<SketchCurveId, SketchCurve> by lazy { curves.asReversed().associateBy { it.id } }
 
+    val linesAt: Map<SketchPointId, List<SketchCurve.Line>> by lazy {
+        curves.filterIsInstance<SketchCurve.Line>().flatMap { line -> line.points.map { it to line } }
+            .groupBy({ it.first }, { it.second })
+    }
+
     /** The texts by id, found once a sketch; the first of an id. */
     val textsById: Map<String, SketchText> by lazy { texts.asReversed().associateBy { it.id } }
 
