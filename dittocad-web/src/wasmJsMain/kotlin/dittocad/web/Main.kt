@@ -1,7 +1,6 @@
 package dittocad.web
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.isycat.compose.web.BrowserHttp
 import com.isycat.compose.web.focusCanvasOnPress
@@ -46,7 +45,9 @@ import dittocad.github.BrowserHttp as GitHubHttp
 fun main() {
     lateinit var workspace: Workspace
     // The app's mark, fetched from beside the page before the interface shows, so no other icon ever stands for it.
-    lateinit var icon: Painter
+    lateinit var encodedIcon: ByteArray
+    // The first composition waits for Skia, but the icon download can finish before it is ready.
+    val icon by lazy { appIconPainter(Image.makeFromEncoded(encodedIcon).toComposeImageBitmap()) }
     val program = dittoProgram("dittocad", { icon }, licences = { BrowserHttp.get(LICENCE_LIST).decodeToString() }) { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
     val store = Preferences.shared()
@@ -94,7 +95,7 @@ fun main() {
     // The host's theme is the base; dittoCAD's own colours go on it inside the host's theme, where its editor module is drawn ([DittoLocals]).
     val modules = listOf(DittoCadModule(workspace))
     MainScope().launch {
-        icon = appIconPainter(Image.makeFromEncoded(BrowserHttp.get(APP_ICON)).toComposeImageBitmap())
+        encodedIcon = BrowserHttp.get(APP_ICON)
         PageInterface(workspace) {
             CompositionLocalProvider(LocalAppIcon provides icon) { BrowserEditor(program, modules, settings) }
         }.show()

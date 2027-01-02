@@ -108,6 +108,8 @@ public class StartCheck {
                 if (picture != null) Files.write(work.resolve("no-adapter.png"), picture);
             }
             if (error.isDone()) return "with no graphics adapter, " + error.join();
+            if (!Drive.send("Runtime.evaluate", "{\"expression\":\"window.skiaAfterIcon\"}").contains("\"value\":true"))
+                return "the page opened without checking that the icon can arrive before Skia";
             Matcher script = Pattern.compile("\"identifier\":\"([^\"]+)\"").matcher(noAdapter);
             if (!script.find()) return "the browser did not name the script it was given: " + noAdapter;
             Drive.send("Page.navigate", "{\"url\":\"about:blank\"}");
@@ -279,9 +281,16 @@ public class StartCheck {
     /** Where the document opened is served, beside the site. */
     static final String DOCUMENT = "/start-check.dittocad";
 
-    /** Has the page find WebGPU in the browser, and no adapter for it. */
+    /** With no adapter, also hold Skia until the page has received the icon and had a turn to read it. */
     static final String NO_ADAPTER =
-        "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve(null) } })";
+        "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve(null) } });"
+        + "(() => { const fetch = window.fetch.bind(window); window.fetch = async (...args) => {"
+        + " const response = await fetch(...args); const path = new URL(response.url).pathname;"
+        + " if (path.includes('/skiko.') && path.endsWith('.wasm')) {"
+        + "   const icon = new URL('app-icon.png', location.href).href;"
+        + "   while (!performance.getEntriesByName(icon, 'resource').length) await new Promise(requestAnimationFrame);"
+        + "   await new Promise(requestAnimationFrame); window.skiaAfterIcon = true;"
+        + " } return response; }; })()";
 
     /**
      * Whether the page says why no model is drawn, with nothing over it still waiting for the model to be drawn: read
