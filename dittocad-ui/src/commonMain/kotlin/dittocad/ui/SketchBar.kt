@@ -94,27 +94,31 @@ private val SWEEP_BUTTONS = listOf(
 /** What [sweep] is drawn with, as its button is. */
 internal fun sweepIcon(sweep: Sweep): ImageVector = SWEEP_BUTTONS.first { it.first == sweep }.third
 
-/** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
+/** Adds [constraint] to sketch [feature] and lets go of the picks. A conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
     val sketch = sketchOf(this, feature) ?: return
-    if (sizeOf(constraint) != null) {
-        val target = itemsOf(constraint).toSet()
-        val found = sketch.constraints.indexOfFirst { it::class == constraint::class && itemsOf(it).toSet() == target }
-        val index = if (found >= 0) found else sketch.constraints.size
-        val before = past.lastOrNull()
-        if (found < 0) editSketch(feature) { it.constrained(constraint) }
-        view.sketch.arm(null)
-        view.sketch.pick(null, adding = false)
-        view.sketch.added = index.takeIf { found < 0 }
-        view.editingSize = sizeKey(index)
-        view.addedDimension = past.lastOrNull()?.takeUnless { it === before }
-        return
-    }
     val axis = constraint as? SketchConstraint.Horizontal
     val old = axis?.let { sketch.axisHolds[it.line] }
     editSketch(feature) { if (axis != null) turnedLine(it, axis, old) else it.constrained(constraint) }
     view.sketch.added = old ?: sketch.constraints.size
     view.sketch.pick(null, adding = false)
+}
+
+private fun Session.constrainPicked(feature: FeatureId, constraint: SketchConstraint) {
+    if (sizeOf(constraint) == null) return constrain(feature, constraint)
+    val sketch = sketchOf(this, feature) ?: return
+    val target = itemsOf(constraint).toSet()
+    val found = sketch.constraints.indexOfFirst { it::class == constraint::class && itemsOf(it).toSet() == target }
+    val before = past.lastOrNull()
+    view.sketch.arm(null)
+    if (found < 0) {
+        constrain(feature, constraint)
+    } else {
+        view.sketch.pick(null, adding = false)
+        view.sketch.added = null
+    }
+    view.editingSize = sizeKey(if (found >= 0) found else sketch.constraints.size)
+    view.addedDimension = past.lastOrNull()?.takeUnless { it === before }
 }
 
 /**
@@ -127,7 +131,7 @@ fun Session.constrainOrArm(kind: ConstraintKind, feature: FeatureId) {
     val sketch = sketchOf(this, feature)
     val solved = evaluation.sketches[feature]
     when {
-        made != null -> constrain(feature, made)
+        made != null -> constrainPicked(feature, made)
         mode.arming == kind -> mode.arm(null)
         sketch != null && solved != null -> {
             val kept = mode.picked.takeIf { kind.accepts(it, sketch, solved) }.orEmpty()
@@ -141,6 +145,6 @@ fun Session.constrainOrArm(kind: ConstraintKind, feature: FeatureId) {
 fun Session.constrainArmed(feature: FeatureId): Boolean {
     val kind = view.sketch.arming ?: return false
     val made = SketchCommands.constraintFor(kind, this, feature) ?: return false
-    constrain(feature, made)
+    constrainPicked(feature, made)
     return true
 }

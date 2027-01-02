@@ -117,6 +117,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **tool volume**: the volume a cut, add or intersection uses on the volumes it changes; drawn see-through.
 - **derived volume**, **piece**: one of the volumes a volume falls into when a cutting plane or a cut divides it; it
   follows its source's edits and takes its own on top. Never "split body", "copy".
+- **Level or upright** is one sketch command. It chooses the nearer direction and applies the corresponding
+  **Level** or **Upright** constraint. Using the command again switches between the two.
 - **sketch**: a drawing on a plane or face, of curves, points, dimensions and constraints, which may also have lines
   drawn off its plane in 3D. A sketch may hold sketches. Only to tell the two apart: a **2D sketch** is flat, all on
   its plane; a **3D sketch** has lines off it. Both are the one sketch element, and drawing on the plane or in 3D is

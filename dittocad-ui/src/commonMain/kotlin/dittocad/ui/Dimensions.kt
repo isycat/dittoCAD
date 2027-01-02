@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -170,7 +171,9 @@ fun Dimensions(
         LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
     }
     val ends = all.flatMap { arcEnds(it, project, density) }
-    val places = apart(labels, with(density) { APART.toPx() }, covered, ends)
+    val places = with(density) {
+        apart(labels, APART.toPx(), covered.map { it.inflate(OVERLAY_OUTLINE.toPx()) }, ends)
+    }
     val active = liveEditing?.takeIf { it in live.indices }?.plus(annotations.size)
     // The size open for typing with nowhere to stand, under a panel or seen edge on, once the view is [still]: it is
     // [unplaced], so the value is typed somewhere it shows and the keyboard never goes nowhere.
@@ -395,8 +398,7 @@ private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>
         // Text lying in its plane stays there, unless it would stand over what covers the view there, as the move
         // handle: then it moves off it, upright, as other text does.
         val box = boxOf(place, placing.size)
-        val printedClear = place.printed != null && covered.none { it.overlaps(box) }
-        val chosen = if ((placing.fixed || printedClear) && ends.none { it.overlaps(box) }) {
+        val chosen = if ((placing.fixed || place.printed != null) && reserved.none { it.overlaps(box) }) {
             place
         } else {
             val radians = place.angle * PI.toFloat() / HALF_TURN
@@ -417,11 +419,25 @@ private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>
                 .firstOrNull { tried ->
                     val candidate = boxOf(tried, placing.size)
                     taken.none { it.overlaps(candidate) }
-                } ?: outsideArrows(place, box, ends, step)
+                } ?: besidePanel(place, box, covered, taken, step) ?: outsideArrows(place, box, ends, step)
         }
         (placed + (index to chosen)) to (taken + boxOf(chosen, placing.size))
     }.first.let { placed -> placings.indices.map { placed[it] } }
 }
+
+// A panel can cover every position square to a size's line. Try the nearest clear edge of what covers the size.
+private fun besidePanel(place: LabelPlace, box: Rect, covered: List<Rect>, taken: List<Rect>, step: Float): LabelPlace? =
+    covered.asSequence().filter { it.overlaps(box) }.flatMap { panel ->
+        sequenceOf(
+            Offset(panel.left - box.right - step, 0f),
+            Offset(panel.right - box.left + step, 0f),
+            Offset(0f, panel.top - box.bottom - step),
+            Offset(0f, panel.bottom - box.top + step),
+        )
+    }.filter { shift ->
+        val shifted = box.translate(shift)
+        taken.none { it.overlaps(shifted) }
+    }.minByOrNull { it.getDistanceSquared() }?.let { LabelPlace(place.centre + it, place.angle, gap = false) }
 
 private fun outsideArrows(place: LabelPlace, box: Rect, ends: List<Rect>, step: Float): LabelPlace {
     if (ends.none { it.overlaps(box) }) return place
@@ -490,56 +506,57 @@ private fun SizeEditor(
     val shown = kept.shown
     val keyboard = keyboardIn(entered = {}, left = close)
     CompositionLocalProvider(LocalMaths provides kept.maths) {
-        // A new value from the handle starts selected. Live typing keeps the same field.
-        key(shown.number, shown.sum) {
-            Box(Modifier.testTag(SIZE_EDITOR)) {
-                OnModelField(
-                    shown.number,
-                    // The keyboard leaving a cancelled edit takes nothing of what was typed.
-                    { if (!cancelled[0]) kept.set(it) },
-                    size.label,
-                    Modifier.testTag("$NUMBER_FIELD:${size.label}")
-                        .typingField { it.hasFocus }
-                        .then(keyboard)
-                        .leavesForHistory()
-                        .onPreviewKeyEvent { event ->
-                            // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
-                            if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                                cancelled[0] = true
-                                kept.putBack()
-                                escaped()
-                                close()
-                                home?.requestFocus()
-                                return@onPreviewKeyEvent true
-                            }
-                            val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
-                            if (removed) {
-                                close()
-                                home?.requestFocus()
-                            }
-                            removed
-                        },
-                    unit = shown.unit,
-                    // A measured size is not a dimension yet: only Enter makes it one, never typing that pauses.
-                    onLive = if (size.measured) ({}) else kept::live,
-                    onApply = {
-                        if (size.measured && !set[0]) onSet(size.expression)
-                        close()
-                        confirm?.invoke()
-                        // Gone with the editor, the keyboard goes back to the window, so its keys keep working.
-                        home?.requestFocus()
+        // Select a new handle value once it is displayed, keeping the same field and keyboard.
+        val offered = shown.number to shown.sum
+        var displayed by remember { mutableStateOf(offered) }
+        if (displayed != offered) SideEffect { displayed = offered }
+        Box(Modifier.testTag(SIZE_EDITOR)) {
+            OnModelField(
+                shown.number,
+                // The keyboard leaving a cancelled edit takes nothing of what was typed.
+                { if (!cancelled[0]) kept.set(it) },
+                size.label,
+                Modifier.testTag("$NUMBER_FIELD:${size.label}")
+                    .typingField { it.hasFocus }
+                    .then(keyboard)
+                    .leavesForHistory()
+                    .onPreviewKeyEvent { event ->
+                        // A character typed is a value given by text: whatever waited for a click on the model stops (report 490).
+                        if (event.type == KeyEventType.KeyDown && event.utf16CodePoint > 0 && event.key != Key.Escape) typing()
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                            cancelled[0] = true
+                            kept.putBack()
+                            escaped()
+                            close()
+                            home?.requestFocus()
+                            return@onPreviewKeyEvent true
+                        }
+                        val removed = event.type == KeyEventType.KeyDown && event.key == Key.Delete && size.stands != null && remove()
+                        if (removed) {
+                            close()
+                            home?.requestFocus()
+                        }
+                        removed
                     },
-                    decimals = VALUE_PLACES,
-                    sum = shown.sum,
-                    onSum = { if (!cancelled[0]) kept.sum(it) },
-                    word = size.label,
-                    // As wide as its text, as the size being drawn is.
-                    width = Dp.Unspecified,
-                    focused = true,
-                    error = shown.wrong,
-                )
-            }
+                unit = shown.unit,
+                // A measured size is not a dimension yet: only Enter makes it one, never typing that pauses.
+                onLive = if (size.measured) ({}) else kept::live,
+                onApply = {
+                    if (size.measured && !set[0]) onSet(size.expression)
+                    close()
+                    confirm?.invoke()
+                    // Gone with the editor, the keyboard goes back to the window, so its keys keep working.
+                    home?.requestFocus()
+                },
+                decimals = VALUE_PLACES,
+                sum = shown.sum,
+                onSum = { if (!cancelled[0]) kept.sum(it) },
+                word = size.label,
+                // As wide as its text, as the size being drawn is.
+                width = Dp.Unspecified,
+                focused = displayed == offered,
+                error = shown.wrong,
+            )
         }
     }
 }

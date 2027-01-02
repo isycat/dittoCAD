@@ -23,7 +23,9 @@ class SketchCornersTest {
     private val session = Session(Part(), "bracket")
     private val workspace = Workspace(session)
     private val feature = FeatureId("F1")
-    private val camera = Camera(Vec3.ZERO, 200.0, -PI / 2, PI / 2)
+
+    // At four pixels per millimetre the rectangle's corners land on whole pixels.
+    private val camera = Camera(Vec3.ZERO, 75.0, -PI / 2, PI / 2, fieldOfView = PI / 2)
     private val mode = session.view.sketch
     private val sketch get() = checkNotNull(sketchOf(session, feature))
     private val solved get() = session.evaluation.sketches.getValue(feature)

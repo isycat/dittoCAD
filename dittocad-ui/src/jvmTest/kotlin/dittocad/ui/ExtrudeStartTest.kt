@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
@@ -136,6 +137,11 @@ class ExtrudeStartTest {
         starts()
         val made = assertNotNull(session.view.operation)
         pulls(60f)
+        val editor = field().fetchSemanticsNode().config
+        val text = editor[SemanticsProperties.EditableText].text
+        val selected = editor[SemanticsProperties.TextSelectionRange]
+        assertTrue(text.isNotEmpty())
+        assertEquals(text, text.substring(selected.min, selected.max), "the pulled value is selected without a click")
         field().performTextInput("7")
         mainClock.advanceTimeBy(1_000)
         waitForIdle()

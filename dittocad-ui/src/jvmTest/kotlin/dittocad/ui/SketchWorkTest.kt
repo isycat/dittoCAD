@@ -168,6 +168,25 @@ class SketchWorkTest {
     }
 
     @Test
+    fun dimensionOnAnAlreadySizedSideReopensItsSizeWithoutAddingAnother() {
+        rectangle()
+        val index = definition().constraints.size
+        val side = SketchItem.Curve(definition().curves.first().id)
+        part.view.sketch.pick(side, adding = false)
+        assertTrue(workspace.runKeys("D"))
+        assertEquals(sizeKey(index), part.view.editingSize)
+        assertEquals(index + 1, definition().constraints.size)
+        val held = definition().constraints
+        part.view.editingSize = null
+        part.view.sketch.pick(side, adding = false)
+        assertTrue(workspace.runKeys("D"))
+        assertEquals(sizeKey(index), part.view.editingSize)
+        assertEquals(held, definition().constraints)
+        assertEquals(null, part.view.sketch.added)
+        assertEquals(null, part.view.addedDimension)
+    }
+
+    @Test
     fun aConstraintThatOverConstrainsIsAskedAboutAndCanBeTakenBack() {
         rectangle()
         // A side held at 30 mm cannot be held at 40 mm as well.
