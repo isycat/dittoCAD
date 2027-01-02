@@ -50,29 +50,19 @@ object RowCommands {
     )
 }
 
-/**
- * Goes across from the row picked last: [into] it opens it, or steps to the first row in it where it is open; out of it
- * folds it, or steps to the row holding it. Where not [apply]ing, only says whether it would do anything.
- */
+/** Right opens a folded row or enters its first child. Left folds this row or its parent. */
 internal fun Session.crossRow(into: Boolean, apply: Boolean = true): Boolean {
-    val picked = view.selection.rows.lastOrNull()
-    val rows = if (picked == null) emptyList() else view.folds.let { listRows(it.opened, it.folded, it.openedIn) }
-    val index = rows.indexOfFirst { it.stands == picked }
-    val row = rows.getOrNull(index) ?: return false
-    val turns = row.fold == !into
-    val next = if (into) {
-        rows.getOrNull(index + 1)?.takeIf {
-            it.depth > row.depth
-        }
-    } else {
-        rows.take(index).lastOrNull { it.depth < row.depth }
+    val order = view.shownRows.order
+    val index = order.current(view) ?: return false
+    val row = checkNotNull(order.at(index))
+    if (row.fold == !into) {
+        if (apply) toggleFold(row)
+        return true
     }
-    if (apply && turns) toggleFold(row)
-    if (apply && !turns) {
-        next?.stands?.let {
-            view.select(it)
-            view.shownRows.anchor = it
-        }
+    val next = if (into) order.at(index + 1)?.takeIf { it.depth > row.depth } else order.parent(index)
+    if (apply && next != null) {
+        if (!into && next.fold == true) toggleFold(next)
+        chooseRow(next)
     }
-    return turns || next?.stands != null
+    return next != null
 }

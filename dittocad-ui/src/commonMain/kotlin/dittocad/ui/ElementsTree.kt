@@ -57,13 +57,13 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         }
     }
     // The arrow keys and a Shift-click go by the rows listed, in view or scrolled out of it.
-    val rows = listed.value
-    SideEffect { session.view.shownRows.list(rows.mapNotNull { it.stands }) }
-    DisposableEffect(session) { onDispose { session.view.shownRows.list(emptyList()) } }
+    val order = remember(listed.value) { RowOrder(listed.value) }
+    SideEffect { session.view.shownRows.order = order }
+    DisposableEffect(session) { onDispose { session.view.shownRows.order = RowOrder(emptyList()) } }
     OpensToWanted(session)
     Column {
         ElementsSearch(folds)
-        ElementsTree(session, listed, openDrawing)
+        ElementsTree(session, listed, order, openDrawing)
     }
 }
 
@@ -73,6 +73,12 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
  */
 @Composable
 private fun OpensToWanted(session: Session) {
+    val mode = session.view.sketch
+    val line = mode.picked.lastOrNull { it is SketchItem.Curve }
+    LaunchedEffect(mode.feature, line) {
+        val sketch = mode.feature
+        if (line != null && sketch != null) session.view.folds.folded.remove(ListRow.OfVolume(sketch, 0).key)
+    }
     val wanted = remember(session) {
         derivedStateOf { (session.view.renaming ?: session.view.selection.rows.lastOrNull())?.takeIf { it.hasRow } }
     }.value
@@ -97,7 +103,7 @@ private val Selection.hasRow: Boolean
 
 /** The rows [listed], in the shared tree: only those in view are made, laid out and drawn, however many the part has. */
 @Composable
-private fun ElementsTree(session: Session, listed: State<List<ListRow>>, openDrawing: (DrawingId) -> Unit) {
+private fun ElementsTree(session: Session, listed: State<List<ListRow>>, order: RowOrder, openDrawing: (DrawingId) -> Unit) {
     val folds = session.view.folds
     val colors = Ditto.colors
     val files = LocalPartFiles.current
@@ -118,7 +124,7 @@ private fun ElementsTree(session: Session, listed: State<List<ListRow>>, openDra
             item = looks::item,
         )
     }
-    val chosen = remember(session, listed) { derivedStateOf(structuralEqualityPolicy()) { session.chosenOf(listed.value) } }.value
+    val chosen = remember(session, order) { derivedStateOf(structuralEqualityPolicy()) { order.chosen(session.view) } }.value
     val naming = remember(session, listed) {
         derivedStateOf { session.view.renaming?.let { named -> listed.value.firstOrNull { it.stands == named }?.key } }
     }.value
@@ -161,30 +167,6 @@ private fun EndsNaming(session: Session) {
 /** Whether the row of this has a name that is typed in it. */
 private val Selection.hasName: Boolean
     get() = this is Selection.Part || this is Selection.Assembly || this is Selection.Element || this is Selection.Feature
-
-/** The keys of [rows] that stand for what is picked, or what is picked in the sketch open; what was picked last comes last. */
-private fun Session.chosenOf(rows: List<ListRow>): Set<String> {
-    val picked = view.selection
-    val lines = view.sketch.picked
-    // Looked up in a set: every part of an assembly of hundreds may be picked.
-    val several = (picked as? Selection.Rows)?.rows?.toHashSet()
-    val sketches = several?.mapNotNullTo(HashSet()) { (it as? Selection.Regions)?.sketch }
-    val last = picked.rows.lastOrNull()
-    val keys = LinkedHashSet<String>()
-    var end: String? = null
-    rows.forEach { row ->
-        val stands = row.stands
-        val chosen = when {
-            row is ListRow.OfLine -> row.item in lines
-            stands == null -> false
-            several != null -> stands in several || (stands is Selection.Feature && sketches?.contains(stands.id) == true)
-            else -> picked.showsRow(stands)
-        }
-        if (chosen) if (stands == last) end = row.key else keys += row.key
-    }
-    end?.let(keys::add)
-    return keys
-}
 
 /** Gives the keyboard back to the window, whose keys go by the rows, whenever the tree takes it for itself; a name typed in it keeps it. */
 @Composable
@@ -277,7 +259,7 @@ internal class RowActs(private val session: Session, private val listed: State<L
     private fun choose(row: ListRow, by: Press) {
         when (row) {
             is ListRow.OfDrawing -> openDrawing(row.drawing.id)
-            is ListRow.OfLine -> session.view.sketch.pick(row.item, adding = by.adds)
+            is ListRow.OfLine -> session.pickLine(row, by.ranging, by.toggling)
             // A row of a part not being edited opens the part, and is picked there.
             is ListRow.InPart -> {
                 session.view.enterPart(row.part)
@@ -288,6 +270,7 @@ internal class RowActs(private val session: Session, private val listed: State<L
     }
 
     private fun pick(stands: Selection, by: Press) {
+        session.clearLinePick()
         val pickable = pickedTogether(stands, stands)
         if (!(by.ranging && pickable)) session.view.shownRows.anchor = stands
         when {
