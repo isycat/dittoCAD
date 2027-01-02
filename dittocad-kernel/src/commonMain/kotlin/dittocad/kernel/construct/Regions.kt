@@ -1,5 +1,7 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.Failure
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -70,7 +72,9 @@ class Cut(val corners: List<Vec2>, val curves: List<Drawn>, val from: List<Int>,
  * [curves] with their corners at [corners], cut where any two cross: each
  * crossing a corner the pieces either side share, the corner there where one is within a millionth of the drawing's
  * size, else a new one. A curve with an end on another's middle cuts that one at its end. A circle crossed once is
- * also cut across from there, so it is always two pieces or more. Nothing about curves that cross is an error.
+ * also cut across from there, so it is always two pieces or more. Curves that lie on one another, on one line or one
+ * circle, are cut at each other's ends, and the pieces they then share are one piece, kept once, whichever way each
+ * ran. Nothing about curves that cross or lie on one another is an error.
  */
 fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>, memory: RegionMemory? = null): Cut {
     val size = curves.maxOfOrNull { extent(pieceOfDrawn(it, corners)) } ?: return Cut(corners, curves, curves.indices.toList(), emptyList())
@@ -87,12 +91,19 @@ internal fun cutWithin(corners: List<Vec2>, curves: List<Drawn>, memory: RegionM
     // square root of the drawing's error of it: that is the corner, no crossing.
     val touching = margin / sqrt(SIZE_MARGIN)
     // Only curves whose boxes meet can: a drawing of many shapes apart looks at each with its neighbours alone.
-    val found = meetingPairs(pieces.map(::boxOf), margin).flatMap { (i, j) ->
+    val pairs = meetingPairs(pieces.map(::boxOf), margin)
+    // Curves on one line or circle meet along a stretch, not at points: each is cut where the other ends on it.
+    val laid = pairs.filter { (i, j) -> onOneCarrier(pieces[i], pieces[j], margin) }.toSet()
+    val found = pairs.filterNot { it in laid }.flatMap { (i, j) ->
         RegionWork.pairs++
         val shared = (ends[i] intersect ends[j]).map { corners[it] }
         memory.keptMeetings(pieces[i], pieces[j], margin)
             .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
             .map { Found(i, j, it) }
+    } + laid.flatMap { (i, j) ->
+        RegionWork.pairs++
+        ends[j].filter { within(pieces[i], corners[it], margin) }.map { Found(i, j, corners[it]) } +
+            ends[i].filter { within(pieces[j], corners[it], margin) }.map { Found(i, j, corners[it]) }
     }
     // Each meeting is a corner: one there already, or a new one, and the curves it lies inside are cut there.
     val index = CornerIndex(corners, margin)
@@ -116,8 +127,65 @@ internal fun cutWithin(corners: List<Vec2>, curves: List<Drawn>, memory: RegionM
             cuts[k] += index.add(at)
         }
     }
-    val split = curves.mapIndexed { k, curve -> splitAt(curve, cuts[k], index.places).map { it to k } }.flatten()
+    val split = once(curves.mapIndexed { k, curve -> splitAt(curve, cuts[k], index.places).map { it to k } }.flatten(), margin)
     return Cut(index.places, split.map { it.first }, split.map { it.second }, crossings)
+}
+
+/**
+ * [pieces] with each piece that another before it already is left out: a line between the same two corners either way,
+ * an arc between the same corners round the same centre, a circle round the same centre at the same radius, the
+ * centres and radii within [margin]. Only pieces between the same corners are compared.
+ */
+private fun once(pieces: List<Pair<Drawn, Int>>, margin: Double): List<Pair<Drawn, Int>> {
+    val kept = LinkedHashMap<Any, ArrayList<Drawn>>()
+    return pieces.filter { (piece, _) ->
+        val alike = kept.getOrPut(onceKey(piece)) { ArrayList() }
+        alike.none { samePiece(it, piece, margin) }.also { if (it) alike += piece }
+    }
+}
+
+private data class LineBetween(val low: Int, val high: Int)
+
+private data class ArcBetween(val from: Int, val to: Int)
+
+private fun onceKey(piece: Drawn): Any = when (piece) {
+    is Drawn.Line -> LineBetween(minOf(piece.from, piece.to), maxOf(piece.from, piece.to))
+    is Drawn.Arc -> ArcBetween(piece.from, piece.to)
+    is Drawn.Circle -> Drawn.Circle::class
+    is Drawn.Curve -> piece
+}
+
+private fun samePiece(a: Drawn, b: Drawn, margin: Double): Boolean = when {
+    a is Drawn.Line && b is Drawn.Line -> true
+    a is Drawn.Arc && b is Drawn.Arc -> a.centre.distanceTo(b.centre) <= margin
+    a is Drawn.Circle && b is Drawn.Circle -> a.centre.distanceTo(b.centre) <= margin && abs(a.radius - b.radius) <= margin
+    else -> false
+}
+
+/** Whether [a] and [b] lie on one line, or on one circle, within [margin]: they then meet along a stretch, if at all. */
+private fun onOneCarrier(a: Piece, b: Piece, margin: Double): Boolean = when {
+    a is Piece.Straight && b is Piece.Straight -> offLine(a, b.from) <= margin && offLine(a, b.to) <= margin &&
+        offLine(b, a.from) <= margin && offLine(b, a.to) <= margin
+    a is Piece.Turn && b is Piece.Turn -> a.centre.distanceTo(b.centre) <= margin && abs(a.radius - b.radius) <= margin
+    else -> false
+}
+
+/** How far [point] lies from the line [span] is on; unbounded where the span has no length. */
+private fun offLine(span: Piece.Straight, point: Vec2): Double {
+    val way = span.to - span.from
+    val length = sqrt(way dot way)
+    return if (length == 0.0) Double.POSITIVE_INFINITY else abs(way cross (point - span.from)) / length
+}
+
+/** Whether [point], on the line or circle of [piece], lies on the piece itself and more than [margin] from its ends. */
+private fun within(piece: Piece, point: Vec2, margin: Double): Boolean = when (piece) {
+    is Piece.Straight -> {
+        val way = piece.to - piece.from
+        val along = ((point - piece.from) dot way) / (way dot way)
+        along > 0.0 && along < 1.0 && point.distanceTo(piece.from) > margin && point.distanceTo(piece.to) > margin
+    }
+    is Piece.Turn -> piece.full || (piece.reaches(point) && point.distanceTo(piece.from) > margin && point.distanceTo(piece.to) > margin)
+    is Piece.Bend -> false
 }
 
 /**
@@ -273,19 +341,36 @@ private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
 internal class Drawing(val faces: List<ProfileLoop>, val outline: ProfileLoop)
 
 /**
- * A part of a drawing's pieces: why two of its pieces still meet, where they do; else its [drawings] and its [circles],
- * and whether it closes nothing at all.
+ * A part of a drawing's pieces: its [drawings] and its [circles], less every face a curve that still meets another
+ * goes round; each such place, and each loop round no area, among its [problems]; and whether it closes nothing at all.
  */
-internal class GroupFound(val apart: Outcome.Failed?, val drawings: Outcome<List<Drawing>>, val circles: List<Drawing>, val open: Boolean)
+internal class GroupFound(val problems: List<Failure>, val drawings: Outcome<List<Drawing>>, val circles: List<Drawing>, val open: Boolean)
 
-/** The loops of a part of a drawing, [cut] where its curves cross: whether its pieces still meet asked within [size]. */
+/**
+ * The loops of a part of a drawing, [cut] where its curves cross: whether its pieces still meet asked within [size].
+ * Two pieces that still meet bound nothing one could name: the faces either goes round are left out, and every other
+ * face is found as it is.
+ */
 internal fun loopsOf(cut: Cut, frame: Frame, memory: RegionMemory?, size: Double): GroupFound {
-    val apart = outcomeOf { checkApart(cut.corners, cut.curves, frame, memory, size) } as? Outcome.Failed
-    val circles = cut.curves.filterIsInstance<Drawn.Circle>().map {
-        ProfileLoop.Round(it.centre, it.radius).let { round -> Drawing(listOf(round), round) }
+    val left = meetingsLeft(cut.corners, cut.curves, memory, size).toList()
+    val stuck = left.flatMapTo(LinkedHashSet()) { listOf(it.first, it.second) }
+    val circles = cut.curves.withIndex().filter { (k, curve) -> curve is Drawn.Circle && k !in stuck }.map { (_, curve) ->
+        curve as Drawn.Circle
+        ProfileLoop.Round(curve.centre, curve.radius).let { round -> Drawing(listOf(round), round) }
     }
-    val drawings = outcomeOf { drawingsOf(cut.corners, cut.curves.filterNot { it is Drawn.Circle }, frame, alone = false) }
-    return GroupFound(apart, drawings, circles, (drawings as? Outcome.Done)?.value?.isEmpty() == true && circles.isEmpty())
+    val drawn = cut.curves.indices.filterNot { cut.curves[it] is Drawn.Circle }
+    val walked = outcomeOf {
+        walk(cut.corners, drawn.map(cut.curves::get), drawn.indices.filterTo(LinkedHashSet()) { drawn[it] in stuck })
+    }
+    val problems = left.map { crossed(frame, it.third) } + when (walked) {
+        is Outcome.Done -> walked.value.flat.map { enclosesNothing(frame, it) }
+        is Outcome.Failed -> listOf(walked.failure)
+    }
+    val drawings = when (walked) {
+        is Outcome.Done -> Outcome.Done(walked.value.drawings)
+        is Outcome.Failed -> walked
+    }
+    return GroupFound(problems, drawings, circles, (drawings as? Outcome.Done)?.value?.isEmpty() == true && circles.isEmpty())
 }
 
 private fun lifted(frame: Frame, at: Vec2): Vec3 = frame.toWorld(Vec3(at.x, at.y, 0.0))
@@ -319,26 +404,49 @@ private data class Way(val curve: Int, val forward: Boolean)
  * either), the drawing is open, which fails at a free end.
  */
 private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, alone: Boolean): List<Drawing> {
-    val ends = curves.map { curve ->
-        when (curve) {
-            is Drawn.Line -> curve.from to curve.to
-            is Drawn.Arc -> curve.from to curve.to
-            is Drawn.Curve -> curve.from to curve.to
-            is Drawn.Circle -> error("circles stand alone")
-        }
+    val walked = walk(corners, curves, emptySet())
+    walked.flat.firstOrNull()?.let { throw FailureException(enclosesNothing(frame, it)) }
+    if (walked.drawings.isEmpty() && curves.isNotEmpty() && alone) {
+        fail(
+            FailureKind.OPEN_BOUNDARY,
+            "the drawing is open",
+            at = listOf(lifted(frame, corners[freeEnd(curveEnds(curves))])),
+            remedy = "close a loop of its curves",
+        )
     }
+    return walked.drawings
+}
+
+/** The pieces of drawing a walk finds, and the start of each loop it went round that encloses no area, in its order. */
+private class Walk(val drawings: List<Drawing>, val flat: List<Vec2>)
+
+private fun enclosesNothing(frame: Frame, at: Vec2) =
+    Failure(FailureKind.INVALID_INPUT, "a loop encloses no area", at = listOf(lifted(frame, at)), remedy = "spread its corners apart")
+
+private fun crossed(frame: Frame, at: Vec2) = Failure(
+    FailureKind.INVALID_INPUT,
+    "two curves of the drawing cross",
+    at = listOf(lifted(frame, at)),
+    remedy = "move them apart, or end them at a shared corner",
+)
+
+private fun curveEnds(curves: List<Drawn>): List<Pair<Int, Int>> = curves.map { curve ->
+    when (curve) {
+        is Drawn.Line -> curve.from to curve.to
+        is Drawn.Arc -> curve.from to curve.to
+        is Drawn.Curve -> curve.from to curve.to
+        is Drawn.Circle -> error("circles stand alone")
+    }
+}
+
+/**
+ * [drawingsOf]'s walk of [curves], leaving out each face one of the curves [stuck] lists goes round, and each loop round
+ * no area.
+ */
+private fun walk(corners: List<Vec2>, curves: List<Drawn>, stuck: Set<Int>): Walk {
+    val ends = curveEnds(curves)
     val kept = closedCurves(ends)
-    if (kept.isEmpty()) {
-        if (curves.isNotEmpty() && alone) {
-            fail(
-                FailureKind.OPEN_BOUNDARY,
-                "the drawing is open",
-                at = listOf(lifted(frame, corners[freeEnd(ends)])),
-                remedy = "close a loop of its curves",
-            )
-        }
-        return emptyList()
-    }
+    if (kept.isEmpty()) return Walk(emptyList(), emptyList())
     val ways = kept.flatMap { listOf(Way(it, true), Way(it, false)) }
     fun from(way: Way) = if (way.forward) ends[way.curve].first else ends[way.curve].second
     fun to(way: Way) = if (way.forward) ends[way.curve].second else ends[way.curve].first
@@ -362,16 +470,9 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
     val paths = cycles.map { cycle ->
         ProfileLoop.Path(corners[from(cycle.first())], cycle.map { pieceOf(curves[it.curve], it.forward, corners) }) to cycle
     }
-    paths.firstOrNull { it.first.signedArea() == 0.0 }?.let { (flat, _) ->
-        fail(
-            FailureKind.INVALID_INPUT,
-            "a loop encloses no area",
-            at = listOf(lifted(frame, flat.start)),
-            remedy = "spread its corners apart",
-        )
-    }
+    val flat = paths.filter { it.first.signedArea() == 0.0 }.map { it.first.start }
     // A piece is the outline and the faces it reaches through the curves they share.
-    return drawingsFrom(paths, curves.size)
+    return Walk(drawingsFrom(paths, curves.size, stuck), flat)
 }
 
 /** Curves in [ends] left after peeling every curve with a free end, in index order. */
@@ -417,15 +518,16 @@ private class CurvePeel(private val ends: List<Pair<Int, Int>>) {
  * The drawings [paths] make, of [count] curves: each outline, gone round clockwise, with the faces it reaches through
  * the curves they share. The curves each face goes round are one piece, and faces that share a curve are of one piece.
  */
-private fun drawingsFrom(paths: List<Pair<ProfileLoop.Path, List<Way>>>, count: Int): List<Drawing> {
+private fun drawingsFrom(paths: List<Pair<ProfileLoop.Path, List<Way>>>, count: Int, stuck: Set<Int>): List<Drawing> {
     val faces = paths.filter { it.first.signedArea() > 0.0 }
+    val named = faces.indices.filter { face -> faces[face].second.none { it.curve in stuck } }.toSet()
     val piece = IntArray(count) { it }
     fun root(of: Int): Int = if (piece[of] == of) of else root(piece[of]).also { piece[of] = it }
     faces.forEach { (_, face) -> face.zipWithNext { a, b -> piece[root(b.curve)] = root(a.curve) } }
     val facesOf = faces.indices.groupBy { root(faces[it].second.first().curve) }
     return paths.filter { it.first.signedArea() < 0.0 }.map { (outline, cycle) ->
         val reached = cycle.map { root(it.curve) }.toSet().flatMap { facesOf[it].orEmpty() }.sorted()
-        Drawing(reached.map { faces[it].first }, outline.reversed())
+        Drawing(reached.filter { it in named }.map { faces[it].first }, outline.reversed())
     }
 }
 
@@ -511,20 +613,23 @@ private fun piecesOf(loop: ProfileLoop): List<Piece> = when (loop) {
  * takes part, the meeting points are found in floating point and kept when they lie within a millionth of the
  * drawing's size of both curves, until exact numbers decide them (plan §2).
  */
-private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory?, within: Double? = null) {
+private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory?) {
+    meetingsLeft(corners, curves, memory, null).firstOrNull()?.let { throw FailureException(crossed(frame, it.third)) }
+}
+
+/** Each pair of [curves], by their places, that meet anywhere but at a corner they share, and one place they meet, in order. */
+private fun meetingsLeft(
+    corners: List<Vec2>,
+    curves: List<Drawn>,
+    memory: RegionMemory?,
+    within: Double?,
+): Sequence<Triple<Int, Int, Vec2>> {
     val pieces = curves.map { pieceOfDrawn(it, corners) }
     val ends = curves.map(::endsOfDrawn)
-    val size = within ?: pieces.maxOfOrNull(::extent) ?: return
-    meetingPairs(pieces.map(::boxOf), size * SIZE_MARGIN).forEach { (i, j) ->
+    val size = within ?: pieces.maxOfOrNull(::extent) ?: return emptySequence()
+    return meetingPairs(pieces.map(::boxOf), size * SIZE_MARGIN).asSequence().mapNotNull { (i, j) ->
         RegionWork.pairs++
-        memory.keptMeeting(pieces[i], pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { at ->
-            fail(
-                FailureKind.INVALID_INPUT,
-                "two curves of the drawing cross",
-                at = listOf(lifted(frame, at)),
-                remedy = "move them apart, or end them at a shared corner",
-            )
-        }
+        memory.keptMeeting(pieces[i], pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { Triple(i, j, it) }
     }
 }
 
@@ -673,6 +778,7 @@ private fun meeting(a: Piece, b: Piece, adjacent: Boolean, margin: Double): Vec2
     // error: within that of the shared corner, a meeting is the corner.
     val touching = margin / sqrt(SIZE_MARGIN)
     return when {
+        onOneCarrier(a, b, margin) -> alongside(a, b, margin)
         a is Piece.Straight && b is Piece.Straight -> crossing(a, b, adjacent)
         else -> candidates(a, b).firstOrNull { point ->
             val shared =
@@ -685,6 +791,21 @@ private fun meeting(a: Piece, b: Piece, adjacent: Boolean, margin: Double): Vec2
                     }
             !shared && near(a, point, margin) && near(b, point, margin)
         }
+    }
+}
+
+/**
+ * Where [a] and [b], on one line or circle, lie on one another by more than the corners they end at: an end of either
+ * inside the other, or the middle of the two where they are one circle whole or the same piece.
+ */
+private fun alongside(a: Piece, b: Piece, margin: Double): Vec2? {
+    val inside = listOf(start(b), end(b)).firstOrNull { within(a, it, margin) }
+        ?: listOf(start(a), end(a)).firstOrNull { within(b, it, margin) }
+    return inside ?: when {
+        a is Piece.Turn && b is Piece.Turn && a.full && b.full -> start(a)
+        a is Piece.Turn && b is Piece.Turn -> a.midpoint().takeIf { it.distanceTo(b.midpoint()) <= margin || within(b, it, margin) }
+        a is Piece.Straight && b is Piece.Straight -> ((a.from + a.to) * (1 / 2.0)).takeIf { within(b, it, margin) }
+        else -> null
     }
 }
 

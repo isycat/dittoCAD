@@ -1,12 +1,16 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 
-/** A drawing [cut] where its curves cross, and the [regions] it then bounds, as [Regions.cut] and [Regions.of] give them. */
-class Found(val cut: Cut, val regions: Outcome<List<Region>>)
+/**
+ * A drawing [cut] where its curves cross, and the [regions] it then bounds, as [Regions.cut] and [Regions.of] give them;
+ * with [problems], each place where a part of it bounds nothing one could name, whose faces alone the regions lack.
+ */
+class Found(val cut: Cut, val regions: Outcome<List<Region>>, val problems: List<Failure> = emptyList())
 
 /**
  * [Regions.cut] and then [Regions.of] at once, part by part: a drawing's curves fall into parts whose boxes come nowhere
@@ -14,7 +18,9 @@ class Found(val cut: Cut, val regions: Outcome<List<Region>>)
  * which is then found for the whole drawing.
  * With [memory], a part found the last time, every corner and curve of it where it was, is kept and not found again: a
  * drag step that moves one shape of a large sketch finds that shape's part alone (performance). The corners where
- * curves cross are added after [corners], part by part; the regions come part by part.
+ * curves cross are added after [corners], part by part; the regions come part by part. Where two curves still meet
+ * after the cut, or a loop goes round no area, only the faces there are left out; the drawing fails only where that
+ * leaves no region at all.
  */
 fun Regions.found(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory? = null): Found {
     val whole = Cut(corners, curves, curves.indices.toList(), emptyList())
@@ -33,16 +39,18 @@ fun Regions.found(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory
         memory?.loops?.of(GroupLoopsKey(part.found, size)) { loopsOf(part.found.cut, frame, memory, size) }
             ?: loopsOf(part.found.cut, frame, null, size)
     }
-    val failed = found.firstNotNullOfOrNull { it.apart } ?: found.firstNotNullOfOrNull { it.drawings as? Outcome.Failed }
+    val problems = found.flatMap { it.problems }
+    // A part may lie inside another's loop without coming near its curves: which lies inside which is found whole.
+    val regions = nested(found.flatMap { it.drawings.orNull().orEmpty() } + found.flatMap { it.circles })
     return Found(
         cut,
         when {
-            failed != null -> failed
             // With no closed loop and no circle anywhere, the drawing is open: found whole, it fails at a free end.
-            found.all { it.open } -> of(cut.corners, cut.curves, frame, memory)
-            // A part may lie inside another's loop without coming near its curves: which lies inside which is found whole.
-            else -> Outcome.Done(nested(found.flatMap { (it.drawings as Outcome.Done).value } + found.flatMap { it.circles }))
+            problems.isEmpty() && found.all { it.open } -> of(cut.corners, cut.curves, frame, memory)
+            regions.isEmpty() && problems.isNotEmpty() -> Outcome.Failed(problems.first())
+            else -> Outcome.Done(regions)
         },
+        problems,
     )
 }
 
