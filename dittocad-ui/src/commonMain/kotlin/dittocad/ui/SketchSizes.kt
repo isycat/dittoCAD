@@ -91,6 +91,13 @@ fun SketchSize.dragged(session: Session, feature: FeatureId, frame: Frame): Driv
     return with(shown) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands) }
 }
 
+internal fun SketchDefinition.released(offer: Unlocking.OfDimension): SketchDefinition {
+    if (constraints.getOrNull(offer.index) != offer.constraint) return this
+    val free = copy(constraints = constraints.filterIndexed { index, _ -> index != offer.index })
+    val at = shownAtOf(offer.constraint) ?: return free
+    return sizedCurves(offer.constraint, this).fold(free) { sketch, curve -> sketch.measuredAt(curve, at) }
+}
+
 private fun measuredSizes(sketch: SketchDefinition, solved: SolvedSketch): List<SketchSize> {
     val sized = sketch.constraints.flatMap { sizedCurves(it, sketch) }.toSet()
     val unsized = sketch.curves.filter { it.id !in sized }

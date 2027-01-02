@@ -91,6 +91,33 @@ class SketchSizesTest {
     }
 
     @Test
+    fun unlockingOneSideKeepsTheMeasurementInPlaceAndUndoRestoresTheDimension() = uiTest {
+        part.newSketch()
+        workspace.runKeys("R")
+        pointer().click(pixel(0.0, 0.0), adding = false)
+        pointer().click(pixel(30.0, 20.0), adding = false)
+        val line = definition().curves.first() as SketchCurve.Line
+        val at = ShownAt(0.0, -6.0)
+        val dimension = SketchConstraint.Distance(line.start, line.end, "30 mm", at)
+        part.editSketch(sketch) { it.constrained(dimension) }
+        setContent { DittoScreen(workspace) }
+        onNodeWithTag(SIZE_LOCK).performClick()
+        waitForIdle()
+        assertEquals(null, part.view.editingSize)
+        val offer = part.view.unlockOffer as Unlocking.OfDimension
+        assertEquals(dimension, offer.constraint)
+        part.unlock(offer)
+        waitForIdle()
+        onNodeWithTag(SIZE_LOCK).assertDoesNotExist()
+        assertTrue(shown().all { it.measured })
+        assertEquals(at, definition().measuredAt.single().to)
+        part.undo()
+        waitForIdle()
+        onNodeWithTag(SIZE_LOCK).assertExists()
+        assertEquals(dimension, definition().constraints.last())
+    }
+
+    @Test
     fun aLineWithNoDimensionShowsWhatItMeasuresAndAClickMakesThatADimension() = uiTest {
         part.newSketch()
         workspace.runKeys("L")

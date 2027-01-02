@@ -1258,6 +1258,7 @@ unlink-a-copy-into-an-element = コピーのリンクを解除して独立した
 unlink-from-the-model = モデルとのリンクを解除
 unlock = ロック解除
 unlock-it-to-change-it = 変更するにはロックを解除してください
+unlock-in-sketch = スケッチで変更できるようにロックを解除してください
 unsuppress = 抑制を解除
 untitled = 無題
 up-and-down = 上下

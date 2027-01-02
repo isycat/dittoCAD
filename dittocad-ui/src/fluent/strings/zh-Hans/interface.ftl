@@ -1258,6 +1258,7 @@ unlink-a-copy-into-an-element = 将副本取消链接为独立元素：它留在
 unlink-from-the-model = 与模型解除链接
 unlock = 解锁
 unlock-it-to-change-it = 解锁后才能更改
+unlock-in-sketch = 解锁以便草图更改此尺寸
 unsuppress = 取消抑制
 untitled = 未命名
 up-and-down = 上下

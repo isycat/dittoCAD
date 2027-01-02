@@ -1259,6 +1259,7 @@ unlink-a-copy-into-an-element = Unlink a copy into an element of its own: it sta
 unlink-from-the-model = Unlink from the model
 unlock = Unlock
 unlock-it-to-change-it = Unlock it to change it
+unlock-in-sketch = Unlock it so the sketch can change it
 unsuppress = Unsuppress
 untitled = Untitled
 up-and-down = Up and down

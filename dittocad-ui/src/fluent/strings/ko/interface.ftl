@@ -1258,6 +1258,7 @@ unlink-a-copy-into-an-element = 복사본의 링크를 해제하여 독립된 �
 unlink-from-the-model = 모델과 링크 해제
 unlock = 잠금 해제
 unlock-it-to-change-it = 바꾸려면 잠금을 해제하세요
+unlock-in-sketch = 스케치에서 변경할 수 있도록 잠금을 해제하세요
 unsuppress = 억제 해제
 untitled = 제목 없음
 up-and-down = 위아래

@@ -1258,6 +1258,7 @@ unlink-a-copy-into-an-element = Eine Kopie zu einem eigenen Element lösen: Sie 
 unlink-from-the-model = Vom Modell lösen
 unlock = Entsperren
 unlock-it-to-change-it = Zum Ändern entsperren
+unlock-in-sketch = Entsperren, damit die Skizze das Maß ändern kann
 unsuppress = Unterdrückung aufheben
 untitled = Unbenannt
 up-and-down = Nach oben und unten

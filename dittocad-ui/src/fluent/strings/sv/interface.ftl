@@ -1258,6 +1258,7 @@ unlink-a-copy-into-an-element = Koppla loss en kopia till ett eget element: den 
 unlink-from-the-model = Koppla loss från modellen
 unlock = Lås upp
 unlock-it-to-change-it = Lås upp den för att ändra
+unlock-in-sketch = Lås upp den så att skissen kan ändra den
 unsuppress = Sluta dämpa
 untitled = Namnlös
 up-and-down = Upp och ned
