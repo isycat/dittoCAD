@@ -7,12 +7,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import dittocad.code.units.Dimension
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -74,6 +76,40 @@ class ExtrudeStartTest {
 
     private fun ComposeUiTest.field() = onAllNodes(isFocused() and hasSetTextAction())[0]
 
+    private fun ComposeUiTest.pointAt(distance: Double) {
+        val middle = session.evaluation.sketches.getValue(outline).geometry.middle
+        val tip = Vec3(middle.x, middle.y, distance)
+        val model = onNodeWithContentDescription("model view")
+        val size = model.fetchSemanticsNode().size
+        val pixel = assertNotNull(session.view.camera.project(tip, size.width, size.height)).pixel
+        model.performMouseInput { moveTo(Offset(pixel.x.toFloat(), pixel.y.toFloat())) }
+        waitForIdle()
+    }
+
+    @Test
+    fun theFirstMoveAlreadyPlacesTheTipUnderThePointer() = uiTest {
+        starts()
+        pointAt(20.0)
+        assertEquals(20.0, distance(), 1e-4)
+    }
+
+    @Test
+    fun theHeldArrowUsesOnlyTheLastPositionInEachFrame() = uiTest {
+        starts()
+        pointAt(20.0)
+        mainClock.autoAdvance = false
+        listOf(10, 1_000).forEach { count ->
+            val before = session.view.handleSteps
+            onNodeWithContentDescription("model view").performMouseInput {
+                repeat(count) { moveBy(Offset(0f, -10f / count), delayMillis = 0) }
+            }
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+            assertEquals(1, session.view.handleSteps - before, "$count reports")
+        }
+        mainClock.autoAdvance = true
+    }
+
     @Test
     fun thePointerSetsTheDistanceTheFirstClickLetsGoAndTheNextApplies() = uiTest {
         starts()
@@ -106,11 +142,11 @@ class ExtrudeStartTest {
         assertNull(session.view.startingHold, "typing lets go")
         onRoot().performMouseInput { moveTo(Offset(500f, 200f)) }
         waitForIdle()
-        assertTrue(written().startsWith("7"), "the number typed stays: ${written()}")
+        assertEquals(7.0, distance(), "the number typed stays: ${written()}")
         field().performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertNull(session.openTool())
-        assertTrue(written(made).startsWith("7"))
+        assertEquals(7.0, checkNotNull(quantityOf(written(made), emptyMap(), Dimension.LENGTH)).value)
     }
 
     @Test
@@ -150,15 +186,16 @@ class ExtrudeStartTest {
         waitForIdle()
         assertTrue(camera != session.view.camera, "the view turned")
         assertNotNull(session.view.startingHold, "still held")
-        onRoot().performMouseInput { moveBy(Offset(1f, 0f)) }
-        waitForIdle()
         assertEquals(pulled, distance(), "the distance as it was")
+        pointAt(10.0)
+        val resumed = distance()
+        assertEquals(10.0, resumed, 1e-4, "the next move follows the pointer in the turned view")
         onRoot().performMouseInput {
             press(MouseButton.Secondary)
             release(MouseButton.Secondary)
         }
         waitForIdle()
         assertNotNull(session.view.startingHold, "a right click cancels nothing")
-        assertEquals(pulled, distance())
+        assertEquals(resumed, distance())
     }
 }

@@ -328,10 +328,10 @@ private fun SketchDefinition.dimensioned(curve: SketchCurve, expression: String)
     return unmeasured(curve.id).constrained(constraint)
 }
 
-private fun directionOf(way: Vec2): Double = atan2(way.y, way.x)
+internal fun directionOf(way: Vec2): Double = atan2(way.y, way.x)
 
 /** How far an arc turns, counterclockwise from [start] to [end]. */
-private fun sweepOf(start: Double, end: Double): Double = (end - start).let { if (it <= 0.0) it + 2 * PI else it }
+internal fun sweepOf(start: Double, end: Double): Double = (end - start).let { if (it <= 0.0) it + 2 * PI else it }
 
 private val LENGTH: String get() = Language.spoken.length()
 private val RADIUS: String get() = Language.spoken.radius()
