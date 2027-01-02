@@ -114,7 +114,7 @@ enum class FixRole(val icon: ImageVector?) {
  */
 fun Session.failures(): List<Failure> =
     listOfNotNull(view.refused?.let { refusedFailure(it) }, letGoFailure(), conflictFailure(), stopping?.let { failureOf(it) }) +
-        failedProblems().map { failureOf(it) } + jointFailures()
+        shownProblems().map { failureOf(it) } + jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
 fun Session.failedFaces(): Set<FaceName> = failing.flatMap { it.faces }.toSet()
@@ -159,11 +159,15 @@ fun Session.failureOf(found: Problem, of: Part = part, fixing: Boolean = true): 
  * A point off the part (Wabeco: a fillet too large refused where its round would reach, far past the Plateau) is not.
  */
 private fun Session.placeOf(problem: Problem, of: Part = part): Work {
-    if (of !== part) return Work(problem.faces.toSet(), problem.at)
+    // A sketch can lie outside every solid, including before its first extrusion.
+    if (of !== part || onSketch(problem)) return Work(problem.faces.toSet(), problem.at)
     val on = problem.at.filter(::onThePart)
     if (problem.faces.isNotEmpty() || on.isNotEmpty()) return Work(problem.faces.toSet(), on)
     return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work(at = problem.at)
 }
+
+private fun Session.onSketch(problem: Problem): Boolean = problem.at.isNotEmpty() &&
+    (problem.feature in evaluation.sketches || evaluation.regionProblems.any { it.said == problem.said && it.at == problem.at })
 
 /** Whether [point] is within the box of what the part being edited draws. */
 private fun Session.onThePart(point: Vec3): Boolean =
@@ -179,9 +183,9 @@ internal fun Session.rowProblem(feature: Feature): String? =
 
 /** What [element]'s row says failed within it: the first of what it holds that did, named before what it says. */
 internal fun Session.rowProblem(element: ElementId): String? {
-    if (evaluation.problems.isEmpty()) return null
+    if (evaluation.problems.isEmpty() && evaluation.regionProblems.isEmpty()) return null
     val inside = part.within(element)
-    return failedProblems().firstNotNullOfOrNull { problem ->
+    return shownProblems().firstNotNullOfOrNull { problem ->
         part.featureOrNull(problem.feature)?.takeIf {
             it.element in inside
         }?.let { "${it.name}: ${failureOf(problem, fixing = false).why}" }

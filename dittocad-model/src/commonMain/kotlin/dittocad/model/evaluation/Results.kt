@@ -312,6 +312,8 @@ class Evaluation(
     val acted: Map<ElementId, FeatureOutcome> = emptyMap(),
     /** This evaluation includes a refit or a result made from one and may only be shown during a drag. */
     val provisional: Boolean = false,
+    /** Local sketch marks leave other regions usable and never make an edit fail. */
+    val regionProblems: List<Problem> = emptyList(),
 ) {
     /**
      * Each feature a link made by snapping holds that the evaluation solved, as it was applied: its numbers written as
@@ -335,7 +337,7 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
-            links, acted, provisional,
+            links, acted, provisional, regionProblems,
         )
     }
 
@@ -347,7 +349,7 @@ class Evaluation(
             order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
             LinksSolved(links.features, links.held.mapTo(LinkedHashSet()) { written[it] ?: it }, links.elements, links.parameters),
-            acted, provisional,
+            acted, provisional, regionProblems,
         )
     }
 
@@ -360,13 +362,16 @@ class Evaluation(
     fun movedBy(transform: Transform): Evaluation {
         fun Map<BodyId, Volume>.moved() = mapValues { it.value.carriedBy(transform) }
         val movedSketches = sketches.mapValues { (_, sketch) ->
-            with(sketch) { SolvedSketch(frame.transformed(transform), geometry, freedom, redundant, conflicting, regions, unsettled) }
+            with(sketch) {
+                SolvedSketch(frame.transformed(transform), geometry, freedom, redundant, conflicting, regions, unsettled, regionFailures)
+            }
         }
         return Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
             faceMakers, placed, orders, inOrder, joins, links, acted, provisional,
+            regionProblems.map { problem -> problem.copy(at = problem.at.map(transform::point)) },
         )
     }
 
@@ -381,6 +386,7 @@ class Evaluation(
         links = links,
         acted = acted,
         provisional = provisional || sketched.provisional,
+        regionProblems = regionProblems.filterNot { it.feature in sketched.sketches } + sketched.regionProblems,
     )
 
     /**

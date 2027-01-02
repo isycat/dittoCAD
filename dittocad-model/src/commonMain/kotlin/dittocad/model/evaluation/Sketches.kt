@@ -18,6 +18,7 @@ import dittocad.kernel.construct.RegionMemory
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.found
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
@@ -137,6 +138,7 @@ class SolvedSketch(
     val conflicting: Set<Int>,
     val regions: Outcome<List<SketchRegion>>,
     val unsettled: Boolean = false,
+    internal val regionFailures: List<Failure> = emptyList(),
 ) {
     /** What is wrong with the sketch as a whole: constraints that cannot all hold, or that solving could not settle. */
     val problem: Problem? get() = conflictProblem(conflicting, unsettled)
@@ -181,12 +183,15 @@ class SketchSolve(
     private var placed: SolvedSketch? = null
 
     fun on(frame: Frame): SolvedSketch = placed?.takeIf { it.frame == frame }
-        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsIn(frame), unsettled)
-            .also { placed = it }
+        ?: placedOn(frame).also { placed = it }
 
-    private fun regionsIn(frame: Frame): Outcome<List<SketchRegion>> = when (val found = regionsOf(sketch, geometry, frame, memory)) {
-        is Outcome.Done -> Outcome.Done(SketchRegions(found.value) { gone -> followed(gone, sketch, geometry, frame, found.value) })
-        is Outcome.Failed -> found
+    private fun placedOn(frame: Frame): SolvedSketch {
+        val result = regionsOf(sketch, geometry, memory)
+        val regions = when (val found = result.regions) {
+            is Outcome.Done -> Outcome.Done(SketchRegions(found.value) { gone -> followed(gone, sketch, geometry, found.value) })
+            is Outcome.Failed -> Outcome.Failed(found.failure.copy(at = found.failure.at.map(frame::toWorld)))
+        }
+        return SolvedSketch(frame, geometry, freedom, redundant, conflicting, regions, unsettled, result.problems)
     }
 }
 
@@ -944,18 +949,15 @@ private class Setup(
     }
 }
 
+internal class NamedRegions(val regions: Outcome<List<SketchRegion>>, val problems: List<Failure> = emptyList())
+
 /**
  * The regions [sketch]'s curves bound once solved, with each one's name: corners are its points, those its
  * coincidences join counting as one, so the loops close where the constraints say, never where points merely happen to
  * lie close. A region is named by the corners round its outside, or by its circle, which last through edits that move
  * them.
  */
-internal fun regionsOf(
-    sketch: SketchDefinition,
-    geometry: SketchGeometry,
-    frame: Frame,
-    memory: RegionMemory?,
-): Outcome<List<SketchRegion>> {
+internal fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, memory: RegionMemory?): NamedRegions {
     memory?.begin()
     val (points, radii) = geometry.points to geometry.radii
     val ids = points.keys.toList()
@@ -987,12 +989,13 @@ internal fun regionsOf(
         geometry.texts[text.id]?.let { place -> textProfiles(text.text, place) }.orEmpty()
             .mapIndexed { index, profile -> SketchRegion("${text.id}$ORDINAL${index + 1}", profile, filled = true) }
     }
-    if (sketch.curves.none { !it.construction } && letters.isNotEmpty()) return Outcome.Done(letters)
+    if (sketch.curves.none { !it.construction } && letters.isNotEmpty()) return NamedRegions(Outcome.Done(letters))
     // Curves that cross cut each other there, as at a corner they share: each crossing a corner of its own. Each part of
     // the drawing apart from the rest is found alone, and kept in [memory] while it stays as it was.
-    val found = Regions.found(all, owned.map { it.first }, frame, memory)
+    // A cached loop stays in sketch coordinates when its plane moves.
+    val found = Regions.found(all, owned.map { it.first }, Frame.WORLD, memory)
     val crossings = found.cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
-    return when (val regions = found.regions) {
+    val namedRegions = when (val regions = found.regions) {
         is Outcome.Done -> {
             val used = pieces.flatMapTo(LinkedHashSet()) { it.corners }
             val named = corners.mapIndexed { index, corner -> corner.takeIf { index in used } }
@@ -1001,6 +1004,7 @@ internal fun regionsOf(
         }
         is Outcome.Failed -> regions
     }
+    return NamedRegions(namedRegions, found.problems)
 }
 
 /**

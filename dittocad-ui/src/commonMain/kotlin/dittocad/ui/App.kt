@@ -480,7 +480,7 @@ val ADD_ASSEMBLY_TITLE: String get() = Language.spoken.addAssembly()
 @Composable
 private fun Status(session: Session, bar: BarPlace, modifier: Modifier) {
     // A feature only paused is a warning, behind the sign, never a problem (regression case 693).
-    val problems = session.failedProblems()
+    val problems = session.shownProblems()
     val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
     val state = when {
         session.evaluating -> Language.spoken.evaluatingTheLastResultIsShown()

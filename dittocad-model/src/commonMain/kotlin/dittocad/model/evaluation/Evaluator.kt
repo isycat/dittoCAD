@@ -607,10 +607,15 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val begun = ready.begun
         val ledger = applied(run, begun, change)
         // A sketch on a face is shown where its face ended up; one whose face is gone says so.
+        val regionProblems = mutableListOf<Problem>()
         val placed = run.sketches.mapNotNull { (id, sketch) ->
             run.uses.solveOf(id, ledger.bodies.laidOutView())?.let { solve ->
                 run.frameOf(id, ledger.bodies.laidOutView())?.let {
-                    id to sketch.placing.shown(solve, it, keep = !run.provisional) { did.sketchesDrawn++ }
+                    val shown = sketch.placing.shown(solve, it, keep = !run.provisional) { did.sketchesDrawn++ }
+                    shown.regionFailures.mapTo(regionProblems) { failure ->
+                        problemOf(failure).copy(feature = id, at = failure.at.map(shown.frame::toWorld))
+                    }
+                    id to shown
                 }
             }
         }.toMap()
@@ -656,6 +661,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             run.solver.heldAmong(end.bodies.laidOutView(), end.outcomes, part),
             end.acted,
             run.provisional,
+            regionProblems,
         )
     }
 

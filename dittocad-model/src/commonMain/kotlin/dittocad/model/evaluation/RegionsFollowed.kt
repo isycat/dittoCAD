@@ -78,23 +78,17 @@ private fun successors(was: List<SketchRegion>, now: List<SketchRegion>): List<S
 }.distinct()
 
 /**
- * What became of the region named [gone] of [sketch], solved as [geometry] in [frame], whose name none of [regions] has:
+ * What became of the region named [gone] of [sketch], solved as [geometry], whose name none of [regions] has:
  * those inside the outline it names, cut now by curves dragged across it; else the one region most of its corners are
  * still corners of, as after a line was taken out and another drawn. Empty where neither is there.
  */
-internal fun followed(
-    gone: String,
-    sketch: SketchDefinition,
-    geometry: SketchGeometry,
-    frame: Frame,
-    regions: List<SketchRegion>,
-): List<String> {
+internal fun followed(gone: String, sketch: SketchDefinition, geometry: SketchGeometry, regions: List<SketchRegion>): List<String> {
     // Two parts of a circle were once one name, where a line cuts it: that name is both of them.
     val parts = if (ARCS in gone) regions.filter { it.name.startsWith(gone + ARCS) } else emptyList()
     if (parts.isNotEmpty()) return parts.map { it.name }
     val corners = SketchRegion.cornersNamed(gone)
     val outline = sketch.outlineOf(corners, geometry)
-        ?.let { alone -> regionsOf(alone, geometry, frame, null).orNull() }.orEmpty().filter { it.corners.size == corners.size }
+        ?.let { alone -> regionsOf(alone, geometry, null).regions.orNull() }.orEmpty().filter { it.corners.size == corners.size }
     return successors(outline, regions).ifEmpty {
         // The region across a curve shares both of that curve's ends: what became of this one shares more than those.
         regions.filter { region ->

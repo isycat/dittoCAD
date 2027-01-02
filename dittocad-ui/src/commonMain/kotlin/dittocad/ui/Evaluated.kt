@@ -181,4 +181,5 @@ private fun refusalOf(evaluation: Evaluation): List<Problem> {
 private fun Evaluation.withProblemsOnly(problems: List<Problem>) = Evaluation(
     order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
     scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins, links, acted, provisional,
+    regionProblems,
 )

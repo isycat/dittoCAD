@@ -789,7 +789,7 @@ private data class FeatureHead(
                 feature.material,
                 part.linksOf(id).isNotEmpty() || part.frozenOf(id).isNotEmpty() ||
                     session.document.snapLinksOf(part.id, HandleOwner.Feature(id)).isNotEmpty(),
-                session.failedProblems().any { it.feature == id },
+                session.shownProblems().any { it.feature == id },
             )
         }
     }
@@ -860,7 +860,7 @@ private fun PanelStack.FeatureFaceAdjustments(session: Session, id: FeatureId) {
 @Composable
 @NonRestartableComposable
 private fun PanelStack.ProblemsFoot(session: Session, ours: (Problem) -> Boolean) {
-    val problems = watched(session) { session.failedProblems().filter(ours) }
+    val problems = watched(session) { session.shownProblems().filter(ours) }
     if (problems.isEmpty()) return
     InspectorSection(Panel.PROBLEMS, PROBLEMS) {
         problems.forEach { FailureCard(session.failureOf(it), inline = true, actions = false) }
