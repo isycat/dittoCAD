@@ -95,6 +95,28 @@ tasks.register("hostingSetup") {
     }
 }
 
+// Each program fetches its own binaries from beside its modules, even when two programs use the same filename.
+fun nameBinaries(files: List<File>) {
+    val names = files.filter { it.extension == "wasm" }.associate { wasm ->
+        val named = "${wasm.nameWithoutExtension}.${sha256(wasm.readBytes()).take(16)}.wasm"
+        check(wasm.renameTo(wasm.resolveSibling(named))) { "Couldn't rename $wasm" }
+        wasm.name to named
+    }
+    if (names.isEmpty()) return
+    val missing = names.keys.toMutableSet()
+    files.filter { it.extension == "mjs" }.forEach { module ->
+        val text = module.readText()
+        val renamed = names.entries.fold(text) { acc, (old, new) ->
+            acc.replace(Regex("""(?<![\w.-])${Regex.escape(old)}(?![\w.-])""")) {
+                missing.remove(old)
+                new
+            }
+        }
+        if (renamed != text) module.writeText(renamed)
+    }
+    check(missing.isEmpty()) { "No module in ${files.first().parent} fetches $missing by name" }
+}
+
 // The site as it's hosted, in build/hosted: :dittocad-web:site with each .wasm named by its content (the modules that
 // fetch it say so), so browsers keep it for good and a new build is a new name. It's unlisted: its page and robots.txt
 // ask search engines to leave it be, as the hosting headers do.
@@ -107,19 +129,8 @@ val hostedSite by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("hosted"))
     doLast {
         val folder = destinationDir
-        val names = folder.listFiles().orEmpty().filter { it.extension == "wasm" }.associate { wasm ->
-            val named = "${wasm.nameWithoutExtension}.${sha256(wasm.readBytes()).take(16)}.wasm"
-            check(wasm.renameTo(folder.resolve(named))) { "Couldn't rename $wasm" }
-            wasm.name to named
-        }
-        val modules = folder.listFiles().orEmpty().filter { it.extension == "mjs" }
-        modules.forEach { module ->
-            val text = module.readText()
-            val renamed = names.entries.fold(text) { acc, (old, new) -> acc.replace(Regex("""(?<![\w.-])${Regex.escape(old)}"""), new) }
-            if (renamed != text) module.writeText(renamed)
-        }
-        val unfetched = names.filterValues { new -> modules.none { new in it.readText() } }.keys
-        check(unfetched.isEmpty()) { "No module fetches $unfetched by name: the hosted site would miss it" }
+        folder.walkTopDown().filter { it.isFile && (it.extension == "wasm" || it.extension == "mjs") }
+            .groupBy { it.parentFile }.values.forEach(::nameBinaries)
         val page = folder.resolve("index.html")
         val meta = "<meta charset=\"utf-8\">"
         check(meta in page.readText()) { "The page has no $meta to put robots' after" }
