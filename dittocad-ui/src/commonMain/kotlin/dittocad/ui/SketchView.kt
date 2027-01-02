@@ -153,6 +153,9 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             ways.forEach { way -> screen(at + way)?.let { toward -> sketchWay(centre, toward - centre, colors) } }
         }
         corners?.cuts?.forEach { cut ->
+            listOfNotNull(cut.a, cut.b, cut.centre).mapNotNull(screen).forEach { at ->
+                sketchPoint(at, colors, SketchState.FREE, picked = false, hovered = false)
+            }
             sketchCurve(
                 cut.run.mapNotNull(screen),
                 colors,

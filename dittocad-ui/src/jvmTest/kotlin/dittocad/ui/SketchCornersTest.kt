@@ -82,6 +82,37 @@ class SketchCornersTest {
     }
 
     @Test
+    fun previewShowsOneSizeAndBothContactsOfEachRound() {
+        val corners = open()
+        click(30.0, 20.0)
+        click(0.0, 20.0)
+        corners.size("4 mm")
+        val radius = liveSizes(mode).single()
+        assertTrue(radius.radius)
+        assertTrue(radius.from.distanceTo(Vec2(26.0, 16.0)) < 1e-9)
+        assertEquals(4.0, radius.from.distanceTo(radius.to), 1e-9)
+        assertTrue(radius.to.x > radius.from.x && radius.to.y > radius.from.y)
+        assertEquals(1, drawingSizes(session).size)
+        val contacts = corners.cuts.tangentContacts()
+        assertEquals(4, contacts.size)
+        assertTrue(contacts.any { it.distanceTo(Vec2(26.0, 20.0)) < 1e-9 })
+        assertTrue(contacts.any { it.distanceTo(Vec2(30.0, 16.0)) < 1e-9 })
+        corners.size("16 mm")
+        assertEquals(radius, liveSizes(mode).single())
+        corners.remove(corners.selected.first())
+        corners.size("3 mm")
+        assertEquals(2, corners.cuts.tangentContacts().size)
+        assertTrue(liveSizes(mode).single().to.x < liveSizes(mode).single().from.x)
+        corners.shape(SketchTool.CHAMFER)
+        assertTrue(corners.cuts.tangentContacts().isEmpty())
+        val distance = liveSizes(mode).single()
+        assertFalse(distance.radius)
+        assertEquals(3.0, distance.from.distanceTo(distance.to), 1e-9)
+        corners.remove()
+        assertTrue(liveSizes(mode).isEmpty())
+    }
+
+    @Test
     fun mixedPreselectionCountsEachOnceAndDroppingOneLeavesItsPointJoined() {
         val corners = open {
             sketch.curves.map { SketchItem.Curve(it.id) } + SketchItem.Point(sketch.points.first().id)
@@ -186,7 +217,9 @@ class SketchCornersTest {
             assertNotNull(FilletCorner.at(indexed, solved, point))
             assertTrue(reads >= count)
             reads = 0
-            assertNotNull(FilletCorner.at(indexed, solved, point))
+            val corner = assertNotNull(FilletCorner.at(indexed, solved, point))
+            val cut = assertNotNull(corner.cut(SketchTool.FILLET, 2.0))
+            assertEquals(2, listOf(cut).tangentContacts().size)
             assertEquals(0, reads)
         }
     }

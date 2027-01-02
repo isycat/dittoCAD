@@ -308,6 +308,7 @@ private fun withSides(mode: SketchMode, size: LiveSize): LiveSize =
  * height, a circle's radius, an arc's radius. None until the first point is placed.
  */
 fun liveSizes(mode: SketchMode): List<LiveSize> {
+    mode.corners?.let { return listOfNotNull(it.cuts.firstOrNull()?.previewSize()) }
     val pointer = mode.previewPoint() ?: return emptyList()
     val placed = mode.placed.map { it.at }
     fun length(a: Vec2, b: Vec2) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)))
@@ -330,6 +331,14 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.CIRCLE, SketchTool.POLYGON -> listOfNotNull(placed.firstOrNull()?.let { withSides(mode, radius(it, pointer)) })
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { shows(mode, it) }
+}
+
+private fun CornerCut.previewSize(): LiveSize {
+    val text = Units.onModel.length(size)
+    val middle = centre ?: return LiveSize(corner.at, a, text)
+    val bisector = (corner.first.unit + corner.second.unit) * -1.0
+    val rim = middle + bisector * (size / bisector.length)
+    return LiveSize(middle, rim, "R $text", radius = true)
 }
 
 // A size of nothing shows only where one is being typed.
