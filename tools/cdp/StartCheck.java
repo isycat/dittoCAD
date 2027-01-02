@@ -211,24 +211,41 @@ public class StartCheck {
                 throw new IOException("Expected one circuit editor download, got " + circuits);
             System.out.println(tab + " cumulative circuit response bytes: " + circuitBytes.sum() + ", files: " + circuits);
             memory(tab);
-            checkKey("design", work);
+            checkSearch("design", error, work);
             awaited = "return to the CAD model after " + tab;
             Matcher model = Pattern.compile("\"value\":\"(\\d+),(\\d+)\"").matcher(evaluate(PLACE.formatted("start-check")));
             if (!model.find()) throw new IOException(kept(work, "The CAD tab disappeared"));
             click(model);
             waitFor("getComputedStyle(window.firstGuest).visibility === 'hidden' && !window.firstGuest.contains(document.activeElement)"
                 + " && document.activeElement !== document.body && " + PLACE.formatted("model view"), error, work);
-            checkKey("model", work);
+            checkSearch("model", error, work);
         }
     }
 
-    static void checkKey(String editor, Path work) throws Exception {
-        awaited = "deliver a key to the " + editor;
-        evaluate("window.heardBy = null; window.addEventListener('keydown', e => { if (e.key === 'Escape')"
+    static final String FIELD = "(() => { let at = document.activeElement;"
+        + " while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;"
+        + " return !!at && at.matches('input, textarea, [contenteditable]'); })()";
+
+    static void checkSearch(String editor, CompletableFuture<String> error, Path work) throws Exception {
+        awaited = "open quick search from the " + editor;
+        evaluate("window.heardBy = null; window.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space')"
             + " window.heardBy = e.composedPath().includes(window.firstGuest) ? 'design' : 'model'; }, { capture: true, once: true })");
-        Drive.key("Escape", 0);
+        Drive.key("Space", 2);
         String heard = evaluate("window.heardBy");
         if (!heard.contains("\"value\":\"" + editor + "\"")) throw new IOException(kept(work, "Wrong keyboard focus: " + heard));
+        waitFor(FIELD, error, work);
+        awaited = "keep every letter in quick search from the " + editor;
+        String query = "filletzzq";
+        for (char key : query.toCharArray()) Drive.key(String.valueOf(key), 0);
+        String empty = PLACE.formatted("Nothing matches “" + query + "”");
+        waitFor(FIELD + " && " + empty, error, work);
+        awaited = "clear the query in the " + editor;
+        Drive.key("Escape", 0);
+        waitFor(FIELD + " && !" + empty, error, work);
+        awaited = "return the keyboard to the " + editor;
+        Drive.key("Escape", 0);
+        waitFor("!" + FIELD + " && document.activeElement !== document.body && window.firstGuest.contains(document.activeElement) === "
+            + editor.equals("design"), error, work);
     }
 
     static void waitFor(String condition, CompletableFuture<String> error, Path work) throws Exception {
