@@ -159,8 +159,9 @@ internal fun PanelStack.InspectorSection(
     panel: Panel,
     title: String,
     actions: @Composable RowScope.() -> Unit = {},
+    icon: ImageVector? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = add(panel, title, actions = actions) { Tagged("$INSPECTOR_SECTION:$title", null, content) }
+) = add(panel, title, icon, actions) { Tagged("$INSPECTOR_SECTION:$title", null, content) }
 
 /** The rows of a panel under a [tag] of theirs, the first of them taking the keyboard given to [keys]. */
 @Composable

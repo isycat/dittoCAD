@@ -65,11 +65,12 @@ internal fun PanelStack.SketchConstraints(
     if (shown.isEmpty()) return
     val solved = session.evaluation.sketches[feature]
     val names = SketchNames(sketch, solved)
+    val mode = session.view.sketch.takeIf { it.feature == feature }
     InspectorSection(Panel.CONSTRAINTS, Language.spoken.constraints(), actions = { Caption("${shown.size}") }) {
         ItemList(
             shown.map { index -> constraintItem(session, feature, sketch, solved, names, index, editable = index !in fielded) },
-            picked = null,
-            onPick = {},
+            picked = (mode?.picked?.singleOrNull() as? SketchItem.Constraint)?.index,
+            onPick = { index -> mode?.pick(index?.let { SketchItem.Constraint(it) }, adding = false) },
         )
         foot()
     }

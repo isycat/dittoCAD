@@ -7,14 +7,18 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -60,6 +64,10 @@ class SketchPicksInspectorTest {
         waitForIdle()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertExists()
         onNode(hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true).assertExists()
+        onNode(hasText("Angle") and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true).assertExists()
+        listOf("Start", "End", "Free to move", "Fully defined").forEach { label ->
+            onNode(hasText(label) and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true).assertDoesNotExist()
+        }
         onNode(hasContentDescription(SUPPRESS)).assertDoesNotExist()
         onNode(hasText("Plane")).assertDoesNotExist()
         val involved = constraintsInvolving(drawn(), part.view.sketch.picked)
@@ -78,6 +86,62 @@ class SketchPicksInspectorTest {
     }
 
     @Test
+    fun eachPickedLineHasOneLengthAndLightsItsOwnLineOnHover() = uiTest {
+        rectangle()
+        val chosen = drawn().curves.map { SketchItem.Curve(it.id) }
+        part.view.sketch.picked = chosen
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        val rows = onAllNodes(hasTestTag(PICKED_ITEM), useUnmergedTree = true)
+        assertEquals(4, rows.fetchSemanticsNodes().size)
+        val field = hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM))
+        assertEquals(4, onAllNodes(field, useUnmergedTree = true).fetchSemanticsNodes().size)
+        rows[1].performMouseInput { moveTo(center) }
+        waitForIdle()
+        assertEquals<SketchItem?>(chosen[1], part.view.sketch.hovered)
+    }
+
+    @Test
+    fun theHierarchyAndSelectionNameTheActualCurves() {
+        rectangle()
+        part.editSketch(sketch) { it.withCircle(Placed.Free(Vec2(10.0, 10.0)), Vec2(15.0, 10.0)) }
+        val definition = drawn()
+        val circle = SketchItem.Curve(definition.curves.filterIsInstance<SketchCurve.Circle>().single().id)
+        val picked = definition.curves.take(2).map { SketchItem.Curve(it.id) } + circle
+        assertEquals("2 lines, 1 circle", picksTitle(definition, part.evaluation.sketches[sketch], picked))
+        val row = checkNotNull(part.lineLook(sketch, circle))
+        assertEquals("Circle", row.text)
+        assertEquals(Units.shown.length(5.0), row.detail)
+    }
+
+    @Test
+    fun pickingALineReadsNoUnrelatedConstraintsAfterIndexing() {
+        rectangle()
+        val line = drawn().curves.filterIsInstance<SketchCurve.Line>().first()
+        listOf(10, 1000).forEach { others ->
+            val constraints = object : AbstractList<SketchConstraint>() {
+                override val size = others + 1
+                var reads = 0
+
+                override fun get(index: Int): SketchConstraint {
+                    reads++
+                    return if (index == 0) {
+                        SketchConstraint.Distance(line.start, line.end, "5 mm")
+                    } else {
+                        SketchConstraint.Radius(SketchCurveId("R$index"), "1 mm")
+                    }
+                }
+            }
+            val definition = drawn().copy(constraints = constraints)
+            val bindings = SketchBindings(constraints)
+            constraints.reads = 0
+            assertEquals(0, bindings.sizing(line))
+            assertEquals(listOf(0), bindings.involving(definition, listOf(SketchItem.Curve(line.id))))
+            assertEquals(0, constraints.reads)
+        }
+    }
+
+    @Test
     fun theSketchItselfShowsItsOwnControlsOnlyWithNothingPicked() = uiTest {
         rectangle()
         part.view.sketch.picked = emptyList()
@@ -86,6 +150,26 @@ class SketchPicksInspectorTest {
         onNode(namedAction(SUPPRESS) and inInspector()).assertExists()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertDoesNotExist()
         assertEquals(drawn().constraints.size, onAllNodes(hasTestTag(CONSTRAINT_ROW)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun constraintsCanBePickedInTheInspectorWithoutAddingRowsToTheRectangle() = uiTest {
+        rectangle()
+        val mode = part.view.sketch
+        mode.picked = emptyList()
+        fun rows() = part.view.folds.let { folds ->
+            part.listRows(folds.opened, folds.folded, folds.openedIn).filterIsInstance<ListRow.OfLine>().map { it.item }
+        }
+        val rectangle = drawn().curves.map { SketchItem.Curve(it.id) }
+        assertEquals(4, rectangle.size)
+        assertEquals(rectangle, rows())
+        setContent { DittoScreen(workspace) }
+        waitForIdle()
+        onAllNodes(hasTestTag(CONSTRAINT_ROW))[0].performClick()
+        waitForIdle()
+        assertEquals(listOf<SketchItem>(SketchItem.Constraint(0)), mode.picked)
+        part.editSketch(sketch) { it.copy(constraints = emptyList()) }
+        assertEquals(rectangle, rows())
     }
 
     @Test
@@ -107,10 +191,10 @@ class SketchPicksInspectorTest {
         val definition = drawn()
         val solved = part.evaluation.sketches.getValue(sketch)
         val line = definition.curves.first()
-        assertTrue(picksTitle(definition, solved, listOf(SketchItem.Curve(line.id))).startsWith("Line "))
+        assertEquals("Line", picksTitle(definition, solved, listOf(SketchItem.Curve(line.id))))
         val point = definition.points.first()
         assertEquals(
-            "1 point, 2 curves",
+            "1 point, 2 lines",
             picksTitle(definition, solved, definition.curves.take(2).map { SketchItem.Curve(it.id) } + SketchItem.Point(point.id)),
         )
     }
